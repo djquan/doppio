@@ -6,13 +6,18 @@ use super::highlights::{HIGHLIGHT_COLUMNS, highlight_from_row};
 use crate::api::types::{SearchHit, SnippetPart};
 use crate::error::Result;
 
+/// Ranking looks at this many of the newest matching bodies. A word in most of a large library
+/// would otherwise score every document, and the newest are what a reader wants first.
+const RANKED_CANDIDATES: i64 = 5000;
+const MIN_PREFIX_CHARS: usize = 2;
 const MAX_WORDS: usize = 12;
 const MAX_WORD_LEN: usize = 64;
 const MATCH_START: char = '\u{1}';
 const MATCH_END: char = '\u{2}';
 
 /// An FTS5 query from whatever a person typed. Only letters and digits survive, each word is
-/// quoted, and the last one matches as a prefix, so nothing typed can be FTS syntax.
+/// quoted, and the last one matches as a prefix once it has two characters, so nothing typed can
+/// be FTS syntax.
 pub fn fts_query(input: &str) -> Option<String> {
     let words: Vec<String> = input
         .split(|ch: char| !ch.is_alphanumeric())
@@ -26,7 +31,8 @@ pub fn fts_query(input: &str) -> Option<String> {
             .iter()
             .enumerate()
             .map(|(index, word)| {
-                let star = if index == last { "*" } else { "" };
+                let prefix = index == last && word.chars().count() >= MIN_PREFIX_CHARS;
+                let star = if prefix { "*" } else { "" };
                 format!("\"{word}\"{star}")
             })
             .collect::<Vec<_>>()
@@ -34,14 +40,27 @@ pub fn fts_query(input: &str) -> Option<String> {
     )
 }
 
+// CROSS JOIN pins the order: matches first, then their rows. Left to itself the planner walks every
+// document of the user and builds a temporary index over the matches.
 fn document_sql() -> String {
     format!(
         "SELECT {DOCUMENT_COLUMNS},
             snippet(contents_fts, -1, char(1), char(2), '…', 24),
-            bm25(contents_fts, 8.0, 1.0) AS rank
-         FROM contents_fts JOIN documents d ON d.content_id = contents_fts.rowid
-         WHERE contents_fts MATCH ?1 AND d.user_id = ?2 AND d.deleted_at IS NULL
-         ORDER BY rank LIMIT ?3"
+            top.rank
+         FROM (
+            SELECT candidate.rid, candidate.rank FROM (
+                SELECT rowid AS rid, bm25(contents_fts, 8.0, 1.0) AS rank
+                FROM contents_fts WHERE contents_fts MATCH ?1
+                ORDER BY rowid DESC LIMIT {RANKED_CANDIDATES}
+            ) candidate
+            CROSS JOIN documents d ON d.content_id = candidate.rid
+            WHERE d.user_id = ?2 AND d.deleted_at IS NULL
+            ORDER BY candidate.rank LIMIT ?3
+         ) top
+         JOIN contents_fts ON contents_fts.rowid = top.rid
+         JOIN documents d ON d.content_id = top.rid AND d.user_id = ?2 AND d.deleted_at IS NULL
+         WHERE contents_fts MATCH ?1
+         ORDER BY top.rank"
     )
 }
 
@@ -49,12 +68,22 @@ fn highlight_sql() -> String {
     format!(
         "SELECT {HIGHLIGHT_COLUMNS}, doc.title,
             snippet(highlights_fts, -1, char(1), char(2), '…', 24),
-            bm25(highlights_fts, 2.0, 1.0) AS rank
-         FROM highlights_fts
-            JOIN highlights h ON h.seq = highlights_fts.rowid
-            JOIN documents doc ON doc.id = h.document_id
-         WHERE highlights_fts MATCH ?1 AND h.user_id = ?2 AND h.deleted_at IS NULL
-         ORDER BY rank LIMIT ?3"
+            top.rank
+         FROM (
+            SELECT candidate.rid, candidate.rank FROM (
+                SELECT rowid AS rid, bm25(highlights_fts, 2.0, 1.0) AS rank
+                FROM highlights_fts WHERE highlights_fts MATCH ?1
+                ORDER BY rowid DESC LIMIT {RANKED_CANDIDATES}
+            ) candidate
+            CROSS JOIN highlights h ON h.seq = candidate.rid
+            WHERE h.user_id = ?2 AND h.deleted_at IS NULL
+            ORDER BY candidate.rank LIMIT ?3
+         ) top
+         JOIN highlights_fts ON highlights_fts.rowid = top.rid
+         JOIN highlights h ON h.seq = top.rid
+         JOIN documents doc ON doc.id = h.document_id
+         WHERE highlights_fts MATCH ?1
+         ORDER BY top.rank"
     )
 }
 
@@ -141,9 +170,10 @@ mod tests {
     #[test]
     fn hostile_input_becomes_quoted_words() {
         assert_eq!(fts_query("foo bar").as_deref(), Some("\"foo\" \"bar\"*"));
+        assert_eq!(fts_query("foo b").as_deref(), Some("\"foo\" \"b\""));
         assert_eq!(
             fts_query("\"unbalanced OR NEAR( title:x *").as_deref(),
-            Some("\"unbalanced\" \"OR\" \"NEAR\" \"title\" \"x\"*")
+            Some("\"unbalanced\" \"OR\" \"NEAR\" \"title\" \"x\"")
         );
         assert_eq!(fts_query("  -- ()* \" "), None);
         assert_eq!(fts_query(""), None);

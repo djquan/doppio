@@ -40,13 +40,21 @@ pub async fn log_requests(request: Request, next: Next) -> Response {
         .get::<MatchedPath>()
         .map_or_else(|| "-".to_owned(), |path| path.as_str().to_owned());
     let started = Instant::now();
-    let response = next.run(request).await;
+    let mut response = next.run(request).await;
+    let elapsed = started.elapsed();
     tracing::info!(
         %method,
         route,
         status = response.status().as_u16(),
-        ms = started.elapsed().as_millis(),
+        ms = elapsed.as_millis(),
         "request"
     );
+    if let Ok(timing) =
+        HeaderValue::from_str(&format!("app;dur={:.3}", elapsed.as_secs_f64() * 1000.0))
+    {
+        response
+            .headers_mut()
+            .insert(HeaderName::from_static("server-timing"), timing);
+    }
     response
 }

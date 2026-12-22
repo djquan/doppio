@@ -3,6 +3,7 @@ use doppio_server::store::{
     DocumentFilter, HighlightFilter, Keyset, explain, list_documents_query, list_highlights_query,
     sync_queries,
 };
+use doppio_server::test_support::seed_corpus;
 use doppio_server::test_support::{FeedDocument, TestServer, add_feed_document, follow_feed};
 use rusqlite::params_from_iter;
 use uuid::Uuid;
@@ -109,5 +110,27 @@ async fn the_list_and_sync_queries_use_their_index_and_do_not_sort() {
             other => unreachable!("{other}"),
         };
         assert_plan(plan, index, name);
+    }
+}
+
+#[tokio::test]
+async fn search_ranks_matches_first_and_looks_rows_up_by_key_without_a_temporary_index() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    seed_corpus(&server.store(), alice.id, 2000, 500).await;
+    let user = alice.id.to_string();
+    for sql in doppio_server::store::search_queries() {
+        let user = user.clone();
+        let plan = server
+            .store()
+            .read(move |conn| {
+                doppio_server::store::explain(conn, &sql, rusqlite::params!["\"bababa\"", user, 20])
+            })
+            .await
+            .expect("plan")
+            .join("\n");
+        assert!(!plan.contains("AUTOMATIC"), "{plan}");
+        assert!(!plan.contains("documents_by_url"), "{plan}");
+        assert!(!plan.contains("highlights_list"), "{plan}");
     }
 }

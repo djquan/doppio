@@ -1,0 +1,423 @@
+//! The wire types of `/api/v1`. `openapi.json` is generated from this file.
+//!
+//! Times are Unix milliseconds. Ids are UUIDv7 made by whoever creates the row.
+
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+pub type Millis = i64;
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ErrorBody {
+    pub error: ErrorDetail,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ErrorDetail {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    /// The body or a parameter is malformed. Sending it again will not help.
+    Invalid,
+    Unauthorized,
+    /// Signed in, but the action needs the admin, or a cookie request came from another site.
+    Forbidden,
+    NotFound,
+    /// The id or name is taken by something else.
+    Conflict,
+    /// The sync cursor is ahead of the server. Start again from 0.
+    CursorGone,
+    TooLarge,
+    RateLimited,
+    /// A site this request depends on failed.
+    Upstream,
+    Internal,
+}
+
+// Accounts
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct Status {
+    pub version: String,
+    pub setup_required: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct User {
+    pub id: Uuid,
+    pub username: String,
+    pub is_admin: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct SetupRequest {
+    pub setup_token: String,
+    pub username: String,
+    pub password: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct LoginRequest {
+    pub username: String,
+    pub password: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ChangePasswordRequest {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct Invite {
+    /// Shown once.
+    pub code: String,
+    pub expires_at: Millis,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct AcceptInviteRequest {
+    pub code: String,
+    pub username: String,
+    pub password: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ApiToken {
+    pub id: Uuid,
+    pub name: String,
+    pub created_at: Millis,
+    pub last_used_at: Option<Millis>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct CreateTokenRequest {
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct CreatedToken {
+    #[serde(flatten)]
+    pub token: ApiToken,
+    /// Shown once.
+    pub secret: String,
+}
+
+// Documents
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DocumentKind {
+    Article,
+    Book,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DocumentSource {
+    Feed,
+    Saved,
+    /// Known only through its Readwise highlights.
+    Readwise,
+    /// Imported from Readwise Reader.
+    Reader,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Location {
+    Feed,
+    Inbox,
+    Later,
+    Archive,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ContentState {
+    /// The page is still to be fetched. A teaser may already be readable.
+    Pending,
+    Ready,
+    /// The page could not be fetched. Whatever the feed sent is readable.
+    Failed,
+    /// There never was a body, as with a Kindle book.
+    None,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct Document {
+    pub id: Uuid,
+    pub kind: DocumentKind,
+    pub source: DocumentSource,
+    pub subscription_id: Option<Uuid>,
+    pub url: Option<String>,
+    pub title: String,
+    pub author: Option<String>,
+    pub site_name: Option<String>,
+    /// A path on this server.
+    pub image_url: Option<String>,
+    pub excerpt: String,
+    pub word_count: i64,
+    pub published_at: Option<Millis>,
+    /// Changes when the body is replaced, so a client knows its copy is old.
+    pub content_id: i64,
+    pub content_state: ContentState,
+    pub location: Location,
+    pub seen: bool,
+    /// From 0 to 1.
+    pub progress: f64,
+    pub tags: Vec<String>,
+    pub sort_at: Millis,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct DocumentPage {
+    pub documents: Vec<Document>,
+    /// Pass as `before` for the next page.
+    pub next: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct SaveDocumentRequest {
+    pub url: String,
+    /// The page as the client sees it. The server then does not fetch it.
+    pub html: Option<String>,
+    pub title: Option<String>,
+    /// Defaults to `inbox`.
+    pub location: Option<Location>,
+    pub tags: Option<Vec<String>>,
+    /// When the person saved it.
+    pub at: Millis,
+}
+
+/// Absent fields stay as they are.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct PatchDocumentRequest {
+    pub location: Option<Location>,
+    pub seen: Option<bool>,
+    pub progress: Option<f64>,
+    pub tags: Option<Vec<String>>,
+    /// When the person acted. A field changed later than this keeps its value.
+    pub at: Millis,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct MarkSeenRequest {
+    /// At most 1000. Unknown ids are ignored.
+    pub ids: Vec<Uuid>,
+    pub at: Millis,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct DocumentContent {
+    pub document_id: Uuid,
+    pub content_id: i64,
+    /// Sanitized. Its `textContent` is the canonical text that anchors count into.
+    pub html: String,
+}
+
+// Highlights
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HighlightColor {
+    Yellow,
+    Green,
+    Blue,
+    Pink,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HighlightSource {
+    Doppio,
+    Readwise,
+}
+
+/// Offsets are UTF-16 code units into the canonical text of `content_id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Anchor {
+    pub content_id: i64,
+    pub start: i64,
+    pub end: i64,
+    /// Up to 32 code units before the quote.
+    pub prefix: String,
+    /// Up to 32 code units after the quote.
+    pub suffix: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Highlight {
+    pub id: Uuid,
+    pub document_id: Uuid,
+    pub source: HighlightSource,
+    pub quote: String,
+    pub note: String,
+    pub color: HighlightColor,
+    pub tags: Vec<String>,
+    pub anchor: Option<Anchor>,
+    pub position: Option<i64>,
+    pub highlighted_at: Millis,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct HighlightPage {
+    pub highlights: Vec<Highlight>,
+    /// Pass as `before` for the next page.
+    pub next: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct CreateHighlightRequest {
+    pub document_id: Uuid,
+    pub quote: String,
+    pub anchor: Option<Anchor>,
+    pub note: Option<String>,
+    pub color: Option<HighlightColor>,
+    pub tags: Option<Vec<String>>,
+    /// When the person made it.
+    pub at: Millis,
+}
+
+/// Absent fields stay as they are.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct PatchHighlightRequest {
+    pub note: Option<String>,
+    pub color: Option<HighlightColor>,
+    pub tags: Option<Vec<String>>,
+    /// When the person acted. A highlight edited later than this keeps its values.
+    pub at: Millis,
+}
+
+// Subscriptions
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Subscription {
+    pub id: Uuid,
+    pub feed_url: String,
+    pub site_url: Option<String>,
+    /// The person's own name for it, or else the feed's.
+    pub title: String,
+    pub folder: Option<String>,
+    /// Why the last polls failed, once it is more than a blip.
+    pub problem: Option<String>,
+    pub created_at: Millis,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct DiscoverRequest {
+    /// A site or a feed.
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FeedCandidate {
+    pub feed_url: String,
+    pub title: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct SubscribeRequest {
+    pub feed_url: String,
+    pub title: Option<String>,
+    pub folder: Option<String>,
+}
+
+/// Absent fields stay as they are. An empty string clears one.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct PatchSubscriptionRequest {
+    pub title: Option<String>,
+    pub folder: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct OpmlResult {
+    pub added: i64,
+    pub already_followed: i64,
+    /// Entries whose address is not a usable URL.
+    pub rejected: Vec<String>,
+}
+
+// Sync
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Change {
+    Document { document: Document },
+    Highlight { highlight: Highlight },
+    Subscription { subscription: Subscription },
+    DocumentDeleted { id: Uuid },
+    HighlightDeleted { id: Uuid },
+    SubscriptionDeleted { id: Uuid },
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct SyncPage {
+    pub changes: Vec<Change>,
+    pub cursor: i64,
+    /// Ask again at once.
+    pub has_more: bool,
+}
+
+// Search
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SearchHit {
+    Document {
+        document: Document,
+        snippet: Vec<SnippetPart>,
+    },
+    Highlight {
+        highlight: Highlight,
+        document_title: String,
+        snippet: Vec<SnippetPart>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SnippetPart {
+    pub text: String,
+    pub matched: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct SearchResults {
+    /// Best match first.
+    pub hits: Vec<SearchHit>,
+}
+
+// Imports
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct StartReadwiseImportRequest {
+    /// Used for this import only. Never stored.
+    pub token: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportState {
+    Running,
+    Done,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ReadwiseImport {
+    pub state: ImportState,
+    pub documents_added: i64,
+    pub documents_existing: i64,
+    pub highlights_added: i64,
+    pub highlights_existing: i64,
+    /// How many of the added highlights were found in their article's text.
+    pub highlights_anchored: i64,
+    pub error: Option<String>,
+    pub started_at: Millis,
+    pub finished_at: Option<Millis>,
+}

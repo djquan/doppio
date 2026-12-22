@@ -1,0 +1,11 @@
+target/
+node_modules/
+dist/
+/data/
+.audit/
+*.db
+*.db-wal
+*.db-shm
+test-results/
+playwright-report/
+.svelte-kit/

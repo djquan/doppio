@@ -287,6 +287,9 @@ impl Work {
     /// Runs what is due, and what that makes due, until nothing is. Tests call this after
     /// moving the clock.
     pub async fn settle(&self) {
+        if self.retention_due() {
+            self.run_retention().await;
+        }
         loop {
             let started = match self.start_due().await {
                 Ok(started) => started,

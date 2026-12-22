@@ -28,6 +28,12 @@ export interface Fixture {
   sams: Library;
   /** `hang` accepts every connection and answers nothing. `proxy` answers the API with a proxy's 502 page. */
   mode: 'ok' | 'hang' | 'proxy';
+  /** What article images get: the image, a cut connection, or a page from a proxy. */
+  images: 'ok' | 'cut' | 'page';
+  /** Assets that are no longer there, as after an update. */
+  gone: RegExp | null;
+  /** How often the page itself was loaded. */
+  loads: number;
   /** Close the port, as when the server is stopped. */
   down(): Promise<void>;
   up(): Promise<void>;
@@ -67,6 +73,12 @@ export async function startFixture(): Promise<Fixture> {
       if (path === '/session' && req.method === 'DELETE') return send(res, 204, undefined, { 'set-cookie': 'doppio_session=; Path=/; Max-Age=0' });
       if (path === '/me') return send(res, 200, who.user);
       if (path === '/tokens') return send(res, 200, req.method === 'GET' ? [] : {});
+      if (path.startsWith('/images/')) {
+        if (fixture.images === 'cut') return void res.destroy();
+        if (fixture.images === 'page') return void res.writeHead(200, { 'content-type': 'text/html' }).end('<h1>Sign in to WiFi</h1>');
+        res.writeHead(200, { 'content-type': 'image/png' });
+        return void createReadStream(join(dist, 'icon-180.png')).pipe(res);
+      }
       const { sim, contents } = who.library;
       const [, id, verb] = path.match(/^\/documents\/([^/]+)\/(content|refetch)$/) ?? [];
       if (verb === 'content') {
@@ -83,6 +95,8 @@ export async function startFixture(): Promise<Fixture> {
       res.end(Buffer.from(await out.arrayBuffer()));
       return;
     }
+    if (fixture.gone?.test(url.pathname)) return void res.writeHead(404).end();
+    if (url.pathname === '/') fixture.loads += 1;
     let file = join(dist, decodeURIComponent(url.pathname));
     if (!file.startsWith(dist) || !existsSync(file) || statSync(file).isDirectory()) file = join(dist, 'index.html');
     res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' });
@@ -102,6 +116,9 @@ export async function startFixture(): Promise<Fixture> {
     library: people.get('dan')!.library,
     sams: people.get('sam')!.library,
     mode: 'ok',
+    images: 'ok',
+    gone: null,
+    loads: 0,
     down,
     up: () => listen(port),
     stop: down,

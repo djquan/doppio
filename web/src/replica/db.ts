@@ -44,8 +44,35 @@ export type StoreName = 'documents' | 'highlights' | 'subscriptions' | 'content'
 
 export const dbNameFor = (userId: string) => `doppio-${userId}`;
 
-export function openReplica(userId: string): Promise<Db> {
+/**
+ * Why the local copy cannot be used. `blocked` and `slow` may pass by themselves. `replaced` and
+ * `closed` end a copy that was open.
+ */
+export type Trouble = 'blocked' | 'slow' | 'newer' | 'failed' | 'replaced' | 'closed';
+
+const SLOW_MS = 8000;
+
+/** Every version has to let go when a later one wants to upgrade, or that one never opens. */
+export async function openReplica(userId: string, onTrouble: (t: Trouble) => void = () => {}): Promise<Db> {
+  const slow = setTimeout(() => onTrouble('slow'), SLOW_MS);
+  try {
+    return await open(userId, onTrouble);
+  } catch (e) {
+    onTrouble((e as DOMException).name === 'VersionError' ? 'newer' : 'failed');
+    throw e;
+  } finally {
+    clearTimeout(slow);
+  }
+}
+
+function open(userId: string, onTrouble: (t: Trouble) => void): Promise<Db> {
   return openDB<Schema>(dbNameFor(userId), 1, {
+    blocked: () => onTrouble('blocked'),
+    blocking(_current, next, event) {
+      (event.target as unknown as IDBDatabase).close();
+      if (next !== null) onTrouble('replaced');
+    },
+    terminated: () => onTrouble('closed'),
     upgrade(db) {
       const docs = db.createObjectStore('documents', { keyPath: 'id' });
       docs.createIndex('by-location', ['location', 'sort_at']);

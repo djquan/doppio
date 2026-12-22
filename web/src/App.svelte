@@ -11,6 +11,8 @@
   import ListScreen from './ui/ListScreen.svelte';
   import Nav from './ui/Nav.svelte';
   import SaveDialog from './ui/SaveDialog.svelte';
+  import ScreenMissing from './ui/ScreenMissing.svelte';
+  import StorageTrouble from './ui/StorageTrouble.svelte';
   import Toasts from './ui/Toasts.svelte';
   import UpdatePrompt from './ui/UpdatePrompt.svelte';
   import { onMount } from 'svelte';
@@ -89,15 +91,15 @@
       {#if current.current.name === 'list'}
         {#key current.current.place}<ListScreen place={current.current.place} />{/key}
       {:else if current.current.name === 'read'}
-        {#await Reader() then m}<m.default id={current.current.id} highlight={current.current.highlight} />{/await}
+        {#await Reader() then m}<m.default id={current.current.id} highlight={current.current.highlight} />{:catch}<ScreenMissing />{/await}
       {:else if current.current.name === 'feed'}
-        {#await FeedScreen() then m}<m.default sub={current.current.sub} />{/await}
+        {#await FeedScreen() then m}<m.default sub={current.current.sub} />{:catch}<ScreenMissing />{/await}
       {:else if current.current.name === 'highlights'}
-        {#await Highlights() then m}<m.default tag={current.current.tag} />{/await}
+        {#await Highlights() then m}<m.default tag={current.current.tag} />{:catch}<ScreenMissing />{/await}
       {:else if current.current.name === 'search'}
-        {#await Search() then m}<m.default q={current.current.q} />{/await}
+        {#await Search() then m}<m.default q={current.current.q} />{:catch}<ScreenMissing />{/await}
       {:else if current.current.name === 'settings'}
-        {#await Settings() then m}<m.default tab={current.current.tab} />{/await}
+        {#await Settings() then m}<m.default tab={current.current.tab} />{:catch}<ScreenMissing />{/await}
       {:else}
         <ListScreen place="inbox" />
       {/if}
@@ -107,6 +109,7 @@
   <KeyHelp />
   {#if app.signedOut}<Auth mode="login" inline />{/if}
 {/if}
+{#if app.trouble}<StorageTrouble trouble={app.trouble} over={app.phase === 'ready'} />{/if}
 <Toasts />
 <UpdatePrompt />
 

@@ -1,6 +1,6 @@
 import { settle, STATUS, USER, type ApiFailure } from '../api/client.ts';
 import type { User } from '../api/types.ts';
-import { deleteReplica } from '../replica/db.ts';
+import { deleteReplica, type Trouble } from '../replica/db.ts';
 import { closeReplica, openUserReplica, type Replica } from '../replica/replica.ts';
 import { syncContent, DEFAULT_BUDGET, IMAGE_CACHE } from '../sync/content.ts';
 import { createEngine, type Engine, type SyncStatus } from '../sync/engine.ts';
@@ -40,6 +40,8 @@ class App {
   mutations = $state.raw<Mutations | null>(null);
   failure = $state.raw<ApiFailure | null>(null);
   status = $state.raw<SyncStatus>({ phase: 'idle', pending: 0, lastSyncedAt: null, ready: false });
+  /** Set while the copy on this device cannot be used. */
+  trouble = $state<Trouble | null>(null);
   /** Set when the session ended while changes were waiting. */
   signedOut = $state(false);
 }
@@ -52,7 +54,19 @@ let unsubscribeStatus: (() => void) | null = null;
 async function activate(user: User): Promise<void> {
   if (app.user?.id === user.id && app.phase === 'ready') return;
   await deactivate();
-  const replica = await openUserReplica(user.id);
+  app.user = user;
+  let replica: Replica;
+  try {
+    replica = await openUserReplica(user.id, (t) => {
+      app.trouble = t;
+      app.engine?.stop();
+    });
+  } catch (e) {
+    console.error('the local copy did not open', e);
+    app.phase = 'boot';
+    return;
+  }
+  app.trouble = null;
   const engine = createEngine({
     replica,
     fetch: fetchAs(user.id, () => void followUser()),
@@ -73,7 +87,6 @@ async function activate(user: User): Promise<void> {
       else void locks.request(`doppio-prefetch-${r.userId}`, { ifAvailable: true }, (l) => (l ? prefetch() : undefined));
     },
   });
-  app.user = user;
   app.replica = replica;
   app.engine = engine;
   app.mutations = createMutations(replica, () => engine.kick());
@@ -96,7 +109,7 @@ async function deactivate(): Promise<void> {
   app.engine?.stop();
   if (app.replica) closeReplica(app.replica);
   app.engine = app.replica = app.mutations = null;
-  app.user = null;
+  app.user = app.trouble = null;
   toasts.set([]);
 }
 

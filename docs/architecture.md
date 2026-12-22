@@ -57,7 +57,7 @@ Each user has a counter, `users.rev`. A write to a synced row increments it and 
 
 - `GET /sync?cursor=N` returns the rows with `rev > N` in order, deletions as tombstones, and the next cursor. Cursor 0 is a full bootstrap and skips tombstones.
 - Clients make ids (UUIDv7), and creates are `PUT /{collection}/{id}`. Repeating any write gives the same result.
-- A patch carries `at`, the time the person acted. Each field group keeps the time of its last change, and an older `at` loses. A phone that reconnects cannot undo what was done later on a laptop. The server clamps an `at` in the future to now.
+- A patch carries `at`, the time the person acted. Each field group keeps the time of its last change (a document's location, seen, progress and tags; a highlight's note, color and tags), and an older `at` loses. A phone that reconnects cannot undo what was done later on a laptop. The server clamps an `at` in the future to now.
 - A client keeps a replica in IndexedDB and an ordered outbox of plain API requests. It changes the replica and appends to the outbox in one transaction. What it shows is the server's state with the pending requests applied again on top.
 - Saving a URL that is already saved returns the existing document, with its own id. The client drops its temporary row and rewrites that id in the rest of the outbox.
 - A cursor ahead of the server (after restoring a backup) gets a 410, and the client bootstraps again. Its outbox survives.
@@ -127,4 +127,4 @@ Checked by `scripts/bench.sh` against 50,000 documents and 20,000 highlights.
 
 ## Not in the first version
 
-Kindle sync, email newsletters, daily review, PDF and EPUB, and the browser extension. The model already has room for them: Newsletters are a new value of `source` (Kindle is already one), and the extension uses `PUT /documents/{id}` with `html`.
+Kindle sync, email newsletters, daily review, PDF and EPUB, and the browser extension. The model already has room for them: newsletters are a new value of `source`, and the extension uses `PUT /documents/{id}` with `html`.

@@ -3,7 +3,7 @@
 //! Times are Unix milliseconds. Ids are UUIDv7 made by whoever creates the row.
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 pub type Millis = i64;
@@ -173,6 +173,20 @@ pub struct Document {
     pub sort_at: Millis,
 }
 
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DocumentsQuery {
+    pub location: Option<Location>,
+    pub subscription_id: Option<Uuid>,
+    pub source: Option<DocumentSource>,
+    pub tag: Option<String>,
+    pub seen: Option<bool>,
+    /// From 1 to 200. Defaults to 50.
+    pub limit: Option<u32>,
+    /// The `next` of the previous page.
+    pub before: Option<String>,
+}
+
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct DocumentPage {
     pub documents: Vec<Document>,
@@ -263,6 +277,17 @@ pub struct Highlight {
     pub highlighted_at: Millis,
 }
 
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct HighlightsQuery {
+    pub document_id: Option<Uuid>,
+    pub tag: Option<String>,
+    /// From 1 to 200. Defaults to 50.
+    pub limit: Option<u32>,
+    /// The `next` of the previous page.
+    pub before: Option<String>,
+}
+
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct HighlightPage {
     pub highlights: Vec<Highlight>,
@@ -343,6 +368,15 @@ pub struct OpmlResult {
 
 // Sync
 
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SyncQuery {
+    /// The `cursor` of the previous page. Defaults to 0, a full bootstrap.
+    pub cursor: Option<i64>,
+    /// From 1 to 500. Defaults to 200.
+    pub limit: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Change {
@@ -382,6 +416,15 @@ pub enum SearchHit {
 pub struct SnippetPart {
     pub text: String,
     pub matched: bool,
+}
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SearchQuery {
+    /// Plain words. Every word must match, and the last one matches as a prefix.
+    pub q: String,
+    /// From 1 to 50. Defaults to 20.
+    pub limit: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]

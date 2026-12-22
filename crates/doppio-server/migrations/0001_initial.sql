@@ -170,7 +170,10 @@ CREATE TABLE highlights (
     -- Position in a source without a body, such as a Kindle location. Orders highlights in a book.
     position       INTEGER,
     highlighted_at INTEGER NOT NULL,
-    edited_at      INTEGER NOT NULL,
+    -- Last change of each field group, so an offline edit of one does not lose to a later edit of another.
+    note_at        INTEGER NOT NULL,
+    color_at       INTEGER NOT NULL,
+    tags_at        INTEGER NOT NULL,
     deleted_at     INTEGER,
     rev            INTEGER NOT NULL,
     CHECK ((anchor_start IS NULL) = (anchor_end IS NULL)),

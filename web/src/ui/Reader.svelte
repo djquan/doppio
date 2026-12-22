@@ -8,7 +8,7 @@
   import { canGoBack, go, hrefFor } from '../app/router.ts';
   import { app } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
-  import { age, fullDate, host, readingTime } from '../lib/format.ts';
+  import { ago, fullDate, host, readingTime } from '../lib/format.ts';
   import { allDocumentTags, allTags, findDocument, highlightsOf } from '../replica/queries.ts';
   import { settle } from '../api/client.ts';
   import { ensureContent } from '../sync/content.ts';
@@ -432,7 +432,7 @@
           <p class="byline">
             {#if d.author}<span>{d.author}</span>{/if}
             {#if site}<span>{site}</span>{/if}
-            {#if d.published_at}<span title={fullDate(d.published_at)}>{age(d.published_at)} ago</span>{/if}
+            {#if d.published_at}<span title={fullDate(d.published_at)}>{ago(d.published_at)}</span>{/if}
             {#if d.word_count}<span>{readingTime(d.word_count)}</span>{/if}
           </p>
           <TagEditor tags={d.tags} suggestions={docTags.value} label="Article tags" onchange={(tags) => void app.mutations?.setDocumentTags(d.id, tags)} />

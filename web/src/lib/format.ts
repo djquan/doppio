@@ -10,6 +10,8 @@ export function host(url: string | null | undefined): string {
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
+/** From here on an age is shown as a date. */
+const DATED = 30 * DAY;
 
 /** Short, plain age: "now", "5 min", "3 h", "2 d", then a date. */
 export function age(ms: number, now: number = Date.now()): string {
@@ -17,8 +19,14 @@ export function age(ms: number, now: number = Date.now()): string {
   if (d < MIN) return 'now';
   if (d < HOUR) return `${Math.floor(d / MIN)} min`;
   if (d < DAY) return `${Math.floor(d / HOUR)} h`;
-  if (d < 30 * DAY) return `${Math.floor(d / DAY)} d`;
+  if (d < DATED) return `${Math.floor(d / DAY)} d`;
   return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: now - ms > 300 * DAY ? 'numeric' : undefined });
+}
+
+/** An age for a sentence: "just now", "3 h ago", or the date. */
+export function ago(ms: number, now: number = Date.now()): string {
+  if (now - ms < MIN) return 'just now';
+  return now - ms < DATED ? `${age(ms, now)} ago` : age(ms, now);
 }
 
 export function readingTime(words: number): string {

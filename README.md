@@ -25,7 +25,7 @@ Phones install the app and work offline only over HTTPS, because browsers requir
 | --- | --- | --- |
 | `DOPPIO_LISTEN` | `0.0.0.0:7380` | Address and port |
 | `DOPPIO_DATA_DIR` | `/data` | The database and the image cache |
-| `DOPPIO_FEED_RETENTION_DAYS` | `90` | When unread feed articles without highlights or tags are removed. `0` keeps them |
+| `DOPPIO_FEED_RETENTION_DAYS` | `90` | Days until a feed article is removed, read or not, unless you moved, tagged or highlighted it. `0` keeps everything |
 | `DOPPIO_IMAGE_CACHE_MB` | `2048` | The most disk the image cache uses |
 
 To back up, stop the container and copy `doppio.db`, or run `sqlite3 doppio.db ".backup copy.db"` while it runs. Copying the file alone while it runs can miss recent changes. The `images` directory is a cache and needs no backup.

@@ -135,6 +135,7 @@
   .gh h3 { font-size: 1.05rem; font-weight: 700; letter-spacing: -0.005em; }
   .gh h3 a { text-decoration: none; }
   .gh h3 a:hover { text-decoration: underline; }
+  .n, .mark { flex: none; white-space: nowrap; }
   .n { font-size: 0.85rem; color: var(--steel); }
   .mark { margin-left: auto; }
   .more { display: block; width: 100%; text-align: left; padding: 0.7rem 1.1rem; min-height: 2.75rem; color: var(--steel); font-weight: 560; border-bottom: 1px solid var(--rule); }

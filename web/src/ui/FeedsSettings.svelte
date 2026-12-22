@@ -43,8 +43,8 @@
   }
 
   async function follow(c: FeedCandidate) {
-    await app.mutations?.follow(c.feed_url, { title: c.title });
-    toast(`Following ${c.title || host(c.feed_url)}.`);
+    await app.mutations?.follow(c.feed_url);
+    toast(`Following ${host(c.feed_url)}.`);
     candidates = null;
     address = '';
   }

@@ -12,6 +12,12 @@ const article = `<!doctype html><html><head><title>Origin article</title></head>
 <p>A second paragraph, so that there is something to scroll past and something to keep.</p>
 </article></body></html>`;
 
+/** Real sites nest their paragraphs, as Wikipedia does. */
+const nested = `<!doctype html><html><head><title>Nested article</title></head><body><article><h1>Nested article</h1>
+<div class="content"><div class="parser">
+${['First', 'Second', 'Third'].map((n) => `<p>${n} paragraph, long enough that a reader keeps it, with a comma, and with a few more words so that it scores like prose does.</p>`).join('\n')}
+</div></div></article></body></html>`;
+
 /** A small real HTTP site: one article and one feed that points at it. */
 export async function startOrigin(): Promise<Origin> {
   let base = '';
@@ -24,9 +30,12 @@ export async function startOrigin(): Promise<Origin> {
     } else if (req.url === '/post') {
       res.writeHead(200, { 'content-type': 'text/html' });
       res.end(article);
+    } else if (req.url === '/nested') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(nested);
     } else {
       res.writeHead(200, { 'content-type': 'text/html' });
-      res.end(`<!doctype html><html><head><title>Origin</title><link rel="alternate" type="application/rss+xml" href="/feed.xml"></head><body><p>Home</p></body></html>`);
+      res.end(`<!doctype html><html><head><title>Origin</title><link rel="alternate" type="application/rss+xml" title="Atom" href="/feed.xml"></head><body><p>Home</p></body></html>`);
     }
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));

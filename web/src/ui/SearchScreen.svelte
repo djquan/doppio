@@ -94,7 +94,7 @@
 {/if}
 
 <style>
-  .bar { padding: 0 1.1rem 0.8rem; max-width: 46rem; }
+  .bar { padding: 0.4rem 1.1rem 0.8rem; max-width: 46rem; }
   .offline { margin: 0 1.1rem 0.8rem; max-width: 46rem; font-size: 0.9rem; border-left: 3px solid var(--ink); padding-left: 0.6rem; }
   .hits { max-width: 46rem; }
   .hit { position: relative; display: grid; gap: 0.15rem; padding: 0.7rem 1.1rem; border-bottom: 1px solid var(--rule); text-decoration: none; }

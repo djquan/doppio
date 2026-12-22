@@ -42,6 +42,20 @@ test('find a feed from a site address, follow it, and read its item', async ({ p
   await page.getByRole('button', { name: 'Follow' }).click();
   await page.goto(`${doppio.url}/#/feed`);
   await expect(page.getByText('Origin article')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Origin feed' })).toBeVisible();
+});
+
+test('nested paragraphs of a saved page have space between them', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await page.getByRole('button', { name: 'Save a link' }).first().click();
+  await page.getByPlaceholder('https://').fill(`${origin.url}/nested`);
+  await page.getByRole('button', { name: 'Save to inbox' }).click();
+  await page.getByRole('link', { name: /Nested article/ }).click();
+  const [first, second] = [page.getByText('First paragraph'), page.getByText('Second paragraph')];
+  await expect(second).toBeVisible();
+  expect(await second.evaluate((el) => el.parentElement!.matches('.prose'))).toBe(false);
+  const [a, b] = [(await first.boundingBox())!, (await second.boundingBox())!];
+  expect(b.y - (a.y + a.height)).toBeGreaterThan(10);
 });
 
 test('the installed app opens after the server stops', async ({ page, doppio }) => {

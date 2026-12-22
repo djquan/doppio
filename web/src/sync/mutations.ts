@@ -24,7 +24,8 @@ export interface Mutations {
   }): Promise<string>;
   editHighlight(id: string, patch: { note?: string; color?: HighlightColor; tags?: string[] }): Promise<void>;
   deleteHighlight(id: string): Promise<void>;
-  follow(feedUrl: string, opts?: { title?: string; folder?: string }): Promise<string>;
+  /** The feed names itself. A site's label for its feed is often just "Atom". */
+  follow(feedUrl: string): Promise<string>;
   editSubscription(id: string, patch: { title?: string; folder?: string }): Promise<void>;
   unfollow(id: string): Promise<void>;
 }
@@ -73,14 +74,14 @@ export function createMutations(r: Replica, afterWrite: () => void, now: () => n
     },
     editHighlight: (id, patch) => run([{ type: 'patchHighlight', id, body: { ...patch, at: now() } }]),
     deleteHighlight: (id) => run([{ type: 'deleteHighlight', id }]),
-    async follow(feedUrl, opts = {}) {
+    async follow(feedUrl) {
       const id = uuidv7(now());
       await run([
         {
           type: 'putSubscription',
           id,
           at: now(),
-          body: { feed_url: feedUrl, title: opts.title || undefined, folder: opts.folder || undefined },
+          body: { feed_url: feedUrl },
         },
       ]);
       return id;

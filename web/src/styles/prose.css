@@ -7,7 +7,8 @@
   hanging-punctuation: first;
   text-wrap: pretty;
 }
-.prose > * + * { margin-top: 1.1em; }
+.prose > * + *,
+.prose * + :is(p, ul, ol, dl, pre, blockquote, figure, table, hr, div, section) { margin-top: 1.1em; }
 .prose h1, .prose h2, .prose h3, .prose h4 {
   font-family: var(--font-ui); line-height: 1.25; text-wrap: balance; margin-top: 1.8em; font-weight: 650;
 }

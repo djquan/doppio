@@ -4,7 +4,7 @@
   import type { ApiToken } from '../api/types.ts';
   import { app, logout, pendingCount } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
-  import { age } from '../lib/format.ts';
+  import { ago } from '../lib/format.ts';
 
   let current = $state('');
   let next = $state('');
@@ -130,7 +130,7 @@
     <ul class="tokens">
       {#each tokens as t (t.id)}
         <li>
-          <span class="t"><strong>{t.name}</strong><span class="hint">Created {age(t.created_at)} ago{#if t.last_used_at}. Last used {age(t.last_used_at)} ago{:else}. Never used{/if}</span></span>
+          <span class="t"><strong>{t.name}</strong><span class="hint">Created {ago(t.created_at)}{#if t.last_used_at}. Last used {ago(t.last_used_at)}{:else}. Never used{/if}</span></span>
           <button type="button" class="btn quiet small" onclick={() => revoke(t)} aria-label="Revoke {t.name}">Revoke</button>
         </li>
       {/each}

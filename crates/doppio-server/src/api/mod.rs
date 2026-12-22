@@ -1,6 +1,7 @@
 pub mod docs;
 pub mod extract;
 pub mod types;
+pub mod validate;
 
 mod accounts;
 mod documents;

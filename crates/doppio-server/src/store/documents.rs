@@ -1,0 +1,391 @@
+use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
+use uuid::Uuid;
+
+use super::highlights::delete_highlight_in;
+use super::text::{
+    Binds, Keyset, Page, Text, enum_col, opt_uuid_col, tags_col, tags_json, uuid_col,
+};
+use super::tx::WriteTx;
+use crate::api::types::{ContentState, Document, DocumentKind, DocumentSource, Location, Millis};
+use crate::error::{Error, Result};
+
+/// The columns `document_from_row` reads, in order.
+pub(super) const DOCUMENT_COLUMNS: &str = "d.id, d.kind, d.source, d.subscription_id, d.url, \
+     d.title, d.author, d.site_name, d.image_url, d.excerpt, d.word_count, d.published_at, \
+     d.content_id, d.content_state, d.location, d.seen, d.progress, d.tags, d.sort_at";
+
+pub(super) fn document_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Document> {
+    Ok(Document {
+        id: uuid_col(row, 0)?,
+        kind: enum_col(row, 1)?,
+        source: enum_col(row, 2)?,
+        subscription_id: opt_uuid_col(row, 3)?,
+        url: row.get(4)?,
+        title: row.get(5)?,
+        author: row.get(6)?,
+        site_name: row.get(7)?,
+        image_url: row.get(8)?,
+        excerpt: row.get(9)?,
+        word_count: row.get(10)?,
+        published_at: row.get(11)?,
+        content_id: row.get(12)?,
+        content_state: enum_col(row, 13)?,
+        location: enum_col(row, 14)?,
+        seen: row.get(15)?,
+        progress: row.get(16)?,
+        tags: tags_col(row, 17)?,
+        sort_at: row.get(18)?,
+    })
+}
+
+pub fn get_document(conn: &Connection, user_id: Uuid, id: Uuid) -> Result<Option<Document>> {
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT {DOCUMENT_COLUMNS} FROM documents d
+                 WHERE d.id = ?1 AND d.user_id = ?2 AND d.deleted_at IS NULL"
+            ),
+            params![id.to_string(), user_id.to_string()],
+            document_from_row,
+        )
+        .optional()?)
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct DocumentFilter {
+    pub location: Option<Location>,
+    pub subscription_id: Option<Uuid>,
+    pub source: Option<DocumentSource>,
+    pub tag: Option<String>,
+    pub seen: Option<bool>,
+    pub before: Option<Keyset>,
+}
+
+/// The list query and its values. Only the filters in use appear, so each can use its index.
+pub fn list_documents_query(
+    user_id: Uuid,
+    filter: &DocumentFilter,
+    limit: usize,
+) -> (String, Vec<Value>) {
+    let mut binds = Binds::default();
+    let user = binds.push(user_id.to_string());
+    let mut sql = format!(
+        "SELECT {DOCUMENT_COLUMNS} FROM documents d WHERE d.user_id = {user} AND d.deleted_at IS NULL"
+    );
+    if let Some(location) = filter.location {
+        sql += &format!(
+            " AND d.location = {}",
+            binds.push(location.as_str().to_owned())
+        );
+    }
+    if let Some(id) = filter.subscription_id {
+        sql += &format!(" AND d.subscription_id = {}", binds.push(id.to_string()));
+    }
+    if let Some(source) = filter.source {
+        sql += &format!(" AND d.source = {}", binds.push(source.as_str().to_owned()));
+    }
+    if let Some(seen) = filter.seen {
+        sql += &format!(" AND d.seen = {}", binds.push(i64::from(seen)));
+    }
+    if let Some(tag) = &filter.tag {
+        sql += &format!(
+            " AND EXISTS (SELECT 1 FROM json_each(d.tags) WHERE value = {})",
+            binds.push(tag.clone())
+        );
+    }
+    if let Some(before) = &filter.before {
+        let at = binds.push(before.at);
+        let id = binds.push(before.id.clone());
+        sql += &format!(" AND (d.sort_at, d.id) < ({at}, {id})");
+    }
+    sql += &format!(
+        " ORDER BY d.sort_at DESC, d.id DESC LIMIT {}",
+        binds.push(i64::try_from(limit + 1).unwrap_or(i64::MAX))
+    );
+    (sql, binds.0)
+}
+
+pub fn list_documents(
+    conn: &Connection,
+    user_id: Uuid,
+    filter: &DocumentFilter,
+    limit: usize,
+) -> Result<Page<Document>> {
+    let (sql, binds) = list_documents_query(user_id, filter, limit);
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let mut items = stmt
+        .query_map(params_from_iter(binds), document_from_row)?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let next = if items.len() > limit {
+        items.truncate(limit);
+        items.last().map(|doc| Keyset {
+            at: doc.sort_at,
+            id: doc.id.to_string(),
+        })
+    } else {
+        None
+    };
+    Ok(Page { items, next })
+}
+
+/// What a poller or an import knows about a document it makes. The clocks start at 0, so
+/// anything a person does beats the defaults.
+pub struct NewDocument<'a> {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub kind: DocumentKind,
+    pub source: DocumentSource,
+    pub external_id: Option<&'a str>,
+    pub subscription_id: Option<Uuid>,
+    pub feed_entry_id: Option<i64>,
+    pub url: Option<&'a str>,
+    pub title: &'a str,
+    pub author: Option<&'a str>,
+    pub site_name: Option<&'a str>,
+    pub image_url: Option<&'a str>,
+    pub excerpt: &'a str,
+    pub word_count: i64,
+    pub published_at: Option<Millis>,
+    pub content_id: i64,
+    pub content_state: ContentState,
+    pub location: Location,
+    pub tags: &'a [String],
+    pub sort_at: Millis,
+    /// The time every field clock starts at.
+    pub clock: Millis,
+}
+
+pub fn insert_document(tx: &mut WriteTx<'_>, doc: &NewDocument<'_>, now: Millis) -> Result<()> {
+    let rev = tx.bump(&doc.user_id.to_string())?.get();
+    tx.conn().execute(
+        "INSERT INTO documents
+           (id, user_id, kind, source, external_id, subscription_id, feed_entry_id, url, title,
+            author, site_name, image_url, excerpt, word_count, published_at, content_id,
+            content_state, location, location_at, seen, seen_at, progress, progress_at, tags,
+            tags_at, sort_at, created_at, rev)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+                 ?19, 0, ?19, 0, ?19, ?20, ?19, ?21, ?22, ?23)",
+        params![
+            doc.id.to_string(),
+            doc.user_id.to_string(),
+            doc.kind.as_str(),
+            doc.source.as_str(),
+            doc.external_id,
+            doc.subscription_id.map(|id| id.to_string()),
+            doc.feed_entry_id,
+            doc.url,
+            doc.title,
+            doc.author,
+            doc.site_name,
+            doc.image_url,
+            doc.excerpt,
+            doc.word_count,
+            doc.published_at,
+            doc.content_id,
+            doc.content_state.as_str(),
+            doc.location.as_str(),
+            doc.clock,
+            tags_json(doc.tags),
+            doc.sort_at,
+            now,
+            rev,
+        ],
+    )?;
+    Ok(())
+}
+
+/// What a person changed. Each field that is `Some` is a write at `at`.
+#[derive(Debug, Clone)]
+pub struct DocumentChange {
+    pub location: Option<Location>,
+    pub seen: Option<bool>,
+    pub progress: Option<f64>,
+    pub tags: Option<Vec<String>>,
+    pub at: Millis,
+}
+
+struct Clocks {
+    location: Location,
+    location_at: Millis,
+    seen: bool,
+    seen_at: Millis,
+    progress: f64,
+    progress_at: Millis,
+    tags: Vec<String>,
+    tags_at: Millis,
+}
+
+fn clocks(conn: &Connection, user_id: &str, id: &str) -> Result<Option<Clocks>> {
+    Ok(conn
+        .query_row(
+            "SELECT location, location_at, seen, seen_at, progress, progress_at, tags, tags_at
+             FROM documents WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+            params![id, user_id],
+            |row| {
+                Ok(Clocks {
+                    location: enum_col(row, 0)?,
+                    location_at: row.get(1)?,
+                    seen: row.get(2)?,
+                    seen_at: row.get(3)?,
+                    progress: row.get(4)?,
+                    progress_at: row.get(5)?,
+                    tags: tags_col(row, 6)?,
+                    tags_at: row.get(7)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+/// A field takes a value only from a write newer than its clock. Repeating a write, or
+/// replaying an old one, changes nothing.
+pub(super) fn last_writer_wins<T>(
+    current: &mut T,
+    clock: &mut Millis,
+    incoming: Option<T>,
+    at: Millis,
+) -> bool {
+    match incoming {
+        Some(value) if at > *clock => {
+            *current = value;
+            *clock = at;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Applies `change` to one of the user's documents and returns the result.
+pub fn change_document(
+    tx: &mut WriteTx<'_>,
+    user_id: Uuid,
+    id: Uuid,
+    change: DocumentChange,
+) -> Result<Document> {
+    let (user, doc_id) = (user_id.to_string(), id.to_string());
+    let mut state = clocks(tx.conn(), &user, &doc_id)?.ok_or_else(Error::not_found)?;
+    let at = change.at;
+    let mut changed = false;
+    changed |= last_writer_wins(
+        &mut state.location,
+        &mut state.location_at,
+        change.location,
+        at,
+    );
+    changed |= last_writer_wins(&mut state.seen, &mut state.seen_at, change.seen, at);
+    changed |= last_writer_wins(
+        &mut state.progress,
+        &mut state.progress_at,
+        change.progress,
+        at,
+    );
+    changed |= last_writer_wins(&mut state.tags, &mut state.tags_at, change.tags, at);
+    if changed {
+        write_clocks(tx, &user, &doc_id, &state)?;
+    }
+    tx.conn()
+        .query_row(
+            &format!("SELECT {DOCUMENT_COLUMNS} FROM documents d WHERE d.id = ?1"),
+            [&doc_id],
+            document_from_row,
+        )
+        .map_err(Error::from)
+}
+
+fn write_clocks(tx: &mut WriteTx<'_>, user: &str, id: &str, state: &Clocks) -> Result<()> {
+    let rev = tx.bump(user)?.get();
+    tx.conn().execute(
+        "UPDATE documents SET location = ?2, location_at = ?3, seen = ?4, seen_at = ?5,
+            progress = ?6, progress_at = ?7, tags = ?8, tags_at = ?9, rev = ?10
+         WHERE id = ?1",
+        params![
+            id,
+            state.location.as_str(),
+            state.location_at,
+            state.seen,
+            state.seen_at,
+            state.progress,
+            state.progress_at,
+            tags_json(&state.tags),
+            state.tags_at,
+            rev
+        ],
+    )?;
+    Ok(())
+}
+
+/// Marks documents seen. Ids that are not the user's are skipped.
+pub fn mark_seen(tx: &mut WriteTx<'_>, user_id: Uuid, ids: &[Uuid], at: Millis) -> Result<()> {
+    let user = user_id.to_string();
+    for id in ids {
+        let id = id.to_string();
+        let Some(mut state) = clocks(tx.conn(), &user, &id)? else {
+            continue;
+        };
+        if last_writer_wins(&mut state.seen, &mut state.seen_at, Some(true), at) {
+            write_clocks(tx, &user, &id, &state)?;
+        }
+    }
+    Ok(())
+}
+
+/// Deletes one of the user's documents and its highlights, each as a tombstone.
+/// Deleting what is already deleted succeeds.
+pub fn delete_document(tx: &mut WriteTx<'_>, user_id: Uuid, id: Uuid, now: Millis) -> Result<()> {
+    let user = user_id.to_string();
+    let deleted_at: Option<Option<Millis>> = tx
+        .conn()
+        .query_row(
+            "SELECT deleted_at FROM documents WHERE id = ?1 AND user_id = ?2",
+            params![id.to_string(), user],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match deleted_at {
+        None => Err(Error::not_found()),
+        Some(Some(_)) => Ok(()),
+        Some(None) => delete_document_in(tx, &user, &id.to_string(), now),
+    }
+}
+
+pub(super) fn delete_document_in(
+    tx: &mut WriteTx<'_>,
+    user: &str,
+    id: &str,
+    now: Millis,
+) -> Result<()> {
+    let highlights: Vec<String> = {
+        let mut stmt = tx
+            .conn()
+            .prepare("SELECT id FROM highlights WHERE document_id = ?1 AND deleted_at IS NULL")?;
+        stmt.query_map([id], |row| row.get(0))?
+            .collect::<std::result::Result<_, _>>()?
+    };
+    for highlight in highlights {
+        delete_highlight_in(tx, user, &highlight, now)?;
+    }
+    let rev = tx.bump(user)?.get();
+    tx.conn().execute(
+        "UPDATE documents SET deleted_at = ?2, rev = ?3 WHERE id = ?1",
+        params![id, now, rev],
+    )?;
+    Ok(())
+}
+
+/// Whether `id` is a live document of this user.
+pub fn owns_document(conn: &Connection, user_id: Uuid, id: Uuid) -> Result<bool> {
+    Ok(get_document(conn, user_id, id)?.is_some())
+}
+
+/// Whether `id` names a document, whoever's it is, that is not this user's.
+pub fn document_is_foreign(conn: &Connection, user_id: Uuid, id: Uuid) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM documents WHERE id = ?1 AND user_id <> ?2",
+            params![id.to_string(), user_id.to_string()],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}

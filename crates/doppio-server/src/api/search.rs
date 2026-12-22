@@ -1,12 +1,16 @@
 use axum::Json;
+use axum::extract::State;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::docs::*;
 use super::extract::ApiQuery;
 use super::types::*;
+use super::validate;
 use crate::app::AppState;
-use crate::error::{Error, Result};
+use crate::auth::Auth;
+use crate::error::Result;
+use crate::store;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(search))
@@ -19,6 +23,16 @@ pub fn routes() -> OpenApiRouter<AppState> {
     params(SearchQuery),
     responses((status = 200, body = SearchResults), E400, E401, E500)
 )]
-async fn search(_query: ApiQuery<SearchQuery>) -> Result<Json<SearchResults>> {
-    Err(Error::not_implemented("search"))
+async fn search(
+    State(app): State<AppState>,
+    auth: Auth,
+    ApiQuery(query): ApiQuery<SearchQuery>,
+) -> Result<Json<SearchResults>> {
+    let limit = validate::limit(query.limit, 20, 50);
+    let user = auth.user.id;
+    let hits = app
+        .store
+        .read(move |conn| store::search(conn, user, &query.q, limit))
+        .await?;
+    Ok(Json(SearchResults { hits }))
 }

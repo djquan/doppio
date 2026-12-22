@@ -32,6 +32,10 @@ impl Error {
         Self::new(ErrorCode::Unauthorized, "sign in first")
     }
 
+    pub fn unauthorized_with(message: impl Into<Cow<'static, str>>) -> Self {
+        Self::new(ErrorCode::Unauthorized, message)
+    }
+
     pub fn forbidden(message: impl Into<Cow<'static, str>>) -> Self {
         Self::new(ErrorCode::Forbidden, message)
     }
@@ -68,10 +72,7 @@ impl Error {
 
     /// For endpoints that belong to a later piece of work.
     pub fn not_implemented(what: &'static str) -> Self {
-        Self::new(
-            ErrorCode::Internal,
-            format!("not implemented yet: {what}"),
-        )
+        Self::new(ErrorCode::Internal, format!("not implemented yet: {what}"))
     }
 
     pub fn status(&self) -> StatusCode {

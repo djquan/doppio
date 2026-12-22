@@ -15,6 +15,8 @@ pub struct Config {
     pub feed_retention_days: u32,
     /// Lifts the fetcher's public-address check, for tests.
     pub allow_private_network: bool,
+    /// The most the image cache keeps on disk.
+    pub image_cache_bytes: u64,
 }
 
 impl Config {
@@ -26,6 +28,7 @@ impl Config {
         let get = |key: &str| get(key).filter(|value| !value.trim().is_empty());
         let listen = get("DOPPIO_LISTEN").unwrap_or_else(|| "127.0.0.1:7380".to_owned());
         let retention = get("DOPPIO_FEED_RETENTION_DAYS").unwrap_or_else(|| "90".to_owned());
+        let image_mb = get("DOPPIO_IMAGE_CACHE_MB").unwrap_or_else(|| "2048".to_owned());
         let private = get("DOPPIO_ALLOW_PRIVATE_NETWORK").unwrap_or_else(|| "0".to_owned());
         Ok(Self {
             data_dir: get("DOPPIO_DATA_DIR").map_or_else(|| PathBuf::from("./data"), PathBuf::from),
@@ -40,6 +43,14 @@ impl Config {
                     "DOPPIO_FEED_RETENTION_DAYS must be a number, not {retention:?}"
                 ))
             })?,
+            image_cache_bytes: image_mb
+                .parse::<u64>()
+                .map_err(|_| {
+                    ConfigError(format!(
+                        "DOPPIO_IMAGE_CACHE_MB must be a number, not {image_mb:?}"
+                    ))
+                })?
+                .saturating_mul(1024 * 1024),
             allow_private_network: match private.as_str() {
                 "1" | "true" => true,
                 "0" | "false" => false,
@@ -78,12 +89,15 @@ mod tests {
         assert_eq!(config.feed_retention_days, 90);
         assert!(!config.allow_private_network);
         assert!(config.web_dir.is_none());
+        assert_eq!(config.image_cache_bytes, 2048 * 1024 * 1024);
     }
 
     #[test]
     fn a_bad_value_names_the_variable() {
         let err = config(&[("DOPPIO_LISTEN", "nope")]).expect_err("rejected");
         assert!(err.to_string().contains("DOPPIO_LISTEN"));
+        let err = config(&[("DOPPIO_IMAGE_CACHE_MB", "lots")]).expect_err("rejected");
+        assert!(err.to_string().contains("DOPPIO_IMAGE_CACHE_MB"));
         let err = config(&[("DOPPIO_ALLOW_PRIVATE_NETWORK", "maybe")]).expect_err("rejected");
         assert!(err.to_string().contains("DOPPIO_ALLOW_PRIVATE_NETWORK"));
     }

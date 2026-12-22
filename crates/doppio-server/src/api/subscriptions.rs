@@ -1,6 +1,10 @@
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::http::header::CONTENT_TYPE;
+use axum::response::{IntoResponse, Response};
+use doppio_ingest::opml::{self, Outline};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
@@ -11,7 +15,9 @@ use super::types::*;
 use super::validate;
 use crate::app::AppState;
 use crate::auth::Auth;
+use crate::discovery;
 use crate::error::{Error, Result};
+use crate::fetch::normalize_url;
 use crate::store;
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -23,7 +29,8 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(export_opml, import_opml))
 }
 
-/// Feeds found at a site or feed URL. Not implemented yet.
+/// Feeds found at a site or feed URL: the address itself if it is a feed, else the feeds its
+/// page announces, else a few common paths such as `/feed` and `/atom.xml`.
 #[utoipa::path(
     post, path = "/subscriptions/discover", operation_id = "discoverFeeds", tag = "subscriptions",
     security(("cookie" = []), ("bearer" = [])),
@@ -31,10 +38,25 @@ pub fn routes() -> OpenApiRouter<AppState> {
     responses((status = 200, body = Vec<FeedCandidate>), E400, E401, E403, E413, E500, E502)
 )]
 async fn discover(
+    State(app): State<AppState>,
     _auth: Auth,
-    ApiJson(_request): ApiJson<DiscoverRequest>,
+    ApiJson(request): ApiJson<DiscoverRequest>,
 ) -> Result<Json<Vec<FeedCandidate>>> {
-    Err(Error::not_implemented("discoverFeeds"))
+    let url = address_of(&request.url)?;
+    Ok(Json(discovery::discover(&app.work, url).await?))
+}
+
+/// An address a person typed, with `https://` added if they left the scheme off.
+fn address_of(text: &str) -> Result<url::Url> {
+    let text = text.trim();
+    let given = if text.contains("://") {
+        text.to_owned()
+    } else {
+        format!("https://{text}")
+    };
+    normalize_url(&given).ok_or_else(|| {
+        Error::invalid("the address must be a web address (http or https) without a username or password")
+    })
 }
 
 #[utoipa::path(
@@ -54,8 +76,9 @@ async fn list_subscriptions(
     Ok(Json(subscriptions))
 }
 
-/// Follows a feed. Following one that is already followed returns the existing subscription.
-/// Not implemented yet.
+/// Follows a feed. Following one that is already followed returns the existing subscription,
+/// with its own id and a 200. A feed the server already knows costs no fetch, and a new
+/// follower gets its most recent 50 entries.
 #[utoipa::path(
     put, path = "/subscriptions/{id}", operation_id = "subscribe", tag = "subscriptions",
     security(("cookie" = []), ("bearer" = [])),
@@ -64,25 +87,90 @@ async fn list_subscriptions(
     responses(
         (status = 201, body = Subscription, description = "Followed"),
         (status = 200, body = Subscription, description = "Already followed. The id may differ."),
-        E400, E401, E403, E413, E500, E502
+        E400, E401, E403, E404, E413, E500, E502
     )
 )]
 async fn subscribe(
     State(app): State<AppState>,
     auth: Auth,
     ApiPath(id): ApiPath<Uuid>,
-    ApiJson(_request): ApiJson<SubscribeRequest>,
+    ApiJson(request): ApiJson<SubscribeRequest>,
 ) -> Result<(StatusCode, Json<Subscription>)> {
     validate::client_id(id)?;
+    let feed_url = normalize_url(&request.feed_url).ok_or_else(|| {
+        Error::invalid("the feed address must be a web address (http or https) without a username or password")
+    })?;
+    let title = request.title.map(|title| title.trim().to_owned());
+    let folder = request.folder.map(|folder| folder.trim().to_owned());
+    for (label, text) in [("the title", &title), ("the folder", &folder)] {
+        if let Some(text) = text {
+            validate::text_at_most(label, text, 200)?;
+        }
+    }
+    let title = title.filter(|title| !title.is_empty());
+    let folder = folder.filter(|folder| !folder.is_empty());
     let user = auth.user.id;
-    let foreign = app
+    let address = feed_url.to_string();
+
+    let (foreign, known) = app
         .store
-        .read(move |conn| store::subscription_is_foreign(conn, user, id))
+        .read(move |conn| {
+            Ok((
+                store::subscription_is_foreign(conn, user, id)?,
+                store::feed_id_by_url(conn, &address)?,
+            ))
+        })
         .await?;
     if foreign {
         return Err(Error::not_found());
     }
-    Err(Error::not_implemented("subscribe"))
+    let now = app.work.clock().now();
+    let feed_id = match known {
+        Some(feed_id) => feed_id,
+        None => {
+            let fetched = discovery::fetch_new_feed(&app.work, &feed_url).await?;
+            app.store
+                .write(move |tx| {
+                    let name = fetched.title.as_deref().unwrap_or(&fetched.url).to_owned();
+                    let feed_id = store::upsert_feed(
+                        tx,
+                        &fetched.url,
+                        &name,
+                        fetched.site_url.as_deref(),
+                        now,
+                    )?;
+                    store::apply_poll(
+                        tx,
+                        feed_id,
+                        store::PollResult::Fetched {
+                            title: fetched.title,
+                            site_url: fetched.site_url,
+                            etag: fetched.etag,
+                            last_modified: fetched.last_modified,
+                            entries: fetched.entries,
+                            next_poll_at: fetched.next_poll_at,
+                            moved_to: None,
+                        },
+                        now,
+                    )?;
+                    Ok(feed_id)
+                })
+                .await?
+        }
+    };
+    let (subscription, created) = app
+        .store
+        .write(move |tx| {
+            store::follow_feed(tx, user, id, feed_id, title.as_deref(), folder.as_deref(), now)
+        })
+        .await?;
+    app.work.wake();
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(subscription)))
 }
 
 #[utoipa::path(
@@ -138,7 +226,8 @@ async fn unsubscribe(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Polls the feed now. Not implemented yet.
+/// Makes the feed due at once. The poll happens in the background, so the answer does not
+/// wait for it. Clients see the result through sync.
 #[utoipa::path(
     post, path = "/subscriptions/{id}/refresh", operation_id = "refreshSubscription", tag = "subscriptions",
     security(("cookie" = []), ("bearer" = [])),
@@ -150,18 +239,18 @@ async fn refresh_subscription(
     auth: Auth,
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<(StatusCode, Json<Subscription>)> {
-    let user = auth.user.id;
-    let owned = app
+    let (user, now) = (auth.user.id, app.work.clock().now());
+    let subscription = app
         .store
-        .read(move |conn| store::owns_subscription(conn, user, id))
+        .write(move |tx| {
+            store::request_refresh(tx, user, id, now)?.ok_or_else(Error::not_found)
+        })
         .await?;
-    if !owned {
-        return Err(Error::not_found());
-    }
-    Err(Error::not_implemented("refreshSubscription"))
+    app.work.wake();
+    Ok((StatusCode::ACCEPTED, Json(subscription)))
 }
 
-/// The subscriptions as OPML. Not implemented yet.
+/// The subscriptions as OPML, folders included.
 #[utoipa::path(
     get, path = "/opml", operation_id = "exportOpml", tag = "subscriptions",
     security(("cookie" = []), ("bearer" = [])),
@@ -170,17 +259,72 @@ async fn refresh_subscription(
         E401, E500
     )
 )]
-async fn export_opml(_auth: Auth) -> Result<String> {
-    Err(Error::not_implemented("exportOpml"))
+async fn export_opml(State(app): State<AppState>, auth: Auth) -> Result<Response> {
+    let user = auth.user.id;
+    let subscriptions = app
+        .store
+        .read(move |conn| store::list_subscriptions(conn, user))
+        .await?;
+    let outlines: Vec<Outline> = subscriptions
+        .into_iter()
+        .map(|sub| Outline {
+            feed_url: sub.feed_url,
+            site_url: sub.site_url,
+            title: Some(sub.title),
+            folder: sub.folder,
+        })
+        .collect();
+    let xml = opml::write("Doppio subscriptions", &outlines);
+    Ok(([(CONTENT_TYPE, "text/x-opml; charset=utf-8")], xml).into_response())
 }
 
-/// Follows every feed in an OPML file. Not implemented yet.
+const MAX_OPML_FEEDS: usize = 5000;
+
+/// Follows every feed in an OPML file, without waiting for any of them. Each new feed is polled
+/// soon after, a few at a time. Importing the same file again follows nothing new.
 #[utoipa::path(
     post, path = "/opml", operation_id = "importOpml", tag = "subscriptions",
     security(("cookie" = []), ("bearer" = [])),
     request_body(content = String, content_type = "text/x-opml", description = "An OPML file"),
     responses((status = 200, body = OpmlResult), E400, E401, E403, E413, E500)
 )]
-async fn import_opml(_auth: Auth, _body: String) -> Result<Json<OpmlResult>> {
-    Err(Error::not_implemented("importOpml"))
+async fn import_opml(
+    State(app): State<AppState>,
+    auth: Auth,
+    body: Bytes,
+) -> Result<Json<OpmlResult>> {
+    let xml = String::from_utf8(body.to_vec())
+        .map_err(|_| Error::invalid("the file is not UTF-8 text"))?;
+    let outlines = opml::parse(&xml).map_err(|err| Error::invalid(err.to_string()))?;
+    if outlines.len() > MAX_OPML_FEEDS {
+        return Err(Error::invalid("at most 5000 feeds in one file"));
+    }
+    let mut rejected = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut feeds = Vec::new();
+    for outline in outlines {
+        let Some(url) = normalize_url(&outline.feed_url) else {
+            rejected.push(outline.feed_url.chars().take(200).collect());
+            continue;
+        };
+        if seen.insert(url.to_string()) {
+            feeds.push(store::ImportedFeed {
+                url: url.to_string(),
+                title: outline.title,
+                site_url: outline.site_url,
+                folder: outline.folder,
+            });
+        }
+    }
+    let (user, now) = (auth.user.id, app.work.clock().now());
+    let (added, already_followed) = app
+        .store
+        .write(move |tx| store::import_feeds(tx, user, &feeds, now))
+        .await?;
+    app.work.wake();
+    Ok(Json(OpmlResult {
+        added,
+        already_followed,
+        rejected,
+    }))
 }

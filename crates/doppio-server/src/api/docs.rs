@@ -3,7 +3,7 @@
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 
-use super::types::ErrorBody;
+use super::types::{ErrorBody, ErrorCode, ErrorDetail};
 
 pub const SESSION_COOKIE: &str = "doppio_session";
 
@@ -31,7 +31,7 @@ error_response!(E410, 410, "The sync cursor is ahead of the server");
 error_response!(E413, 413, "The body is too large");
 error_response!(E429, 429, "Too many attempts");
 error_response!(E502, 502, "A site this request depends on failed");
-error_response!(E500, 500, "Server error, or not implemented yet");
+error_response!(E500, 500, "Server error");
 
 struct Security;
 
@@ -65,6 +65,7 @@ impl Modify for Security {
         version = "1"
     ),
     modifiers(&Security),
+    components(schemas(ErrorBody, ErrorDetail, ErrorCode)),
     tags(
         (name = "accounts"),
         (name = "tokens"),

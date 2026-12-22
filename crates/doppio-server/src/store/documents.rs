@@ -365,10 +365,11 @@ pub(super) fn delete_document_in(
     for highlight in highlights {
         delete_highlight_in(tx, user, &highlight, now)?;
     }
+    let empty = super::contents::empty_content(tx, now)?;
     let rev = tx.bump(user)?.get();
     tx.conn().execute(
-        "UPDATE documents SET deleted_at = ?2, rev = ?3 WHERE id = ?1",
-        params![id, now, rev],
+        "UPDATE documents SET deleted_at = ?2, rev = ?3, content_id = ?4 WHERE id = ?1",
+        params![id, now, rev, empty],
     )?;
     Ok(())
 }

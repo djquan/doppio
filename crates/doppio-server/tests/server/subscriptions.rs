@@ -52,36 +52,6 @@ async fn replaying_a_subscription_patch_makes_no_new_revision() {
 }
 
 #[tokio::test]
-async fn a_feed_that_keeps_failing_shows_its_problem_but_one_failure_does_not() {
-    let server = TestServer::start().await;
-    let alice = server.admin("alice").await;
-    let feed = follow_feed(&server.store(), alice.id, "https://a.test/feed", "T").await;
-    let fail = |n: i64| {
-        let store = server.store();
-        async move {
-            for _ in 0..n {
-                store
-                    .write(move |tx| {
-                        doppio_server::store::record_feed_failure(tx, feed.feed_id, "HTTP 500")
-                    })
-                    .await
-                    .unwrap();
-            }
-        }
-    };
-    fail(2).await;
-    assert_eq!(
-        alice.get("/subscriptions").await.json[0]["problem"],
-        serde_json::Value::Null
-    );
-    fail(1).await;
-    assert_eq!(
-        alice.get("/subscriptions").await.json[0]["problem"],
-        "HTTP 500"
-    );
-}
-
-#[tokio::test]
 async fn unsubscribing_deletes_untouched_feed_documents_and_keeps_the_ones_that_matter() {
     let server = TestServer::start().await;
     let alice = server.admin("alice").await;

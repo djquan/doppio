@@ -16,6 +16,7 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::http;
 use crate::store::{self, Store};
+use crate::work::{Runtime, Work};
 
 pub const BODY_LIMIT: usize = 1024 * 1024;
 
@@ -29,6 +30,7 @@ pub struct AppState(Arc<Shared>);
 pub struct Shared {
     pub store: Store,
     pub config: Config,
+    pub work: Work,
     pub hasher: Hasher,
     pub login_by_user: RateLimiter,
     pub login_by_address: RateLimiter,
@@ -45,10 +47,11 @@ impl Deref for AppState {
 }
 
 impl AppState {
-    fn new(store: Store, config: Config, setup_token: Option<&str>) -> Result<Self> {
+    fn new(store: Store, config: Config, work: Work, setup_token: Option<&str>) -> Result<Self> {
         Ok(Self(Arc::new(Shared {
             store,
             config,
+            work,
             hasher: Hasher::new()?,
             login_by_user: RateLimiter::new(LOGIN_FAILURES_PER_USER, ATTEMPT_WINDOW),
             login_by_address: RateLimiter::new(LOGIN_FAILURES_PER_ADDRESS, ATTEMPT_WINDOW),
@@ -91,6 +94,7 @@ pub fn router(state: AppState) -> Router {
 pub struct Server {
     pub addr: SocketAddr,
     pub store: Store,
+    pub work: Work,
     /// Printed to the log on a first run. Tests read it from here.
     pub setup_token: Option<String>,
     stop: Option<oneshot::Sender<()>>,
@@ -99,6 +103,10 @@ pub struct Server {
 
 impl Server {
     pub async fn start(config: Config) -> Result<Self> {
+        Self::start_with(config, Runtime::production()).await
+    }
+
+    pub async fn start_with(config: Config, runtime: Runtime) -> Result<Self> {
         std::fs::create_dir_all(&config.data_dir)
             .map_err(|err| Error::internal(format!("cannot create the data directory: {err}")))?;
         let path = config.database_path();
@@ -108,7 +116,13 @@ impl Server {
 
         let setup_required = store.read(|conn| Ok(store::user_count(conn)? == 0)).await?;
         let setup_token = setup_required.then(|| random_secret("dps_")).transpose()?;
-        let state = AppState::new(store.clone(), config.clone(), setup_token.as_deref())?;
+        let work = Work::start(store.clone(), &config, runtime).await?;
+        let state = AppState::new(
+            store.clone(),
+            config.clone(),
+            work.clone(),
+            setup_token.as_deref(),
+        )?;
 
         let listener = TcpListener::bind(config.listen)
             .await
@@ -128,21 +142,25 @@ impl Server {
         Ok(Self {
             addr,
             store,
+            work,
             setup_token,
             stop: Some(stop),
             task,
         })
     }
 
-    /// Stops accepting, lets requests in flight finish, and returns.
+    /// Stops accepting, lets requests in flight and background writes finish, and returns.
     pub async fn stop(mut self) -> Result<()> {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
-        self.task
+        let served = self
+            .task
             .await
             .map_err(|_| Error::internal("the server task panicked"))?
-            .map_err(|err| Error::internal(err.to_string()))
+            .map_err(|err| Error::internal(err.to_string()));
+        self.work.shutdown().await;
+        served
     }
 }
 

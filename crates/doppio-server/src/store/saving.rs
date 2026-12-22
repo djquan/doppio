@@ -1,0 +1,255 @@
+//! Saving a page, following a feed, and importing a subscription list.
+
+use rusqlite::{OptionalExtension, params};
+use uuid::Uuid;
+
+use super::contents::{NewContent, empty_content, insert_content};
+use super::documents::{DocumentChange, NewDocument, change_document, insert_document};
+use super::feeds::{fan_out_existing, upsert_feed};
+use super::pages::{PageBody, queue_document_page};
+use super::subscriptions::{NewSubscription, get_subscription, insert_subscription};
+use super::tx::WriteTx;
+use crate::api::types::{
+    ContentState, Document, DocumentKind, DocumentSource, Location, Millis, Subscription,
+};
+use crate::error::{Error, Result};
+
+pub struct SaveInput {
+    pub id: Uuid,
+    pub user: Uuid,
+    /// Normalized.
+    pub url: String,
+    pub title: Option<String>,
+    pub location: Location,
+    pub tags: Vec<String>,
+    pub at: Millis,
+    /// The page as a client sent it, already extracted. Without it the page is fetched later.
+    pub body: Option<PageBody>,
+}
+
+/// Saves a page, or returns the document that already is that page. The boolean says which.
+/// An id that is someone else's, or was deleted, is not found.
+pub fn save_document(
+    tx: &mut WriteTx<'_>,
+    input: SaveInput,
+    now: Millis,
+) -> Result<(Document, bool)> {
+    let user = input.user.to_string();
+    let by_id: Option<(String, Option<Millis>)> = tx
+        .conn()
+        .query_row(
+            "SELECT user_id, deleted_at FROM documents WHERE id = ?1",
+            [input.id.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    match by_id {
+        Some((owner, None)) if owner == user => {
+            return Ok((existing(tx, input.user, input.id)?, false));
+        }
+        Some(_) => return Err(Error::not_found()),
+        None => {}
+    }
+
+    let same_page: Option<(String, String)> = tx
+        .conn()
+        .query_row(
+            "SELECT id, location FROM documents
+             WHERE user_id = ?1 AND url = ?2 AND deleted_at IS NULL ORDER BY created_at, id LIMIT 1",
+            params![user, input.url],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    if let Some((id, location)) = same_page {
+        let id = Uuid::parse_str(&id).map_err(|_| Error::internal("a stored id is not a uuid"))?;
+        if location == "feed" {
+            let change = DocumentChange {
+                location: Some(input.location),
+                seen: None,
+                progress: None,
+                tags: (!input.tags.is_empty()).then(|| input.tags.clone()),
+                at: input.at,
+            };
+            return Ok((change_document(tx, input.user, id, change)?, false));
+        }
+        return Ok((existing(tx, input.user, id)?, false));
+    }
+
+    let title = input
+        .title
+        .clone()
+        .filter(|title| !title.is_empty())
+        .or_else(|| input.body.as_ref().and_then(|body| body.title.clone()))
+        .unwrap_or_else(|| input.url.clone());
+    let (content_id, state, body) = match &input.body {
+        Some(body) => (
+            insert_content(
+                tx,
+                &NewContent {
+                    title: &title,
+                    html: &body.html,
+                    text: &body.text,
+                    word_count: body.word_count,
+                },
+                now,
+            )?,
+            ContentState::Ready,
+            Some(body),
+        ),
+        None => (empty_content(tx, now)?, ContentState::Pending, None),
+    };
+    insert_document(
+        tx,
+        &NewDocument {
+            id: input.id,
+            user_id: input.user,
+            kind: DocumentKind::Article,
+            source: DocumentSource::Saved,
+            external_id: None,
+            subscription_id: None,
+            feed_entry_id: None,
+            url: Some(&input.url),
+            title: &title,
+            author: body.and_then(|b| b.author.as_deref()),
+            site_name: body.and_then(|b| b.site_name.as_deref()),
+            image_url: body.and_then(|b| b.image_url.as_deref()),
+            excerpt: body.map_or("", |b| b.excerpt.as_str()),
+            word_count: body.map_or(0, |b| b.word_count),
+            published_at: body.and_then(|b| b.published_at),
+            content_id,
+            content_state: state,
+            location: input.location,
+            tags: &input.tags,
+            sort_at: input.at,
+            clock: input.at,
+        },
+        now,
+    )?;
+    if body.is_none() {
+        queue_document_page(tx, input.id, &input.url, now)?;
+    }
+    Ok((existing(tx, input.user, input.id)?, true))
+}
+
+fn existing(tx: &mut WriteTx<'_>, user: Uuid, id: Uuid) -> Result<Document> {
+    super::documents::get_document(tx.conn(), user, id)?.ok_or_else(Error::not_found)
+}
+
+/// Follows a feed, or returns the subscription the person already has to it. The boolean says
+/// which. A new subscriber gets the feed's most recent entries.
+pub fn follow_feed(
+    tx: &mut WriteTx<'_>,
+    user: Uuid,
+    id: Uuid,
+    feed_id: i64,
+    title: Option<&str>,
+    folder: Option<&str>,
+    now: Millis,
+) -> Result<(Subscription, bool)> {
+    let by_id: Option<(String, Option<Millis>)> = tx
+        .conn()
+        .query_row(
+            "SELECT user_id, deleted_at FROM subscriptions WHERE id = ?1",
+            [id.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    match by_id {
+        Some((owner, None)) if owner == user.to_string() => {
+            let found = get_subscription(tx.conn(), user, id)?.ok_or_else(Error::not_found)?;
+            return Ok((found, false));
+        }
+        Some(_) => return Err(Error::not_found()),
+        None => {}
+    }
+    let same_feed: Option<String> = tx
+        .conn()
+        .query_row(
+            "SELECT id FROM subscriptions WHERE user_id = ?1 AND feed_id = ?2 AND deleted_at IS NULL",
+            params![user.to_string(), feed_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(same) = same_feed {
+        let same = Uuid::parse_str(&same).map_err(|_| Error::internal("a stored id is not a uuid"))?;
+        let found = get_subscription(tx.conn(), user, same)?.ok_or_else(Error::not_found)?;
+        return Ok((found, false));
+    }
+    insert_subscription(
+        tx,
+        &NewSubscription {
+            id,
+            user_id: user,
+            feed_id,
+            title,
+            folder,
+        },
+        now,
+    )?;
+    fan_out_existing(tx, feed_id, user, id, now)?;
+    let made = get_subscription(tx.conn(), user, id)?.ok_or_else(Error::not_found)?;
+    Ok((made, true))
+}
+
+pub struct ImportedFeed {
+    pub url: String,
+    pub title: Option<String>,
+    pub site_url: Option<String>,
+    pub folder: Option<String>,
+}
+
+/// Follows every feed in the list. Nothing is fetched here: a new feed is due at once and the
+/// poller picks it up. Returns how many were added and how many were already followed.
+pub fn import_feeds(
+    tx: &mut WriteTx<'_>,
+    user: Uuid,
+    feeds: &[ImportedFeed],
+    now: Millis,
+) -> Result<(i64, i64)> {
+    let (mut added, mut already) = (0, 0);
+    for feed in feeds {
+        let title = feed.title.as_deref().unwrap_or(&feed.url);
+        let feed_id = upsert_feed(tx, &feed.url, title, feed.site_url.as_deref(), now)?;
+        let followed: bool = tx
+            .conn()
+            .query_row(
+                "SELECT 1 FROM subscriptions WHERE user_id = ?1 AND feed_id = ?2 AND deleted_at IS NULL",
+                params![user.to_string(), feed_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if followed {
+            already += 1;
+            continue;
+        }
+        let id = Uuid::now_v7();
+        insert_subscription(
+            tx,
+            &NewSubscription {
+                id,
+                user_id: user,
+                feed_id,
+                title: None,
+                folder: feed.folder.as_deref(),
+            },
+            now,
+        )?;
+        fan_out_existing(tx, feed_id, user, id, now)?;
+        added += 1;
+    }
+    Ok((added, already))
+}
+
+/// Whether this person already has the document `id`, or a live document at `url`.
+pub fn already_saved(conn: &rusqlite::Connection, user: Uuid, id: Uuid, url: &str) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM documents
+             WHERE user_id = ?1 AND deleted_at IS NULL AND (id = ?2 OR url = ?3) LIMIT 1",
+            params![user.to_string(), id.to_string(), url],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}

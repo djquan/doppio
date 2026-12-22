@@ -5,6 +5,9 @@ mod contents;
 mod documents;
 mod feeds;
 mod highlights;
+mod pages;
+mod retention;
+mod saving;
 mod search;
 mod subscriptions;
 mod sync;
@@ -24,6 +27,9 @@ pub use contents::*;
 pub use documents::*;
 pub use feeds::*;
 pub use highlights::*;
+pub use pages::*;
+pub use retention::*;
+pub use saving::*;
 pub use search::*;
 pub use subscriptions::*;
 pub use sync::*;
@@ -33,6 +39,7 @@ pub use tx::WriteTx;
 const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0001_initial.sql"),
     include_str!("../../migrations/0002_rev_guard.sql"),
+    include_str!("../../migrations/0003_lookups.sql"),
 ];
 
 const READERS: usize = 4;

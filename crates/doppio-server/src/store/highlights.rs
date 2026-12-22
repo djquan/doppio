@@ -290,7 +290,8 @@ pub(super) fn delete_highlight_in(
 ) -> Result<()> {
     let rev = tx.bump(user)?.get();
     tx.conn().execute(
-        "UPDATE highlights SET deleted_at = ?2, rev = ?3 WHERE id = ?1",
+        "UPDATE highlights SET deleted_at = ?2, rev = ?3, content_id = NULL, anchor_start = NULL,
+            anchor_end = NULL, anchor_prefix = NULL, anchor_suffix = NULL WHERE id = ?1",
         params![id, now, rev],
     )?;
     Ok(())

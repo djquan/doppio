@@ -1,0 +1,287 @@
+//! The image proxy's fetching and its cache on disk.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, Shared};
+use sha2::{Digest, Sha256};
+use url::Url;
+
+use super::limiter::Limiter;
+use crate::error::{Error, Result};
+use crate::fetch::{Conditional, FetchError, Fetcher, Kind, host_of};
+
+#[derive(Debug)]
+pub struct Image {
+    pub content_type: &'static str,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageError {
+    /// Refused, missing, or not a raster image. Asking again will not help.
+    Unavailable,
+    /// The site failed. Asking again may help.
+    Upstream,
+}
+
+type Pending = Shared<BoxFuture<'static, std::result::Result<Arc<Image>, ImageError>>>;
+
+struct Shelf {
+    dir: PathBuf,
+    cap: u64,
+    total: Mutex<u64>,
+    fetcher: Fetcher,
+    limiter: Limiter,
+    pending: Mutex<HashMap<String, Pending>>,
+}
+
+#[derive(Clone)]
+pub struct ImageCache(Arc<Shelf>);
+
+/// The type of a raster image by its first bytes, or `None` for anything else, SVG and HTML
+/// included. The server's own word for the type is never taken from the site.
+pub fn sniff(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        return Some("image/jpeg");
+    }
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        return Some("image/png");
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        let size = usize::try_from(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+            .unwrap_or(0)
+            .clamp(12, bytes.len().min(64));
+        let brands = &bytes[8..size];
+        if brands
+            .chunks(4)
+            .any(|brand| brand == b"avif" || brand == b"avis")
+        {
+            return Some("image/avif");
+        }
+    }
+    None
+}
+
+fn key_of(address: &str) -> String {
+    Sha256::digest(address.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+impl ImageCache {
+    pub async fn open(dir: PathBuf, cap: u64, fetcher: Fetcher) -> Result<Self> {
+        let scan = dir.clone();
+        let total = tokio::task::spawn_blocking(move || {
+            std::fs::create_dir_all(&scan)?;
+            std::fs::remove_dir_all(scan.join("tmp")).ok();
+            std::fs::create_dir_all(scan.join("tmp"))?;
+            Ok::<_, std::io::Error>(listing(&scan)?.iter().map(|file| file.size).sum::<u64>())
+        })
+        .await
+        .map_err(|_| Error::internal("scanning the image cache panicked"))?
+        .map_err(|err| Error::internal(format!("cannot prepare the image cache: {err}")))?;
+        Ok(Self(Arc::new(Shelf {
+            dir,
+            cap,
+            total: Mutex::new(total),
+            fetcher,
+            limiter: Limiter::new(8, 4),
+            pending: Mutex::new(HashMap::new()),
+        })))
+    }
+
+    fn path(&self, key: &str) -> PathBuf {
+        self.0.dir.join(&key[..2]).join(key)
+    }
+
+    /// The image at `address`, from disk if it is there, else fetched once however many ask.
+    pub async fn get(&self, address: &str) -> std::result::Result<Arc<Image>, ImageError> {
+        let key = key_of(address);
+        if let Ok(bytes) = tokio::fs::read(self.path(&key)).await
+            && let Some(content_type) = sniff(&bytes)
+        {
+            return Ok(Arc::new(Image {
+                content_type,
+                bytes,
+            }));
+        }
+        let shared = {
+            let mut pending = self.0.pending.lock().unwrap_or_else(PoisonError::into_inner);
+            match pending.get(&key) {
+                Some(shared) => shared.clone(),
+                None => {
+                    let cache = self.clone();
+                    let address = address.to_owned();
+                    let owned = key.clone();
+                    let shared = async move { cache.fetch_and_keep(&address, &owned).await }
+                        .boxed()
+                        .shared();
+                    pending.insert(key.clone(), shared.clone());
+                    shared
+                }
+            }
+        };
+        let result = shared.await;
+        self.0
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&key);
+        result
+    }
+
+    async fn fetch_and_keep(
+        &self,
+        address: &str,
+        key: &str,
+    ) -> std::result::Result<Arc<Image>, ImageError> {
+        let url = Url::parse(address).map_err(|_| ImageError::Unavailable)?;
+        let host = host_of(&url);
+        let _places = self
+            .0
+            .limiter
+            .acquire(&host)
+            .await
+            .ok_or(ImageError::Upstream)?;
+        let fetched = self
+            .0
+            .fetcher
+            .get(&url, Kind::Image, Conditional::default())
+            .await
+            .map_err(|err| match err {
+                FetchError::Timeout | FetchError::Connect | FetchError::Interrupted => {
+                    ImageError::Upstream
+                }
+                _ => ImageError::Unavailable,
+            })
+            .inspect_err(|err| tracing::debug!(host, ?err, "an image could not be fetched"))?;
+        match fetched.status {
+            200..=299 => {}
+            408 | 429 | 500..=599 => return Err(ImageError::Upstream),
+            _ => return Err(ImageError::Unavailable),
+        }
+        let content_type = sniff(&fetched.body).ok_or(ImageError::Unavailable)?;
+        let size = fetched.body.len() as u64;
+        let (path, tmp) = (
+            self.path(key),
+            self.0.dir.join("tmp").join(uuid::Uuid::now_v7().to_string()),
+        );
+        let bytes = fetched.body;
+        let kept = {
+            let bytes = bytes.clone();
+            tokio::task::spawn_blocking(move || {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&tmp, &bytes)?;
+                std::fs::rename(&tmp, &path)
+            })
+            .await
+        };
+        if matches!(kept, Ok(Ok(()))) {
+            self.account(size).await;
+        } else {
+            tracing::warn!(host, "an image could not be written to the cache");
+        }
+        Ok(Arc::new(Image {
+            content_type,
+            bytes,
+        }))
+    }
+
+    /// Counts a new file and, past the cap, deletes the oldest until the cache is under 90% of it.
+    async fn account(&self, added: u64) {
+        let over = {
+            let mut total = self.0.total.lock().unwrap_or_else(PoisonError::into_inner);
+            *total += added;
+            *total > self.0.cap
+        };
+        if !over {
+            return;
+        }
+        let shelf = Arc::clone(&self.0);
+        let freed = tokio::task::spawn_blocking(move || {
+            let mut files = listing(&shelf.dir).unwrap_or_default();
+            files.sort_by_key(|file| file.modified);
+            let mut total: u64 = files.iter().map(|file| file.size).sum();
+            let target = shelf.cap / 10 * 9;
+            for file in files {
+                if total <= target {
+                    break;
+                }
+                if std::fs::remove_file(&file.path).is_ok() {
+                    total -= file.size;
+                }
+            }
+            total
+        })
+        .await;
+        if let Ok(total) = freed {
+            *self.0.total.lock().unwrap_or_else(PoisonError::into_inner) = total;
+        }
+    }
+}
+
+struct CachedFile {
+    path: PathBuf,
+    size: u64,
+    modified: std::time::SystemTime,
+}
+
+/// Every cached file, not counting the staging directory.
+fn listing(dir: &std::path::Path) -> std::io::Result<Vec<CachedFile>> {
+    let mut files = Vec::new();
+    for shard in std::fs::read_dir(dir)? {
+        let shard = shard?;
+        if !shard.file_type()?.is_dir() || shard.file_name() == "tmp" {
+            continue;
+        }
+        for entry in std::fs::read_dir(shard.path())? {
+            let entry = entry?;
+            let meta = entry.metadata()?;
+            if meta.is_file() {
+                files.push(CachedFile {
+                    path: entry.path(),
+                    size: meta.len(),
+                    modified: meta.modified().unwrap_or(std::time::UNIX_EPOCH),
+                });
+            }
+        }
+    }
+    Ok(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_raster_types_are_recognized_by_their_first_bytes() {
+        assert_eq!(sniff(&[0xff, 0xd8, 0xff, 0xe0, 0]), Some("image/jpeg"));
+        assert_eq!(
+            sniff(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0]),
+            Some("image/png")
+        );
+        assert_eq!(sniff(b"GIF89a\x01\x00"), Some("image/gif"));
+        assert_eq!(sniff(b"RIFF\x00\x00\x00\x00WEBPVP8 "), Some("image/webp"));
+        assert_eq!(
+            sniff(b"\x00\x00\x00\x1cftypavif\x00\x00\x00\x00mif1avif"),
+            Some("image/avif")
+        );
+        assert_eq!(sniff(b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00isom"), None);
+        assert_eq!(sniff(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"), None);
+        assert_eq!(sniff(b"<!doctype html><html>"), None);
+        assert_eq!(sniff(b"RIFF\x00\x00\x00\x00WAVEfmt "), None);
+        assert_eq!(sniff(b""), None);
+    }
+}

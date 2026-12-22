@@ -30,8 +30,9 @@
     tokens = res.ok ? res.data : [];
     if (!res.ok && res.failure.status === 'network') tokenProblem = 'You are offline. Tokens are listed by the server.';
   }
-  onMount(() => {
-    void loadTokens();
+  onMount(() => void loadTokens());
+  $effect(() => {
+    void app.status;
     void pendingCount().then((n) => (pending = n));
   });
 
@@ -90,6 +91,9 @@
   }
 
   async function signOut() {
+    const warnedOf = pending;
+    pending = await pendingCount();
+    if (pending > warnedOf) return;
     const { serverReached } = await logout();
     if (!serverReached) toast('Signed out on this device. The server could not be reached, so Doppio will tell it as soon as it answers.');
   }

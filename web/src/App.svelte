@@ -14,7 +14,7 @@
   import ScreenMissing from './ui/ScreenMissing.svelte';
   import StorageTrouble from './ui/StorageTrouble.svelte';
   import Toasts from './ui/Toasts.svelte';
-  import { storeDraft } from './ui/noteDraft.ts';
+  import { storeDrafts } from './ui/noteDraft.ts';
   import UpdatePrompt from './ui/UpdatePrompt.svelte';
   import { onMount } from 'svelte';
 
@@ -29,8 +29,10 @@
 
   onMount(() => void boot());
 
+  /** Before the first download, every highlight would look deleted. */
+  const libraryOf = $derived(app.mutations && app.status.ready ? app.user?.id : undefined);
   $effect(() => {
-    if (app.mutations) void storeDraft();
+    if (libraryOf) void storeDrafts(libraryOf);
   });
 
   const matcher = createMatcher();

@@ -2,6 +2,8 @@ import { app } from '../app/session.svelte.ts';
 import { toast, type Toast } from '../app/toasts.ts';
 import { Refused, type Mutations } from '../sync/mutations.ts';
 
+export const SIGNED_OUT = 'You are signed out, so that was not saved.';
+
 function reason(e: unknown): string {
   if (e instanceof Refused) return e.message;
   console.error('a change was not stored', e);
@@ -16,7 +18,7 @@ function reason(e: unknown): string {
  */
 export async function change(write: (m: Mutations) => Promise<unknown>): Promise<string> {
   try {
-    if (!app.mutations) return 'You are signed out, so that was not saved.';
+    if (!app.mutations) return SIGNED_OUT;
     await write(app.mutations);
     return '';
   } catch (e) {

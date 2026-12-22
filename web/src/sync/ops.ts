@@ -11,6 +11,7 @@ import type {
   SubscribeRequest,
 } from '../api/types.ts';
 import type { Expected } from '../api/client.ts';
+import { mergeNote } from '../lib/notes.ts';
 import { removeDocument, type Key, type Rows } from './rows.ts';
 
 /** One API request waiting to be sent. The outbox is an ordered list of these. */
@@ -43,11 +44,11 @@ interface OpDef<O extends Op> {
   request(op: O): Req;
   /** What the server answers when it took the request. */
   answer: Expected;
-  /** The change shown at once, before the server has heard of it. Safe to run again. */
+  /** The change shown at once, before the server has heard of it. */
   effect(rows: Rows, op: O): void;
   /** Rows the effect reads or writes, so they can be loaded first. */
   touches(op: O): Key[];
-  /** Point the request at another document or subscription. */
+  /** Point the request at another row. */
   rewrite(op: O, from: string, to: string): O;
 }
 
@@ -99,7 +100,7 @@ function patchedDocument(doc: Document, patch: PatchDocumentRequest): Document {
 function patchedHighlight(h: Highlight, patch: PatchHighlightRequest): Highlight {
   return {
     ...h,
-    note: patch.note ?? h.note,
+    note: patch.note != null && patch.note_was != null ? mergeNote(h.note, patch.note_was, patch.note) : (patch.note ?? h.note),
     color: patch.color ?? h.color,
     tags: patch.tags ?? h.tags,
   };
@@ -197,7 +198,7 @@ export const OPS: Table = {
       if (h) rows.highlights.set(op.id, patchedHighlight(h, op.body));
     },
     touches: (op) => [hl(op.id)],
-    rewrite: (op) => op,
+    rewrite: (op, from, to) => (op.id === from ? { ...op, id: to } : op),
   },
   deleteHighlight: {
     label: 'deleted highlight',
@@ -206,7 +207,7 @@ export const OPS: Table = {
     request: (op) => ({ method: 'DELETE', path: `/highlights/${op.id}` }),
     effect: (rows, op) => void rows.highlights.delete(op.id),
     touches: (op) => [hl(op.id)],
-    rewrite: (op) => op,
+    rewrite: (op, from, to) => (op.id === from ? { ...op, id: to } : op),
   },
   putSubscription: {
     label: 'followed feed',
@@ -269,7 +270,16 @@ export const rewriteOp = (op: Op, from: string, to: string): Op => def(op).rewri
 export const answerOf = (op: Op): Expected => def(op).answer;
 export const goneIs404 = (op: Op): boolean => def(op).gone404;
 
-/** Show the server's rows with every pending request applied again on top, in order. */
-export function reapply(rows: Rows, pending: readonly Op[]): void {
-  for (const op of pending) effectOf(rows, op);
+/**
+ * Show the server's rows with every pending request applied again on top, in order. A note edit
+ * merges, so it must not run on a row that already shows it. `fromServer` names the highlights that
+ * now hold the server's row.
+ */
+export function reapply(rows: Rows, pending: readonly Op[], fromServer: Iterable<string> = []): void {
+  const bare = new Set(fromServer);
+  for (const op of pending) {
+    if (op.type === 'patchHighlight' && !bare.has(op.id)) continue;
+    if (op.type === 'putHighlight' && !rows.highlights.has(op.id)) bare.add(op.id);
+    effectOf(rows, op);
+  }
 }

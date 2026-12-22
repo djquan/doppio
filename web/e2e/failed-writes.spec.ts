@@ -47,6 +47,20 @@ test('a link that could not be saved stays in the dialog', async ({ page, fx }) 
   await expect(dialog.getByLabel('Web address')).toHaveValue('https://example.org/keep-me');
 });
 
+test('a note that could not be stored is kept when the person goes back, and stored at the next start', async ({ page, fx }) => {
+  const h = [...fx.library.sim.highlights.values()][0]!;
+  await signInThroughTheUi(page, fx, 'dan');
+  await expect(row(page)).toBeVisible();
+  await page.goto(`${fx.url}/#/read/${h.value.document_id}`);
+  await page.locator(`mark[data-hid="${h.value.id}"]`).first().click();
+  await fillTheDisk(page);
+  await page.getByRole('dialog', { name: 'Edit highlight' }).getByRole('textbox', { name: 'Note' }).fill('keep this');
+  await page.goBack();
+  await expect(failure(page)).toBeVisible();
+  await page.reload();
+  await expect.poll(() => h.value.note).toBe('keep this');
+});
+
 test('a note and a tag that could not be stored stay where they were typed', async ({ page, fx }) => {
   const h = [...fx.library.sim.highlights.values()][0]!.value;
   await signInThroughTheUi(page, fx, 'dan');

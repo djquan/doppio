@@ -15,6 +15,12 @@ export function toast(text: string, action?: Toast['action'], ms = action ? 9000
   setTimeout(() => dismiss(id), ms);
 }
 
+/** A message about a note that was not saved. It stays longer, because the text may be nowhere else. */
+export function offerNote(text: string, note: string, oncopied = () => {}): void {
+  const copy = () => void navigator.clipboard.writeText(note).then(oncopied, () => toast('Could not copy the note.'));
+  toast(text, { label: 'Copy the note', run: copy }, 30_000);
+}
+
 export function dismiss(id: number): void {
   toasts.update((t) => t.filter((x) => x.id !== id));
 }

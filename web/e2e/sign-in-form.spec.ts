@@ -38,3 +38,21 @@ test('the form for an ended session holds the focus', async ({ page, fx }) => {
   await page.keyboard.press('Escape');
   await expect(page.getByLabel('Username')).toBeVisible();
 });
+
+test('the form for an ended session keeps what was typed while the app tries again', async ({ page, fx }) => {
+  await signInThroughTheUi(page, fx, 'dan');
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await page.context().clearCookies();
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  const name = page.getByLabel('Username');
+  await name.fill('da');
+  await page.route('**/api/v1/sync*', async (route) => {
+    await new Promise((done) => setTimeout(done, 300));
+    await route.continue();
+  });
+  const again = page.waitForResponse('**/api/v1/sync*');
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await again;
+  await expect(name).toHaveValue('da');
+  await expect(name).toBeFocused();
+});

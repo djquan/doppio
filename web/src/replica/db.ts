@@ -10,6 +10,11 @@ export interface OutboxEntry {
   queuedAt: number;
   /** Articles to read again after this is sent, because it may have lost for them. */
   reread?: string[];
+  /**
+   * Set when this makes a highlight that the server had before, in case it answers that the highlight
+   * was deleted. `stays` accepts that. `returns` makes it under a new id, because a note was typed since.
+   */
+  ifDeleted?: 'stays' | 'returns';
 }
 
 export interface ContentRow {
@@ -122,7 +127,11 @@ export const REFETCH = 'refetch';
 
 export const replacedBy = (id: string) => `replaced:${id}`;
 
-/** A save or follow that finds the row already there gets another id. This is that id, or the same one. */
-export async function replacementOf(db: Db, id: string): Promise<string> {
-  return (await getMeta<string>(db, replacedBy(id))) ?? id;
+/** The id a row has by now, after any number of replacements. `readMeta` reads one key. */
+export async function currentId(readMeta: (key: string) => Promise<unknown>, id: string): Promise<string> {
+  const next = await readMeta(replacedBy(id));
+  return typeof next === 'string' ? currentId(readMeta, next) : id;
 }
+
+/** A save or follow that finds the row already there gets another id. This is that id, or the same one. */
+export const replacementOf = (db: Db, id: string): Promise<string> => currentId((key) => db.get('meta', key), id);

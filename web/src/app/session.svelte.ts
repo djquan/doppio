@@ -5,6 +5,7 @@ import { closeReplica, openUserReplica, type Replica } from '../replica/replica.
 import { syncContent, sweepImages, DEFAULT_BUDGET, IMAGE_CACHE } from '../sync/content.ts';
 import { createEngine, type Engine, type SyncStatus } from '../sync/engine.ts';
 import { createMutations, type Mutations } from '../sync/mutations.ts';
+import { draftsOf, dropDrafts } from './drafts.ts';
 import {
   askWhoIsSignedIn,
   cachedUser,
@@ -18,7 +19,7 @@ import {
   startSignOut,
 } from './identity.ts';
 import { go, route } from './router.ts';
-import { toast, toasts } from './toasts.ts';
+import { offerNote, toast, toasts } from './toasts.ts';
 
 export type Phase = 'boot' | 'unreachable' | 'setup' | 'login' | 'ready';
 
@@ -73,7 +74,7 @@ async function activate(user: User): Promise<void> {
     replica,
     fetch: fetchAs(user.id, () => void followUser()),
     base: location.origin,
-    notice: (m) => toast(m),
+    notice: (message, note) => (note ? offerNote(message, note) : toast(message)),
     afterSync: async (a, r) => {
       const prefetch = () =>
         syncContent(r, a, {
@@ -97,7 +98,9 @@ async function activate(user: User): Promise<void> {
   unsubscribeStatus = engine.status.subscribe((s) => {
     app.status = s;
     if (s.phase === 'signed-out' && !app.signedOut) void offerSetup();
-    app.signedOut = s.phase === 'signed-out';
+    // A new attempt proves nothing until it succeeds, and the form would lose what was typed.
+    if (s.phase === 'signed-out') app.signedOut = true;
+    else if (s.phase === 'idle') app.signedOut = false;
   });
   stopTriggers = installTriggers(engine);
   app.phase = 'ready';
@@ -224,8 +227,10 @@ export const setup = (token: string, username: string, password: string) =>
 export const join = (code: string, username: string, password: string) =>
   signIn(() => settle(publicApi.POST('/api/v1/invites/accept', { body: { code, username, password } }), USER));
 
+/** How many changes would be lost by signing out now. */
 export async function pendingCount(): Promise<number> {
-  return app.replica ? app.replica.db.count('outbox') : 0;
+  if (!app.user || !app.replica) return 0;
+  return (await app.replica.db.count('outbox')) + draftsOf(app.user.id).length;
 }
 
 /** Delete someone's local copy and the images nobody else in this browser needs. */
@@ -247,8 +252,12 @@ function retrySignOut(): void {
 /** Delete this person's local copy and end the session, now here and as soon as possible on the server. */
 export async function logout(): Promise<{ serverReached: boolean }> {
   const user = app.user;
+  if (user) {
+    // Drafts go first. A window that is still open keeps what is being typed in it for the next sign in.
+    dropDrafts(user.id);
+    startSignOut(user.id);
+  }
   app.engine?.stop();
-  if (user) startSignOut(user.id);
   await show(null);
   if (user) await removeLibrary(user.id);
   return { serverReached: await finishSignOut() };

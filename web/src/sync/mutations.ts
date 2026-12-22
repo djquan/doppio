@@ -1,16 +1,18 @@
 import type { HighlightColor, Anchor, Location } from '../api/types.ts';
 import { badTags, clip, MAX, tooLong } from '../lib/limits.ts';
-import { keepBoth } from '../lib/notes.ts';
 import { pageKey } from '../lib/page-key.ts';
 import { uuidv7 } from '../lib/uuid.ts';
 import type { Replica } from '../replica/replica.ts';
 import type { Op } from './ops.ts';
-import { enqueue } from './writes.ts';
+import { enqueue, enqueueNote } from './writes.ts';
 
 const SEEN_CHUNK = 1000;
 
 /** The change was not made. The message is for the person. */
 export class Refused extends Error {}
+
+/** The highlight a note belongs to is not in the library any more. */
+export class HighlightGone extends Refused {}
 
 const accept = (problem: string) => {
   if (problem) throw new Refused(problem);
@@ -34,10 +36,10 @@ export interface Mutations {
     color: HighlightColor;
     note?: string;
   }): Promise<string>;
-  editHighlight(id: string, patch: { note?: string; color?: HighlightColor; tags?: string[] }): Promise<void>;
+  editHighlight(id: string, patch: { color?: HighlightColor; tags?: string[] }): Promise<void>;
   /**
-   * Replace the text the person started from. If the stored note is neither that text nor the new
-   * one, another device changed it, and the result holds both. Returns the note as stored.
+   * Replace the text the person started from. If another device changed the note since, the result
+   * holds both texts. Returns the note as stored.
    */
   editNote(id: string, from: string, to: string): Promise<string>;
   deleteHighlight(id: string): Promise<void>;
@@ -96,16 +98,15 @@ export function createMutations(r: Replica, afterWrite: () => void, now: () => n
       return id;
     },
     async editHighlight(id, patch) {
-      accept(tooLong('note', patch.note ?? '') || badTags(patch.tags ?? []));
+      accept(badTags(patch.tags ?? []));
       await run([{ type: 'patchHighlight', id, body: { ...patch, at: now() } }]);
     },
     async editNote(id, from, to) {
-      const stored = await r.db.get('highlights', id);
-      if (!stored) throw new Refused('This highlight was deleted.');
-      const note = stored.note === from ? to : keepBoth(stored.note, to);
-      accept(tooLong('note', note));
-      if (note !== stored.note) await run([{ type: 'patchHighlight', id, body: { note, at: now() } }]);
-      return note;
+      accept(tooLong('note', to));
+      const stored = await enqueueNote(r, id, from, to, now());
+      if (stored === undefined) throw new HighlightGone('This highlight was deleted.');
+      afterWrite();
+      return stored;
     },
     deleteHighlight: (id) => run([{ type: 'deleteHighlight', id }]),
     async follow(feedUrl) {

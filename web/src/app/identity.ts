@@ -69,10 +69,13 @@ export function signInWith(request: () => Promise<Result<User>>): Promise<Result
   });
 }
 
-/** Forget this person here and now, whatever the server says about it later. */
+/**
+ * Forget this person here and now, whatever the server says about it later. Their entry goes first,
+ * which makes room for the mark when storage is full.
+ */
 export function startSignOut(userId: string): void {
-  localStorage.setItem(SIGNING_OUT, userId);
   remember(null);
+  localStorage.setItem(SIGNING_OUT, userId);
 }
 
 async function endSession(): Promise<boolean> {

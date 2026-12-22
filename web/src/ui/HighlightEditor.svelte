@@ -2,12 +2,14 @@
   import { onMount, untrack } from 'svelte';
   import type { Highlight } from '../api/types.ts';
   import { COLORS } from '../api/types.ts';
+  import { draftOf, dropDraft, holdDraft } from '../app/drafts.ts';
   import { rememberInk } from '../app/prefs.ts';
+  import { app } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
   import { tooLong } from '../lib/limits.ts';
   import { change } from './change.ts';
   import Icon from './Icon.svelte';
-  import { dropDraft, holdDraft, sayNotSaved } from './noteDraft.ts';
+  import { setAside, storeNote } from './noteDraft.ts';
   import TagEditor from './TagEditor.svelte';
 
   interface Props {
@@ -23,19 +25,25 @@
 
   // svelte-ignore state_referenced_locally
   const { id } = highlight;
+  const user = app.user!.id;
+  /** What was typed here before and could not be stored. */
+  const held = draftOf(user, id);
   // svelte-ignore state_referenced_locally
-  let note = $state(highlight.note);
+  let note = $state(held?.to ?? highlight.note);
   /** The stored text that `note` started from. */
   // svelte-ignore state_referenced_locally
-  let from = $state.raw(highlight.note);
+  let from = $state.raw(held?.from ?? highlight.note);
   let failed = $state('');
+  let gone = false;
   let keptBoth = $state(false);
   let deleted = false;
   let root = $state<HTMLDialogElement>();
   let area = $state<HTMLTextAreaElement>();
   let copied = $state(false);
 
-  const problem = $derived(tooLong('note', note) || failed);
+  /** Two texts that were merged may be longer than one may be typed. */
+  const over = () => (note === from ? '' : tooLong('note', note));
+  const problem = $derived(over() || failed);
   const KEPT_BOTH = 'This note was also changed on another device. Both texts are kept.';
 
   // Follow the note while nothing was typed.
@@ -48,20 +56,36 @@
     if (untrack(() => note === from)) note = from = now;
   });
 
+  /** Hold what is not stored yet, where a page that closes cannot lose it. */
+  function hold() {
+    if (deleted || note === from) dropDraft(user, id);
+    else holdDraft(user, { id, from, to: note });
+  }
+
   let saving: Promise<boolean> = Promise.resolve(true);
   /** One save after the other, so each starts from the text the one before it stored. */
   function saveNote(): Promise<boolean> {
-    if (!deleted && tooLong('note', note)) return Promise.resolve(false);
+    if (!deleted && over()) {
+      hold();
+      return Promise.resolve(false);
+    }
     saving = saving.then(async () => {
-      if (deleted || note === from) return true;
-      const typed = note;
-      let stored = typed;
-      failed = await change(async (m) => (stored = await m.editNote(id, from, typed)));
-      if (failed) return false;
-      if (stored !== typed) keptBoth = true;
-      from = stored;
-      if (note === typed) note = stored;
-      return true;
+      let ok = true;
+      if (!deleted && note !== from) {
+        const typed = note;
+        const outcome = await storeNote(user, { id, from, to: typed });
+        failed = outcome.problem;
+        gone = outcome.gone;
+        ok = !failed;
+        if (ok) {
+          if (outcome.stored !== typed) keptBoth = true;
+          // What was typed during the save does not contain the other device's text.
+          if (note === typed) note = from = outcome.stored;
+          else from = typed;
+        }
+      }
+      hold();
+      return ok;
     });
     return saving;
   }
@@ -83,9 +107,8 @@
     root!.showModal();
     (focusNote ? area : root!.querySelector<HTMLElement>('[aria-checked="true"]'))?.focus();
     const leaving = () => {
-      if (note === from) return;
-      holdDraft({ id, from, to: note });
-      void saveNote().then((ok) => ok && dropDraft());
+      hold();
+      void saveNote();
     };
     const hidden = () => void (document.visibilityState === 'hidden' && leaving());
     document.addEventListener('visibilitychange', hidden);
@@ -94,7 +117,7 @@
       document.removeEventListener('visibilitychange', hidden);
       removeEventListener('pagehide', leaving);
       void saveNote().then((ok) => {
-        if (!ok) sayNotSaved(note, problem);
+        if (!ok) setAside(user, { id, from, to: note }, { problem: over() || failed, gone });
         else if (keptBoth) toast(KEPT_BOTH);
       });
     };

@@ -84,6 +84,21 @@ test('the change that waited is sent when its own person signs in again', async 
   await expect.poll(() => fx.library.sim.documents.get(fx.library.ids.first)!.value.location).toBe('archive');
 });
 
+test('the sign out warning counts a change that another tab made after the page was opened', async ({ page: a, context, fx }) => {
+  await signInThroughTheUi(a, fx, 'dan');
+  await expect(a.getByRole('link', { name: FIRST })).toBeVisible();
+  await a.goto(`${fx.url}/#/settings/account`);
+  await a.getByRole('button', { name: 'Sign out' }).click();
+  await expect(a.getByRole('button', { name: 'Stay signed in' })).toBeVisible();
+  const b = await context.newPage();
+  await b.goto(fx.url);
+  await expect(b.getByRole('link', { name: FIRST })).toBeVisible();
+  fx.library.sim.fault = (req) => (req.method === 'GET' ? 'none' : 'server-error');
+  await archiveFirst(b);
+  await expect(a.getByText('1 change has not been sent yet.')).toBeVisible();
+  await expect(a.getByRole('button', { name: 'Discard and sign out' })).toBeVisible();
+});
+
 test('signing out in one tab signs the other out, and signing in as someone else brings it along', async ({ page: a, context, doppio }) => {
   const admin = await setupAdmin(doppio.url, doppio.setupToken);
   const sam = await invite(doppio.url, admin, 'sam');

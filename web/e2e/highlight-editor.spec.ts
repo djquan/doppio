@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import type { Fixture } from './support/fixture.ts';
-import { expect, signInThroughTheUi, test } from './support/test.ts';
+import { expect, PASSWORD, signInThroughTheUi, test } from './support/test.ts';
 
 const row = (fx: Fixture) => [...fx.library.sim.highlights.values()][0]!;
 const editor = (page: Page) => page.getByRole('dialog', { name: 'Edit highlight' });
@@ -27,6 +27,10 @@ const storedNote = (page: Page, id: string) =>
       };
     });
   }, id);
+
+const heldDrafts = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('doppio.draft.')));
+const notSaved = (page: Page) => page.getByRole('status').filter({ hasText: 'The note was not saved' });
+const TOO_LONG = 'a'.repeat(20_001);
 
 async function openEditor(page: Page, fx: Fixture, note = 'first thought') {
   const h = row(fx);
@@ -93,6 +97,93 @@ test('a note typed on a highlight that was deleted elsewhere can still be copied
   await expect(editor(page)).toHaveCount(0);
   await page.getByRole('status').filter({ hasText: 'The note was not saved' }).getByRole('button', { name: 'Copy the note' }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('too good to lose');
+  await page.reload();
+  await expect(page.locator('.body p').first()).toBeVisible();
+  await expect(notSaved(page)).toHaveCount(0);
+});
+
+test('a note left behind for a highlight that is gone by the next start is offered once', async ({ page, fx }) => {
+  await openEditor(page, fx);
+  await noteField(page).fill(TOO_LONG);
+  await page.goBack();
+  await expect(notSaved(page)).toBeVisible();
+  const [key] = await heldDrafts(page);
+  await page.evaluate(
+    ([key, gone]) => {
+      const draft = JSON.parse(localStorage.getItem(key!)!);
+      localStorage.setItem(key!.replace(draft.id, gone!), JSON.stringify({ ...draft, id: gone, to: 'for a deleted highlight' }));
+      localStorage.removeItem(key!);
+    },
+    [key, '01900000-0000-7000-8000-00000000dead'],
+  );
+  await page.reload();
+  await expect(notSaved(page)).toContainText('This highlight was deleted.');
+  expect(await heldDrafts(page)).toEqual([]);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await expect(notSaved(page)).toHaveCount(0);
+});
+
+test('a note that could not be saved is back when the editor opens again, and is forgotten once it is saved', async ({ page, fx }) => {
+  await openEditor(page, fx);
+  await noteField(page).fill(TOO_LONG);
+  await page.goBack();
+  await expect(notSaved(page)).toBeVisible();
+  await page.goForward();
+  await page.locator(`mark[data-hid="${row(fx).value.id}"]`).first().click();
+  await expect(noteField(page)).toHaveValue(TOO_LONG);
+  await noteField(page).fill('shorter');
+  await editor(page).getByRole('button', { name: 'Done' }).click();
+  await expect.poll(() => row(fx).value.note).toBe('shorter');
+  expect(await heldDrafts(page)).toEqual([]);
+  await changeElsewhere(page, fx, 'changed later');
+  await page.reload();
+  await expect(page.locator('.body p').first()).toBeVisible();
+  await expect(notSaved(page)).toHaveCount(0);
+  expect(row(fx).value.note).toBe('changed later');
+});
+
+test('notes left behind on two highlights are both kept', async ({ page, fx }) => {
+  await openEditor(page, fx);
+  const ids = [...fx.library.sim.highlights.values()].slice(0, 2).map((h) => h.value.id);
+  for (const id of ids) {
+    if (id !== ids[0]) await page.locator(`mark[data-hid="${id}"]`).first().click();
+    await noteField(page).fill(TOO_LONG);
+    await page.goBack();
+    await expect(notSaved(page).last()).toBeVisible();
+    await page.goForward();
+  }
+  for (const id of ids) {
+    await page.locator(`mark[data-hid="${id}"]`).first().click();
+    await expect(noteField(page)).toHaveValue(TOO_LONG);
+    await noteField(page).fill(`fixed ${id}`);
+    await editor(page).getByRole('button', { name: 'Done' }).click();
+    await expect(editor(page)).toHaveCount(0);
+  }
+  await expect.poll(() => ids.map((id) => fx.library.sim.highlights.get(id)!.value.note)).toEqual(ids.map((id) => `fixed ${id}`));
+});
+
+test('two texts that are too long together can still be read and closed', async ({ page, fx }) => {
+  await openEditor(page, fx, TOO_LONG);
+  await expect(editor(page).getByRole('alert')).toHaveCount(0);
+  await editor(page).getByRole('button', { name: 'Done' }).click();
+  await expect(editor(page)).toHaveCount(0);
+});
+
+test('a half typed note survives signing out in another window', async ({ page, context, fx }) => {
+  await openEditor(page, fx);
+  await noteField(page).fill('in the middle of a');
+  const other = await context.newPage();
+  await other.goto(`${fx.url}/#/settings/account`);
+  await other.getByRole('button', { name: 'Sign out' }).click();
+  await other.getByRole('button', { name: 'Sign out' }).last().click();
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  await expect.poll(() => heldDrafts(page)).toHaveLength(1);
+  await page.getByLabel('Username').fill('dan');
+  await page.getByLabel('Password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect.poll(() => row(fx).value.note).toBe('in the middle of a');
+  expect(await heldDrafts(page)).toEqual([]);
 });
 
 test('Tab stays inside the editor, and Escape closes it and returns to the highlight', async ({ page, fx }) => {

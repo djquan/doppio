@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { Op } from './ops.ts';
 import { newClient, type Client } from './testing/harness.ts';
 import { SimServer } from './testing/sim-server.ts';
+import { enqueue } from './writes.ts';
 
 let server: SimServer;
 let c: Client;
@@ -19,6 +21,17 @@ afterEach(() => c.close());
 const note = async () => (await c.r.db.get('highlights', HL))?.note;
 const queued = async () => (await c.r.db.getAll('outbox')).map((e) => e.op.type);
 
+describe('a change that cannot be stored', () => {
+  it('leaves nothing behind, not even the part that could', async () => {
+    const before = await c.r.db.get('documents', DOC);
+    const good: Op = { type: 'patchDocument', id: DOC, body: { location: 'archive', at: Date.now() } };
+    const unstorable = { type: 'patchHighlight', id: HL, body: { note: () => 'not data', at: Date.now() } } as unknown as Op;
+    await expect(enqueue(c.r, [good, unstorable])).rejects.toThrow();
+    expect(await queued()).toEqual([]);
+    expect(await c.r.db.get('documents', DOC)).toEqual(before);
+  });
+});
+
 describe('editing a note', () => {
   it('replaces the text the person started from', async () => {
     await c.m.editNote(HL, '', 'mine');
@@ -34,10 +47,26 @@ describe('editing a note', () => {
     await c.m.editNote(HL, '', 'theirs');
     expect(await c.m.editNote(HL, 'old', '')).toBe('theirs');
   });
-  it('does not repeat a text that is part of the other', async () => {
-    await c.m.editNote(HL, '', 'a longer thought');
-    expect(await c.m.editNote(HL, 'x', 'longer')).toBe('a longer thought');
-    expect(await c.m.editNote(HL, 'x', 'a longer thought, and more')).toBe('a longer thought, and more');
+  it('keeps both texts when two windows save at the same moment', async () => {
+    await Promise.all([c.m.editNote(HL, '', 'one window'), c.m.editNote(HL, '', 'the other')]);
+    expect(await note()).toBe('one window\n\nthe other');
+    await c.engine.cycle({ force: true });
+    expect(server.highlights.get(HL)!.value.note).toBe('one window\n\nthe other');
+  });
+  it('queues nothing when the text is already there', async () => {
+    await c.m.editNote(HL, '', 'same');
+    await c.m.editNote(HL, '', 'same');
+    await c.m.editNote(HL, 'same', 'same');
+    expect(await queued()).toEqual(['patchHighlight']);
+  });
+  it('takes a note that is too long only once both texts are together', async () => {
+    const [theirs, mine] = ['t'.repeat(20_000), 'm'.repeat(20_000)];
+    await c.m.editNote(HL, '', theirs);
+    await c.m.editNote(HL, '', mine);
+    await c.engine.cycle({ force: true });
+    expect(server.highlights.get(HL)!.value.note).toBe(`${theirs}\n\n${mine}`);
+    expect(await note()).toBe(`${theirs}\n\n${mine}`);
+    expect(c.notices).toEqual([]);
   });
   it('is refused, with nothing queued, when the highlight is gone or the text is too long', async () => {
     await expect(c.m.editNote('missing', '', 'mine')).rejects.toThrow('This highlight was deleted.');

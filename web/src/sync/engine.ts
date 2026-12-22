@@ -2,11 +2,13 @@ import { API_PREFIX, createApi, settle, withTimeout, type Api, type ApiFailure, 
 import type { Change, Document, Highlight, Subscription } from '../api/types.ts';
 import { getMeta, REFETCH, type OutboxEntry } from '../replica/db.ts';
 import type { Replica } from '../replica/replica.ts';
+import { clip, MAX } from '../lib/limits.ts';
 import { store, type Store } from '../lib/store.ts';
+import { uuidv7 } from '../lib/uuid.ts';
 import { backoffMs, classify, type Verdict } from './classify.ts';
 import { answerOf, DOCUMENT, requestOf, touchesOf, type Op } from './ops.ts';
 import { keyOf, type Key } from './rows.ts';
-import { adoptExisting, applyServer, finishEntry, sweepMissing } from './writes.ts';
+import { addNote, adoptExisting, applyServer, finishEntry, renewHighlight, returnHighlight, sweepMissing } from './writes.ts';
 
 export interface SyncStatus {
   phase: 'idle' | 'syncing' | 'offline' | 'retrying' | 'signed-out';
@@ -20,7 +22,8 @@ export interface EngineDeps {
   replica: Replica;
   fetch: typeof fetch;
   base: string;
-  notice(message: string): void;
+  /** `note` is a text of the person's that has no place to stay. */
+  notice(message: string, note?: string): void;
   now?(): number;
   random?(): number;
   patience?: Patience;
@@ -141,7 +144,11 @@ export function createEngine(deps: EngineDeps): Engine {
     return all;
   }
 
-  /** Re-read rows whose request was dropped, so the screen shows what the server holds. */
+  /**
+   * Re-read rows whose request was dropped, so the screen shows what the server holds. A highlight
+   * that was on the server and is missing now stays until the pull says why, because it may be
+   * newer than a restored backup.
+   */
   async function refetchTruth(keys: Key[]): Promise<boolean> {
     let ok = true;
     const docIds = new Set<string>();
@@ -155,8 +162,8 @@ export function createEngine(deps: EngineDeps): Engine {
     for (const id of docIds) {
       const doc = await settle<Document>(api.GET('/api/v1/documents/{id}', { params: { path: { id } } }), DOCUMENT);
       if (!doc.ok) {
-        if (doc.failure.status === 404) await settleChange([{ type: 'document_deleted', id }]);
-        else ok = false;
+        if (doc.failure.status !== 404) ok = false;
+        else if (!(await hadHighlights(id))) await settleChange([{ type: 'document_deleted', id }]);
         continue;
       }
       const highlights = await highlightsOnServer(id);
@@ -164,12 +171,9 @@ export function createEngine(deps: EngineDeps): Engine {
         ok = false;
         continue;
       }
-      const have = new Set(highlights.map((h) => h.id));
-      const local = await r.db.getAllFromIndex('highlights', 'by-document', id);
       await settleChange([
         { type: 'document', document: doc.data },
         ...highlights.map((highlight) => ({ type: 'highlight' as const, highlight })),
-        ...local.filter((h) => !have.has(h.id)).map((h) => ({ type: 'highlight_deleted' as const, id: h.id })),
       ]);
     }
     if (keys.some((k) => k.kind === 'subscription')) {
@@ -185,6 +189,13 @@ export function createEngine(deps: EngineDeps): Engine {
       }
     }
     return ok;
+  }
+
+  /** Does this device show highlights on the article that the server had before? */
+  async function hadHighlights(documentId: string): Promise<boolean> {
+    const queued = await r.db.getAll('outbox');
+    const local = await r.db.getAllFromIndex('highlights', 'by-document', documentId);
+    return local.some((h) => !queued.some((e) => e.op.type === 'putHighlight' && e.op.id === h.id));
   }
 
   async function settleRefetches(): Promise<void> {
@@ -214,8 +225,49 @@ export function createEngine(deps: EngineDeps): Engine {
     const { op } = entry;
     const row = rowIn(op, data);
     const creates = op.type === 'saveDocument' || op.type === 'putSubscription';
-    if (row && creates && keyOf(row).id !== op.id) await adoptExisting(r, entry, op.id, row);
-    else await finishEntry(r, entry, { row });
+    if (row && creates && keyOf(row).id !== op.id) return adoptExisting(r, entry, op.id, row);
+    if (op.type === 'putHighlight' && entry.ifDeleted && op.body.note && op.body.note !== (data as Highlight).note) {
+      // Another device made it again first, with the note it had.
+      await addNote(r, op.id, op.body.note, now());
+    }
+    await finishEntry(r, entry, { row });
+  }
+
+  /** A note wins over the deletion of its highlight elsewhere. Returns whether there is something else to send. */
+  async function returnTyped({ op, seq, ifDeleted }: OutboxEntry): Promise<boolean> {
+    if (op.type === 'patchHighlight') return returnHighlight(r, op.id, now());
+    if (op.type !== 'putHighlight' || ifDeleted !== 'returns') return false;
+    await renewHighlight(r, seq!, uuidv7(now()));
+    return true;
+  }
+
+  const noteIn = (op: Op): string | undefined =>
+    op.type === 'putHighlight' || op.type === 'patchHighlight' ? op.body.note || undefined : undefined;
+
+  /** The article to save again before giving up on this request: one that a queued highlight needs. */
+  async function neededArticle(op: Op): Promise<(Document & { url: string }) | undefined> {
+    if (op.type !== 'putHighlight' && op.type !== 'patchDocument') return undefined;
+    const id = op.type === 'putHighlight' ? op.body.document_id : op.id;
+    const queued = await r.db.getAll('outbox');
+    if (!queued.some((e) => e.op.type === 'putHighlight' && e.op.body.document_id === id)) return undefined;
+    const article = await r.db.get('documents', id);
+    return article?.url ? { ...article, url: article.url } : undefined;
+  }
+
+  /**
+   * The server does not know an article that is about to be highlighted. That happens after an older
+   * backup was restored. Save the article again by its address. Returns why that failed, or null.
+   */
+  async function saveAgain({ id, url, title, location, tags, sort_at: at }: Document & { url: string }): Promise<ApiFailure | null> {
+    const place = location === 'feed' ? undefined : location;
+    const save: Op = { type: 'saveDocument', id, body: { url, title: clip(title, MAX.saveTitle), location: place, tags, at } };
+    // Its own time, so that the changes still queued are later than it.
+    const answer = await send(save);
+    if (!answer.ok) return answer.failure;
+    const row = rowIn(save, answer.data)!;
+    if (keyOf(row).id === id) await applyServer(r, [row]);
+    else await adoptExisting(r, null, id, row);
+    return null;
   }
 
   type Flow = 'done' | 'paused' | 'retry' | 'offline';
@@ -237,6 +289,8 @@ export function createEngine(deps: EngineDeps): Engine {
    */
   async function flush(): Promise<Flow> {
     const held = new Set<string>();
+    /** Articles that were saved again, and whether the server has or had them. */
+    const savedAgain = new Map<string, boolean>();
     let after = 0;
     let failures = 0;
     let retryAfterMs: number | undefined;
@@ -245,7 +299,19 @@ export function createEngine(deps: EngineDeps): Engine {
       if (!entry) break;
       const answer = await send(entry.op);
       if (stopped) return 'paused';
-      const verdict: Verdict = answer.ok ? { kind: 'done' } : classify(entry.op, answer.failure);
+      let verdict: Verdict = answer.ok ? { kind: 'done' } : classify(entry.op, answer.failure);
+      if (!answer.ok && answer.failure.status === 404) {
+        const article = await neededArticle(entry.op);
+        if (article && !savedAgain.has(article.id)) {
+          const failure = await saveAgain(article);
+          if (stopped) return 'paused';
+          savedAgain.set(article.id, !failure || failure.status === 404);
+          if (!failure) continue;
+          const why = classify(entry.op, failure);
+          if (why.kind !== 'drop') verdict = why;
+        }
+        if (verdict.kind === 'drop' && (await returnTyped(entry))) continue;
+      }
       switch (verdict.kind) {
         case 'done': {
           if (answer.ok) await take(entry, answer.data);
@@ -257,8 +323,12 @@ export function createEngine(deps: EngineDeps): Engine {
           status.update((s) => ({ ...s, phase: 'signed-out' }));
           return 'paused';
         case 'drop': {
-          if (!(await finishEntry(r, entry, { refetch: touchesOf(entry.op) }))) break;
-          deps.notice(verdict.message);
+          const { op } = entry;
+          const row: Change | undefined = op.type === 'putHighlight' ? { type: 'highlight_deleted', id: op.id } : undefined;
+          if (!(await finishEntry(r, entry, { row, refetch: touchesOf(op) }))) break;
+          // The server knows the article, so it refused the highlight because a person deleted it.
+          const wasDeleted = entry.ifDeleted === 'stays' && op.type === 'putHighlight' && savedAgain.get(op.body.document_id);
+          if (!wasDeleted) deps.notice(verdict.message, noteIn(op));
           await settleRefetches();
           break;
         }
@@ -306,7 +376,7 @@ export function createEngine(deps: EngineDeps): Engine {
       noteUnfetched(page.changes);
       cursor = page.cursor;
       if (last) {
-        if (boot) await sweepMissing(r, boot, cursor);
+        if (boot && (await sweepMissing(r, boot, cursor, now()))) again = true;
         if (boot) r.bus.emit(['first-sync']);
         return 'done';
       }

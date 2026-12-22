@@ -6,7 +6,7 @@ import { makeDoc } from '../testing/factories.ts';
 import { serve } from '../testing/http-server.ts';
 import { ensureContent } from './content.ts';
 import { createEngine } from './engine.ts';
-import { createMutations } from './mutations.ts';
+import { createMutations, HighlightGone } from './mutations.ts';
 import { newClient, replicaSnapshot, mulberry32, type Client } from './testing/harness.ts';
 import { SimServer, type Fault } from './testing/sim-server.ts';
 
@@ -182,6 +182,48 @@ describe('the engine', () => {
     expect(c.notices).toEqual([]);
   });
 
+  describe('a highlight made on an article that was removed elsewhere', () => {
+    const quote = { quote: 'kept', anchor: null, color: 'yellow', note: 'made offline' } as const;
+
+    async function removedWhileOffline() {
+      const server = new SimServer();
+      server.external.saveDocument('d1', 'https://a.test/1');
+      const c = await connect(server);
+      await c.engine.cycle({ force: true });
+      server.external.deleteDocument('d1');
+      await c.m.createHighlight({ documentId: 'd1', ...quote });
+      return { server, c };
+    }
+
+    it('brings the article back', async () => {
+      const { server, c } = await removedWhileOffline();
+      await c.engine.cycle({ force: true });
+      expect(await c.r.db.get('documents', 'd1')).toBeDefined();
+      expect((await c.r.db.getAll('highlights')).map((h) => h.note)).toEqual(['made offline']);
+      expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+      expect(c.notices).toEqual([]);
+    });
+
+    it('survives hearing of the removal before it could be sent', async () => {
+      const { server, c } = await removedWhileOffline();
+      server.fault = ({ method }) => (method === 'PUT' ? 'server-error' : 'none');
+      await c.engine.cycle({ force: true });
+      expect(await c.r.db.count('outbox')).toBe(1);
+      server.fault = () => 'none';
+      await c.engine.cycle({ force: true });
+      expect((await c.r.db.getAll('highlights')).map((h) => h.note)).toEqual(['made offline']);
+      expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+    });
+
+    it('moves to the copy the person has by now', async () => {
+      const { server, c } = await removedWhileOffline();
+      server.external.saveDocument('d2', 'https://a.test/1');
+      await c.engine.cycle({ force: true });
+      expect((await c.r.db.getAll('highlights')).map((h) => h.document_id)).toEqual(['d2']);
+      expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+    });
+  });
+
   it('bootstraps again on 410 and keeps the outbox', async () => {
     const server = new SimServer();
     server.external.saveDocument('d1', 'https://a.test/1');
@@ -199,6 +241,171 @@ describe('the engine', () => {
     await c.engine.cycle({ force: true });
     expect(await c.r.db.get('documents', 'd2')).toBeUndefined();
     expect(server.documents.get('d1')!.value.location).toBe('later');
+    expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+  });
+
+  describe('a highlight on an article that a restored backup does not have', () => {
+    async function restoredWithout(url: string | null) {
+      const server = new SimServer();
+      server.external.saveDocument('old', 'https://a.test/old');
+      const backup = server.rev;
+      server.external.saveDocument('d1', 'https://a.test/1');
+      server.external.patchDocument('d1', { location: 'later', tags: ['kept'], at: (server.now += 1) });
+      if (url === null) server.documents.get('d1')!.value.url = null;
+      const c = await connect(server);
+      await c.engine.cycle({ force: true });
+      await c.m.setProgress('d1', 0.4);
+      await c.m.createHighlight({ documentId: 'd1', quote: 'kept', anchor: null, color: 'yellow', note: 'mine' });
+      server.documents.delete('d1');
+      server.rev = backup;
+      return { server, c };
+    }
+
+    it('saves the article again, so that nothing is lost', async () => {
+      const { server, c } = await restoredWithout('https://a.test/1');
+      await c.engine.cycle({ force: true });
+      expect(server.documents.get('d1')!.value).toMatchObject({ url: 'https://a.test/1', location: 'later', tags: ['kept'], progress: 0.4 });
+      expect([...server.highlights.values()].map((h) => h.value.note)).toEqual(['mine']);
+      expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+      expect(c.notices).toEqual([]);
+    });
+
+    it('waits when the server fails on saving the article', async () => {
+      const { server, c } = await restoredWithout('https://a.test/1');
+      server.fault = ({ method, path }) => (method === 'PUT' && path === '/documents/d1' ? 'server-error' : 'none');
+      await c.engine.cycle({ force: true });
+      expect(await c.r.db.count('outbox')).toBe(2);
+      expect((await c.r.db.getAll('highlights')).map((h) => h.note)).toEqual(['mine']);
+      server.fault = () => 'none';
+      await c.engine.cycle({ force: true });
+      expect([...server.highlights.values()].map((h) => h.value.note)).toEqual(['mine']);
+      expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+    });
+
+    it('joins the article if someone saved it again already', async () => {
+      const { server, c } = await restoredWithout('https://a.test/1');
+      server.external.saveDocument('d2', 'https://a.test/1');
+      await c.engine.cycle({ force: true });
+      expect([...server.highlights.values()].map((h) => h.value.document_id)).toEqual(['d2']);
+      expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+    });
+
+    it('says so when the article has no address to save', async () => {
+      const { server, c } = await restoredWithout(null);
+      await c.engine.cycle({ force: true });
+      expect(c.notices.length).toBeGreaterThan(0);
+      expect(c.handedBack).toEqual(['mine']);
+      expect(await c.r.db.count('outbox')).toBe(0);
+      expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+    });
+  });
+
+  describe('a restored backup that is older than the highlights on this device', () => {
+    /** The next sync presents a cursor from the state that was lost. */
+    const loseTheState = (server: SimServer, c: Client) => c.r.db.put('meta', server.rev + 1000, 'cursor');
+
+    async function synced() {
+      const server = new SimServer();
+      server.external.saveDocument('d1', 'https://a.test/1');
+      server.external.saveDocument('d2', 'https://a.test/2');
+      server.external.highlight('h1', 'd1');
+      server.external.highlight('h2', 'd2');
+      server.now += 1;
+      server.external.patchHighlight('h1', { note: 'one' });
+      server.external.patchHighlight('h2', { note: 'two', tags: ['x'], color: 'pink' });
+      const c = await connect(server);
+      await c.engine.cycle({ force: true });
+      return { server, c };
+    }
+
+    async function restored() {
+      const { server, c } = await synced();
+      const before = await c.r.db.getAll('highlights');
+      server.documents.delete('d2');
+      server.highlights.clear();
+      await loseTheState(server, c);
+      return { server, c, before };
+    }
+
+    it('gives the server the highlights it lost, and the articles they are on', async () => {
+      const { server, c, before } = await restored();
+      await c.engine.cycle({ force: true });
+      expect(server.snapshot().highlights).toEqual(before);
+      expect([...server.documents.keys()].sort()).toEqual(['d1', 'd2']);
+      expect(await c.r.db.count('outbox')).toBe(0);
+      expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+      expect(c.notices).toEqual([]);
+    });
+
+    it('does so when other changes to them are refused first', async () => {
+      const { server, c } = await restored();
+      await c.m.setProgress('d2', 0.5);
+      await c.m.editHighlight('h2', { color: 'blue' });
+      await c.m.editNote('h1', 'one', 'one, longer');
+      await c.engine.cycle({ force: true });
+      expect(server.highlights.get('h1')!.value.note).toBe('one, longer');
+      expect(server.highlights.get('h2')!.value).toMatchObject({ note: 'two', color: 'blue', tags: ['x'] });
+      expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+    });
+
+    it('keeps them queued while the server cannot take them', async () => {
+      const { server, c, before } = await restored();
+      server.fault = ({ method }) => (method === 'PUT' ? 'server-error' : 'none');
+      await c.engine.cycle({ force: true });
+      expect(await c.r.db.getAll('highlights')).toEqual(before);
+      server.fault = () => 'none';
+      await c.engine.cycle({ force: true });
+      expect(server.snapshot().highlights).toEqual(before);
+    });
+
+    it('accepts without a word that a highlight was deleted, alone or with its article', async () => {
+      const { server, c } = await synced();
+      server.external.deleteHighlight('h1');
+      server.external.deleteDocument('d2');
+      await loseTheState(server, c);
+      await c.engine.cycle({ force: true });
+      expect(server.highlights.size).toBe(0);
+      expect([...server.documents.keys()]).toEqual(['d1']);
+      expect(await c.r.db.count('outbox')).toBe(0);
+      expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+      expect(c.notices).toEqual([]);
+    });
+
+    it('keeps both notes when two devices bring back different ones', async () => {
+      const { server, c: phone } = await synced();
+      server.external.patchHighlight('h1', { note: 'one, longer', at: (server.now += 1) });
+      const laptop = await connect(server);
+      await laptop.engine.cycle({ force: true });
+      server.highlights.clear();
+      await loseTheState(server, laptop);
+      server.fault = ({ method }) => (method === 'PUT' ? 'server-error' : 'none');
+      await laptop.engine.cycle({ force: true });
+      server.fault = () => 'none';
+      await loseTheState(server, phone);
+      for (const c of [phone, laptop, phone]) await c.engine.cycle({ force: true });
+      expect([...server.highlights.keys()].sort()).toEqual(['h1', 'h2']);
+      expect(server.highlights.get('h1')!.value.note).toBe('one\n\none, longer');
+      for (const c of [phone, laptop]) expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+    });
+  });
+
+  it('adds only the latest text when a returned highlight was edited before it was sent', async () => {
+    const server = new SimServer();
+    server.external.saveDocument('d1', 'https://a.test/1');
+    server.external.highlight('h1', 'd1');
+    server.external.patchHighlight('h1', { note: 'mine' });
+    const c = await connect(server);
+    await c.engine.cycle({ force: true });
+    server.highlights.clear();
+    await c.r.db.put('meta', server.rev + 1000, 'cursor');
+    server.fault = ({ method }) => (method === 'PUT' ? 'server-error' : 'none');
+    await c.engine.cycle({ force: true });
+    await c.m.editNote('h1', 'mine', 'mine, edited');
+    server.external.highlight('h1', 'd1');
+    server.external.patchHighlight('h1', { note: 'theirs', at: (server.now += 1) });
+    server.fault = () => 'none';
+    await c.engine.cycle({ force: true });
+    expect(server.highlights.get('h1')!.value.note).toBe('theirs\n\nmine, edited');
     expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
   });
 
@@ -337,6 +544,28 @@ describe('a create that finds the row already there', () => {
     expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
   });
 
+  it('follows an article that got a new id more than once', async () => {
+    const server = new SimServer();
+    server.external.saveDocument('first', 'https://a.test/same');
+    const c = await connect(server);
+    const tempId = await c.m.saveUrl('https://a.test/same');
+    await c.engine.cycle({ force: true });
+
+    server.documents.delete('first');
+    server.external.saveDocument('second', 'https://a.test/same');
+    await c.m.createHighlight({ documentId: tempId, quote: 'one', anchor: null, color: 'pink' });
+    await c.engine.cycle({ force: true });
+    await c.m.createHighlight({ documentId: tempId, quote: 'two', anchor: null, color: 'pink' });
+    await c.engine.cycle({ force: true });
+
+    expect([...server.highlights.values()].map((h) => [h.value.quote, h.value.document_id])).toEqual([
+      ['one', 'second'],
+      ['two', 'second'],
+    ]);
+    expect((await findDocument(c.r.db, tempId))?.id).toBe('second');
+    expect(c.notices).toEqual([]);
+  });
+
   it('deleting a save that was never sent leaves the article that was already there alone', async () => {
     const server = new SimServer();
     server.external.saveDocument('server-id', 'https://a.test/same');
@@ -344,7 +573,7 @@ describe('a create that finds the row already there', () => {
     const c = await connect(server);
     const tempId = await c.m.saveUrl('https://a.test/same');
     const highlight = await c.m.createHighlight({ documentId: tempId, quote: 'q', anchor: null, color: 'pink' });
-    await c.m.editHighlight(highlight, { note: 'n' });
+    await c.m.editNote(highlight, '', 'n');
     await c.m.setDocumentTags(tempId, ['x']);
     await c.m.setSeen([tempId, 'other'], true);
     await c.m.deleteDocument(tempId);
@@ -429,7 +658,7 @@ describe('a change the server keeps failing on', () => {
     await c.engine.cycle({ force: true });
     await c.m.setDocumentTags('d1', ['x']);
     const behindIt = await c.m.createHighlight({ documentId: 'd1', quote: 'one', anchor: null, color: 'pink' });
-    await c.m.editHighlight(behindIt, { note: 'n' });
+    await c.m.editNote(behindIt, '', 'n');
     const elsewhere = await c.m.createHighlight({ documentId: 'd2', quote: 'two', anchor: null, color: 'pink' });
     server.fault = failing('/documents/d1');
     server.external.patchDocument('d2', { tags: ['laptop'] });
@@ -503,13 +732,14 @@ describe('a change that loses to a later one', () => {
     expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
   });
 
-  it('shows the note the server kept', async () => {
+  it('does not lose a note to a clock that is ahead', async () => {
     const { server, c } = await behind();
     server.external.patchHighlight('h1', { note: 'from the laptop' });
     await c.engine.cycle({ force: true });
-    await c.m.editHighlight('h1', { note: 'from the phone' });
+    await c.m.editNote('h1', 'from the laptop', 'changed on the phone');
     await c.engine.cycle({ force: true });
-    expect((await c.r.db.get('highlights', 'h1'))!.note).toBe('from the laptop');
+    expect(server.highlights.get('h1')!.value.note).toBe('changed on the phone');
+    expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
   });
 
   it('keeps what is still waiting on top of the answer', async () => {
@@ -540,6 +770,148 @@ describe('a change that loses to a later one', () => {
     expect(await c.r.db.get('documents', 'd1')).toMatchObject({ seen: true, tags: ['x'] });
     server.fault = () => 'none';
     await c.engine.cycle({ force: true });
+    expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+  });
+});
+
+describe('a note that changed on two devices', () => {
+  async function twoDevices() {
+    const server = new SimServer();
+    server.external.saveDocument('d1', 'https://a.test/1');
+    server.external.highlight('h1', 'd1');
+    const laptop = await connect(server);
+    // Its clock is a minute behind.
+    const phone = await connect(server, () => (server.now += 1) - 60_000);
+    await laptop.engine.cycle({ force: true });
+    await phone.engine.cycle({ force: true });
+    const notes = async () => {
+      const shown = await Promise.all([laptop, phone].map(async (c) => (await c.r.db.get('highlights', 'h1'))!.note));
+      return [server.highlights.get('h1')!.value.note, ...shown];
+    };
+    return { server, laptop, phone, notes };
+  }
+
+  it('ends up with both texts everywhere', async () => {
+    const { laptop, phone, notes } = await twoDevices();
+    await laptop.m.editNote('h1', '', 'from the laptop');
+    await phone.m.editNote('h1', '', 'from the phone');
+    for (const c of [laptop, phone, laptop]) await c.engine.cycle({ force: true });
+    const both = 'from the laptop\n\nfrom the phone';
+    expect(await notes()).toEqual([both, both, both]);
+    expect([...laptop.notices, ...phone.notices]).toEqual([]);
+  });
+
+  it('counts several edits made offline as one text', async () => {
+    const { laptop, phone, notes } = await twoDevices();
+    await laptop.m.editNote('h1', '', 'from the laptop');
+    await laptop.engine.cycle({ force: true });
+    await phone.m.editNote('h1', '', 'one');
+    await phone.m.editNote('h1', 'one', 'one two');
+    await phone.m.editNote('h1', 'one two', 'one two three');
+    for (const c of [phone, laptop]) await c.engine.cycle({ force: true });
+    const both = 'from the laptop\n\none two three';
+    expect(await notes()).toEqual([both, both, both]);
+  });
+
+  it('shows both texts once while an edit waits, however often it syncs', async () => {
+    const { server, laptop, phone, notes } = await twoDevices();
+    await laptop.m.editNote('h1', '', 'from the laptop');
+    await laptop.engine.cycle({ force: true });
+    await phone.m.editNote('h1', '', 'one');
+    await phone.m.editNote('h1', 'one', 'two');
+    server.fault = ({ method }) => (method === 'PATCH' ? 'server-error' : 'none');
+    const both = 'from the laptop\n\ntwo';
+    for (let i = 0; i < 3; i++) {
+      server.external.patchDocument('d1', { tags: [`t${i}`], at: (server.now += 1) });
+      await phone.engine.cycle({ force: true });
+      expect((await notes())[2]).toBe(both);
+    }
+    await phone.m.editNote('h1', both, 'put together');
+    server.fault = () => 'none';
+    for (const c of [phone, laptop]) await c.engine.cycle({ force: true });
+    expect(await notes()).toEqual(['put together', 'put together', 'put together']);
+  });
+
+  it('does not repeat a text whose answer was lost', async () => {
+    const { server, laptop, phone, notes } = await twoDevices();
+    await laptop.m.editNote('h1', '', 'from the laptop');
+    await laptop.engine.cycle({ force: true });
+    await phone.m.editNote('h1', '', 'from the phone');
+    server.fault = ({ method }) => (method === 'PATCH' ? 'lost-response' : 'none');
+    await phone.engine.cycle({ force: true });
+    server.fault = () => 'none';
+    for (const c of [phone, laptop]) await c.engine.cycle({ force: true });
+    const both = 'from the laptop\n\nfrom the phone';
+    expect(await notes()).toEqual([both, both, both]);
+  });
+});
+
+describe('a change to a highlight that was deleted elsewhere', () => {
+  async function synced() {
+    const server = new SimServer();
+    server.external.saveDocument('d1', 'https://a.test/1');
+    server.external.highlight('h1', 'd1');
+    server.now += 1;
+    server.external.patchHighlight('h1', { note: 'old', tags: ['x'] });
+    const c = await connect(server);
+    await c.engine.cycle({ force: true });
+    return { server, c };
+  }
+
+  for (const what of ['article', 'highlight'] as const) {
+    const removeElsewhere = (server: SimServer) =>
+      what === 'article' ? server.external.deleteDocument('d1') : server.external.deleteHighlight('h1');
+
+    it(`keeps a typed note when the ${what} was deleted`, async () => {
+      const { server, c } = await synced();
+      await c.m.editNote('h1', 'old', 'typed offline');
+      await c.m.editHighlight('h1', { color: 'blue' });
+      removeElsewhere(server);
+      await c.engine.cycle({ force: true });
+      expect([...server.highlights.values()].map((h) => h.value)).toMatchObject([
+        { document_id: 'd1', quote: 'h1', note: 'typed offline', color: 'blue', tags: ['x'] },
+      ]);
+      expect(await c.r.db.count('outbox')).toBe(0);
+      expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+      expect(c.notices).toEqual([]);
+    });
+
+    it(`keeps a typed note when it hears that the ${what} was deleted before it could send`, async () => {
+      const { server, c } = await synced();
+      await c.m.editNote('h1', 'old', 'typed offline');
+      removeElsewhere(server);
+      server.fault = ({ method }) => (method === 'GET' ? 'none' : 'server-error');
+      await c.engine.cycle({ force: true });
+      expect(await c.r.db.count('outbox')).toBe(1);
+      server.fault = () => 'none';
+      await c.engine.cycle({ force: true });
+      expect([...server.highlights.values()].map((h) => h.value.note)).toEqual(['typed offline']);
+      expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+      expect(c.notices).toEqual([]);
+    });
+
+    it(`leaves the highlight deleted when the ${what} was deleted and only its color changed`, async () => {
+      const { server, c } = await synced();
+      await c.m.editHighlight('h1', { color: 'blue' });
+      removeElsewhere(server);
+      await c.engine.cycle({ force: true });
+      expect(server.highlights.size).toBe(0);
+      expect(await c.r.db.count('outbox')).toBe(0);
+      expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+    });
+  }
+
+  it('sends what is typed next to the highlight that was made again', async () => {
+    const { server, c } = await synced();
+    await c.m.editNote('h1', 'old', 'typed');
+    server.external.deleteHighlight('h1');
+    await c.engine.cycle({ force: true });
+    expect(await c.m.editNote('h1', 'typed', 'typed more')).toBe('typed more');
+    await c.engine.cycle({ force: true });
+    expect([...server.highlights.values()].map((h) => h.value.note)).toEqual(['typed more']);
+    await c.m.deleteHighlight('h1');
+    await c.engine.cycle({ force: true });
+    expect(server.highlights.size).toBe(0);
     expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
   });
 });
@@ -585,7 +957,11 @@ describe('convergence', () => {
         else if (roll < 0.4 && doc) await c.m.setDocumentTags(doc.id, rng() < 0.5 ? ['x'] : ['x', 'y']);
         else if (roll < 0.45 && doc) await c.m.deleteDocument(doc.id);
         else if (roll < 0.55 && doc) await c.m.createHighlight({ documentId: doc.id, quote: 'q' + step, anchor: null, color: pick(['yellow', 'green', 'blue', 'pink'] as const) });
-        else if (roll < 0.6 && hls.length) await c.m.editHighlight(pick(hls).id, { note: 'n' + step });
+        else if (roll < 0.6 && hls.length) {
+          // A sync that runs by itself may have removed the highlight a moment ago.
+          const h = pick(hls);
+          await c.m.editNote(h.id, rng() < 0.3 ? '' : h.note, 'n' + step).catch((e) => expect(e).toBeInstanceOf(HighlightGone));
+        }
         else if (roll < 0.63 && hls.length) await c.m.deleteHighlight(pick(hls).id);
         else if (roll < 0.67) heldSubs.push(await c.m.follow(rng() < 0.2 ? 'https://dead.test/f' : pick(feeds)));
         else if (roll < 0.7 && subId) await c.m.editSubscription(subId, { folder: pick(['', 'News', 'Tech']) });

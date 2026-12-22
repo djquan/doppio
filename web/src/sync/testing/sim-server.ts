@@ -1,10 +1,12 @@
 import type { Document, Highlight, Subscription } from '../../api/types.ts';
+import { mergeNote } from '../../lib/notes.ts';
 
 /**
  * A small in-memory model of the server's sync rules, used by tests as the `fetch` the engine
  * talks to. It follows crates/doppio-server/src/store: a value is taken only if `at` is newer than
- * the field's clock, a rev is spent only when something changed, a deleted id never comes back,
- * saves and follows return the existing row, and a cursor ahead of it gets a 410.
+ * the field's clock, a note sent with the text it started from is merged instead, a rev is spent only
+ * when something changed, a deleted id never comes back except a document that is highlighted, saves
+ * and follows return the existing row, and a cursor ahead of it gets a 410.
  */
 
 /** `lost-response` and `hang` apply the request first, `refused` does not. A hung one never answers. */
@@ -25,6 +27,7 @@ export class SimServer {
   subscriptions = new Map<string, Row<Subscription>>();
   tombs: Tomb[] = [];
   deleted = new Set<string>();
+  private removedDocuments = new Map<string, Row<Document>>();
   fault: (req: { method: string; path: string }) => Fault = () => 'none';
   /** Runs after a request was applied and before its response arrives. */
   inFlight: (req: { method: string; path: string }) => Promise<void> | void = () => {};
@@ -76,6 +79,15 @@ export class SimServer {
     if (changed) this.bump(row);
   }
 
+  /** Keep both texts if the note changed since `body.note_was`. */
+  private merge(row: Row<Highlight>, body: { note: string; note_was: string; at: number }): void {
+    const note = mergeNote(row.value.note, body.note_was, body.note);
+    if (note === row.value.note) return;
+    row.value = { ...row.value, note };
+    row.clocks.note = Math.max(row.clocks.note ?? 0, this.clamp(body.at));
+    this.bump(row);
+  }
+
   private clamp(at: number): number {
     return Math.min(Math.max(at, 0), this.now);
   }
@@ -86,14 +98,14 @@ export class SimServer {
 
   /** Why the server refuses this body whatever it is for. */
   private static invalid(body: any): boolean {
-    const long = (text: unknown, max: number) => typeof text === 'string' && text.length > max;
+    const long = (text: unknown, max: number) => typeof text === 'string' && [...text].length > max;
     return (
-      long(body?.note, 20_000) ||
+      long(body?.note, typeof body?.quote === 'string' ? 200_000 : 20_000) ||
       long(body?.quote, 20_000) ||
       (typeof body?.quote === 'string' && !body.quote.trim()) ||
       (body?.progress != null && !(body.progress >= 0 && body.progress <= 1)) ||
       body?.ids?.length > 1000 ||
-      SimServer.tags(body?.tags).some((t) => t.length > 64) ||
+      SimServer.tags(body?.tags).some((t) => [...t].length > 64) ||
       SimServer.tags(body?.tags).length > 50
     );
   }
@@ -132,10 +144,11 @@ export class SimServer {
       if (method === 'PUT') {
         const have = this.highlights.get(id);
         if (have) return this.json(200, have.value);
-        if (this.deleted.has(id) || !this.documents.has(body.document_id)) return this.err(404, 'not_found');
+        const documentId = this.deleted.has(id) ? undefined : this.highlightable(body.document_id);
+        if (!documentId) return this.err(404, 'not_found');
         const value: Highlight = {
           id,
-          document_id: body.document_id,
+          document_id: documentId,
           source: 'doppio',
           quote: body.quote,
           note: body.note ?? '',
@@ -154,7 +167,9 @@ export class SimServer {
       if (method === 'PATCH') {
         const row = this.highlights.get(id);
         if (!row) return this.err(404, 'not_found');
-        this.lww(row, ['note', 'color', 'tags'], body.tags ? { ...body, tags: SimServer.tags(body.tags) } : body);
+        const merges = body.note != null && body.note_was != null;
+        if (merges) this.merge(row, body);
+        this.lww(row, merges ? ['color', 'tags'] : ['note', 'color', 'tags'], body.tags ? { ...body, tags: SimServer.tags(body.tags) } : body);
         return this.json(200, row.value);
       }
       if (method === 'DELETE') return this.remove('highlight', id, this.highlights);
@@ -249,12 +264,27 @@ export class SimServer {
     return row;
   }
 
+  /** The live document a highlight on `id` belongs to. A removed one comes back, or its newer copy is used. */
+  private highlightable(id: string): string | undefined {
+    if (this.documents.has(id)) return id;
+    const row = this.removedDocuments.get(id);
+    if (!row) return undefined;
+    const copy = [...this.documents.values()].find((r) => r.value.url === row.value.url);
+    if (copy) return copy.value.id;
+    this.deleted.delete(id);
+    this.tombs = this.tombs.filter((t) => t.id !== id);
+    this.bump(row);
+    this.documents.set(id, row);
+    return id;
+  }
+
   private remove<T>(kind: Tomb['kind'], id: string, rows: Map<string, Row<T>>): Response {
     const row = rows.get(id);
     if (!row) return this.deleted.has(id) ? this.json(204) : this.err(404, 'not_found');
     if (kind === 'document') {
       for (const [hid, h] of [...this.highlights]) if (h.value.document_id === id) this.remove('highlight', hid, this.highlights);
     }
+    if (kind === 'document') this.removedDocuments.set(id, this.documents.get(id)!);
     rows.delete(id);
     this.deleted.add(id);
     this.tombs.push({ rev: ++this.rev, kind, id });
@@ -292,6 +322,7 @@ export class SimServer {
     patchHighlight: (id: string, body: any) =>
       void this.route('PATCH', `/highlights/${id}`, new URLSearchParams(), { at: this.now, ...body }),
     deleteDocument: (id: string) => void this.remove('document', id, this.documents),
+    deleteHighlight: (id: string) => void this.remove('highlight', id, this.highlights),
     saveDocument: (id: string, url: string) => void this.saveDocument(id, { url, at: this.now }),
     follow: (id: string, feed_url: string) => void this.route('PUT', `/subscriptions/${id}`, new URLSearchParams(), { feed_url }),
     finishFetch: (id: string) => {

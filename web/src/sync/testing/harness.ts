@@ -11,6 +11,8 @@ export interface Client {
   engine: Engine;
   m: Mutations;
   notices: string[];
+  /** Notes that came with a notice, because they have no other place to stay. */
+  handedBack: string[];
   close(): Promise<void>;
 }
 
@@ -19,11 +21,15 @@ export async function newClient(server: SimServer, now: () => number = () => (se
   const userId = `user-${++counter}-${Math.random().toString(36).slice(2)}`;
   const r = await openUserReplica(userId);
   const notices: string[] = [];
+  const handedBack: string[] = [];
   const engine = createEngine({
     replica: r,
     fetch: (...a) => server.fetch(...a),
     base: 'http://doppio.test',
-    notice: (m) => notices.push(m),
+    notice(message, note) {
+      notices.push(message);
+      if (note) handedBack.push(note);
+    },
     random: () => 0,
     patience: { quiet: 15, visiting: 15 },
     recheckMs: 1,
@@ -34,6 +40,7 @@ export async function newClient(server: SimServer, now: () => number = () => (se
     engine,
     m,
     notices,
+    handedBack,
     async close() {
       engine.stop();
       closeReplica(r);

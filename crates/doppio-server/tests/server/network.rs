@@ -1322,11 +1322,34 @@ async fn a_teaser_that_changes_at_every_poll_does_not_replace_a_fetched_page_or_
     assert_eq!(doc["content_state"], "ready");
     assert_eq!(origin.hit_count("/post"), 1);
 
+    let cursor = alice.get("/sync").await.json["cursor"].as_i64().unwrap();
     for score in 2..6 {
         origin.set("/feed", Route::feed(teaser(score)));
         server.advance(HOUR);
         server.settle().await;
     }
+    assert_eq!(
+        alice.get(&format!("/sync?cursor={cursor}")).await.json["changes"],
+        json!([]),
+        "a changing score is nothing the reader sees"
+    );
+    let corrected = rss(
+        "Scores",
+        &[Item {
+            guid: "g",
+            title: "Scores, corrected",
+            link: &link,
+            html: "<p>Short note. 9 points</p>",
+            date: &date(1),
+        }],
+    );
+    origin.set("/feed", Route::feed(corrected));
+    server.advance(HOUR);
+    server.settle().await;
+    assert_eq!(
+        alice.get(&format!("/documents/{id}")).await.json["title"],
+        "Scores, corrected"
+    );
     let after = alice.get(&format!("/documents/{id}")).await.json;
     assert_eq!(after["content_state"], "ready");
     assert_eq!(

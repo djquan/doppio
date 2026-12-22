@@ -5,8 +5,6 @@ use std::time::Duration;
 use url::Url;
 
 use super::Work;
-
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 use crate::api::types::Millis;
 use crate::fetch::{Conditional, Kind, decode_text, host_of};
 use crate::store::{self, PageJob, PageOutcome};
@@ -17,6 +15,8 @@ fn is_readable_type(content_type: Option<&str>) -> bool {
         kind.starts_with("text/") || kind.contains("html") || kind.contains("xml")
     })
 }
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 impl Work {
     /// Fetches one page and records the result. False if it could not be recorded.
@@ -85,7 +85,7 @@ impl Work {
     }
 
     /// A transient failure is tried again after a delay, three times. Anything else, and the
-    /// fourth failure, ends the job with the fallback body.
+    /// fourth failure, ends the job as failed.
     fn retry_or_fail(
         &self,
         job: &PageJob,

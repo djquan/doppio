@@ -504,6 +504,7 @@ fn ingest_entries(
                             entry.published_at
                         ],
                     )?;
+                    refresh_metadata(tx, old.entry_id, entry)?;
                     continue;
                 }
                 let content_id = insert_content(tx, &new_content(entry), now)?;
@@ -539,6 +540,33 @@ fn ingest_entries(
         for &(sub, user) in &subscribers {
             insert_entry_document(tx, user, sub, entry_id, content_id, entry, now)?;
         }
+    }
+    Ok(())
+}
+
+/// A corrected headline, author or image reaches every subscriber's document, highlighted or
+/// not. A document's revision changes only if something it shows changed.
+fn refresh_metadata(tx: &mut WriteTx<'_>, entry_id: i64, entry: &PreparedEntry) -> Result<()> {
+    let stale: Vec<(String, String)> = {
+        let mut stmt = tx.conn().prepare(
+            "SELECT id, user_id FROM documents
+             WHERE feed_entry_id = ?1 AND deleted_at IS NULL
+               AND (title IS NOT ?2 OR author IS NOT COALESCE(?3, author)
+                    OR image_url IS NOT COALESCE(?4, image_url))",
+        )?;
+        stmt.query_map(
+            params![entry_id, entry.title, entry.author, entry.image_url],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?
+        .collect::<std::result::Result<_, _>>()?
+    };
+    for (doc, user) in stale {
+        let rev = tx.bump(&user)?.get();
+        tx.conn().execute(
+            "UPDATE documents SET title = ?2, author = COALESCE(?3, author),
+                image_url = COALESCE(?4, image_url), rev = ?5 WHERE id = ?1",
+            params![doc, entry.title, entry.author, entry.image_url, rev],
+        )?;
     }
     Ok(())
 }

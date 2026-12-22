@@ -38,6 +38,23 @@ struct Shelf {
     pending: Mutex<HashMap<String, Pending>>,
 }
 
+/// Takes a fetch off the pending list however it ends, a panic included.
+struct Forget {
+    cache: ImageCache,
+    key: String,
+}
+
+impl Drop for Forget {
+    fn drop(&mut self) {
+        self.cache
+            .0
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.key);
+    }
+}
+
 #[derive(Clone)]
 pub struct ImageCache(Arc<Shelf>);
 
@@ -128,14 +145,11 @@ impl ImageCache {
                     let address = address.to_owned();
                     let owned = key.clone();
                     let task = tokio::spawn(async move {
-                        let result = cache.fetch_and_keep(&address, &owned).await;
-                        cache
-                            .0
-                            .pending
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .remove(&owned);
-                        result
+                        let _forget = Forget {
+                            cache: cache.clone(),
+                            key: owned.clone(),
+                        };
+                        cache.fetch_and_keep(&address, &owned).await
                     });
                     let shared = async move { task.await.unwrap_or(Err(ImageError::Upstream)) }
                         .boxed()

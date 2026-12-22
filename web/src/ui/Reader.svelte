@@ -1,0 +1,526 @@
+<script lang="ts">
+  import { onMount, tick, untrack } from 'svelte';
+  import type { Document, Highlight, HighlightColor, Location } from '../api/types.ts';
+  import { live } from '../app/live.svelte.ts';
+  import { offer } from '../app/keyctx.ts';
+  import { lastInk, rememberInk } from '../app/prefs.ts';
+  import { patientFetch } from '../app/identity.ts';
+  import { canGoBack, go, hrefFor } from '../app/router.ts';
+  import { app } from '../app/session.svelte.ts';
+  import { toast } from '../app/toasts.ts';
+  import { age, fullDate, host, readingTime } from '../lib/format.ts';
+  import { allDocumentTags, allTags, findDocument, highlightsOf } from '../replica/queries.ts';
+  import { settle } from '../api/client.ts';
+  import { ensureContent } from '../sync/content.ts';
+  import { noticeFor, type Download } from '../reader/notice.ts';
+  import { anchorFor, blockAt, blocksOf, paintMarks, resolveSpan, spanOfRange, type Placement, type Span } from '../reader/anchor.ts';
+  import HighlightEditor from './HighlightEditor.svelte';
+  import Icon from './Icon.svelte';
+  import MarginNotes from './MarginNotes.svelte';
+  import MarginSheet from './MarginSheet.svelte';
+  import SelectionBar from './SelectionBar.svelte';
+  import TagEditor from './TagEditor.svelte';
+
+  let { id, highlight: focusHighlight }: { id: string; highlight?: string } = $props();
+
+  const doc = live(() => id, (r, i) => findDocument(r.db, i), undefined as Document | undefined);
+  const hls = live(() => id, (r, i) => highlightsOf(r.db, i), [] as Highlight[]);
+  const content = live(() => id, (r, i) => r.db.get('content', i), undefined);
+  const docTags = live(() => 0, (r) => allDocumentTags(r.db), [] as string[]);
+  const hlTags = live(() => 0, (r) => allTags(r.db), [] as string[]);
+
+  let root = $state<HTMLElement>();
+  let bodyEl = $state<HTMLElement>();
+  let marginEl = $state<HTMLElement>();
+  let wide = $state(false);
+  let rendered = $state(0);
+  let download = $state<Download>('loading');
+  let offline = $state(false);
+  let retrying = $state(false);
+  let unplaced = $state(new Set<string>());
+  let placedTops = $state<{ highlight: Highlight; top: number }[]>([]);
+  let articleHeight = $state(0);
+  let sel = $state<{ span: Span; rect: DOMRect } | null>(null);
+  let editing = $state<{ id: string; rect: DOMRect | null; focusNote: boolean } | null>(null);
+  let focusedBlock = $state<Element | null>(null);
+  let origin: Location | null = null;
+
+  const d = $derived(doc.value);
+  const row = $derived(content.value);
+  const notice = $derived(d ? noticeFor(d, row?.html, download, offline) : null);
+
+  $effect(() => {
+    if (d && !origin) origin = d.location;
+  });
+
+  // A save that found the page already here has another id. Move to it.
+  $effect(() => {
+    if (d && d.id !== id) go(hrefFor({ name: 'read', id: d.id, highlight: focusHighlight }), { replace: true });
+  });
+
+  $effect(() => {
+    const t = d?.title;
+    if (t) document.title = `${t} - Doppio`;
+    return () => void (document.title = 'Doppio');
+  });
+
+  $effect(() => {
+    const { phase } = app.status;
+    if (phase !== 'syncing') offline = phase === 'offline';
+  });
+
+  // Fetch the body when the replica does not hold the current one, and again after a sync gets
+  // through if the server could not be reached before.
+  let asked = '';
+  let askedAfter: number | null = null;
+  $effect(() => {
+    const cur = d;
+    const r = app.replica;
+    const e = app.engine;
+    const synced = app.status.lastSyncedAt;
+    if (!cur || !r || !e || cur.content_state === 'none') return;
+    const key = `${cur.id}:${cur.content_id}:${cur.content_state}`;
+    if (key === asked && (synced === askedAfter || untrack(() => download) !== 'offline')) return;
+    asked = key;
+    askedAfter = synced;
+    download = 'loading';
+    void ensureContent(r, e.api, cur, { fetchImage: patientFetch }).then((got) => {
+      if (asked === key && typeof got === 'string') download = got;
+    });
+  });
+
+  async function tryAgain() {
+    const e = app.engine;
+    if (!e || !d) return;
+    retrying = true;
+    const res = await settle<Document>(e.api.POST('/api/v1/documents/{id}/refetch', { params: { path: { id: d.id } } }));
+    retrying = false;
+    if (res.ok) void e.cycle({ force: true });
+    else toast(res.failure.status === 'network' ? 'The server cannot be reached. Try again later.' : `The server could not try again: ${res.failure.message}`);
+  }
+
+  // Mark seen once per open.
+  let markedSeen = false;
+  $effect(() => {
+    if (d && !d.seen && !markedSeen) {
+      markedSeen = true;
+      void app.mutations?.setSeen([d.id], true);
+    }
+  });
+
+  let renderedKey = '';
+  $effect(() => {
+    const r = row;
+    const el = bodyEl;
+    if (!r || !el) return;
+    const key = `${r.document_id}:${r.content_id}`;
+    if (key === renderedKey) return;
+    renderedKey = key;
+    el.innerHTML = r.html;
+    for (const a of el.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+      if (!a.getAttribute('href')!.startsWith('#')) {
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+      }
+    }
+    untrack(() => (rendered += 1));
+  });
+
+  $effect(() => {
+    void rendered;
+    const el = bodyEl;
+    const r = row;
+    const list = hls.value;
+    if (!el || !r || rendered === 0) return;
+    const text = el.textContent ?? '';
+    const placements: Placement[] = [];
+    const lost = new Set<string>();
+    for (const h of list) {
+      const span = resolveSpan(text, h, r.content_id);
+      if (span) placements.push({ id: h.id, ...span, color: h.color, label: `Highlight: ${h.quote.slice(0, 60)}. Press Enter to edit.` });
+      else lost.add(h.id);
+    }
+    paintMarks(el, placements);
+    unplaced = lost;
+    void tick().then(measure);
+  });
+
+  function measure() {
+    const el = bodyEl;
+    const m = marginEl;
+    if (!el || !m) return;
+    const base = m.getBoundingClientRect().top;
+    articleHeight = el.getBoundingClientRect().bottom - base;
+    placedTops = hls.value
+      .filter((h) => !unplaced.has(h.id))
+      .map((h) => {
+        const mark = el.querySelector(`mark[data-hid="${CSS.escape(h.id)}"]`);
+        return mark ? { highlight: h, top: Math.max(0, mark.getBoundingClientRect().top - base) } : null;
+      })
+      .filter((x): x is { highlight: Highlight; top: number } => !!x);
+  }
+
+  onMount(() => {
+    const ro = new ResizeObserver((entries) => {
+      for (const e of entries) {
+        if (e.target === root) wide = e.contentRect.width >= 880;
+      }
+      measure();
+    });
+    if (root) ro.observe(root);
+    if (bodyEl) ro.observe(bodyEl);
+    return () => ro.disconnect();
+  });
+
+  // Progress: remember the furthest point, restore it, and jump to a highlight when asked.
+  let restored = false;
+  $effect(() => {
+    void rendered;
+    if (!rendered || restored || !d) return;
+    restored = true;
+    void tick().then(() => {
+      const target = focusHighlight && bodyEl?.querySelector(`mark[data-hid="${CSS.escape(focusHighlight)}"]`);
+      if (target) {
+        target.scrollIntoView({ block: 'center' });
+        flash(focusHighlight!);
+      } else if (d!.progress > 0.02 && d!.progress < 0.97) {
+        const max = document.documentElement.scrollHeight - innerHeight;
+        scrollTo(0, d!.progress * max);
+      }
+    });
+  });
+
+  let furthest = 0;
+  let saved = 0;
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  function onScroll() {
+    const max = document.documentElement.scrollHeight - innerHeight;
+    if (max <= 0) return;
+    const p = Math.min(1, Math.max(0, scrollY / max));
+    if (p > furthest) furthest = p;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveProgress, 1500);
+    if (sel) readSelection();
+  }
+  function saveProgress() {
+    const rounded = Math.round(furthest * 100) / 100;
+    if (!d || !restored || rounded - Math.max(saved, d.progress) < 0.02 && rounded < 0.98) return;
+    if (rounded <= d.progress) return;
+    saved = rounded;
+    void app.mutations?.setProgress(d.id, rounded);
+  }
+  onMount(() => {
+    const hidden = () => document.visibilityState === 'hidden' && saveProgress();
+    document.addEventListener('visibilitychange', hidden);
+    return () => {
+      document.removeEventListener('visibilitychange', hidden);
+      clearTimeout(saveTimer);
+      saveProgress();
+    };
+  });
+
+  // Selection.
+  let selTimer: ReturnType<typeof setTimeout> | undefined;
+  function readSelection() {
+    const s = getSelection();
+    if (!s || !bodyEl || s.rangeCount === 0 || s.isCollapsed) {
+      sel = null;
+      return;
+    }
+    const range = s.getRangeAt(0);
+    const span = spanOfRange(bodyEl, range);
+    sel = span ? { span, rect: range.getBoundingClientRect() } : null;
+  }
+  function onSelectionChange() {
+    clearTimeout(selTimer);
+    selTimer = setTimeout(readSelection, 140);
+  }
+  function onPointerUp() {
+    requestAnimationFrame(() => setTimeout(readSelection, 0));
+  }
+
+  async function createFrom(span: Span, color: HighlightColor, withNote = false) {
+    const el = bodyEl;
+    const r = row;
+    if (!el || !r || !app.mutations) return;
+    const { quote, anchor } = anchorFor(el.textContent ?? '', span, r.content_id);
+    const hid = await app.mutations.createHighlight({ documentId: id, quote, anchor, color });
+    rememberInk(color);
+    getSelection()?.removeAllRanges();
+    sel = null;
+    if (withNote) editing = { id: hid, rect: null, focusNote: true };
+  }
+
+  function markRect(hid: string): DOMRect | null {
+    return bodyEl?.querySelector(`mark[data-hid="${CSS.escape(hid)}"]`)?.getBoundingClientRect() ?? null;
+  }
+
+  $effect(() => {
+    const e = editing;
+    if (!e || e.rect || !hls.value.some((h) => h.id === e.id)) return;
+    void tick().then(() => {
+      if (editing && editing.id === e.id && !editing.rect) editing = { ...editing, rect: markRect(e.id) };
+    });
+  });
+
+  function openEditor(hid: string, rect?: DOMRect | null) {
+    editing = { id: hid, rect: rect ?? markRect(hid), focusNote: false };
+  }
+
+  function flash(hid: string) {
+    for (const m of bodyEl?.querySelectorAll<HTMLElement>(`mark[data-hid="${CSS.escape(hid)}"]`) ?? []) {
+      m.dataset.flash = '';
+      setTimeout(() => delete m.dataset.flash, 1300);
+    }
+  }
+  function jump(h: Highlight) {
+    const m = bodyEl?.querySelector(`mark[data-hid="${CSS.escape(h.id)}"]`);
+    m?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    flash(h.id);
+  }
+
+  function onBodyClick(e: MouseEvent) {
+    const t = e.target as Element;
+    const link = t.closest('a[href]');
+    if (link?.getAttribute('href')?.startsWith('#')) {
+      e.preventDefault();
+      const target = bodyEl?.querySelector(`[id="${CSS.escape(link.getAttribute('href')!.slice(1))}"]`);
+      target?.scrollIntoView({ block: 'start' });
+      return;
+    }
+    if (link) return;
+    const mark = t.closest<HTMLElement>('mark[data-hid]');
+    if (mark && getSelection()?.isCollapsed !== false) openEditor(mark.dataset.hid!);
+  }
+  function onBodyKey(e: KeyboardEvent) {
+    const mark = (e.target as Element).closest?.<HTMLElement>('mark[data-hid]');
+    if (mark && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      openEditor(mark.dataset.hid!);
+    }
+  }
+  function onBodyOver(e: PointerEvent) {
+    if (e.pointerType !== 'mouse' || !bodyEl) return;
+    const block = blockAt(bodyEl, e.target as Node)?.el ?? null;
+    if (block !== focusedBlock) setBlock(block);
+  }
+
+  function setBlock(el: Element | null) {
+    focusedBlock?.removeAttribute('data-focused-block');
+    focusedBlock = el;
+    el?.setAttribute('data-focused-block', '');
+  }
+
+  function stepBlock(delta: 1 | -1) {
+    if (!bodyEl) return;
+    const blocks = blocksOf(bodyEl);
+    const i = focusedBlock ? blocks.indexOf(focusedBlock) : -1;
+    const next = blocks[Math.min(blocks.length - 1, Math.max(0, i + delta))];
+    if (!next) return;
+    setBlock(next);
+    next.scrollIntoView({ block: 'center', behavior: 'auto' });
+  }
+
+  async function highlightHere(withNote: boolean) {
+    const color = lastInk();
+    if (sel) return createFrom(sel.span, color, withNote);
+    if (!focusedBlock || !bodyEl || !row) {
+      toast('Select some text first, or press J to pick a paragraph.');
+      return;
+    }
+    const block = blockAt(bodyEl, focusedBlock);
+    if (!block) return;
+    const text = bodyEl.textContent ?? '';
+    const same = hls.value.find((h) => {
+      const s = resolveSpan(text, h, row.content_id);
+      return s && s.start === block.span.start && s.end === block.span.end;
+    });
+    if (same && !withNote) {
+      await app.mutations?.deleteHighlight(same.id);
+      toast('Highlight removed.');
+      return;
+    }
+    if (same) return openEditor(same.id);
+    await createFrom(block.span, color, withNote);
+  }
+
+  function leave() {
+    if (canGoBack()) history.back();
+    else go(origin === 'feed' ? '#/feed' : `#/${origin ?? 'inbox'}`);
+  }
+
+  function relocate(to: Location) {
+    if (!d || !app.mutations) return;
+    // The reader closes before Undo is pressed, and its props are gone by then.
+    const { id: moved, location, seen } = d;
+    if (location === to) return;
+    void app.mutations.moveDocument(moved, to);
+    toast({ archive: 'Archived.', later: 'Saved for later.', inbox: 'Moved to inbox.', feed: 'Moved.' }[to], {
+      label: 'Undo',
+      run: () => void app.mutations?.undoMove(moved, { location, seen }),
+    });
+    if (to === 'archive') leave();
+  }
+
+  onMount(() =>
+    offer({
+      reader: {
+        back: leave,
+        move_to: relocate,
+        toggleSeen: () => d && void app.mutations?.setSeen([d.id], !d.seen),
+        highlight: () => void highlightHere(false),
+        note: () => void highlightHere(true),
+        block: stepBlock,
+      },
+    }),
+  );
+
+  const editingHighlight = $derived(editing ? hls.value.find((h) => h.id === editing!.id) : undefined);
+  const unplacedHighlights = $derived(hls.value.filter((h) => unplaced.has(h.id)));
+  const site = $derived(d ? d.site_name || host(d.url) : '');
+  const places: { to: Location; label: string; icon: 'inbox' | 'later' | 'archive' }[] = [
+    { to: 'inbox', label: 'Inbox', icon: 'inbox' },
+    { to: 'later', label: 'Later', icon: 'later' },
+    { to: 'archive', label: 'Archive', icon: 'archive' },
+  ];
+  let progressNow = $state(0);
+  $effect(() => {
+    const on = () => {
+      const max = document.documentElement.scrollHeight - innerHeight;
+      progressNow = max > 0 ? Math.min(1, scrollY / max) : 0;
+    };
+    addEventListener('scroll', on, { passive: true });
+    on();
+    return () => removeEventListener('scroll', on);
+  });
+</script>
+
+<svelte:window onscroll={onScroll} />
+<svelte:document onselectionchange={onSelectionChange} onpointerup={onPointerUp} />
+
+<div class={["reader", wide && "wide"]} bind:this={root}>
+  <div class="meter" aria-hidden="true"><i style:width="{Math.round(progressNow * 100)}%"></i></div>
+  <header class="top">
+    <button type="button" class="btn quiet back" onclick={leave} aria-label="Back to the list"><Icon name="back" /><span>Back</span></button>
+    {#if d}
+      <div class="places" role="group" aria-label="Where this article lives">
+        {#each places as p (p.to)}
+          <button type="button" class="place" aria-pressed={d.location === p.to} onclick={() => relocate(p.to)} title={p.label}>
+            <Icon name={p.icon} size={20} /><span>{p.label}</span>
+          </button>
+        {/each}
+      </div>
+      {#if d.url}
+        <a class="btn quiet small original" href={d.url} target="_blank" rel="noopener noreferrer"><Icon name="open" size={18} /><span>Open original</span></a>
+      {/if}
+    {/if}
+  </header>
+
+  {#if !doc.ready}
+    <p class="state" role="status">Opening.</p>
+  {:else if !d}
+    <div class="state">
+      <h1>This article is not in your library</h1>
+      <p class="hint">It may have been deleted, or it belongs to someone else.</p>
+      <p><a class="btn" href="#/inbox">Go to the inbox</a></p>
+    </div>
+  {:else}
+    <div class="grid">
+      <article class="column">
+        <header class="title">
+          <h1>{d.title}</h1>
+          <p class="byline">
+            {#if d.author}<span>{d.author}</span>{/if}
+            {#if site}<span>{site}</span>{/if}
+            {#if d.published_at}<span title={fullDate(d.published_at)}>{age(d.published_at)} ago</span>{/if}
+            {#if d.word_count}<span>{readingTime(d.word_count)}</span>{/if}
+          </p>
+          <TagEditor tags={d.tags} suggestions={docTags.value} label="Article tags" onchange={(tags) => void app.mutations?.setDocumentTags(d.id, tags)} />
+        </header>
+
+        {#if notice}
+          <div class="block" role="status" data-testid="body-notice">
+            <p>{notice.text}</p>
+            {#if notice.hint}<p class="hint">{notice.hint}</p>{/if}
+            {#if notice.failed}
+              <p class="again">
+                <button type="button" class="btn small" disabled={retrying} onclick={tryAgain}>Try again</button>
+                {#if d.url}<a class="btn quiet small" href={d.url} target="_blank" rel="noopener noreferrer">Open original</a>{/if}
+              </p>
+            {/if}
+          </div>
+        {/if}
+
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <div class="prose body" bind:this={bodyEl} onclick={onBodyClick} onkeydown={onBodyKey} onpointerover={onBodyOver}></div>
+        <p class="end"><button type="button" class="btn" onclick={() => relocate('archive')}>Archive and go back</button></p>
+      </article>
+
+      <div class="margin" bind:this={marginEl} hidden={!wide}>
+        {#if wide}
+          <MarginNotes
+            placed={placedTops}
+            unplaced={unplacedHighlights}
+            height={articleHeight}
+            onopen={(h, el) => openEditor(h.id, el.getBoundingClientRect())}
+          />
+        {/if}
+      </div>
+    </div>
+
+    {#if !wide}
+      <MarginSheet highlights={hls.value} unplaced={unplaced} onjump={jump} onedit={(h) => openEditor(h.id, null)} />
+    {/if}
+  {/if}
+
+  {#if sel && !editing}
+    <SelectionBar rect={sel.rect} last={lastInk()} onpick={(c) => createFrom(sel!.span, c)} onnote={() => createFrom(sel!.span, lastInk(), true)} ondismiss={() => (getSelection()?.removeAllRanges(), (sel = null))} />
+  {/if}
+  {#if editingHighlight && (editing!.rect || !wide || editing!.focusNote)}
+    <HighlightEditor
+      highlight={editingHighlight}
+      anchor={editing!.rect}
+      suggestions={hlTags.value}
+      focusNote={editing!.focusNote}
+      onedit={(patch) => void app.mutations?.editHighlight(editingHighlight.id, patch)}
+      ondelete={() => {
+        void app.mutations?.deleteHighlight(editingHighlight.id);
+        editing = null;
+        toast('Highlight deleted.');
+      }}
+      onclose={() => (editing = null)}
+    />
+  {/if}
+</div>
+
+<style>
+  .reader { min-height: 100dvh; padding-bottom: 6rem; }
+  .meter { position: fixed; z-index: 12; top: 0; left: 0; right: 0; height: 3px; }
+  .meter i { display: block; height: 100%; background: var(--enamel); transition: width 0.15s linear; }
+  .top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 0.3rem; padding: calc(0.4rem + var(--safe-t)) 0.6rem 0.4rem; background: color-mix(in srgb, var(--ground) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--rule); }
+  .back span, .original span, .place span { display: none; }
+  .places { display: flex; margin-left: auto; border: 1px solid var(--rule); border-radius: 0.55rem; overflow: hidden; }
+  .place { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; min-width: 2.75rem; min-height: 2.5rem; padding: 0 0.6rem; color: var(--steel); }
+  .place + .place { border-left: 1px solid var(--rule); }
+  .place[aria-pressed='true'] { background: var(--enamel); color: var(--on-enamel); }
+  .place:not([aria-pressed='true']):hover { background: var(--enamel-soft); color: var(--ink); }
+  .original { margin-left: 0.2rem; }
+  .grid { padding: 1.4rem 1.1rem 0; }
+  .column { max-width: var(--measure); margin-inline: auto; min-width: 0; }
+  .title { display: grid; gap: 0.7rem; margin-bottom: 1.6rem; }
+  h1 { font-family: var(--font-read); font-size: clamp(1.6rem, 5.5vw, 2.25rem); line-height: 1.15; letter-spacing: -0.012em; font-weight: 700; text-wrap: balance; font-variation-settings: 'opsz' 36; }
+  .byline { display: flex; flex-wrap: wrap; gap: 0.15rem 1.1rem; font-size: 0.9rem; color: var(--steel); }
+  .block { margin-bottom: 1.2rem; padding: 0.7rem 0.9rem; border-left: 3px solid var(--rule); display: grid; gap: 0.5rem; color: var(--steel); }
+  .again { display: flex; flex-wrap: wrap; gap: 0.4rem; color: var(--ink); }
+  .again a { text-decoration: none; }
+  .state { padding: 3rem 1.2rem; max-width: 30rem; margin-inline: auto; display: grid; gap: 0.8rem; color: var(--steel); }
+  .end { margin-top: 3rem; display: flex; justify-content: center; }
+  .margin[hidden] { display: none; }
+
+  .wide .back span, .wide .original span, .wide .place span { display: inline; }
+  .wide .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, var(--measure)) minmax(15rem, 18.5rem) minmax(0, 1fr); column-gap: 2.2rem; padding-inline: 1.5rem; }
+  .wide .column { grid-column: 2; margin: 0; max-width: none; }
+  .wide .margin { grid-column: 3; padding-top: 0; }
+  .reader.wide { padding-bottom: 4rem; }
+  .wide .top { padding-inline: 1rem; }
+</style>

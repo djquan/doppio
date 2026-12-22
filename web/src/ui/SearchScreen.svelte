@@ -1,0 +1,109 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { settle } from '../api/client.ts';
+  import type { SearchHit } from '../api/types.ts';
+  import { go } from '../app/router.ts';
+  import { app } from '../app/session.svelte.ts';
+  import { age, host } from '../lib/format.ts';
+  import { scanLocal } from '../lib/search.ts';
+  import ScreenHead from './ScreenHead.svelte';
+
+  let { q = '' }: { q?: string } = $props();
+
+  // svelte-ignore state_referenced_locally
+  let text = $state(q);
+  let hits = $state<SearchHit[]>([]);
+  let mode = $state<'idle' | 'online' | 'offline'>('idle');
+  let searching = $state(false);
+  let input = $state<HTMLInputElement>();
+  let turn = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  async function run(query: string) {
+    const mine = ++turn;
+    if (!query.trim()) {
+      hits = [];
+      mode = 'idle';
+      searching = false;
+      return;
+    }
+    searching = true;
+    const res = await settle<{ hits: SearchHit[] }>(app.engine!.api.GET('/api/v1/search', { params: { query: { q: query, limit: 30 } } }));
+    if (mine !== turn) return;
+    if (res.ok) {
+      hits = res.data.hits;
+      mode = 'online';
+    } else {
+      const r = app.replica!;
+      hits = scanLocal(await r.db.getAll('documents'), await r.db.getAll('highlights'), query);
+      mode = 'offline';
+    }
+    searching = false;
+  }
+
+  function onInput() {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      go(text ? `#/search?q=${encodeURIComponent(text)}` : '#/search', { replace: true });
+      void run(text);
+    }, 200);
+  }
+
+  onMount(() => {
+    input?.focus();
+    if (q) void run(q);
+    return () => clearTimeout(timer);
+  });
+</script>
+
+<ScreenHead title="Search" showSave={false} />
+
+<form class="bar" role="search" onsubmit={(e) => { e.preventDefault(); clearTimeout(timer); void run(text); }}>
+  <label class="sr" for="search-q">Search articles and highlights</label>
+  <input id="search-q" class="input" type="search" placeholder="Search articles and highlights" bind:value={text} bind:this={input} oninput={onInput} autocomplete="off" enterkeyhint="search" />
+</form>
+
+{#if mode === 'offline'}
+  <p class="offline" role="status">You are offline, so this only looks at titles, excerpts and highlights stored on this device.</p>
+{/if}
+
+<ul class="hits" aria-busy={searching}>
+  {#each hits as hit, i (i)}
+    <li>
+      {#if hit.type === 'document'}
+        <a class="hit" href={`#/read/${hit.document.id}`}>
+          <span class="title">{hit.document.title}</span>
+          <span class="snip">{#each hit.snippet as p, k (k)}{#if p.matched}<b>{p.text}</b>{:else}{p.text}{/if}{/each}</span>
+          <span class="meta">{hit.document.site_name || host(hit.document.url)} <span class="num">{age(hit.document.sort_at)}</span></span>
+        </a>
+      {:else}
+        <a class="hit mark" data-ink={hit.highlight.color} href={`#/read/${hit.highlight.document_id}?h=${hit.highlight.id}`}>
+          <span class="title">{hit.document_title}</span>
+          <span class="snip quote">{#each hit.snippet as p, k (k)}{#if p.matched}<b>{p.text}</b>{:else}{p.text}{/if}{/each}</span>
+          <span class="meta">Highlight</span>
+        </a>
+      {/if}
+    </li>
+  {/each}
+</ul>
+
+{#if mode !== 'idle' && !searching && hits.length === 0}
+  <p class="empty">Nothing matches {text}. Try fewer words, or the start of a word.</p>
+{:else if mode === 'idle'}
+  <p class="empty">Type a few words. Every word has to match, and the last one can be a start of a word.</p>
+{/if}
+
+<style>
+  .bar { padding: 0 1.1rem 0.8rem; max-width: 46rem; }
+  .offline { margin: 0 1.1rem 0.8rem; max-width: 46rem; font-size: 0.9rem; border-left: 3px solid var(--ink); padding-left: 0.6rem; }
+  .hits { max-width: 46rem; }
+  .hit { position: relative; display: grid; gap: 0.15rem; padding: 0.7rem 1.1rem; border-bottom: 1px solid var(--rule); text-decoration: none; }
+  .hit:hover { background: var(--enamel-soft); }
+  .hit.mark::before { content: ''; position: absolute; left: 0.5rem; top: 0.8rem; bottom: 0.8rem; width: 4px; border-radius: 2px; background: var(--ink-solid); }
+  .title { font-weight: 650; line-height: 1.3; }
+  .snip { color: var(--steel); font-size: 0.93rem; line-height: 1.45; }
+  .snip b { color: var(--ink); font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 2px; }
+  .quote { font-family: var(--font-read); font-style: italic; }
+  .meta { font-size: 0.82rem; color: var(--steel); display: flex; gap: 0.9rem; }
+  .empty { padding: 1rem 1.1rem; color: var(--steel); max-width: 30rem; }
+</style>

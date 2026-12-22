@@ -1,0 +1,61 @@
+import { openUserReplica, closeReplica, type Replica } from '../../replica/replica.ts';
+import { deleteReplica } from '../../replica/db.ts';
+import { createEngine, type Engine } from '../engine.ts';
+import { createMutations, type Mutations } from '../mutations.ts';
+import { SimServer } from './sim-server.ts';
+
+let counter = 0;
+
+export interface Client {
+  r: Replica;
+  engine: Engine;
+  m: Mutations;
+  notices: string[];
+  close(): Promise<void>;
+}
+
+export async function newClient(server: SimServer, now: () => number = () => server.now): Promise<Client> {
+  const userId = `user-${++counter}-${Math.random().toString(36).slice(2)}`;
+  const r = await openUserReplica(userId);
+  const notices: string[] = [];
+  const engine = createEngine({
+    replica: r,
+    fetch: server.fetch,
+    base: 'http://doppio.test',
+    notice: (m) => notices.push(m),
+    random: () => 0,
+    patience: { quiet: 15, visiting: 15 },
+  });
+  const m = createMutations(r, () => {}, now);
+  return {
+    r,
+    engine,
+    m,
+    notices,
+    async close() {
+      engine.stop();
+      closeReplica(r);
+      await deleteReplica(userId);
+    },
+  };
+}
+
+export async function replicaSnapshot(r: Replica) {
+  const sort = <T extends { id: string }>(xs: T[]) => xs.sort((a, b) => a.id.localeCompare(b.id));
+  return {
+    documents: sort(await r.db.getAll('documents')),
+    highlights: sort(await r.db.getAll('highlights')),
+    subscriptions: sort(await r.db.getAll('subscriptions')),
+  };
+}
+
+export function mulberry32(seed: number): () => number {
+  let a = seed;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}

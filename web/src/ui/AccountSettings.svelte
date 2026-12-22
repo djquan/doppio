@@ -1,0 +1,175 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { settle } from '../api/client.ts';
+  import type { ApiToken } from '../api/types.ts';
+  import { app, logout, pendingCount } from '../app/session.svelte.ts';
+  import { toast } from '../app/toasts.ts';
+  import { age } from '../lib/format.ts';
+
+  let current = $state('');
+  let next = $state('');
+  let pwProblem = $state('');
+  let pwBusy = $state(false);
+
+  let tokens = $state<ApiToken[] | null>(null);
+  let tokenName = $state('');
+  let created = $state<{ name: string; secret: string } | null>(null);
+  let tokenProblem = $state('');
+
+  let invite = $state<{ code: string; expires: number } | null>(null);
+  let inviteProblem = $state('');
+
+  let pending = $state(0);
+  let confirmOut = $state(false);
+
+  const api = () => app.engine!.api;
+
+  async function loadTokens() {
+    const res = await settle<ApiToken[]>(api().GET('/api/v1/tokens'));
+    tokens = res.ok ? res.data : [];
+    if (!res.ok && res.failure.status === 'network') tokenProblem = 'You are offline. Tokens are listed by the server.';
+  }
+  onMount(() => {
+    void loadTokens();
+    void pendingCount().then((n) => (pending = n));
+  });
+
+  async function changePassword(e: SubmitEvent) {
+    e.preventDefault();
+    pwBusy = true;
+    pwProblem = '';
+    const res = await settle<undefined>(api().PUT('/api/v1/me/password', { body: { current_password: current, new_password: next } }));
+    pwBusy = false;
+    if (!res.ok) {
+      pwProblem = res.failure.status === 'network' ? 'You are offline.' : res.failure.status === 401 || res.failure.status === 403 ? 'The current password is not right.' : res.failure.message;
+      return;
+    }
+    current = next = '';
+    toast('Password changed.');
+  }
+
+  async function makeToken(e: SubmitEvent) {
+    e.preventDefault();
+    tokenProblem = '';
+    const res = await settle<ApiToken & { secret: string }>(api().POST('/api/v1/tokens', { body: { name: tokenName.trim() } }));
+    if (!res.ok) {
+      tokenProblem = res.failure.message;
+      return;
+    }
+    created = { name: res.data.name, secret: res.data.secret };
+    tokenName = '';
+    await loadTokens();
+  }
+
+  async function revoke(t: ApiToken) {
+    const res = await settle<undefined>(api().DELETE('/api/v1/tokens/{id}', { params: { path: { id: t.id } } }));
+    if (res.ok) {
+      tokens = tokens?.filter((x) => x.id !== t.id) ?? null;
+      toast(`Revoked ${t.name}.`);
+    } else tokenProblem = res.failure.message;
+  }
+
+  async function makeInvite() {
+    inviteProblem = '';
+    const res = await settle<{ code: string; expires_at: number }>(api().POST('/api/v1/invites'));
+    if (!res.ok) {
+      inviteProblem = res.failure.message;
+      return;
+    }
+    invite = { code: res.data.code, expires: res.data.expires_at };
+  }
+
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Copied.');
+    } catch {
+      toast('Could not copy. Select the text and copy it by hand.');
+    }
+  }
+
+  async function signOut() {
+    const { serverReached } = await logout();
+    if (!serverReached) toast('Signed out here. The server could not be reached, so your session there lasts until it expires.');
+  }
+  const link = $derived(invite ? `${location.origin}/#/join/${invite.code}` : '');
+</script>
+
+<section>
+  <h2>Signed in</h2>
+  <p>{app.user?.username}{#if app.user?.is_admin}, admin{/if}</p>
+</section>
+
+<section>
+  <h2>Password</h2>
+  <form class="row" onsubmit={changePassword}>
+    <label class="field"><span>Current password</span><input class="input" type="password" bind:value={current} required autocomplete="current-password" /></label>
+    <label class="field"><span>New password</span><input class="input" type="password" bind:value={next} required minlength="8" autocomplete="new-password" /></label>
+    <button class="btn" type="submit" disabled={pwBusy}>Change password</button>
+  </form>
+  {#if pwProblem}<p class="problem" role="alert">{pwProblem}</p>{/if}
+</section>
+
+<section>
+  <h2>API tokens</h2>
+  <p class="hint">A token lets another app or script use your account. Send it as a Bearer token.</p>
+  {#if created}
+    <div class="secret" role="status">
+      <p><strong>Copy the token for {created.name} now.</strong> It is shown only once.</p>
+      <code>{created.secret}</code>
+      <p><button type="button" class="btn small" onclick={() => copy(created!.secret)}>Copy token</button> <button type="button" class="btn quiet small" onclick={() => (created = null)}>I have copied it</button></p>
+    </div>
+  {/if}
+  <form class="row" onsubmit={makeToken}>
+    <label class="field"><span>Name</span><input class="input" bind:value={tokenName} required placeholder="Browser extension" autocomplete="off" /></label>
+    <button class="btn" type="submit">Create token</button>
+  </form>
+  {#if tokenProblem}<p class="problem" role="alert">{tokenProblem}</p>{/if}
+  {#if tokens}
+    {#if tokens.length === 0}<p class="hint">No tokens yet.</p>{/if}
+    <ul class="tokens">
+      {#each tokens as t (t.id)}
+        <li>
+          <span class="t"><strong>{t.name}</strong><span class="hint">Created {age(t.created_at)} ago{#if t.last_used_at}. Last used {age(t.last_used_at)} ago{:else}. Never used{/if}</span></span>
+          <button type="button" class="btn quiet small" onclick={() => revoke(t)} aria-label="Revoke {t.name}">Revoke</button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+</section>
+
+{#if app.user?.is_admin}
+  <section>
+    <h2>Invite someone</h2>
+    <p class="hint">An invite code works once and lasts seven days. Whoever uses it gets their own library.</p>
+    <p><button type="button" class="btn" onclick={makeInvite}>Create an invite</button></p>
+    {#if inviteProblem}<p class="problem" role="alert">{inviteProblem}</p>{/if}
+    {#if invite}
+      <div class="secret" role="status">
+        <p><strong>Share this link.</strong> It is shown only once and expires {new Date(invite.expires).toLocaleDateString()}.</p>
+        <code>{link}</code>
+        <p>Or the code: <code class="inline">{invite.code}</code></p>
+        <p><button type="button" class="btn small" onclick={() => copy(link)}>Copy link</button></p>
+      </div>
+    {/if}
+  </section>
+{/if}
+
+<section>
+  <h2>Sign out</h2>
+  <p class="hint">Signing out removes this person's articles and highlights from this device. They stay on the server.</p>
+  {#if pending > 0}<p class="problem">{pending} {pending === 1 ? 'change has' : 'changes have'} not been sent yet. Signing out now discards {pending === 1 ? 'it' : 'them'}.</p>{/if}
+  {#if confirmOut}
+    <p class="row"><button type="button" class="btn primary" onclick={signOut}>{pending ? 'Discard and sign out' : 'Sign out'}</button><button type="button" class="btn quiet" onclick={() => (confirmOut = false)}>Stay signed in</button></p>
+  {:else}
+    <p><button type="button" class="btn" onclick={() => (confirmOut = true)}>Sign out</button></p>
+  {/if}
+</section>
+
+<style>
+  .secret { background: var(--surface); border: 1px solid var(--steel); border-radius: 0.6rem; padding: 0.9rem 1rem; display: grid; gap: 0.6rem; }
+  code { font-family: ui-monospace, Menlo, monospace; font-size: 0.9rem; background: var(--raise); padding: 0.5rem 0.6rem; border-radius: 0.4rem; border: 1px solid var(--rule); overflow-wrap: anywhere; user-select: all; }
+  code.inline { padding: 0.1rem 0.4rem; }
+  .tokens li { display: flex; justify-content: space-between; align-items: center; gap: 0.8rem; padding: 0.6rem 0; border-bottom: 1px solid var(--rule); }
+  .t { display: grid; }
+</style>

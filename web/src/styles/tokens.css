@@ -1,0 +1,93 @@
+/* Porcelain, enamel and ink. The four highlight inks are the only saturated colors. */
+:root {
+  color-scheme: light;
+  --ground: #f2f5f4;
+  --surface: #fafcfb;
+  --raise: #ffffff;
+  --ink: #0e1f1b;
+  --steel: #4d5b58;
+  --rule: #d2dbd8;
+  --enamel: #12463d;
+  --on-enamel: #f2f5f4;
+  --enamel-soft: #dfe9e6;
+  --focus: #12463d;
+  --scrim: rgb(14 31 27 / 0.45);
+
+  --ink-yellow: #f2d65e;
+  --ink-green: #bfe3b4;
+  --ink-blue: #bcd8f0;
+  --ink-pink: #f6c5d5;
+  --ink-yellow-solid: #e3b600;
+  --ink-green-solid: #3f9d54;
+  --ink-blue-solid: #2f78bd;
+  --ink-pink-solid: #d6457f;
+
+  --font-ui: 'Schibsted Grotesk Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-read: 'Literata Variable', Georgia, 'Times New Roman', serif;
+
+  --read-size: 1.125rem;
+  --measure: 38rem;
+  --nav-h: 3.5rem;
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --ground: #1f1815;
+  --surface: #271f1b;
+  --raise: #30261f;
+  --ink: #eef2f0;
+  --steel: #b1bab7;
+  --rule: #3d312b;
+  --enamel: #a8d5c2;
+  --on-enamel: #10231d;
+  --enamel-soft: #2b3a34;
+  --focus: #a8d5c2;
+  --scrim: rgb(0 0 0 / 0.55);
+
+  --ink-yellow: #6e5b0c;
+  --ink-green: #2f6a3d;
+  --ink-blue: #2b5a8c;
+  --ink-pink: #8d3659;
+  --ink-yellow-solid: #e3b600;
+  --ink-green-solid: #5fbf77;
+  --ink-blue-solid: #5aa2e6;
+  --ink-pink-solid: #ee6a9b;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --ground: #1f1815;
+    --surface: #271f1b;
+    --raise: #30261f;
+    --ink: #eef2f0;
+    --steel: #b1bab7;
+    --rule: #3d312b;
+    --enamel: #a8d5c2;
+    --on-enamel: #10231d;
+    --enamel-soft: #2b3a34;
+    --focus: #a8d5c2;
+    --scrim: rgb(0 0 0 / 0.55);
+
+    --ink-yellow: #6e5b0c;
+    --ink-green: #2f6a3d;
+    --ink-blue: #2b5a8c;
+    --ink-pink: #8d3659;
+    --ink-yellow-solid: #e3b600;
+    --ink-green-solid: #5fbf77;
+    --ink-blue-solid: #5aa2e6;
+    --ink-pink-solid: #ee6a9b;
+  }
+}
+
+:root[data-size='s'] { --read-size: 1rem; }
+:root[data-size='m'] { --read-size: 1.125rem; }
+:root[data-size='l'] { --read-size: 1.25rem; }
+:root[data-size='xl'] { --read-size: 1.4rem; }
+:root[data-width='narrow'] { --measure: 32rem; }
+:root[data-width='normal'] { --measure: 38rem; }
+:root[data-width='wide'] { --measure: 46rem; }

@@ -1,0 +1,72 @@
+import { startOrigin, type Origin } from './support/origin.ts';
+import { uuidv7 } from '../src/lib/uuid.ts';
+import { authed, setupAdmin } from './support/api.ts';
+import { bodiesStored, expect, installApp, setupThroughTheUi, signInThroughTheUi, test } from './support/test.ts';
+
+let origin: Origin;
+test.beforeAll(async () => void (origin = await startOrigin()));
+test.afterAll(async () => origin.stop());
+
+const WAITING_FOR = 'needs the server to fetch pages, which main has not merged yet';
+
+test('save a page, read it offline, highlight it, and the highlight survives a reload', async ({ page, doppio, context }) => {
+  test.fixme(true, WAITING_FOR);
+  await setupThroughTheUi(page, doppio);
+  await page.getByRole('button', { name: 'Save a link' }).first().click();
+  await page.getByPlaceholder('https://').fill(`${origin.url}/post`);
+  await page.getByRole('button', { name: 'Save to inbox' }).click();
+  await page.getByRole('link', { name: /Origin article/ }).click();
+  await expect(page.getByText('The quick brown fox')).toBeVisible();
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByText('The quick brown fox')).toBeVisible();
+  await context.setOffline(false);
+
+  await page.evaluate(() => {
+    const p = document.querySelector('.body p')!;
+    const r = document.createRange();
+    r.setStart(p.firstChild!, 4);
+    r.setEnd(p.firstChild!, 19);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(r);
+  });
+  await page.getByRole('button', { name: /yellow/i }).click();
+  await page.reload();
+  await expect(page.locator('mark[data-hid]')).toHaveText('quick brown fox');
+});
+
+test('find a feed from a site address, follow it, and read its item', async ({ page, doppio }) => {
+  test.fixme(true, WAITING_FOR);
+  await setupThroughTheUi(page, doppio);
+  await page.goto(`${doppio.url}/#/settings/feeds`);
+  await page.getByLabel('Site or feed address').fill(origin.url);
+  await page.getByRole('button', { name: 'Find feeds' }).click();
+  await page.getByRole('button', { name: 'Follow' }).click();
+  await page.goto(`${doppio.url}/#/feed`);
+  await expect(page.getByText('Origin article')).toBeVisible();
+});
+
+test('the installed app opens after the server stops', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await installApp(page);
+  await expect(page.getByText('Nothing in your inbox')).toBeVisible();
+  await doppio.stop();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await expect(page.getByText('Nothing in your inbox')).toBeVisible();
+});
+
+test('an article seeded through the API is read from the offline copy after the server stops', async ({ page, doppio }) => {
+  test.fixme(true, WAITING_FOR);
+  const dan = await setupAdmin(doppio.url, doppio.setupToken);
+  await authed(doppio.url, dan).put(`/documents/${uuidv7()}`, { url: `${origin.url}/post`, at: Date.now() });
+  await signInThroughTheUi(page, doppio, 'dan');
+  await expect(page.getByRole('link', { name: /Origin article/ })).toBeVisible();
+  await installApp(page);
+  await expect.poll(() => bodiesStored(page)).toBe(1);
+  await doppio.stop();
+  await page.reload();
+  await page.getByRole('link', { name: /Origin article/ }).click();
+  await expect(page.getByText('The quick brown fox')).toBeVisible();
+});

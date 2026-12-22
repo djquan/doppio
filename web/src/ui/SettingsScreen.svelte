@@ -1,0 +1,42 @@
+<script lang="ts">
+  import type { SettingsTab } from '../app/router.ts';
+  import AccountSettings from './AccountSettings.svelte';
+  import FeedsSettings from './FeedsSettings.svelte';
+  import ReadingSettings from './ReadingSettings.svelte';
+  import ScreenHead from './ScreenHead.svelte';
+
+  let { tab }: { tab: SettingsTab } = $props();
+  const tabs: { id: SettingsTab; label: string }[] = [
+    { id: 'feeds', label: 'Feeds' },
+    { id: 'account', label: 'Account' },
+    { id: 'reading', label: 'Reading' },
+  ];
+</script>
+
+<ScreenHead title="Settings" showSave={false} />
+<nav class="tabs" aria-label="Settings sections">
+  {#each tabs as t (t.id)}
+    <a href={`#/settings/${t.id}`} aria-current={tab === t.id ? 'page' : undefined}>{t.label}</a>
+  {/each}
+</nav>
+
+<div class="pane">
+  {#if tab === 'feeds'}
+    <FeedsSettings />
+  {:else if tab === 'account'}
+    <AccountSettings />
+  {:else}
+    <ReadingSettings />
+  {/if}
+</div>
+
+<style>
+  .tabs { display: flex; gap: 0.2rem; padding: 0 1.1rem; border-bottom: 1px solid var(--rule); }
+  .tabs a { text-decoration: none; padding: 0 0.9rem; min-height: 2.75rem; display: inline-flex; align-items: center; color: var(--steel); font-weight: 560; border-bottom: 3px solid transparent; margin-bottom: -1px; }
+  .tabs a[aria-current='page'] { color: var(--ink); border-bottom-color: var(--enamel); }
+  .pane { padding: 1.4rem 1.1rem 2rem; max-width: 44rem; display: grid; gap: 2rem; }
+  .pane :global(h2) { font-size: 1.15rem; letter-spacing: -0.005em; }
+  .pane :global(section) { display: grid; gap: 0.9rem; }
+  .pane :global(.row) { display: flex; gap: 0.5rem; align-items: end; flex-wrap: wrap; }
+  .pane :global(.row .field) { flex: 1 1 14rem; }
+</style>

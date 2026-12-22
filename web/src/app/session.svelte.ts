@@ -1,0 +1,210 @@
+import { settle, type ApiFailure } from '../api/client.ts';
+import type { User } from '../api/types.ts';
+import { deleteReplica } from '../replica/db.ts';
+import { closeReplica, openUserReplica, type Replica } from '../replica/replica.ts';
+import { syncContent, DEFAULT_BUDGET, IMAGE_CACHE } from '../sync/content.ts';
+import { createEngine, type Engine, type SyncStatus } from '../sync/engine.ts';
+import { createMutations, type Mutations } from '../sync/mutations.ts';
+import { askWhoIsSignedIn, cachedUser, fetchAs, onUserChange, patientFetch, publicApi, signInWith, signOut } from './identity.ts';
+import { go, route } from './router.ts';
+import { toast, toasts } from './toasts.ts';
+
+export type Phase = 'boot' | 'unreachable' | 'setup' | 'login' | 'ready';
+
+const BUDGET_KEY = 'doppio.offlineBudget';
+
+export function offlineBudget(): number {
+  const n = Number(localStorage.getItem(BUDGET_KEY));
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_BUDGET;
+}
+export function setOfflineBudget(n: number): void {
+  localStorage.setItem(BUDGET_KEY, String(n));
+}
+
+class App {
+  phase = $state<Phase>('boot');
+  user = $state.raw<User | null>(null);
+  replica = $state.raw<Replica | null>(null);
+  engine = $state.raw<Engine | null>(null);
+  mutations = $state.raw<Mutations | null>(null);
+  failure = $state.raw<ApiFailure | null>(null);
+  status = $state.raw<SyncStatus>({ phase: 'idle', pending: 0, lastSyncedAt: null, ready: false });
+  /** Set when the session ended while changes were waiting. */
+  signedOut = $state(false);
+}
+
+export const app = new App();
+
+let stopTriggers: (() => void) | null = null;
+let unsubscribeStatus: (() => void) | null = null;
+
+async function activate(user: User): Promise<void> {
+  if (app.user?.id === user.id && app.phase === 'ready') return;
+  await deactivate();
+  const replica = await openUserReplica(user.id);
+  const engine = createEngine({
+    replica,
+    fetch: fetchAs(user.id, () => void followUser()),
+    base: location.origin,
+    notice: (m) => toast(m),
+    afterSync: async (a, r) => {
+      const prefetch = () =>
+        syncContent(r, a, {
+          budget: offlineBudget(),
+          fetchImage: patientFetch,
+          caches: typeof caches === 'undefined' ? undefined : caches,
+          online: () => navigator.onLine && app.replica === r,
+        }).catch((e) => {
+          if (app.replica === r) console.error('prefetch failed', e);
+        });
+      const locks = navigator.locks;
+      if (!locks) void prefetch();
+      else void locks.request(`doppio-prefetch-${r.userId}`, { ifAvailable: true }, (l) => (l ? prefetch() : undefined));
+    },
+  });
+  app.user = user;
+  app.replica = replica;
+  app.engine = engine;
+  app.mutations = createMutations(replica, () => engine.kick());
+  app.signedOut = false;
+  unsubscribeStatus = engine.status.subscribe((s) => {
+    app.status = s;
+    if (s.phase === 'signed-out' && !app.signedOut) void offerSetup();
+    app.signedOut = s.phase === 'signed-out';
+  });
+  stopTriggers = installTriggers(engine);
+  app.phase = 'ready';
+  void engine.cycle({ force: true });
+  void navigator.storage?.persist?.();
+}
+
+async function deactivate(): Promise<void> {
+  stopTriggers?.();
+  unsubscribeStatus?.();
+  stopTriggers = unsubscribeStatus = null;
+  app.engine?.stop();
+  if (app.replica) closeReplica(app.replica);
+  app.engine = app.replica = app.mutations = null;
+  app.user = null;
+  toasts.set([]);
+}
+
+function installTriggers(engine: Engine): () => void {
+  const now = () => void engine.cycle({ force: true });
+  const onVisible = () => document.visibilityState === 'visible' && now();
+  addEventListener('focus', now);
+  addEventListener('online', now);
+  document.addEventListener('visibilitychange', onVisible);
+  const interval = setInterval(() => {
+    if (document.visibilityState === 'visible') void engine.cycle();
+  }, 60_000);
+  return () => {
+    removeEventListener('focus', now);
+    removeEventListener('online', now);
+    document.removeEventListener('visibilitychange', onVisible);
+    clearInterval(interval);
+  };
+}
+
+let switching: Promise<void> = Promise.resolve();
+
+/** Open this person's library, or the sign in screen. One change finishes before the next starts. */
+function show(user: User | null): Promise<void> {
+  switching = switching
+    .catch(() => {})
+    .then(async () => {
+      if (user) return activate(user);
+      await deactivate();
+      app.phase = 'login';
+      const r = route.get();
+      if (r.name !== 'join' && r.name !== 'login') go('#/login', { replace: true });
+    });
+  return switching;
+}
+
+let following: Promise<void> | null = null;
+
+/** Another tab changed who is signed in, so this one stops and follows. */
+function followUser(): Promise<void> {
+  following ??= (async () => {
+    const before = app.user;
+    for (let user = cachedUser(); user?.id !== app.user?.id; user = cachedUser()) {
+      app.engine?.stop();
+      await show(user);
+    }
+    if (!app.user || app.user.id === before?.id) return;
+    go('#/inbox', { replace: true });
+    if (before) toast(`This browser is now signed in as ${app.user.username}.`);
+  })().finally(() => (following = null));
+  return following;
+}
+
+/** The server may have been set up afresh since this browser last saw it. */
+async function offerSetup(): Promise<boolean> {
+  const status = await settle<{ setup_required: boolean }>(publicApi.GET('/api/v1/status'));
+  if (!status.ok || !status.data.setup_required) return false;
+  await deactivate();
+  app.phase = 'setup';
+  go('#/setup', { replace: true });
+  return true;
+}
+
+/** Someone who was here before gets their library at once. The engine finds out if the session ended. */
+export async function boot(): Promise<void> {
+  onUserChange(() => void followUser());
+  const user = cachedUser();
+  if (user && route.get().name !== 'join') return show(user);
+  const [fresh, me] = await Promise.all([offerSetup(), askWhoIsSignedIn()]);
+  if (fresh) return;
+  if (me.ok) return show(me.data);
+  if (me.failure.status === 401) return show(null);
+  if (user) return show(user);
+  app.failure = me.failure;
+  app.phase = 'unreachable';
+}
+
+const signIn = async (request: Parameters<typeof signInWith>[0]): Promise<ApiFailure | null> => {
+  const res = await signInWith(request);
+  if (!res.ok) return res.failure;
+  await finishAuth(res.data);
+  return null;
+};
+
+async function finishAuth(user: User): Promise<void> {
+  if (app.phase === 'ready' && app.user?.id === user.id) {
+    app.signedOut = false;
+    void app.engine?.cycle({ force: true });
+  } else {
+    await show(user);
+  }
+  const r = route.get();
+  if (r.name === 'login' || r.name === 'setup' || r.name === 'join') go('#/inbox', { replace: true });
+}
+
+export const login = (username: string, password: string) =>
+  signIn(() => settle(publicApi.POST('/api/v1/session', { body: { username, password } })));
+
+export const setup = (token: string, username: string, password: string) =>
+  signIn(() => settle(publicApi.POST('/api/v1/setup', { body: { setup_token: token, username, password } })));
+
+export const join = (code: string, username: string, password: string) =>
+  signIn(() => settle(publicApi.POST('/api/v1/invites/accept', { body: { code, username, password } })));
+
+export async function pendingCount(): Promise<number> {
+  return app.replica ? app.replica.db.count('outbox') : 0;
+}
+
+/** Delete this person's local copy and end the session. */
+export async function logout(): Promise<{ serverReached: boolean }> {
+  const user = app.user;
+  app.engine?.stop();
+  const res = await signOut();
+  await show(null);
+  if (user) await deleteReplica(user.id);
+  try {
+    await caches.delete(IMAGE_CACHE);
+  } catch {
+    /* no cache storage */
+  }
+  return { serverReached: res.ok || res.failure.status !== 'network' };
+}

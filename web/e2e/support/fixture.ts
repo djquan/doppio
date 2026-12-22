@@ -1,0 +1,109 @@
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { extname, join, resolve } from 'node:path';
+import { buildLibrary, changeDocument, samsLibrary, type Library } from './library.ts';
+
+const dist = resolve(import.meta.dirname, '../../dist');
+const types: Record<string, string> = {
+  '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.json': 'application/json',
+};
+
+const person = (n: number, username: string, library: Library) => ({
+  user: { id: `01900000-0000-7000-8000-0000000000${n}`, username, is_admin: n === 10 },
+  library,
+});
+
+const body = (req: IncomingMessage) => new Promise<Buffer>((ok) => {
+  const parts: Buffer[] = [];
+  req.on('data', (c) => parts.push(c));
+  req.on('end', () => ok(Buffer.concat(parts)));
+});
+
+export interface Fixture {
+  url: string;
+  /** What dan and sam each have on the server. */
+  library: Library;
+  sams: Library;
+  /** `hang` accepts every connection and answers nothing. */
+  mode: 'ok' | 'hang';
+  /** Close the port, as when the server is stopped. */
+  down(): Promise<void>;
+  up(): Promise<void>;
+  stop(): Promise<void>;
+}
+
+/**
+ * A real HTTP server that speaks the sync part of the contract from an in-memory library, and
+ * serves the built app. Unlike the real binary it can hang, stop and come back, and hold a page
+ * that is still being fetched or has failed.
+ */
+export async function startFixture(): Promise<Fixture> {
+  const people = new Map([
+    ['dan', person(10, 'dan', buildLibrary())],
+    ['sam', person(11, 'sam', samsLibrary())],
+  ]);
+  const send = (res: ServerResponse, status: number, data?: unknown, headers: Record<string, string> = {}) => {
+    res.writeHead(status, data === undefined ? headers : { 'content-type': 'application/json', ...headers });
+    res.end(data === undefined ? undefined : JSON.stringify(data));
+  };
+
+  const server: Server = createServer(async (req, res) => {
+    if (fixture.mode === 'hang') return;
+    const url = new URL(req.url!, 'http://x');
+    if (url.pathname.startsWith('/api/v1/')) {
+      const path = url.pathname.slice('/api/v1'.length);
+      const who = people.get(/doppio_session=(\w+)/.exec(req.headers.cookie ?? '')?.[1] ?? '');
+      if (path === '/status') return send(res, 200, { version: 'fixture', setup_required: false });
+      const raw = await body(req);
+      if (path === '/session' && req.method === 'POST') {
+        const asked = people.get(JSON.parse(raw.toString()).username);
+        if (!asked) return send(res, 401, { error: { code: 'unauthorized', message: 'no' } });
+        return send(res, 200, asked.user, { 'set-cookie': `doppio_session=${asked.user.username}; Path=/; HttpOnly` });
+      }
+      if (!who) return send(res, 401, { error: { code: 'unauthorized', message: 'sign in' } });
+      if (path === '/session' && req.method === 'DELETE') return send(res, 204, undefined, { 'set-cookie': 'doppio_session=; Path=/; Max-Age=0' });
+      if (path === '/me') return send(res, 200, who.user);
+      if (path === '/tokens') return send(res, 200, req.method === 'GET' ? [] : {});
+      const { sim, contents } = who.library;
+      const [, id, verb] = path.match(/^\/documents\/([^/]+)\/(content|refetch)$/) ?? [];
+      if (verb === 'content') {
+        const c = contents.get(id!);
+        return c ? send(res, 200, { content_id: c.content_id, document_id: id, html: c.html }) : send(res, 404, { error: { code: 'not_found', message: 'no' } });
+      }
+      if (verb === 'refetch') {
+        sim.requests.push(`POST ${path}`);
+        return send(res, 202, changeDocument(who.library, id!, { content_state: 'pending' }));
+      }
+      const init: RequestInit = { method: req.method, headers: { 'content-type': 'application/json' }, body: raw.length ? new Uint8Array(raw) : undefined };
+      const out = await sim.fetch(new Request(`http://x${url.pathname}${url.search}`, init));
+      res.writeHead(out.status, { 'content-type': out.headers.get('content-type') ?? 'application/json' });
+      res.end(Buffer.from(await out.arrayBuffer()));
+      return;
+    }
+    let file = join(dist, decodeURIComponent(url.pathname));
+    if (!file.startsWith(dist) || !existsSync(file) || statSync(file).isDirectory()) file = join(dist, 'index.html');
+    res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' });
+    createReadStream(file).pipe(res);
+  });
+
+  const listen = (port: number) => new Promise<void>((ok) => server.listen(port, '127.0.0.1', ok));
+  await listen(0);
+  const { port } = server.address() as AddressInfo;
+  const down = () =>
+    new Promise<void>((ok) => {
+      server.close(() => ok());
+      server.closeAllConnections();
+    });
+  const fixture: Fixture = {
+    url: `http://127.0.0.1:${port}`,
+    library: people.get('dan')!.library,
+    sams: people.get('sam')!.library,
+    mode: 'ok',
+    down,
+    up: () => listen(port),
+    stop: down,
+  };
+  return fixture;
+}

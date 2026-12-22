@@ -69,12 +69,13 @@
 </section>
 
 <style>
-  .sheet { position: fixed; z-index: 25; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--rule); border-radius: 1rem 1rem 0 0; box-shadow: 0 -8px 24px rgb(0 0 0 / 0.1); padding-bottom: var(--safe-b); transition: transform 0.2s ease-out; }
+  .sheet { position: fixed; z-index: 25; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--rule); border-radius: 1rem 1rem 0 0; box-shadow: 0 -8px 24px rgb(0 0 0 / 0.1); padding: 0 var(--safe-r) var(--safe-b) var(--safe-l); transition: transform 0.2s ease-out; }
   .grip { display: grid; justify-items: center; gap: 0.25rem; width: 100%; min-height: 3.5rem; padding: 0.4rem 1rem 0.2rem; touch-action: none; }
   .bar { width: 2.5rem; height: 4px; border-radius: 2px; background: var(--steel); opacity: 0.6; }
   .label { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 600; font-size: 0.95rem; }
   .open .label :global(svg:last-child) { transform: rotate(180deg); }
   .list { max-height: 58dvh; overflow-y: auto; padding: 0.2rem 0.8rem 1rem; display: grid; gap: 0.2rem; overscroll-behavior: contain; }
+  .list[hidden] { display: none; }
   .item { display: grid; grid-template-columns: 1fr auto; align-items: stretch; position: relative; padding-left: 0.2rem; }
   .item::before { content: ''; position: absolute; left: 0; top: 0.3rem; bottom: 0.3rem; width: 4px; border-radius: 2px; background: var(--ink-solid); }
   .jump { display: grid; gap: 0.25rem; text-align: left; padding: 0.55rem 0.6rem 0.55rem 0.8rem; min-height: 2.75rem; }

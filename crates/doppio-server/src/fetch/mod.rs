@@ -155,6 +155,15 @@ impl std::fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
+/// A name is refused if any one of its addresses is not allowed, because the connection may
+/// use any of them.
+fn vet(policy: &AddressPolicy, addrs: &[SocketAddr]) -> Result<(), Refusal> {
+    if addrs.iter().any(|addr| !policy.allows(addr.ip())) {
+        return Err(Refusal::Blocked);
+    }
+    Ok(())
+}
+
 /// Resolves a name once per connection and refuses it if any answer is not allowed. The
 /// connection then goes to the addresses that were checked.
 struct GuardedResolver {
@@ -172,8 +181,8 @@ impl Resolve for GuardedResolver {
             if addrs.is_empty() {
                 return Err(Box::new(Refusal::NameNotFound) as _);
             }
-            if addrs.iter().any(|addr| !policy.allows(addr.ip())) {
-                return Err(Box::new(Refusal::Blocked) as _);
+            if let Err(refusal) = vet(&policy, &addrs) {
+                return Err(Box::new(refusal) as _);
             }
             Ok(Box::new(addrs.into_iter()) as Addrs)
         })
@@ -334,7 +343,7 @@ async fn finish(
     }
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(classify_body)?;
+        let chunk = chunk.map_err(|err| classify_body(err, plain))?;
         if fetched.body.len() + chunk.len() > cap {
             return Err(FetchError::TooLarge);
         }
@@ -373,10 +382,11 @@ fn classify(err: reqwest::Error) -> FetchError {
     }
 }
 
-fn classify_body(err: reqwest::Error) -> FetchError {
+/// Without a content encoding nothing is decoded, so a failure is the connection breaking.
+fn classify_body(err: reqwest::Error, plain: bool) -> FetchError {
     if err.is_timeout() {
         FetchError::Timeout
-    } else if err.is_decode() {
+    } else if err.is_decode() && !plain {
         FetchError::Undecodable
     } else {
         FetchError::Interrupted
@@ -413,6 +423,16 @@ pub type SharedFetcher = Arc<Fetcher>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_with_one_private_address_among_public_ones_is_refused() {
+        let at = |text: &str| SocketAddr::new(text.parse().expect("an address"), 0);
+        let policy = AddressPolicy::PublicOnly;
+        assert!(vet(&policy, &[at("8.8.8.8"), at("2606:4700:4700::1111")]).is_ok());
+        assert!(vet(&policy, &[at("8.8.8.8"), at("10.0.0.1")]).is_err());
+        assert!(vet(&policy, &[at("2606:4700:4700::1111"), at("::1")]).is_err());
+        assert!(vet(&AddressPolicy::AllowPrivate, &[at("10.0.0.1")]).is_ok());
+    }
 
     #[test]
     fn retry_after_reads_seconds_and_dates() {

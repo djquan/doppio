@@ -2,9 +2,12 @@
 
 mod accounts;
 mod documents;
+mod fetch;
+mod fixtures;
 mod highlights;
 mod isolation;
 mod openapi;
+mod origin;
 mod plans;
 mod process;
 mod search;

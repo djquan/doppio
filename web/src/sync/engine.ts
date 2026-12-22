@@ -1,12 +1,12 @@
 import { API_PREFIX, createApi, settle, withTimeout, type Api, type ApiFailure, type Patience, type Result } from '../api/client.ts';
 import type { Change, Document, Highlight, Subscription } from '../api/types.ts';
-import { getMeta, type OutboxEntry } from '../replica/db.ts';
+import { getMeta, REFETCH, type OutboxEntry } from '../replica/db.ts';
 import type { Replica } from '../replica/replica.ts';
 import { store, type Store } from '../lib/store.ts';
 import { backoffMs, classify, type Verdict } from './classify.ts';
 import { answerOf, DOCUMENT, requestOf, touchesOf, type Op } from './ops.ts';
-import type { Key } from './rows.ts';
-import { adoptExisting, applyServer, sweepMissing } from './writes.ts';
+import { keyOf, type Key } from './rows.ts';
+import { adoptExisting, applyServer, finishEntry, sweepMissing } from './writes.ts';
 
 export interface SyncStatus {
   phase: 'idle' | 'syncing' | 'offline' | 'retrying' | 'signed-out';
@@ -41,7 +41,6 @@ export interface Engine {
 }
 
 const CURSOR = 'cursor';
-const REFETCH = 'refetch';
 const PAGE = 500;
 const RECHECKS = 6;
 
@@ -192,37 +191,30 @@ export function createEngine(deps: EngineDeps): Engine {
     if (keys.length && (await refetchTruth(keys))) await r.db.delete('meta', REFETCH);
   }
 
-  /**
-   * Update or remove an entry after its request was answered. An entry that was edited meanwhile
-   * holds a newer request, so it always stays. Returns whether it was unedited.
-   */
-  async function finish(entry: OutboxEntry, then: 'remove' | 'keep', refetch: Key[] = []): Promise<boolean> {
-    const tx = r.db.transaction(['outbox', 'meta'], 'readwrite');
-    const outbox = tx.objectStore('outbox');
-    const current = await outbox.get(entry.seq!);
-    const unedited = current?.rev === entry.rev;
-    if (current && then === 'keep') await outbox.put({ ...current, attempts: current.attempts + 1 });
-    else if (current && !unedited) await outbox.put({ ...current, attempts: 0 });
-    else if (current) await outbox.delete(entry.seq!);
-    if (unedited && refetch.length) {
-      const queued = ((await tx.objectStore('meta').get(REFETCH)) as Key[] | undefined) ?? [];
-      await tx.objectStore('meta').put([...queued, ...refetch], REFETCH);
+  /** The row a request was answered with. */
+  function rowIn(op: Op, data: unknown): Change | undefined {
+    switch (op.type) {
+      case 'saveDocument':
+      case 'patchDocument':
+        return { type: 'document', document: data as Document };
+      case 'putHighlight':
+      case 'patchHighlight':
+        return { type: 'highlight', highlight: data as Highlight };
+      case 'putSubscription':
+      case 'patchSubscription':
+        return { type: 'subscription', subscription: data as Subscription };
+      default:
+        return undefined;
     }
-    await tx.done;
-    r.bus.emit(['outbox']);
-    return unedited;
   }
 
   /** A save or a follow of something already there answers with the existing row, under its own id. */
-  function existingRow(op: Op, json: unknown): { tempId: string; row: Change } | null {
-    if (op.type !== 'saveDocument' && op.type !== 'putSubscription') return null;
-    const found = json as Document | Subscription | undefined;
-    if (!found?.id || found.id === op.id) return null;
-    const row: Change =
-      op.type === 'saveDocument'
-        ? { type: 'document', document: found as Document }
-        : { type: 'subscription', subscription: found as Subscription };
-    return { tempId: op.id, row };
+  async function take(entry: OutboxEntry, data: unknown): Promise<void> {
+    const { op } = entry;
+    const row = rowIn(op, data);
+    const creates = op.type === 'saveDocument' || op.type === 'putSubscription';
+    if (row && creates && keyOf(row).id !== op.id) await adoptExisting(r, entry, op.id, row);
+    else await finishEntry(r, entry, { row });
   }
 
   type Flow = 'done' | 'paused' | 'retry' | 'offline';
@@ -237,9 +229,8 @@ export function createEngine(deps: EngineDeps): Engine {
       const verdict: Verdict = answer.ok ? { kind: 'done' } : classify(entry.op, answer.failure);
       switch (verdict.kind) {
         case 'done': {
-          const existing = existingRow(entry.op, answer.ok ? answer.data : undefined);
-          if (existing) await adoptExisting(r, entry, existing.tempId, existing.row);
-          else await finish(entry, 'remove');
+          if (answer.ok) await take(entry, answer.data);
+          else await finishEntry(r, entry);
           attempt = 0;
           break;
         }
@@ -247,13 +238,12 @@ export function createEngine(deps: EngineDeps): Engine {
           status.update((s) => ({ ...s, phase: 'signed-out' }));
           return 'paused';
         case 'drop': {
-          if (!(await finish(entry, 'remove', touchesOf(entry.op)))) break;
+          if (!(await finishEntry(r, entry, { refetch: touchesOf(entry.op) }))) break;
           deps.notice(verdict.message);
           await settleRefetches();
           break;
         }
         case 'retry': {
-          await finish(entry, 'keep');
           status.update((s) => ({ ...s, phase: verdict.offline ? 'offline' : 'retrying' }));
           scheduleRetry(verdict.afterMs);
           return verdict.offline ? 'offline' : 'retry';

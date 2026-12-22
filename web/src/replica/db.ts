@@ -9,6 +9,8 @@ export interface OutboxEntry {
   /** Bumped when a later edit is folded into this entry, so an in-flight send does not delete it. */
   rev: number;
   queuedAt: number;
+  /** Articles to read again after this is sent, because it may have lost for them. */
+  reread?: string[];
 }
 
 export interface ContentRow {
@@ -70,6 +72,9 @@ export async function deleteReplica(userId: string): Promise<void> {
 export async function getMeta<T>(db: Db, key: string): Promise<T | undefined> {
   return (await db.get('meta', key)) as T | undefined;
 }
+
+/** Rows whose request was dropped or may have lost, to be read again. */
+export const REFETCH = 'refetch';
 
 export const replacedBy = (id: string) => `replaced:${id}`;
 

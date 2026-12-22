@@ -12,7 +12,7 @@
   <div class="tools">
     {@render children?.()}
     {#if showSave}
-      <button type="button" class="btn quiet small save" onclick={() => openSave()}><Icon name="plus" size={20} /><span>Save a link</span></button>
+      <button type="button" class="btn quiet small save" aria-label="Save a link" onclick={() => openSave()}><Icon name="plus" size={20} /><span>Save a link</span></button>
     {/if}
   </div>
 </header>

@@ -1,9 +1,13 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
-  import type { Highlight, HighlightColor } from '../api/types.ts';
+  import { onMount, untrack } from 'svelte';
+  import type { Highlight } from '../api/types.ts';
   import { COLORS } from '../api/types.ts';
   import { rememberInk } from '../app/prefs.ts';
+  import { toast } from '../app/toasts.ts';
+  import { tooLong } from '../lib/limits.ts';
+  import { change } from './change.ts';
   import Icon from './Icon.svelte';
+  import { dropDraft, holdDraft, sayNotSaved } from './noteDraft.ts';
   import TagEditor from './TagEditor.svelte';
 
   interface Props {
@@ -12,29 +16,87 @@
     anchor: DOMRect | null;
     suggestions: string[];
     focusNote?: boolean;
-    onedit: (patch: { note?: string; color?: HighlightColor; tags?: string[] }) => void;
-    ondelete: () => void;
     onclose: () => void;
   }
-  let { highlight, anchor, suggestions, focusNote = false, onedit, ondelete, onclose }: Props = $props();
+  /** One editor belongs to one highlight for its whole life. */
+  let { highlight, anchor, suggestions, focusNote = false, onclose }: Props = $props();
 
   // svelte-ignore state_referenced_locally
+  const { id } = highlight;
+  // svelte-ignore state_referenced_locally
   let note = $state(highlight.note);
-  let root = $state<HTMLElement>();
+  /** The stored text that `note` started from. */
+  // svelte-ignore state_referenced_locally
+  let from = $state.raw(highlight.note);
+  let failed = $state('');
+  let keptBoth = $state(false);
+  let deleted = false;
+  let root = $state<HTMLDialogElement>();
   let area = $state<HTMLTextAreaElement>();
   let copied = $state(false);
 
-  function saveNote() {
-    if (note !== highlight.note) onedit({ note });
-  }
-  function close() {
-    saveNote();
-    onclose();
+  const problem = $derived(tooLong('note', note) || failed);
+  const KEPT_BOTH = 'This note was also changed on another device. Both texts are kept.';
+
+  // Follow the note while nothing was typed.
+  // svelte-ignore state_referenced_locally
+  let last = highlight.note;
+  $effect(() => {
+    const now = highlight.note;
+    if (now === last) return;
+    last = now;
+    if (untrack(() => note === from)) note = from = now;
+  });
+
+  let saving: Promise<boolean> = Promise.resolve(true);
+  /** One save after the other, so each starts from the text the one before it stored. */
+  function saveNote(): Promise<boolean> {
+    saving = saving.then(async () => {
+      if (deleted || note === from) return true;
+      const typed = note;
+      let stored = typed;
+      failed = await change(async (m) => (stored = await m.editNote(id, from, typed)));
+      if (failed) return false;
+      if (stored !== typed) keptBoth = true;
+      from = stored;
+      if (note === typed) note = stored;
+      return true;
+    });
+    return saving;
   }
 
-  onMount(async () => {
-    await tick();
-    (focusNote ? area : root?.querySelector<HTMLElement>('[aria-checked="true"]'))?.focus();
+  async function close() {
+    if (!(await saveNote())) return;
+    root?.close();
+  }
+
+  async function remove() {
+    failed = await change((m) => m.deleteHighlight(id));
+    if (failed) return;
+    deleted = true;
+    toast('Highlight deleted.');
+    root?.close();
+  }
+
+  onMount(() => {
+    root!.showModal();
+    (focusNote ? area : root!.querySelector<HTMLElement>('[aria-checked="true"]'))?.focus();
+    const leaving = () => {
+      if (note === from) return;
+      holdDraft({ id, from, to: note });
+      void saveNote().then((ok) => ok && dropDraft());
+    };
+    const hidden = () => void (document.visibilityState === 'hidden' && leaving());
+    document.addEventListener('visibilitychange', hidden);
+    addEventListener('pagehide', leaving);
+    return () => {
+      document.removeEventListener('visibilitychange', hidden);
+      removeEventListener('pagehide', leaving);
+      void saveNote().then((ok) => {
+        if (!ok) sayNotSaved(note, failed);
+        else if (keptBoth) toast(KEPT_BOTH);
+      });
+    };
   });
 
   async function copy() {
@@ -57,17 +119,21 @@
     return { left, top, w };
   });
 
+  function outside(e: PointerEvent): boolean {
+    const box = root!.getBoundingClientRect();
+    return e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom;
+  }
+
   function onkeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      e.stopPropagation();
-      close();
-    }
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    void close();
   }
 </script>
 
-<svelte:window />
-<div class="scrim" aria-hidden="true" onpointerdown={close}></div>
-<div bind:this={root} class={['editor', pos ? 'float' : 'sheet']} role="dialog" aria-label="Edit highlight" tabindex="-1" {onkeydown} style:left={pos ? `${pos.left}px` : null} style:top={pos ? `${pos.top}px` : null} style:width={pos ? `${pos.w}px` : null}>
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<dialog bind:this={root} class={['editor', pos ? 'float' : 'sheet']} aria-label="Edit highlight" {onkeydown} {onclose} oncancel={(e) => (e.preventDefault(), close())} onpointerdown={(e) => e.target === root && outside(e) && close()} style:left={pos ? `${pos.left}px` : null} style:top={pos ? `${pos.top}px` : null} style:width={pos ? `${pos.w}px` : null} style:max-height={pos ? `calc(100dvh - ${pos.top}px - 12px)` : null}>
   <blockquote>{highlight.quote.length > 160 ? highlight.quote.slice(0, 160) + '…' : highlight.quote}</blockquote>
   <div class="inks" role="radiogroup" aria-label="Color">
     {#each COLORS as c (c)}
@@ -78,33 +144,36 @@
         aria-label={c}
         data-ink={c}
         class="swatch"
-        onclick={() => {
+        onclick={async () => {
           rememberInk(c);
-          onedit({ color: c });
+          failed = await change((m) => m.editHighlight(id, { color: c }));
         }}
       ></button>
     {/each}
   </div>
   <label class="field">
     <span>Note</span>
-    <textarea class="input" bind:this={area} bind:value={note} onblur={saveNote} placeholder="Why this matters"></textarea>
+    <textarea class="input" bind:this={area} bind:value={note} onblur={saveNote} oninput={() => (failed = '')} placeholder="Why this matters"></textarea>
   </label>
+  {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+  {#if keptBoth}<p class="hint" role="status">{KEPT_BOTH}</p>{/if}
   <div class="field">
     <span>Tags</span>
-    <TagEditor tags={highlight.tags} {suggestions} label="Highlight tags" onchange={(tags) => onedit({ tags })} />
+    <TagEditor tags={highlight.tags} {suggestions} label="Highlight tags" onchange={(tags) => change((m) => m.editHighlight(id, { tags }))} />
   </div>
   <div class="row">
     <button type="button" class="btn small" onclick={copy}><Icon name="copy" size={18} />{copied ? 'Copied' : 'Copy'}</button>
-    <button type="button" class="btn small" onclick={() => { ondelete(); }}><Icon name="trash" size={18} />Delete</button>
+    <button type="button" class="btn small" onclick={remove}><Icon name="trash" size={18} />Delete</button>
     <button type="button" class="btn small primary done" onclick={close}>Done</button>
   </div>
-</div>
+</dialog>
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 40; }
-  .editor { position: fixed; z-index: 41; background: var(--raise); border: 1px solid var(--rule); box-shadow: 0 14px 40px rgb(0 0 0 / 0.22); padding: 0.9rem 1rem 1rem; display: grid; gap: 0.8rem; max-height: 80dvh; overflow-y: auto; }
+  .editor { position: fixed; margin: 0; color: inherit; background: var(--raise); border: 1px solid var(--rule); box-shadow: 0 14px 40px rgb(0 0 0 / 0.22); padding: 0.9rem 1rem 1rem; gap: 0.8rem; max-height: 80dvh; overflow-y: auto; }
+  .editor[open] { display: grid; }
+  .editor::backdrop { background: none; }
   .float { border-radius: 0.7rem; }
-  .sheet { left: 0; right: 0; bottom: 0; border-radius: 1rem 1rem 0 0; padding-bottom: calc(1rem + var(--safe-b)); animation: up 0.18s ease-out; }
+  .sheet { inset: auto 0 0; width: 100%; max-width: none; border-radius: 1rem 1rem 0 0; padding: 0.9rem calc(1rem + var(--safe-r)) calc(1rem + var(--safe-b)) calc(1rem + var(--safe-l)); animation: up 0.18s ease-out; }
   @keyframes up { from { transform: translateY(24px); opacity: 0; } }
   blockquote { font-family: var(--font-read); font-style: italic; font-size: 0.95rem; color: var(--steel); border-left: 3px solid var(--rule); padding-left: 0.7rem; }
   .inks { display: flex; gap: 0.5rem; }

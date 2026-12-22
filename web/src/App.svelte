@@ -2,7 +2,7 @@
   import { fromStore } from 'svelte/store';
   import { openSave, helpDialog } from './app/dialogs.ts';
   import { screenActions } from './app/keyctx.ts';
-  import { createMatcher, type KeyActions, type Scope } from './app/keys.ts';
+  import { createMatcher, ownsKey, type KeyActions, type Scope } from './app/keys.ts';
   import { go, route } from './app/router.ts';
   import { app, boot } from './app/session.svelte.ts';
   import { urlIn } from './lib/format.ts';
@@ -12,6 +12,7 @@
   import Nav from './ui/Nav.svelte';
   import SaveDialog from './ui/SaveDialog.svelte';
   import Toasts from './ui/Toasts.svelte';
+  import { storeDraft } from './ui/noteDraft.ts';
   import UpdatePrompt from './ui/UpdatePrompt.svelte';
   import { onMount } from 'svelte';
 
@@ -26,16 +27,17 @@
 
   onMount(() => void boot());
 
+  $effect(() => {
+    if (app.mutations) void storeDraft();
+  });
+
   const matcher = createMatcher();
 
-  function typing(t: EventTarget | null): boolean {
-    const el = t as HTMLElement | null;
-    return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
-  }
+  /** The page itself is in use, not a dialog on top of it. */
+  const pageHasKeys = () => app.phase === 'ready' && !document.querySelector('dialog[open]');
 
   function onKey(e: KeyboardEvent) {
-    if (app.phase !== 'ready' || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
-    if (document.querySelector('dialog[open]')) return;
+    if (!pageHasKeys() || e.metaKey || e.ctrlKey || e.altKey || ownsKey(e.target, e.key)) return;
     const scopes: Scope[] = [current.current.name === 'read' ? 'reader' : 'list', 'everywhere'];
     const actions: KeyActions = {
       go: (href) => go(href),
@@ -55,7 +57,7 @@
   }
 
   function onPaste(e: ClipboardEvent) {
-    if (app.phase !== 'ready' || typing(e.target)) return;
+    if (!pageHasKeys() || ownsKey(e.target, 'v')) return;
     const url = urlIn(e.clipboardData?.getData('text') ?? '');
     if (url) {
       e.preventDefault();
@@ -112,8 +114,8 @@
 
 <style>
   .boot { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 0.8rem; color: var(--steel); padding: 1rem; text-align: center; }
-  .main { min-height: 100dvh; padding-bottom: calc(var(--nav-h) + var(--safe-b) + 1rem); outline: none; }
-  .main.reading { padding-bottom: 0; }
+  .main { min-height: 100dvh; padding-bottom: calc(var(--nav-h) + var(--safe-b) + 1rem); padding-inline: var(--safe-l) var(--safe-r); outline: none; }
+  .main.reading { padding: 0; }
   @media (min-width: 900px) {
     .main { margin-left: 14.5rem; padding-bottom: 3rem; }
     .main.reading { padding-bottom: 0; }

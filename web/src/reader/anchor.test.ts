@@ -105,7 +105,7 @@ describe('paintMarks', () => {
   it('wraps a highlight that crosses elements without changing the text, and removes cleanly', () => {
     const el = body('<p>Alpha <em>beta gamma</em> delta</p><p>Epsilon</p>');
     const text = el.textContent;
-    paintMarks(el, [{ id: 'a', start: 3, end: 15, color: 'yellow', label: 'x' }]);
+    paintMarks(el, [{ id: 'a', start: 3, end: 15, color: 'yellow' }]);
     expect(el.textContent).toBe(text);
     const marks = [...el.querySelectorAll('mark[data-hid="a"]')];
     expect(marks.length).toBeGreaterThan(1);
@@ -119,8 +119,8 @@ describe('paintMarks', () => {
   it('keeps overlapping highlights separately addressable', () => {
     const el = body('<p>one two three four</p>');
     paintMarks(el, [
-      { id: 'a', start: 0, end: 7, color: 'yellow', label: '' },
-      { id: 'b', start: 4, end: 13, color: 'pink', label: '' },
+      { id: 'a', start: 0, end: 7, color: 'yellow' },
+      { id: 'b', start: 4, end: 13, color: 'pink' },
     ]);
     const text = (id: string) => [...el.querySelectorAll(`mark[data-hid="${id}"]`)].map((m) => m.textContent).join('');
     expect(text('a')).toBe('one two');
@@ -151,7 +151,7 @@ describe('paintMarks', () => {
         const ps = Array.from({ length: 1 + Math.floor(rng() * 4) }, (_, i) => {
           const a = Math.floor(rng() * text.length);
           const b = Math.min(text.length, a + 1 + Math.floor(rng() * 12));
-          return { id: `h${i}`, start: a, end: b, color: 'green' as const, label: '' };
+          return { id: `h${i}`, start: a, end: b, color: 'green' as const };
         });
         paintMarks(el, ps);
         expect(el.textContent).toBe(text);

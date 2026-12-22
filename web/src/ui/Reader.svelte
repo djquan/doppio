@@ -14,6 +14,7 @@
   import { ensureContent } from '../sync/content.ts';
   import { noticeFor, type Download } from '../reader/notice.ts';
   import { anchorFor, blockAt, blocksOf, paintMarks, resolveSpan, spanOfRange, type Placement, type Span } from '../reader/anchor.ts';
+  import { change, changeAndSay } from './change.ts';
   import HighlightEditor from './HighlightEditor.svelte';
   import Icon from './Icon.svelte';
   import MarginNotes from './MarginNotes.svelte';
@@ -104,7 +105,8 @@
   $effect(() => {
     if (d && !d.seen && !markedSeen) {
       markedSeen = true;
-      void app.mutations?.setSeen([d.id], true);
+      const opened = d.id;
+      void change((m) => m.setSeen([opened], true));
     }
   });
 
@@ -137,7 +139,7 @@
     const lost = new Set<string>();
     for (const h of list) {
       const span = resolveSpan(text, h, r.content_id);
-      if (span) placements.push({ id: h.id, ...span, color: h.color, label: `Highlight: ${h.quote.slice(0, 60)}. Press Enter to edit.` });
+      if (span) placements.push({ id: h.id, ...span, color: h.color });
       else lost.add(h.id);
     }
     paintMarks(el, placements);
@@ -207,7 +209,8 @@
     if (!d || !restored || rounded - Math.max(saved, d.progress) < 0.02 && rounded < 0.98) return;
     if (rounded <= d.progress) return;
     saved = rounded;
-    void app.mutations?.setProgress(d.id, rounded);
+    const read = d.id;
+    void change((m) => m.setProgress(read, rounded));
   }
   onMount(() => {
     const hidden = () => document.visibilityState === 'hidden' && saveProgress();
@@ -242,18 +245,18 @@
   async function createFrom(span: Span, color: HighlightColor, withNote = false) {
     const el = bodyEl;
     const r = row;
-    if (!el || !r || !app.mutations) return;
+    if (!el || !r) return;
     const { quote, anchor } = anchorFor(el.textContent ?? '', span, r.content_id);
-    const hid = await app.mutations.createHighlight({ documentId: id, quote, anchor, color });
+    let hid = '';
+    if (!(await changeAndSay(async (m) => (hid = await m.createHighlight({ documentId: id, quote, anchor, color }))))) return;
     rememberInk(color);
     getSelection()?.removeAllRanges();
     sel = null;
     if (withNote) editing = { id: hid, rect: null, focusNote: true };
   }
 
-  function markRect(hid: string): DOMRect | null {
-    return bodyEl?.querySelector(`mark[data-hid="${CSS.escape(hid)}"]`)?.getBoundingClientRect() ?? null;
-  }
+  const markOf = (hid: string) => bodyEl?.querySelector<HTMLElement>(`mark[data-hid="${CSS.escape(hid)}"]`) ?? null;
+  const markRect = (hid: string): DOMRect | null => markOf(hid)?.getBoundingClientRect() ?? null;
 
   $effect(() => {
     const e = editing;
@@ -265,6 +268,13 @@
 
   function openEditor(hid: string, rect?: DOMRect | null) {
     editing = { id: hid, rect: rect ?? markRect(hid), focusNote: false };
+  }
+
+  /** Marks are painted anew when a highlight changes, so the browser cannot give the focus back to one. */
+  function closeEditor() {
+    const hid = editing?.id;
+    editing = null;
+    if (hid) setTimeout(() => document.activeElement === document.body && markOf(hid)?.focus({ preventScroll: true }), 80);
   }
 
   function flash(hid: string) {
@@ -318,6 +328,8 @@
     const next = blocks[Math.min(blocks.length - 1, Math.max(0, i + delta))];
     if (!next) return;
     setBlock(next);
+    (next as HTMLElement).tabIndex = -1;
+    (next as HTMLElement).focus({ preventScroll: true });
     next.scrollIntoView({ block: 'center', behavior: 'auto' });
   }
 
@@ -336,8 +348,7 @@
       return s && s.start === block.span.start && s.end === block.span.end;
     });
     if (same && !withNote) {
-      await app.mutations?.deleteHighlight(same.id);
-      toast('Highlight removed.');
+      await changeAndSay((m) => m.deleteHighlight(same.id), 'Highlight removed.');
       return;
     }
     if (same) return openEditor(same.id);
@@ -349,17 +360,17 @@
     else go(origin === 'feed' ? '#/feed' : `#/${origin ?? 'inbox'}`);
   }
 
-  function relocate(to: Location) {
-    if (!d || !app.mutations) return;
+  async function relocate(to: Location) {
+    if (!d) return;
     // The reader closes before Undo is pressed, and its props are gone by then.
     const { id: moved, location, seen } = d;
     if (location === to) return;
-    void app.mutations.moveDocument(moved, to);
-    toast({ archive: 'Archived.', later: 'Saved for later.', inbox: 'Moved to inbox.', feed: 'Moved.' }[to], {
+    const said = { archive: 'Archived.', later: 'Saved for later.', inbox: 'Moved to inbox.', feed: 'Moved.' }[to];
+    const stored = await changeAndSay((m) => m.moveDocument(moved, to), said, {
       label: 'Undo',
-      run: () => void app.mutations?.undoMove(moved, { location, seen }),
+      run: () => void changeAndSay((m) => m.undoMove(moved, { location, seen })),
     });
-    if (to === 'archive') leave();
+    if (stored && to === 'archive') leave();
   }
 
   onMount(() =>
@@ -367,7 +378,10 @@
       reader: {
         back: leave,
         move_to: relocate,
-        toggleSeen: () => d && void app.mutations?.setSeen([d.id], !d.seen),
+        toggleSeen() {
+          const cur = d;
+          if (cur) void changeAndSay((m) => m.setSeen([cur.id], !cur.seen));
+        },
         highlight: () => void highlightHere(false),
         note: () => void highlightHere(true),
         block: stepBlock,
@@ -399,19 +413,20 @@
 <svelte:document onselectionchange={onSelectionChange} onpointerup={onPointerUp} />
 
 <div class={["reader", wide && "wide"]} bind:this={root}>
+  <p id="mark-hint" hidden>Highlight. Press Enter to edit.</p>
   <div class="meter" aria-hidden="true"><i style:width="{Math.round(progressNow * 100)}%"></i></div>
   <header class="top">
     <button type="button" class="btn quiet back" onclick={leave} aria-label="Back to the list"><Icon name="back" /><span>Back</span></button>
     {#if d}
       <div class="places" role="group" aria-label="Where this article lives">
         {#each places as p (p.to)}
-          <button type="button" class="place" aria-pressed={d.location === p.to} onclick={() => relocate(p.to)} title={p.label}>
+          <button type="button" class="place" aria-label={p.label} aria-pressed={d.location === p.to} onclick={() => relocate(p.to)} title={p.label}>
             <Icon name={p.icon} size={20} /><span>{p.label}</span>
           </button>
         {/each}
       </div>
       {#if d.url}
-        <a class="btn quiet small original" href={d.url} target="_blank" rel="noopener noreferrer"><Icon name="open" size={18} /><span>Open original</span></a>
+        <a class="btn quiet small original" aria-label="Open original" href={d.url} target="_blank" rel="noopener noreferrer"><Icon name="open" size={18} /><span>Open original</span></a>
       {/if}
     {/if}
   </header>
@@ -435,7 +450,7 @@
             {#if d.published_at}<span title={fullDate(d.published_at)}>{ago(d.published_at)}</span>{/if}
             {#if d.word_count}<span>{readingTime(d.word_count)}</span>{/if}
           </p>
-          <TagEditor tags={d.tags} suggestions={docTags.value} label="Article tags" onchange={(tags) => void app.mutations?.setDocumentTags(d.id, tags)} />
+          <TagEditor tags={d.tags} suggestions={docTags.value} label="Article tags" onchange={(tags) => change((m) => m.setDocumentTags(d.id, tags))} />
         </header>
 
         {#if notice}
@@ -477,19 +492,13 @@
     <SelectionBar rect={sel.rect} last={lastInk()} onpick={(c) => createFrom(sel!.span, c)} onnote={() => createFrom(sel!.span, lastInk(), true)} ondismiss={() => (getSelection()?.removeAllRanges(), (sel = null))} />
   {/if}
   {#if editingHighlight && (editing!.rect || !wide || editing!.focusNote)}
-    <HighlightEditor
+    {#key editingHighlight.id}<HighlightEditor
       highlight={editingHighlight}
       anchor={editing!.rect}
       suggestions={hlTags.value}
       focusNote={editing!.focusNote}
-      onedit={(patch) => void app.mutations?.editHighlight(editingHighlight.id, patch)}
-      ondelete={() => {
-        void app.mutations?.deleteHighlight(editingHighlight.id);
-        editing = null;
-        toast('Highlight deleted.');
-      }}
-      onclose={() => (editing = null)}
-    />
+      onclose={closeEditor}
+    />{/key}
   {/if}
 </div>
 
@@ -497,7 +506,7 @@
   .reader { min-height: 100dvh; padding-bottom: 6rem; }
   .meter { position: fixed; z-index: 12; top: 0; left: 0; right: 0; height: 3px; }
   .meter i { display: block; height: 100%; background: var(--enamel); transition: width 0.15s linear; }
-  .top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 0.3rem; padding: calc(0.4rem + var(--safe-t)) 0.6rem 0.4rem; background: color-mix(in srgb, var(--ground) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--rule); }
+  .top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 0.3rem; padding: calc(0.4rem + var(--safe-t)) calc(0.6rem + var(--safe-r)) 0.4rem calc(0.6rem + var(--safe-l)); background: color-mix(in srgb, var(--ground) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--rule); }
   .back span, .original span, .place span { display: none; }
   .places { display: flex; margin-left: auto; border: 1px solid var(--rule); border-radius: 0.55rem; overflow: hidden; }
   .place { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; min-width: 2.75rem; min-height: 2.5rem; padding: 0 0.6rem; color: var(--steel); }
@@ -505,7 +514,7 @@
   .place[aria-pressed='true'] { background: var(--enamel); color: var(--on-enamel); }
   .place:not([aria-pressed='true']):hover { background: var(--enamel-soft); color: var(--ink); }
   .original { margin-left: 0.2rem; }
-  .grid { padding: 1.4rem 1.1rem 0; }
+  .grid { padding: 1.4rem calc(1.1rem + var(--safe-r)) 0 calc(1.1rem + var(--safe-l)); }
   .column { max-width: var(--measure); margin-inline: auto; min-width: 0; }
   .title { display: grid; gap: 0.7rem; margin-bottom: 1.6rem; }
   h1 { font-family: var(--font-read); font-size: clamp(1.6rem, 5.5vw, 2.25rem); line-height: 1.15; letter-spacing: -0.012em; font-weight: 700; text-wrap: balance; font-variation-settings: 'opsz' 36; }
@@ -518,9 +527,10 @@
   .margin[hidden] { display: none; }
 
   .wide .back span, .wide .original span, .wide .place span { display: inline; }
-  .wide .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, var(--measure)) minmax(15rem, 18.5rem) minmax(0, 1fr); column-gap: 2.2rem; padding-inline: 1.5rem; }
+  .wide .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, var(--measure)) minmax(15rem, 18.5rem) minmax(0, 1fr); column-gap: 2.2rem; padding-inline: calc(1.5rem + var(--safe-l)) calc(1.5rem + var(--safe-r)); }
   .wide .column { grid-column: 2; margin: 0; max-width: none; }
   .wide .margin { grid-column: 3; padding-top: 0; }
   .reader.wide { padding-bottom: 4rem; }
-  .wide .top { padding-inline: 1rem; }
+  .wide .top { padding-inline: calc(1rem + var(--safe-l)) calc(1rem + var(--safe-r)); }
+  .body :global([data-focused-block]:focus) { outline: none; }
 </style>

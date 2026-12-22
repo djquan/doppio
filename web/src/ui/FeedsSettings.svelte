@@ -2,6 +2,7 @@
   import { settle } from '../api/client.ts';
   import type { FeedCandidate, Subscription } from '../api/types.ts';
   import { live } from '../app/live.svelte.ts';
+  import { patientFetch } from '../app/identity.ts';
   import { app } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
   import { host } from '../lib/format.ts';
@@ -79,7 +80,7 @@
   }
 
   async function exportFile() {
-    const res = await fetch('/api/v1/opml', { credentials: 'same-origin' }).catch(() => null);
+    const res = await patientFetch('/api/v1/opml').catch(() => null);
     if (!res?.ok) {
       toast('Could not export. Check your connection and try again.');
       return;

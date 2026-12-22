@@ -106,3 +106,22 @@ export function buildLibrary(): Library {
   put(sim.subscriptions, broken.id, broken);
   return { sim, contents, ids };
 }
+
+/** One saved article that only sam has. */
+export function samsLibrary(): Library {
+  const sim = new SimServer();
+  sim.now = Date.now();
+  const id = '01900000-0000-7000-8000-00000000aaaa';
+  sim.external.saveDocument(id, 'https://sam.example.org/only-sam');
+  const library: Library = { sim, contents: new Map(), ids: { first: id, margins: id, shot: id } };
+  changeDocument(library, id, { title: 'An article only sam has' });
+  return library;
+}
+
+/** Change a document on the server, as its own background work would. */
+export function changeDocument({ sim }: Library, id: string, patch: Partial<Document>): Document {
+  const row = sim.documents.get(id)!;
+  row.value = { ...row.value, ...patch };
+  row.rev = ++sim.rev;
+  return row.value;
+}

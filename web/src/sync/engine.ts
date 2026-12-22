@@ -66,6 +66,7 @@ export function createEngine(deps: EngineDeps): Engine {
   };
   const unsubscribeBus = r.bus.listen((scopes) => {
     if (scopes.includes('outbox')) void refreshPending();
+    if (scopes.includes('first-sync')) status.update((s) => ({ ...s, ready: true }));
   });
 
   async function send(op: Op): Promise<Outcome & { json?: unknown }> {
@@ -265,6 +266,7 @@ export function createEngine(deps: EngineDeps): Engine {
       if (last) {
         if (boot) await sweepMissing(r, boot);
         await r.db.put('meta', cursor, CURSOR);
+        if (boot) r.bus.emit(['first-sync']);
         return 'done';
       }
     }

@@ -180,6 +180,25 @@ describe('the engine', () => {
     expect(server.documents.get('d1')!.value.progress).toBe(0.3);
   });
 
+  it('shows the library in both tabs when only one of them did the first download', async () => {
+    const server = new SimServer();
+    server.external.saveDocument('d1', 'https://a.test/1');
+    const userId = `tabs-${Math.random()}`;
+    const tabs = await Promise.all(
+      [0, 1].map(async () => {
+        const replica = await openUserReplica(userId);
+        return { replica, engine: createEngine({ replica, fetch: server.fetch, base: 'http://doppio.test', notice: () => {} }) };
+      }),
+    );
+    await Promise.all(tabs.map((t) => t.engine.cycle({ force: true })));
+    expect(server.requests.filter((r) => r === 'GET /sync')).toHaveLength(1);
+    await expect.poll(() => tabs.map((t) => t.engine.status.get().ready)).toEqual([true, true]);
+    for (const t of tabs) {
+      t.engine.stop();
+      closeReplica(t.replica);
+    }
+  });
+
   it('two tabs for one person never flush at once', async () => {
     const server = new SimServer();
     server.external.saveDocument('d1', 'https://a.test/1');

@@ -4,7 +4,8 @@
   import { live } from '../app/live.svelte.ts';
   import { offer } from '../app/keyctx.ts';
   import { lastInk, rememberInk } from '../app/prefs.ts';
-  import { canGoBack, go } from '../app/router.ts';
+  import { patientFetch } from '../app/identity.ts';
+  import { canGoBack, go, hrefFor } from '../app/router.ts';
   import { app } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
   import { age, fullDate, host, readingTime } from '../lib/format.ts';
@@ -48,6 +49,11 @@
     if (d && !origin) origin = d.location;
   });
 
+  // A save that found the page already here has another id. Move to it.
+  $effect(() => {
+    if (d && d.id !== id) go(hrefFor({ name: 'read', id: d.id, highlight: focusHighlight }), { replace: true });
+  });
+
   $effect(() => {
     const t = d?.title;
     if (t) document.title = `${t} - Doppio`;
@@ -64,7 +70,7 @@
     const key = `${cur.id}:${cur.content_id}`;
     if (key === ensured) return;
     ensured = key;
-    void ensureContent(r, e.api, cur, { fetchImage: (u) => fetch(u, { credentials: 'same-origin' }) }).then((got) => {
+    void ensureContent(r, e.api, cur, { fetchImage: patientFetch }).then((got) => {
       unavailable = !got;
     });
   });

@@ -86,7 +86,7 @@
 {:else}
   <Nav />
   <main id="main" class={["main", current.current.name === 'read' && "reading"]} tabindex="-1">
-    {#key current.current.name === 'read' ? current.current.id : current.current.name}
+    {#key `${app.user?.id} ${current.current.name === 'read' ? current.current.id : current.current.name}`}
       {#if current.current.name === 'list'}
         {#key current.current.place}<ListScreen place={current.current.place} />{/key}
       {:else if current.current.name === 'read'}

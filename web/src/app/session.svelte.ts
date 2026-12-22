@@ -1,16 +1,16 @@
-import { createApi, settle, type ApiFailure } from '../api/client.ts';
+import { settle, type ApiFailure } from '../api/client.ts';
 import type { User } from '../api/types.ts';
 import { deleteReplica } from '../replica/db.ts';
 import { closeReplica, openUserReplica, type Replica } from '../replica/replica.ts';
 import { syncContent, DEFAULT_BUDGET, IMAGE_CACHE } from '../sync/content.ts';
 import { createEngine, type Engine, type SyncStatus } from '../sync/engine.ts';
 import { createMutations, type Mutations } from '../sync/mutations.ts';
+import { askWhoIsSignedIn, cachedUser, fetchAs, onUserChange, patientFetch, publicApi, signInWith, signOut } from './identity.ts';
 import { go, route } from './router.ts';
-import { toast } from './toasts.ts';
+import { toast, toasts } from './toasts.ts';
 
 export type Phase = 'boot' | 'unreachable' | 'setup' | 'login' | 'ready';
 
-const USER_KEY = 'doppio.user';
 const BUDGET_KEY = 'doppio.offlineBudget';
 
 export function offlineBudget(): number {
@@ -35,36 +35,27 @@ class App {
 
 export const app = new App();
 
-const api = createApi((...a) => fetch(...a), location.origin);
-
-function cachedUser(): User | null {
-  try {
-    return JSON.parse(localStorage.getItem(USER_KEY) ?? 'null');
-  } catch {
-    return null;
-  }
-}
-
 let stopTriggers: (() => void) | null = null;
 let unsubscribeStatus: (() => void) | null = null;
 
 async function activate(user: User): Promise<void> {
   if (app.user?.id === user.id && app.phase === 'ready') return;
   await deactivate();
-  localStorage.setItem(USER_KEY, JSON.stringify(user));
   const replica = await openUserReplica(user.id);
   const engine = createEngine({
     replica,
-    fetch: (...a) => fetch(...a),
+    fetch: fetchAs(user.id, () => void followUser()),
     base: location.origin,
     notice: (m) => toast(m),
     afterSync: async (a, r) => {
       const prefetch = () =>
         syncContent(r, a, {
           budget: offlineBudget(),
-          fetchImage: (u) => fetch(u, { credentials: 'same-origin' }),
+          fetchImage: patientFetch,
           caches: typeof caches === 'undefined' ? undefined : caches,
-          online: () => navigator.onLine,
+          online: () => navigator.onLine && app.replica === r,
+        }).catch((e) => {
+          if (app.replica === r) console.error('prefetch failed', e);
         });
       const locks = navigator.locks;
       if (!locks) void prefetch();
@@ -78,6 +69,7 @@ async function activate(user: User): Promise<void> {
   app.signedOut = false;
   unsubscribeStatus = engine.status.subscribe((s) => {
     app.status = s;
+    if (s.phase === 'signed-out' && !app.signedOut) void offerSetup();
     app.signedOut = s.phase === 'signed-out';
   });
   stopTriggers = installTriggers(engine);
@@ -94,6 +86,7 @@ async function deactivate(): Promise<void> {
   if (app.replica) closeReplica(app.replica);
   app.engine = app.replica = app.mutations = null;
   app.user = null;
+  toasts.set([]);
 }
 
 function installTriggers(engine: Engine): () => void {
@@ -113,63 +106,89 @@ function installTriggers(engine: Engine): () => void {
   };
 }
 
+let switching: Promise<void> = Promise.resolve();
+
+/** Open this person's library, or the sign in screen. One change finishes before the next starts. */
+function show(user: User | null): Promise<void> {
+  switching = switching
+    .catch(() => {})
+    .then(async () => {
+      if (user) return activate(user);
+      await deactivate();
+      app.phase = 'login';
+      const r = route.get();
+      if (r.name !== 'join' && r.name !== 'login') go('#/login', { replace: true });
+    });
+  return switching;
+}
+
+let following: Promise<void> | null = null;
+
+/** Another tab changed who is signed in, so this one stops and follows. */
+function followUser(): Promise<void> {
+  following ??= (async () => {
+    const before = app.user;
+    for (let user = cachedUser(); user?.id !== app.user?.id; user = cachedUser()) {
+      app.engine?.stop();
+      await show(user);
+    }
+    if (!app.user || app.user.id === before?.id) return;
+    go('#/inbox', { replace: true });
+    if (before) toast(`This browser is now signed in as ${app.user.username}.`);
+  })().finally(() => (following = null));
+  return following;
+}
+
+/** The server may have been set up afresh since this browser last saw it. */
+async function offerSetup(): Promise<boolean> {
+  const status = await settle<{ setup_required: boolean }>(publicApi.GET('/api/v1/status'));
+  if (!status.ok || !status.data.setup_required) return false;
+  await deactivate();
+  app.phase = 'setup';
+  go('#/setup', { replace: true });
+  return true;
+}
+
+/** Someone who was here before gets their library at once. The engine finds out if the session ended. */
 export async function boot(): Promise<void> {
-  const status = await settle<{ setup_required: boolean }>(api.GET('/api/v1/status'));
-  if (status.ok && status.data.setup_required) {
-    app.phase = 'setup';
-    go('#/setup', { replace: true });
-    return;
-  }
-  const me = await settle<User>(api.GET('/api/v1/me'));
-  if (me.ok) return activate(me.data);
-  if (me.failure.status === 401) {
-    app.phase = 'login';
-    const r = route.get();
-    if (r.name !== 'join' && r.name !== 'login') go('#/login', { replace: true });
-    return;
-  }
+  onUserChange(() => void followUser());
   const user = cachedUser();
-  if (user) return activate(user);
+  if (user && route.get().name !== 'join') return show(user);
+  const [fresh, me] = await Promise.all([offerSetup(), askWhoIsSignedIn()]);
+  if (fresh) return;
+  if (me.ok) return show(me.data);
+  if (me.failure.status === 401) return show(null);
+  if (user) return show(user);
   app.failure = me.failure;
   app.phase = 'unreachable';
 }
 
-export async function login(username: string, password: string): Promise<ApiFailure | null> {
-  const res = await settle<User>(api.POST('/api/v1/session', { body: { username, password } }));
+const signIn = async (request: Parameters<typeof signInWith>[0]): Promise<ApiFailure | null> => {
+  const res = await signInWith(request);
   if (!res.ok) return res.failure;
   await finishAuth(res.data);
   return null;
-}
+};
 
-export async function finishAuth(user: User): Promise<void> {
-  const resuming = app.phase === 'ready' && app.user?.id === user.id;
-  if (resuming) {
+async function finishAuth(user: User): Promise<void> {
+  if (app.phase === 'ready' && app.user?.id === user.id) {
     app.signedOut = false;
     void app.engine?.cycle({ force: true });
   } else {
-    await activate(user);
+    await show(user);
   }
   const r = route.get();
   if (r.name === 'login' || r.name === 'setup' || r.name === 'join') go('#/inbox', { replace: true });
 }
 
-export async function setup(token: string, username: string, password: string): Promise<ApiFailure | null> {
-  const res = await settle<User>(api.POST('/api/v1/setup', { body: { setup_token: token, username, password } }));
-  if (!res.ok) return res.failure;
-  const login = await settle<User>(api.POST('/api/v1/session', { body: { username, password } }));
-  if (!login.ok) return login.failure;
-  await finishAuth(login.data);
-  return null;
-}
+export const login = (username: string, password: string) =>
+  signIn(() => settle(publicApi.POST('/api/v1/session', { body: { username, password } })));
 
-export async function join(code: string, username: string, password: string): Promise<ApiFailure | null> {
-  const res = await settle<User>(api.POST('/api/v1/invites/accept', { body: { code, username, password } }));
-  if (!res.ok) return res.failure;
-  const session = await settle<User>(api.POST('/api/v1/session', { body: { username, password } }));
-  if (!session.ok) return session.failure;
-  await finishAuth(session.data);
-  return null;
-}
+export const setup = (token: string, username: string, password: string) =>
+  signIn(() => settle(publicApi.POST('/api/v1/setup', { body: { setup_token: token, username, password } })));
+
+export const join = (code: string, username: string, password: string) =>
+  signIn(() => settle(publicApi.POST('/api/v1/invites/accept', { body: { code, username, password } })));
 
 export async function pendingCount(): Promise<number> {
   return app.replica ? app.replica.db.count('outbox') : 0;
@@ -178,16 +197,14 @@ export async function pendingCount(): Promise<number> {
 /** Delete this person's local copy and end the session. */
 export async function logout(): Promise<{ serverReached: boolean }> {
   const user = app.user;
-  const res = await settle<undefined>(api.DELETE('/api/v1/session'));
-  await deactivate();
+  app.engine?.stop();
+  const res = await signOut();
+  await show(null);
   if (user) await deleteReplica(user.id);
-  localStorage.removeItem(USER_KEY);
   try {
     await caches.delete(IMAGE_CACHE);
   } catch {
     /* no cache storage */
   }
-  app.phase = 'login';
-  go('#/login');
   return { serverReached: res.ok || res.failure.status !== 'network' };
 }

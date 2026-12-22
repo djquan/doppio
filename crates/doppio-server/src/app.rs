@@ -1,6 +1,7 @@
 use std::net::SocketAddr;
 use std::ops::Deref;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
@@ -91,6 +92,9 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
+/// Docker waits ten seconds before it kills the process.
+const REQUEST_GRACE: Duration = Duration::from_secs(3);
+
 pub struct Server {
     pub addr: SocketAddr,
     pub store: Store,
@@ -149,16 +153,22 @@ impl Server {
         })
     }
 
-    /// Stops accepting, lets requests in flight and background writes finish, and returns.
+    /// Stops accepting, lets requests in flight and background writes finish, and returns. A
+    /// request that is still going after `REQUEST_GRACE` is cut off.
     pub async fn stop(mut self) -> Result<()> {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
-        let served = self
-            .task
-            .await
-            .map_err(|_| Error::internal("the server task panicked"))?
-            .map_err(|err| Error::internal(err.to_string()));
+        let served = match tokio::time::timeout(REQUEST_GRACE, &mut self.task).await {
+            Ok(ended) => ended
+                .map_err(|_| Error::internal("the server task panicked"))?
+                .map_err(|err| Error::internal(err.to_string())),
+            Err(_) => {
+                tracing::warn!("a request was still open at shutdown");
+                self.task.abort();
+                Ok(())
+            }
+        };
         self.work.shutdown().await;
         served
     }
@@ -169,7 +179,7 @@ pub async fn run(config: Config) -> Result<()> {
     let server = Server::start(config).await?;
     tracing::info!(addr = %server.addr, "listening");
     if let Some(token) = &server.setup_token {
-        tracing::info!("no account exists yet. Open the app and use this setup token: {token}");
+        println!("No account exists yet. Open the app and use this setup token: {token}");
     }
     shutdown_signal().await;
     tracing::info!("shutting down");

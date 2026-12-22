@@ -401,6 +401,31 @@ async fn too_many_wrong_passwords_lock_the_name_out_even_for_the_right_one() {
 }
 
 #[tokio::test]
+async fn guessing_passwords_all_at_once_does_not_get_past_the_limit() {
+    let server = TestServer::start().await;
+    server.admin("alice").await;
+    let client = reqwest::Client::new();
+    let guesses: Vec<_> = (0..40)
+        .map(|n| {
+            let request = client
+                .post(format!("{}/api/v1/session", server.base()))
+                .json(&json!({"username": "alice", "password": format!("wrong guess {n}")}));
+            tokio::spawn(async move { request.send().await.unwrap().status() })
+        })
+        .collect();
+    let mut checked = 0;
+    for guess in guesses {
+        if guess.await.unwrap() == StatusCode::UNAUTHORIZED {
+            checked += 1;
+        }
+    }
+    assert!(
+        (1..=10).contains(&checked),
+        "{checked} guesses were checked"
+    );
+}
+
+#[tokio::test]
 async fn guessing_invite_codes_is_rate_limited() {
     let server = TestServer::start().await;
     server.admin("alice").await;

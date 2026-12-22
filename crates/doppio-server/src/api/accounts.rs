@@ -82,13 +82,13 @@ async fn setup(
 ) -> Result<impl IntoResponse> {
     refuse_cross_site(&headers)?;
     let key = format!("invite:{}", peer.ip());
-    app.invites_by_address.check(&key)?;
     let username = check_username(&request.username)?;
     check_password(&request.password)?;
+    app.invites_by_address.attempt(&key)?;
     if !app.setup_token_matches(&request.setup_token) {
-        app.invites_by_address.record_failure(&key);
         return Err(Error::forbidden("that is not the setup token"));
     }
+    app.invites_by_address.forgive(&key);
     let hash = app.hasher.hash(request.password).await?;
     let user_id = Uuid::now_v7();
     let name = username.clone();
@@ -125,8 +125,11 @@ async fn login(
     refuse_cross_site(&headers)?;
     let user_key = format!("user:{}", request.username.trim().to_lowercase());
     let address_key = format!("address:{}", peer.ip());
-    app.login_by_user.check(&user_key)?;
-    app.login_by_address.check(&address_key)?;
+    app.login_by_address.attempt(&address_key)?;
+    if let Err(locked) = app.login_by_user.attempt(&user_key) {
+        app.login_by_address.forgive(&address_key);
+        return Err(locked);
+    }
 
     let name = request.username.trim().to_owned();
     let found = app
@@ -145,11 +148,10 @@ async fn login(
         }
     };
     let Some(user) = found.filter(|_| verified) else {
-        app.login_by_user.record_failure(&user_key);
-        app.login_by_address.record_failure(&address_key);
         return Err(Error::unauthorized_with("wrong username or password"));
     };
     app.login_by_user.clear(&user_key);
+    app.login_by_address.forgive(&address_key);
     let cookie = start_session(&app, &headers, user.id).await?;
     Ok((StatusCode::OK, cookie, Json(user.to_api())))
 }
@@ -198,15 +200,15 @@ async fn change_password(
 ) -> Result<StatusCode> {
     check_password(&request.new_password)?;
     let key = format!("user:{}", auth.user.username.to_lowercase());
-    app.login_by_user.check(&key)?;
+    app.login_by_user.attempt(&key)?;
     let current = app
         .hasher
         .verify(request.current_password, auth.user.password_hash.clone())
         .await?;
     if !current {
-        app.login_by_user.record_failure(&key);
         return Err(Error::forbidden("the current password is wrong"));
     }
+    app.login_by_user.forgive(&key);
     let hash = app.hasher.hash(request.new_password).await?;
     let (user_id, keep) = (auth.user.id, auth.session);
     app.store
@@ -257,9 +259,9 @@ async fn accept_invite(
 ) -> Result<impl IntoResponse> {
     refuse_cross_site(&headers)?;
     let key = format!("invite:{}", peer.ip());
-    app.invites_by_address.check(&key)?;
     let username = check_username(&request.username)?;
     check_password(&request.password)?;
+    app.invites_by_address.attempt(&key)?;
     let hash = app.hasher.hash(request.password).await?;
 
     let code_hash = hash_secret(request.code.trim());
@@ -272,12 +274,10 @@ async fn accept_invite(
             store::create_user(tx, user_id, &name, &hash, false, false, now)
         })
         .await;
-    if let Err(err) = made {
-        if err.code == ErrorCode::NotFound {
-            app.invites_by_address.record_failure(&key);
-        }
-        return Err(err);
+    if !matches!(&made, Err(err) if err.code == ErrorCode::NotFound) {
+        app.invites_by_address.forgive(&key);
     }
+    made?;
     let cookie = start_session(&app, &headers, user_id).await?;
     let user = User {
         id: user_id,

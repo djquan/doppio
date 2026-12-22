@@ -18,7 +18,7 @@ fn doppio(dir: &std::path::Path, port: u16) -> Command {
         .env("DOPPIO_DATA_DIR", dir)
         .env("DOPPIO_LISTEN", format!("127.0.0.1:{port}"))
         .env_remove("DOPPIO_WEB_DIR")
-        .env_remove("RUST_LOG");
+        .env("RUST_LOG", "warn");
     command
 }
 
@@ -63,25 +63,36 @@ fn the_binary_serves_prints_the_setup_token_answers_health_and_exits_cleanly_on_
         "health succeeds against a running server"
     );
 
+    use std::io::Write;
+    let mut stalled = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stalled
+        .write_all(b"POST /api/v1/session HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n{")
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+
     let signal = Command::new("kill")
         .args(["-TERM", &serve.id().to_string()])
         .status()
         .unwrap();
     assert!(signal.success());
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
     let status = loop {
         if let Some(status) = serve.try_wait().unwrap() {
             break status;
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "the server ignored SIGTERM"
+            "docker kills a server that takes ten seconds to stop"
         );
         std::thread::sleep(Duration::from_millis(50));
     };
     assert!(
         status.success(),
         "a graceful shutdown exits 0, got {status}"
+    );
+    assert!(
+        !dir.join("doppio.db-wal").exists(),
+        "after a clean stop the one database file is the whole library"
     );
     std::fs::remove_dir_all(&dir).ok();
 }

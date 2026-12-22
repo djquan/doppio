@@ -52,8 +52,10 @@ pub struct Store {
 }
 
 struct Inner {
-    writer: Mutex<Connection>,
     readers: Mutex<Vec<Connection>>,
+    /// Dropped after the readers. The last connection to close folds the write-ahead log into
+    /// the database file, and a read-only one cannot.
+    writer: Mutex<Connection>,
     permits: Arc<Semaphore>,
     path: PathBuf,
 }
@@ -68,7 +70,7 @@ impl Store {
         let mut writer = Connection::open(path)?;
         writer.execute_batch(
             "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;
+             PRAGMA synchronous = FULL;
              PRAGMA foreign_keys = ON;
              PRAGMA busy_timeout = 5000;",
         )?;

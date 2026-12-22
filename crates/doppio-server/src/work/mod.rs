@@ -61,7 +61,7 @@ impl Default for Tuning {
             concurrency: 8,
             per_host: 2,
             idle_wait: Duration::from_secs(5),
-            shutdown_grace: Duration::from_secs(25),
+            shutdown_grace: Duration::from_secs(5),
             hold: Duration::from_secs(10 * 60),
             interactive_timeout: Duration::from_secs(30),
         }

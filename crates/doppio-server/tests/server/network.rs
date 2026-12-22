@@ -1400,3 +1400,35 @@ async fn an_absurd_retry_after_from_a_page_or_a_feed_is_held_to_a_day_and_does_n
     assert_eq!(origin.hit_count("/page"), 2, "a day, not forever");
     assert_eq!(origin.hit_count("/feed"), 3, "the feed was asked again within a day too");
 }
+
+#[tokio::test]
+async fn looking_up_or_following_a_feed_does_not_wait_behind_a_backlog_of_background_polls() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    let mut outlines = String::new();
+    for n in 0..40 {
+        origin.set(
+            &format!("/f{n}"),
+            Route::feed(feed_xml("Backlog", &format!("q{n}"), 1, &long_body())).delay(Duration::from_millis(200)),
+        );
+        outlines += &format!("<outline type=\"rss\" text=\"F{n}\" xmlUrl=\"{}\"/>", origin.url(&format!("/f{n}")));
+    }
+    let opml = format!("<?xml version=\"1.0\"?><opml version=\"2.0\"><body>{outlines}</body></opml>");
+    alice.send(alice.request(reqwest::Method::POST, "/opml").header("content-type", "text/x-opml").body(opml)).await;
+    origin.set("/mine", Route::feed(feed_xml("Mine", "m", 1, &long_body())));
+
+    let background = {
+        let work = server.server().work.clone();
+        tokio::spawn(async move { work.settle().await })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let started = std::time::Instant::now();
+    let found = alice.post("/subscriptions/discover", &json!({"url": origin.url("/mine")})).await;
+    assert_eq!(found.status, StatusCode::OK);
+    let (status, _) = subscribe(&alice, &origin.url("/mine")).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    assert!(!background.is_finished(), "the backlog was still being worked through");
+    background.await.unwrap();
+}

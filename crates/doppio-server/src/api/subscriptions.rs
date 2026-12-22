@@ -43,7 +43,11 @@ async fn discover(
     ApiJson(request): ApiJson<DiscoverRequest>,
 ) -> Result<Json<Vec<FeedCandidate>>> {
     let url = address_of(&request.url)?;
-    Ok(Json(discovery::discover(&app.work, url).await?))
+    Ok(Json(
+        app.work
+            .within(discovery::discover(&app.work, url))
+            .await?,
+    ))
 }
 
 /// An address a person typed, with `https://` added if they left the scheme off.
@@ -132,7 +136,10 @@ async fn subscribe(
     let feed_id = match known {
         Some(feed_id) => feed_id,
         None => {
-            let fetched = discovery::fetch_new_feed(&app.work, &feed_url).await?;
+            let fetched = app
+                .work
+                .within(discovery::fetch_new_feed(&app.work, &feed_url))
+                .await?;
             app.store
                 .write(move |tx| {
                     let name = fetched.title.as_deref().unwrap_or(&fetched.url).to_owned();

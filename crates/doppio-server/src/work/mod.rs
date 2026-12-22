@@ -46,6 +46,8 @@ pub struct Tuning {
     pub shutdown_grace: Duration,
     /// How long an item is left alone after its result could not be saved.
     pub hold: Duration,
+    /// All of one request a person waits for, such as looking up a feed.
+    pub interactive_timeout: Duration,
 }
 
 impl Default for Tuning {
@@ -61,6 +63,7 @@ impl Default for Tuning {
             idle_wait: Duration::from_secs(5),
             shutdown_grace: Duration::from_secs(25),
             hold: Duration::from_secs(10 * 60),
+            interactive_timeout: Duration::from_secs(30),
         }
     }
 }
@@ -131,6 +134,8 @@ struct Inner {
     fetcher: Fetcher,
     extractor: Extractor,
     limiter: Limiter,
+    /// For requests a person is waiting on, so a backlog of background work does not delay them.
+    interactive: Limiter,
     tuning: Tuning,
     images: ImageCache,
     retention_days: u32,
@@ -159,6 +164,7 @@ impl Work {
         let extractor = Extractor::new(SignedImages::new(key));
         let tuning = runtime.tuning;
         let limiter = Limiter::new(tuning.concurrency, tuning.per_host);
+        let interactive = Limiter::new(tuning.concurrency, tuning.per_host * 2);
         let images = ImageCache::open(
             config.data_dir.join("images"),
             config.image_cache_bytes,
@@ -171,6 +177,7 @@ impl Work {
             fetcher,
             extractor,
             limiter,
+            interactive,
             tuning,
             images,
             retention_days: config.feed_retention_days,
@@ -428,10 +435,19 @@ impl Work {
     ) -> std::result::Result<crate::fetch::Fetched, crate::fetch::FetchError> {
         let _places = self
             .0
-            .limiter
+            .interactive
             .acquire(&crate::fetch::host_of(url))
             .await
             .ok_or(crate::fetch::FetchError::Connect)?;
         self.0.fetcher.get(url, kind, conditional).await
+    }
+}
+
+impl Work {
+    /// Runs what a person is waiting for under one overall time limit.
+    pub async fn within<T>(&self, work: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+        tokio::time::timeout(self.0.tuning.interactive_timeout, work)
+            .await
+            .unwrap_or_else(|_| Err(Error::upstream("The site took too long to answer.")))
     }
 }

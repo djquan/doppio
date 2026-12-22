@@ -12,12 +12,14 @@ use uuid::Uuid;
 
 use crate::api::types::{ContentState, DocumentKind, DocumentSource, Location};
 use crate::app::Server;
+use crate::clock::Clock;
 use crate::config::Config;
 use crate::now_ms;
 use crate::store::{
     NewContent, NewDocument, NewFeedEntry, NewHighlight, NewSubscription, Store, insert_content,
     insert_document, insert_feed_entry, insert_subscription, put_highlight, upsert_feed,
 };
+use crate::work::Runtime;
 
 pub const PASSWORD: &str = "correct horse battery";
 
@@ -26,23 +28,43 @@ pub struct TestServer {
     pub client: reqwest::Client,
     pub dir: PathBuf,
     pub web_dir: Option<PathBuf>,
+    /// Moves the time the background work goes by.
+    pub clock: Clock,
+    config: Config,
+    runtime: Runtime,
 }
 
 impl TestServer {
+    /// A server whose background loop is off and whose clock stands still. Tests move the
+    /// clock and call `settle` to run what has come due.
     pub async fn start() -> Self {
-        Self::start_with(None).await
+        Self::start_custom(|_, _| {}).await
     }
 
     pub async fn start_with(web_dir: Option<PathBuf>) -> Self {
+        Self::start_custom(|config, _| config.web_dir = web_dir).await
+    }
+
+    pub async fn start_custom(tweak: impl FnOnce(&mut Config, &mut Runtime)) -> Self {
         let dir = std::env::temp_dir().join(format!("doppio-test-{}", Uuid::now_v7()));
-        let config = Config {
+        let mut config = Config {
             data_dir: dir.clone(),
             listen: "127.0.0.1:0".parse().expect("an address"),
-            web_dir: web_dir.clone(),
+            web_dir: None,
             feed_retention_days: 90,
             allow_private_network: true,
+            image_cache_bytes: 256 * 1024 * 1024,
         };
-        let server = Server::start(config).await.expect("the server starts");
+        let clock = Clock::manual(now_ms());
+        let mut runtime = Runtime {
+            clock: clock.clone(),
+            background: false,
+            ..Runtime::production()
+        };
+        tweak(&mut config, &mut runtime);
+        let server = Server::start_with(config.clone(), runtime.clone())
+            .await
+            .expect("the server starts");
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -51,8 +73,20 @@ impl TestServer {
             server: Some(server),
             client,
             dir,
-            web_dir,
+            web_dir: config.web_dir.clone(),
+            clock,
+            config,
+            runtime,
         }
+    }
+
+    /// Runs the background work that is due now, and what that makes due, until none is left.
+    pub async fn settle(&self) {
+        self.server().work.settle().await;
+    }
+
+    pub fn advance(&self, by: i64) {
+        self.clock.advance(by);
     }
 
     pub fn server(&self) -> &Server {
@@ -148,14 +182,11 @@ impl TestServer {
         if let Some(server) = self.server.take() {
             server.stop().await.expect("the server stops");
         }
-        let config = Config {
-            data_dir: self.dir.clone(),
-            listen: "127.0.0.1:0".parse().expect("an address"),
-            web_dir: self.web_dir.clone(),
-            feed_retention_days: 90,
-            allow_private_network: true,
-        };
-        self.server = Some(Server::start(config).await.expect("the server restarts"));
+        self.server = Some(
+            Server::start_with(self.config.clone(), self.runtime.clone())
+                .await
+                .expect("the server restarts"),
+        );
     }
 }
 

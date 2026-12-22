@@ -70,9 +70,9 @@ impl Error {
         Self::new(ErrorCode::Internal, message)
     }
 
-    /// For endpoints that belong to a later piece of work.
-    pub fn not_implemented(what: &'static str) -> Self {
-        Self::new(ErrorCode::Internal, format!("not implemented yet: {what}"))
+    /// A site this request depends on failed or refused.
+    pub fn upstream(message: impl Into<Cow<'static, str>>) -> Self {
+        Self::new(ErrorCode::Upstream, message)
     }
 
     pub fn status(&self) -> StatusCode {

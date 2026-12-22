@@ -1,0 +1,461 @@
+//! Background work. It is found by looking at the database, so a crash loses nothing: a feed
+//! is due when its time has passed, and a page is waiting while its row is there.
+
+mod images;
+mod limiter;
+mod pages;
+mod polls;
+mod retention;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use tokio::sync::Notify;
+use tokio::task::{JoinHandle, JoinSet};
+
+pub use images::{Image, ImageCache, ImageError};
+use limiter::Limiter;
+pub use polls::{describe, describe_status};
+
+use crate::api::types::Millis;
+use crate::clock::Clock;
+use crate::config::Config;
+use crate::error::{Error, Result};
+use crate::extract::{Extractor, SignedImages};
+use crate::fetch::{AddressPolicy, FetchLimits, Fetcher};
+use crate::store::{self, Store};
+
+const DAY_MS: Millis = 24 * 60 * 60 * 1000;
+/// How many due items one pass starts at most.
+const PASS: usize = 500;
+
+#[derive(Debug, Clone)]
+pub struct Tuning {
+    pub poll_interval: Duration,
+    pub max_interval: Duration,
+    /// Everything about one poll: the fetch, reading the feed, and sanitizing it.
+    pub poll_timeout: Duration,
+    /// How long after each failure a page is tried again. Three retries, then it has failed.
+    pub page_retries: [Duration; 3],
+    pub concurrency: usize,
+    pub per_host: usize,
+    /// How often the background loop looks for due work when nothing wakes it.
+    pub idle_wait: Duration,
+    pub shutdown_grace: Duration,
+    /// How long an item is left alone after its result could not be saved.
+    pub hold: Duration,
+    /// All of one request a person waits for, such as looking up a feed.
+    pub interactive_timeout: Duration,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        let hours = |n: u64| Duration::from_secs(n * 3600);
+        Self {
+            poll_interval: Duration::from_secs(30 * 60),
+            max_interval: hours(24),
+            poll_timeout: Duration::from_secs(60),
+            page_retries: [hours(1), hours(3), hours(8)],
+            concurrency: 8,
+            per_host: 2,
+            idle_wait: Duration::from_secs(5),
+            shutdown_grace: Duration::from_secs(25),
+            hold: Duration::from_secs(10 * 60),
+            interactive_timeout: Duration::from_secs(30),
+        }
+    }
+}
+
+/// What a server runs on. Production uses the defaults. Tests move the clock, change the
+/// limits, and drive the work by hand.
+#[derive(Clone)]
+pub struct Runtime {
+    pub clock: Clock,
+    pub limits: FetchLimits,
+    /// Overrides what `DOPPIO_ALLOW_PRIVATE_NETWORK` would choose.
+    pub policy: Option<AddressPolicy>,
+    pub tuning: Tuning,
+    /// Run the loop that finds due work. Tests turn it off and call `settle`.
+    pub background: bool,
+}
+
+impl Runtime {
+    pub fn production() -> Self {
+        Self {
+            clock: Clock::system(),
+            limits: FetchLimits::default(),
+            policy: None,
+            tuning: Tuning::default(),
+            background: true,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Running {
+    feeds: HashSet<i64>,
+    pages: HashSet<i64>,
+    /// Items whose last attempt could not be recorded, and when to try them again. Kept in
+    /// memory because the database is what failed.
+    held: HashMap<Key, Millis>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Key {
+    Feed(i64),
+    Page(i64),
+}
+
+struct Release {
+    work: Work,
+    key: Key,
+}
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        let mut running = self
+            .work
+            .0
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match self.key {
+            Key::Feed(id) => running.feeds.remove(&id),
+            Key::Page(id) => running.pages.remove(&id),
+        };
+    }
+}
+
+struct Inner {
+    store: Store,
+    clock: Clock,
+    fetcher: Fetcher,
+    extractor: Extractor,
+    limiter: Limiter,
+    /// For requests a person is waiting on, so a backlog of background work does not delay them.
+    interactive: Limiter,
+    tuning: Tuning,
+    images: ImageCache,
+    retention_days: u32,
+    wake: Notify,
+    stop: Notify,
+    stopping: AtomicBool,
+    running: Mutex<Running>,
+    tasks: tokio::sync::Mutex<JoinSet<()>>,
+    looping: Mutex<Option<JoinHandle<()>>>,
+    last_retention: Mutex<Option<Millis>>,
+}
+
+#[derive(Clone)]
+pub struct Work(Arc<Inner>);
+
+impl Work {
+    pub async fn start(store: Store, config: &Config, runtime: Runtime) -> Result<Self> {
+        let policy = runtime.policy.unwrap_or(if config.allow_private_network {
+            AddressPolicy::AllowPrivate
+        } else {
+            AddressPolicy::PublicOnly
+        });
+        let fetcher = Fetcher::new(policy, runtime.limits)
+            .map_err(|_| Error::internal("the fetcher could not start"))?;
+        let key = store.write(store::image_key).await?;
+        let extractor = Extractor::new(SignedImages::new(key));
+        let tuning = runtime.tuning;
+        let limiter = Limiter::new(tuning.concurrency, tuning.per_host);
+        let interactive = Limiter::new(tuning.concurrency, tuning.per_host * 2);
+        let images = ImageCache::open(
+            config.data_dir.join("images"),
+            config.image_cache_bytes,
+            fetcher.clone(),
+        )
+        .await?;
+        let work = Self(Arc::new(Inner {
+            store,
+            clock: runtime.clock,
+            fetcher,
+            extractor,
+            limiter,
+            interactive,
+            tuning,
+            images,
+            retention_days: config.feed_retention_days,
+            wake: Notify::new(),
+            stop: Notify::new(),
+            stopping: AtomicBool::new(false),
+            running: Mutex::new(Running::default()),
+            tasks: tokio::sync::Mutex::new(JoinSet::new()),
+            looping: Mutex::new(None),
+            last_retention: Mutex::new(None),
+        }));
+        if runtime.background {
+            let handle = tokio::spawn(work.clone().run_loop());
+            *work
+                .0
+                .looping
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(handle);
+        }
+        Ok(work)
+    }
+
+    pub fn clock(&self) -> &Clock {
+        &self.0.clock
+    }
+
+    pub fn fetcher(&self) -> &Fetcher {
+        &self.0.fetcher
+    }
+
+    pub fn extractor(&self) -> &Extractor {
+        &self.0.extractor
+    }
+
+    pub fn images(&self) -> &ImageCache {
+        &self.0.images
+    }
+
+    pub fn tuning(&self) -> &Tuning {
+        &self.0.tuning
+    }
+
+    /// Tells the loop there is new work.
+    pub fn wake(&self) {
+        self.0.wake.notify_one();
+    }
+
+    /// Starts everything that is due and not already running. Returns how many it started.
+    pub async fn start_due(&self) -> Result<usize> {
+        if self.0.stopping.load(Ordering::SeqCst) {
+            return Ok(0);
+        }
+        let now = self.0.clock.now();
+        let (feeds, pages) = self
+            .0
+            .store
+            .read(move |conn| {
+                Ok((
+                    store::due_feeds(conn, now, PASS)?,
+                    store::due_page_fetches(conn, now, PASS)?,
+                ))
+            })
+            .await?;
+        let mut started = 0;
+        let mut tasks = self.0.tasks.lock().await;
+        for feed in feeds {
+            if self.is_held(Key::Feed(feed.id), now) {
+                continue;
+            }
+            let fresh = self
+                .0
+                .running
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .feeds
+                .insert(feed.id);
+            if fresh {
+                let key = Key::Feed(feed.id);
+                let (work, release) = (self.clone(), self.release(key));
+                tasks.spawn(async move {
+                    let _release = release;
+                    let again = work.clone();
+                    if !matches!(
+                        tokio::spawn(async move { again.poll_feed(feed).await }).await,
+                        Ok(true)
+                    ) {
+                        work.hold(key);
+                    }
+                });
+                started += 1;
+            }
+        }
+        for job in pages {
+            if self.is_held(Key::Page(job.id), now) {
+                continue;
+            }
+            let fresh = self
+                .0
+                .running
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pages
+                .insert(job.id);
+            if fresh {
+                let key = Key::Page(job.id);
+                let (work, release) = (self.clone(), self.release(key));
+                tasks.spawn(async move {
+                    let _release = release;
+                    let again = work.clone();
+                    if !matches!(
+                        tokio::spawn(async move { again.fetch_page(job).await }).await,
+                        Ok(true)
+                    ) {
+                        work.hold(key);
+                    }
+                });
+                started += 1;
+            }
+        }
+        Ok(started)
+    }
+
+    fn hold(&self, key: Key) {
+        let until = self
+            .0
+            .clock
+            .now()
+            .saturating_add(Self::ms(self.0.tuning.hold));
+        self.0
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .held
+            .insert(key, until);
+    }
+
+    fn is_held(&self, key: Key, now: Millis) -> bool {
+        let mut running = self
+            .0
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match running.held.get(&key) {
+            Some(&until) if until > now => true,
+            Some(_) => {
+                running.held.remove(&key);
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn release(&self, key: Key) -> Release {
+        Release {
+            work: self.clone(),
+            key,
+        }
+    }
+
+    async fn join_all(&self) {
+        let mut tasks = self.0.tasks.lock().await;
+        while let Some(done) = tasks.join_next().await {
+            if let Err(err) = done
+                && err.is_panic()
+            {
+                tracing::error!("a background task panicked");
+            }
+        }
+    }
+
+    /// Runs what is due, and what that makes due, until nothing is. Tests call this after
+    /// moving the clock.
+    pub async fn settle(&self) {
+        if self.retention_due() {
+            self.run_retention().await;
+        }
+        loop {
+            let started = match self.start_due().await {
+                Ok(started) => started,
+                Err(err) => {
+                    tracing::error!(%err, "looking for due work failed");
+                    0
+                }
+            };
+            self.join_all().await;
+            if started == 0 {
+                break;
+            }
+        }
+    }
+
+    async fn run_loop(self) {
+        loop {
+            if self.0.stopping.load(Ordering::SeqCst) {
+                break;
+            }
+            if self.retention_due() {
+                self.run_retention().await;
+            }
+            if let Err(err) = self.start_due().await {
+                tracing::error!(%err, "looking for due work failed");
+            }
+            self.reap().await;
+            tokio::select! {
+                () = self.0.wake.notified() => {}
+                () = self.0.stop.notified() => {}
+                () = tokio::time::sleep(self.0.tuning.idle_wait) => {}
+            }
+        }
+    }
+
+    async fn reap(&self) {
+        let mut tasks = self.0.tasks.lock().await;
+        while let Some(done) = tasks.try_join_next() {
+            if let Err(err) = done
+                && err.is_panic()
+            {
+                tracing::error!("a background task panicked");
+            }
+        }
+    }
+
+    fn retention_due(&self) -> bool {
+        let now = self.0.clock.now();
+        self.0
+            .last_retention
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_none_or(|last| now - last >= DAY_MS)
+    }
+
+    /// Stops starting work and lets what is running finish its writes.
+    pub async fn shutdown(&self) {
+        self.0.stopping.store(true, Ordering::SeqCst);
+        self.0.stop.notify_waiters();
+        self.0.stop.notify_one();
+        let looping = self
+            .0
+            .looping
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(handle) = looping {
+            let _ = handle.await;
+        }
+        if tokio::time::timeout(self.0.tuning.shutdown_grace, self.join_all())
+            .await
+            .is_err()
+        {
+            tracing::warn!("background work was still running at shutdown");
+            self.0.tasks.lock().await.abort_all();
+        }
+    }
+}
+
+impl Work {
+    /// A fetch on behalf of a request, within the same limits as the poller's.
+    pub async fn fetch(
+        &self,
+        url: &url::Url,
+        kind: crate::fetch::Kind,
+        conditional: crate::fetch::Conditional<'_>,
+    ) -> std::result::Result<crate::fetch::Fetched, crate::fetch::FetchError> {
+        let _places = self
+            .0
+            .interactive
+            .acquire(&crate::fetch::host_of(url))
+            .await
+            .ok_or(crate::fetch::FetchError::Connect)?;
+        self.0.fetcher.get(url, kind, conditional).await
+    }
+}
+
+impl Work {
+    /// Runs what a person is waiting for under one overall time limit.
+    pub async fn within<T>(&self, work: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+        tokio::time::timeout(self.0.tuning.interactive_timeout, work)
+            .await
+            .unwrap_or_else(|_| Err(Error::upstream("The site took too long to answer.")))
+    }
+}

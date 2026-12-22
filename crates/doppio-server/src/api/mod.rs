@@ -69,9 +69,36 @@ fn describe_bare_responses(doc: &mut utoipa::openapi::OpenApi) {
 }
 
 pub fn openapi_json() -> String {
-    let mut json = openapi()
-        .to_pretty_json()
+    let mut value = serde_json::to_value(openapi())
+        .unwrap_or_else(|err| unreachable!("the description serializes: {err}"));
+    inline_millis(&mut value);
+    let mut json = serde_json::to_string_pretty(&value)
         .unwrap_or_else(|err| unreachable!("the description serializes: {err}"));
     json.push('\n');
     json
+}
+
+/// utoipa refers to the `Millis` alias as a schema named `i64`. A plain integer says it better.
+fn inline_millis(value: &mut serde_json::Value) {
+    use serde_json::Value;
+
+    const REF: &str = "#/components/schemas/i64";
+    match value {
+        Value::Object(map) => {
+            if map.get("$ref").and_then(Value::as_str) == Some(REF) {
+                map.clear();
+                map.insert("type".into(), "integer".into());
+                map.insert("format".into(), "int64".into());
+                return;
+            }
+            for child in map.values_mut() {
+                inline_millis(child);
+            }
+            if let Some(Value::Object(schemas)) = map.get_mut("schemas") {
+                schemas.remove("i64");
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(inline_millis),
+        _ => {}
+    }
 }

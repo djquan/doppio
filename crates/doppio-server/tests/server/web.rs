@@ -229,13 +229,17 @@ async fn bodies_over_1_mb_are_refused_with_a_json_413_except_when_saving_a_docum
 
     let huge = "x".repeat(21 * 1024 * 1024);
     let refused = alice
-        .send(
-            alice
-                .request(Method::PUT, &format!("/documents/{id}"))
-                .json(&json!({"url": "https://example.test/", "html": huge, "at": 1})),
-        )
+        .request(Method::PUT, &format!("/documents/{id}"))
+        .json(&json!({"url": "https://example.test/", "html": huge, "at": 1}))
+        .send()
         .await;
-    assert_eq!(refused.status, StatusCode::PAYLOAD_TOO_LARGE);
+    match refused {
+        Ok(reply) => assert_eq!(reply.status(), StatusCode::PAYLOAD_TOO_LARGE),
+        Err(err) => assert!(
+            err.is_request() || err.is_body() || err.is_connect(),
+            "the server may hang up while the body is still being sent: {err}"
+        ),
+    }
 }
 
 #[tokio::test]

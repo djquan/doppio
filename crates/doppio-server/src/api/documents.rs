@@ -15,6 +15,7 @@ use super::validate;
 use crate::app::AppState;
 use crate::auth::Auth;
 use crate::error::{Error, Result};
+use crate::fetch::normalize_url;
 use crate::store::{self, DocumentChange, DocumentFilter};
 
 pub const SAVE_BODY_LIMIT: usize = 20 * 1024 * 1024;
@@ -65,8 +66,10 @@ async fn list_documents(
     }))
 }
 
-/// Saves a URL. Saving one that is already saved returns the existing document, with its own id.
-/// Not implemented yet.
+/// Saves a URL. With `html` the page is read at once and nothing is fetched. Without it the
+/// document is `pending` until the page is fetched, and the answer does not wait for that.
+/// Saving a URL that is already saved returns the existing document, with its own id. If that
+/// one is still a feed item, it moves to the requested location.
 #[utoipa::path(
     put, path = "/documents/{id}", operation_id = "saveDocument", tag = "documents",
     security(("cookie" = []), ("bearer" = [])),
@@ -75,25 +78,89 @@ async fn list_documents(
     responses(
         (status = 201, body = Document, description = "Saved"),
         (status = 200, body = Document, description = "Already saved. The id may differ from the one asked for."),
-        E400, E401, E403, E413, E500
+        E400, E401, E403, E404, E413, E500
     )
 )]
 async fn save_document(
     State(app): State<AppState>,
     auth: Auth,
     ApiPath(id): ApiPath<Uuid>,
-    ApiJson(_request): ApiJson<SaveDocumentRequest>,
+    ApiJson(request): ApiJson<SaveDocumentRequest>,
 ) -> Result<(StatusCode, Json<Document>)> {
     validate::client_id(id)?;
-    let user = auth.user.id;
-    let foreign = app
-        .store
-        .read(move |conn| store::document_is_foreign(conn, user, id))
-        .await?;
-    if foreign {
-        return Err(Error::not_found());
+    let url = normalize_url(&request.url).ok_or_else(|| {
+        Error::invalid(
+            "the address must be a web address (http or https) without a username or password",
+        )
+    })?;
+    let location = request.location.unwrap_or(Location::Inbox);
+    if location == Location::Feed {
+        return Err(Error::invalid(
+            "a saved page goes to inbox, later or archive",
+        ));
     }
-    Err(Error::not_implemented("saveDocument"))
+    let title = request.title.map(|title| title.trim().to_owned());
+    if let Some(title) = &title {
+        validate::text_at_most("the title", title, 500)?;
+    }
+    let tags = validate::tags(request.tags.unwrap_or_default())?;
+    let user = auth.user.id;
+    let address = url.to_string();
+
+    let known = {
+        let address = address.clone();
+        app.store
+            .read(move |conn| {
+                if store::document_is_foreign(conn, user, id)? {
+                    return Err(Error::not_found());
+                }
+                store::saved_state(conn, user, id, &address)
+            })
+            .await?
+    };
+    let wants_body = matches!(
+        known,
+        None | Some(ContentState::Pending | ContentState::Failed)
+    );
+    let body = match request.html {
+        Some(html) if wants_body && !html.trim().is_empty() => {
+            let extractor = app.work.extractor();
+            let page = match extractor.page(html.clone(), url.clone()).await {
+                Some(page) => Some(page),
+                None => extractor.fragment(html, Some(url.clone())).await,
+            };
+            Some(
+                page.filter(|page| !page.text.trim().is_empty())
+                    .ok_or_else(|| Error::invalid("the page has no readable text"))?,
+            )
+        }
+        _ => None,
+    };
+    let queued = body.is_none();
+    let input = store::SaveInput {
+        id,
+        user,
+        url: address,
+        title: title.filter(|title| !title.is_empty()),
+        location,
+        tags,
+        at: validate::clamp_at(request.at),
+        body,
+    };
+    let now = app.work.clock().now();
+    let (document, created) = app
+        .store
+        .write(move |tx| store::save_document(tx, input, now))
+        .await?;
+    if created && queued {
+        app.work.wake();
+    }
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(document)))
 }
 
 #[utoipa::path(
@@ -230,27 +297,26 @@ fn etag_matches(header: &HeaderValue, content_id: i64) -> bool {
     })
 }
 
-/// Tries extraction again. Not implemented yet.
+/// Fetches the page again and extracts it. The body stays readable meanwhile, and a document
+/// with highlights keeps the body they are anchored to.
 #[utoipa::path(
     post, path = "/documents/{id}/refetch", operation_id = "refetchDocument", tag = "documents",
     security(("cookie" = []), ("bearer" = [])),
     params(("id" = Uuid, Path, description = "The document id")),
-    responses((status = 202, body = Document, description = "Queued"), E401, E403, E404, E500)
+    responses((status = 202, body = Document, description = "Queued"), E400, E401, E403, E404, E500)
 )]
 async fn refetch_document(
     State(app): State<AppState>,
     auth: Auth,
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<(StatusCode, Json<Document>)> {
-    let user = auth.user.id;
-    let owned = app
+    let (user, now) = (auth.user.id, app.work.clock().now());
+    let document = app
         .store
-        .read(move |conn| store::owns_document(conn, user, id))
+        .write(move |tx| store::request_refetch(tx, user, id, now))
         .await?;
-    if !owned {
-        return Err(Error::not_found());
-    }
-    Err(Error::not_implemented("refetchDocument"))
+    app.work.wake();
+    Ok((StatusCode::ACCEPTED, Json(document)))
 }
 
 /// Marks documents seen. Ids that are not the caller's are ignored, whoever owns them.

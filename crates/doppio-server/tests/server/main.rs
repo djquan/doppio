@@ -1,10 +1,15 @@
 #![allow(clippy::unwrap_used)]
 
 mod accounts;
+mod crash;
 mod documents;
+mod fetch;
+mod fixtures;
 mod highlights;
 mod isolation;
+mod network;
 mod openapi;
+mod origin;
 mod plans;
 mod process;
 mod search;

@@ -4,13 +4,19 @@ pub mod anchoring;
 pub mod api;
 pub mod app;
 pub mod auth;
+pub mod clock;
 pub mod config;
+pub mod discovery;
 pub mod error;
+pub mod extract;
+pub mod fetch;
 pub mod health;
 pub mod http;
 pub mod store;
+#[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod web;
+pub mod work;
 
 /// Now, in Unix milliseconds.
 pub fn now_ms() -> i64 {

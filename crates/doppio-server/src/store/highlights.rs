@@ -168,9 +168,9 @@ pub fn put_highlight(
         .ok_or_else(Error::not_found)?;
 
     let anchor = match &new.anchor {
-        Some(anchor) if anchor.content_id == content_id => text_of(tx.conn(), content_id)?
-            .and_then(|text| anchoring::resolve(&text, &new.quote, anchor)),
-        _ => None,
+        Some(given) => text_of(tx.conn(), content_id)?
+            .and_then(|text| anchoring::resolve(&text, content_id, &new.quote, given)),
+        None => None,
     };
 
     let rev = tx.bump(&user)?.get();
@@ -290,7 +290,8 @@ pub(super) fn delete_highlight_in(
 ) -> Result<()> {
     let rev = tx.bump(user)?.get();
     tx.conn().execute(
-        "UPDATE highlights SET deleted_at = ?2, rev = ?3 WHERE id = ?1",
+        "UPDATE highlights SET deleted_at = ?2, rev = ?3, content_id = NULL, anchor_start = NULL,
+            anchor_end = NULL, anchor_prefix = NULL, anchor_suffix = NULL WHERE id = ?1",
         params![id, now, rev],
     )?;
     Ok(())

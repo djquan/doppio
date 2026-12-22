@@ -59,23 +59,31 @@ Each user has a counter, `users.rev`. A write to a synced row increments it and 
 - Clients make ids (UUIDv7), and creates are `PUT /{collection}/{id}`. Repeating any write gives the same result.
 - A patch carries `at`, the time the person acted. Each field group keeps the time of its last change (a document's location, seen, progress and tags; a highlight's note, color and tags), and an older `at` loses. A phone that reconnects cannot undo what was done later on a laptop. The server clamps an `at` in the future to now.
 - A client keeps a replica in IndexedDB and an ordered outbox of plain API requests. It changes the replica and appends to the outbox in one transaction. What it shows is the server's state with the pending requests applied again on top.
-- Saving a URL that is already saved returns the existing document, with its own id. The client drops its temporary row and rewrites that id in the rest of the outbox.
+- Saving a URL that is already saved returns the existing document, with its own id and a 200. The client drops its temporary row and rewrites that id in the rest of the outbox. URLs are compared after one normalization: the fragment and tracking parameters (`utm_*`, `fbclid`, `gclid` and similar) are dropped and the host is lowercased. If the existing document is still a feed item, saving moves it to the requested location. If it is pending or failed and has no highlights, and the request carries `html`, the html becomes its body and the queued fetch is dropped.
+- `PUT /subscriptions/{id}` for a feed the person already follows returns the existing subscription, with its own id and a 200. The client drops its temporary row and repoints its outbox, as it does for documents.
 - A cursor ahead of the server (after restoring a backup) gets a 410, and the client bootstraps again. Its outbox survives.
 
 ## Background work
 
-Work is found by looking at state, so a crash at any point loses nothing.
+Work is found by looking at state, so a crash at any point loses nothing. A server that is killed and started again picks up what was due.
 
-- **Polling.** A feed is due when `next_poll_at` has passed. Requests are conditional (`ETag`, `Last-Modified`). Failures back off exponentially up to a day. The normal interval is 30 minutes.
-- **Page fetches.** `page_fetches` holds one row per page still to fetch, for a saved URL or for a feed entry whose own body is a teaser. A row is deleted when it is done or has failed for good. At most two requests run against one host.
-- **The feed body is the fallback.** If the page cannot be fetched or extracts to less text than the feed gave, the feed's body stays.
-- **Retention.** A document still in `feed`, without highlights or tags, is deleted 90 days after it arrived (`DOPPIO_FEED_RETENTION_DAYS`, 0 keeps everything).
+- **Polling.** A feed is due when `next_poll_at` has passed, and a feed without subscribers is not polled. Requests are conditional (`ETag`, `Last-Modified`) and a 304 writes nothing. The normal interval is 30 minutes. `Retry-After` and `Cache-Control: max-age` can stretch it, up to a day. Failures back off exponentially, from 30 minutes up to a day, with random jitter. A permanent redirect (301, 308) moves the stored feed url, or merges the subscribers into the feed that already has the target url. A 410 stops polling; following that address again makes the feed due. After three failures in a row the subscription shows a `problem` in plain words. A subscription's revision changes only when what it shows changes.
+- **Limits.** At most 8 requests run at once and 2 against one host. A poll as a whole, from request to stored result, has a 60 second limit. Requests a person waits for (looking up a feed, following one) have their own places and a 30 second limit, so they do not queue behind a backlog.
+- **Entries.** An entry is stored once per feed and fingerprinted. An unchanged entry writes nothing. A changed entry gives documents without highlights the new body and does not make them unseen. A new entry becomes a document for every subscriber in one transaction per feed. The first poll of a feed gives subscribers its newest 50 entries and stores the rest. A subscriber who joins later gets the newest 50 stored entries.
+- **Page fetches.** `page_fetches` holds one row per page still to fetch, for a saved URL or for a feed entry whose own body is a teaser. A transient failure is tried again after 1, 3 and 8 hours, then the document is `failed` with whatever body it had, which is empty for a saved page. A row is deleted when it is done or has failed for good. Page fetches are queued only for entries that get a document.
+- **A teaser** is a feed body with fewer than 500 characters of text, or one whose last 120 characters end in an ellipsis or contain a phrase such as "read more" or "continue reading", on an entry that has a url. A page fetched for a teaser replaces it only when it has more text, so the feed body is the fallback. A teaser that changes under the same url, as when it shows a score, does not replace a page that was fetched.
+- **Extraction** runs on blocking threads, two at a time, apart from database reads.
+- **Failures** to save a result push the next attempt back by ten minutes, so a full disk does not become a loop of requests. Background errors are logged with the host and never a full URL.
+- **Retention.** A document still in `feed`, without highlights or tags, is deleted 90 days after it arrived (`DOPPIO_FEED_RETENTION_DAYS`, 0 keeps everything). It runs at start and daily. Deleted documents stay as tombstones and drop their body, so bodies that nothing refers to are removed. A feed entry older than the cutoff that no document shows keeps its fingerprint but loses its body, so the next poll does not bring it back. A document the person deleted does not come back at a poll. A document removed by unfollowing does come back when the feed is followed again. The entries of a feed nobody follows are removed along with its validators.
+- **Shutdown** stops starting work and lets writes in progress finish, for up to 25 seconds.
 
 ## Outbound requests
 
-Every outbound request goes through one fetcher. It allows only http and https, resolves the name once, refuses if any address is not public, connects to the address it checked, and repeats this for each redirect. It caps size and time. It sends browser-like headers, because many publishers answer 403 to unknown agents. `DOPPIO_ALLOW_PRIVATE_NETWORK=1` lifts the address check, for tests.
+Every outbound request goes through one fetcher. It allows only http and https, without credentials in the address, and any port. It resolves the name once, refuses if any address is not public, connects to the address it checked, and repeats this for each of up to five redirects, which it follows itself. Not public means private, loopback, link-local, shared address space (100.64.0.0/10, which includes Tailscale), unique local, multicast, reserved, documentation addresses, and IPv6 addresses that embed an IPv4 address (mapped, compatible, 6to4, Teredo, NAT64). Conditional headers are not forwarded to another host. It caps the decompressed size (5 MB for pages and feeds, 10 MB for images) and the total time (20 seconds), sends no cookies, ignores proxy variables, and sends browser-like headers, because many publishers answer 403 to unknown agents. Page text is decoded with the charset from the header or the page's meta tag. `DOPPIO_ALLOW_PRIVATE_NETWORK=1` lifts only the address check.
 
-Article images load through `/api/v1/images/{signature}/{url}`. The signature is an HMAC, so the endpoint is not an open proxy. The proxy keeps a reader's address from publishers and makes images cacheable offline. It serves raster types only, never SVG.
+The guard does not cover devices at home that have public IPv6 addresses, because those addresses count as public.
+
+Article images load through `/api/v1/images/{signature}/{url}`. The signature is an HMAC with a key made once and kept in the database, so the endpoint is not an open proxy. Both bodies and a document's `image_url` use signed addresses. The proxy keeps a reader's address from publishers and makes images cacheable offline. It decides the type by the first bytes of the file (JPEG, PNG, GIF, WebP, AVIF), never from the site, serves raster types only, never SVG, and answers with `nosniff`, a CSP of `default-src 'none'; sandbox`, and immutable caching. Images are kept in a cache under the data directory (`DOPPIO_IMAGE_CACHE_MB`, 2048 by default), written atomically, with the oldest removed first. Concurrent requests for one image share one fetch, which runs even if every requester goes away.
 
 ## Accounts
 
@@ -83,7 +91,7 @@ Article images load through `/api/v1/images/{signature}/{url}`. The signature is
 - The admin makes single-use invite codes that last seven days.
 - Browsers get an `HttpOnly`, `SameSite=Lax` cookie, `Secure` when the request came over HTTPS. Other clients send `Authorization: Bearer <token>`. Tokens and sessions are stored hashed. Passwords use Argon2id.
 - A write authenticated by cookie must carry `Sec-Fetch-Site: same-origin` or a matching `Origin`.
-- Article HTML is sanitized on the server, and the app's CSP allows no inline script.
+- Article HTML is sanitized on the server. The app's CSP allows no inline script and no inline style, and forbids framing.
 
 ## API
 

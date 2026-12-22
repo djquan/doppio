@@ -16,8 +16,12 @@ name = "doppio_server"
 argon2.workspace = true
 axum.workspace = true
 base64.workspace = true
+doppio-ingest.workspace = true
+encoding_rs = "0.8"
 futures-util.workspace = true
 getrandom.workspace = true
+hmac.workspace = true
+jiff.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
@@ -32,6 +36,14 @@ url.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
 uuid.workspace = true
+
+[features]
+# The test server, the seeding helpers and the controllable clock. Tests and the benchmark turn it on.
+test-support = []
+
+[dev-dependencies]
+doppio-server = { path = ".", features = ["test-support"] }
+flate2 = "1"
 
 [lints]
 workspace = true

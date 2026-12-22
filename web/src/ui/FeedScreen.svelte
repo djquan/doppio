@@ -101,7 +101,7 @@
         {#if g.docs.length}
           <ul>
             {#each sub || expanded.has(g.sub?.id ?? '') ? g.docs : g.docs.slice(0, SHOWN) as doc (doc.id)}
-              <DocRow {doc} place="feed" focused={doc.id === keys.focusedId} onmove={(id, to) => keys.relocate(id, to)} onundo={(id) => void app.mutations?.moveDocument(id, 'feed')} onfocus={(id) => keys.focus(id)} />
+              <DocRow {doc} place="feed" focused={doc.id === keys.focusedId} onmove={(id, to) => keys.relocate(id, to)} onundo={(id) => keys.undo(id)} onfocus={(id) => keys.focus(id)} />
             {/each}
           </ul>
           {#if !sub && !expanded.has(g.sub?.id ?? '') && g.docs.length > SHOWN}
@@ -127,7 +127,7 @@
 {/each}
 
 <style>
-  .folder { max-width: 64rem; margin-bottom: 1.2rem; }
+  .folder { margin-bottom: 1.2rem; }
   .fh { display: flex; align-items: baseline; gap: 0.7rem; padding: 0.6rem 1.1rem 0; }
   .fh h2 { font-size: 0.95rem; font-weight: 700; color: var(--steel); }
   .group { margin-bottom: 0.6rem; }

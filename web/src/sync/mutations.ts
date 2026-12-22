@@ -8,7 +8,9 @@ const SEEN_CHUNK = 1000;
 
 export interface Mutations {
   saveUrl(url: string, opts?: { title?: string; html?: string; location?: Location }): Promise<string>;
+  /** Moving an article also marks it seen. */
   moveDocument(id: string, location: Location): Promise<void>;
+  undoMove(id: string, was: { location: Location; seen?: boolean }): Promise<void>;
   setSeen(ids: string[], seen: boolean): Promise<void>;
   setProgress(id: string, progress: number): Promise<void>;
   setDocumentTags(id: string, tags: string[]): Promise<void>;
@@ -47,6 +49,7 @@ export function createMutations(r: Replica, afterWrite: () => void, now: () => n
     },
     moveDocument: (id, location) =>
       run([{ type: 'patchDocument', id, body: { location, seen: true, at: now() } }]),
+    undoMove: (id, was) => run([{ type: 'patchDocument', id, body: { ...was, at: now() } }]),
     setSeen(ids, seen) {
       const at = now();
       if (seen) {

@@ -8,11 +8,13 @@ import { toast } from '../app/toasts.ts';
 export interface ListFocus {
   readonly focusedId: string | null;
   focus(id: string): void;
-  relocate(id: string, to: Location, from?: Location): void;
+  relocate(id: string, to: Location): void;
+  /** Put a moved article back. */
+  undo(id: string): void;
 }
 
 /** Keyboard focus for a list of documents, shared by the inbox-like screens and the feed. */
-export function listFocus(screen: string, navigable: () => Document[], all: () => Document[]): ListFocus {
+export function listFocus(screen: Location, navigable: () => Document[], all: () => Document[]): ListFocus {
   let focusedId = $state<string | null>(recallFocus(screen) ?? null);
 
   $effect(() => {
@@ -33,13 +35,19 @@ export function listFocus(screen: string, navigable: () => Document[], all: () =
     queueMicrotask(() => document.querySelector(`[data-id="${next}"]`)?.scrollIntoView({ block: 'nearest' }));
   }
 
-  function relocate(id: string, to: Location, from?: Location) {
+  const before = new Map<string, Pick<Document, 'location' | 'seen'>>();
+
+  function relocate(id: string, to: Location) {
     const doc = all().find((d) => d.id === id);
     if (!doc || !app.mutations) return;
-    const back = from ?? doc.location;
+    before.set(id, { location: doc.location, seen: doc.seen });
     void app.mutations.moveDocument(id, to);
     const said = { archive: 'Archived', later: 'Saved for later', inbox: 'Moved to inbox', feed: 'Moved' }[to];
-    toast(`${said}.`, { label: 'Undo', run: () => void app.mutations?.moveDocument(id, back) });
+    toast(`${said}.`, { label: 'Undo', run: () => undo(id) });
+  }
+
+  function undo(id: string) {
+    void app.mutations?.undoMove(id, before.get(id) ?? { location: screen });
   }
 
   onMount(() =>
@@ -73,5 +81,6 @@ export function listFocus(screen: string, navigable: () => Document[], all: () =
     },
     focus,
     relocate,
+    undo,
   };
 }

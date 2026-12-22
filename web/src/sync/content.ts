@@ -67,11 +67,14 @@ export interface ContentDeps {
   online?: () => boolean;
 }
 
-async function store(r: Replica, api: Api, id: string, now: number, fetchImage: ContentDeps['fetchImage']): Promise<ContentRow | null> {
+/** Why there is no body: no answer from the server, or it has none. */
+export type NoBody = 'offline' | 'missing';
+
+async function store(r: Replica, api: Api, id: string, now: number, fetchImage: ContentDeps['fetchImage']): Promise<ContentRow | NoBody> {
   const res = await settle<{ document_id: string; content_id: number; html: string }>(
     api.GET('/api/v1/documents/{id}/content', { params: { path: { id } } }),
   );
-  if (!res.ok) return null;
+  if (!res.ok) return res.failure.status === 'network' ? 'offline' : 'missing';
   const images = imagesIn(res.data.html);
   const row: ContentRow = {
     document_id: id,
@@ -90,20 +93,18 @@ async function store(r: Replica, api: Api, id: string, now: number, fetchImage: 
 }
 
 /** The body of a document, from the replica when it has it, otherwise from the server. */
-export async function ensureContent(r: Replica, api: Api, doc: Document, deps: Pick<ContentDeps, 'now' | 'fetchImage'> = {}): Promise<ContentRow | null> {
+export async function ensureContent(r: Replica, api: Api, doc: Document, deps: Pick<ContentDeps, 'now' | 'fetchImage'> = {}): Promise<ContentRow | NoBody> {
   const now = (deps.now ?? Date.now)();
   const have = await r.db.get('content', doc.id);
   if (have && have.content_id === doc.content_id) {
     await r.db.put('content', { ...have, opened_at: now });
     return { ...have, opened_at: now };
   }
-  const row = await store(r, api, doc.id, now, deps.fetchImage);
-  if (row) {
-    row.opened_at = now;
-    await r.db.put('content', row);
-    return row;
-  }
-  return have ?? null;
+  const got = await store(r, api, doc.id, now, deps.fetchImage);
+  if (typeof got === 'string') return have ?? got;
+  got.opened_at = now;
+  await r.db.put('content', got);
+  return got;
 }
 
 /** Keep the offline set current: download what is missing and drop what no longer fits. */
@@ -122,7 +123,7 @@ export async function syncContent(r: Replica, api: Api, deps: ContentDeps): Prom
   const worker = async () => {
     for (let id = queue.shift(); id; id = queue.shift()) {
       if (deps.online && !deps.online()) return;
-      await store(r, api, id, now, deps.fetchImage);
+      if ((await store(r, api, id, now, deps.fetchImage)) === 'offline') return;
     }
   };
   await Promise.all([worker(), worker(), worker()]);

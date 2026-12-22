@@ -16,6 +16,7 @@ export type SearchHit = S['SearchHit'];
 export type SnippetPart = S['SnippetPart'];
 export type FeedCandidate = S['FeedCandidate'];
 export type ErrorCode = S['ErrorCode'];
+export type ContentState = S['ContentState'];
 
 export type SaveDocumentRequest = S['SaveDocumentRequest'];
 export type PatchDocumentRequest = S['PatchDocumentRequest'];

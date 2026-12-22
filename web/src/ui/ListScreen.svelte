@@ -44,7 +44,7 @@
         {place}
         focused={doc.id === keys.focusedId}
         onmove={(id, to) => keys.relocate(id, to)}
-        onundo={(id) => void app.mutations?.moveDocument(id, place)}
+        onundo={(id) => keys.undo(id)}
         onfocus={(id) => keys.focus(id)}
       />
     {/each}
@@ -66,7 +66,6 @@
 {/if}
 
 <style>
-  .list { max-width: 64rem; }
   .empty { padding: 2.5rem 1.1rem; max-width: 30rem; color: var(--steel); display: grid; gap: 1rem; }
   .acts { display: flex; gap: 0.6rem; flex-wrap: wrap; }
   .acts a { text-decoration: none; }

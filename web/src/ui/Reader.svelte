@@ -10,7 +10,9 @@
   import { toast } from '../app/toasts.ts';
   import { age, fullDate, host, readingTime } from '../lib/format.ts';
   import { allDocumentTags, allTags, findDocument, highlightsOf } from '../replica/queries.ts';
+  import { settle } from '../api/client.ts';
   import { ensureContent } from '../sync/content.ts';
+  import { noticeFor, type Download } from '../reader/notice.ts';
   import { anchorFor, blockAt, blocksOf, paintMarks, resolveSpan, spanOfRange, type Placement, type Span } from '../reader/anchor.ts';
   import HighlightEditor from './HighlightEditor.svelte';
   import Icon from './Icon.svelte';
@@ -32,7 +34,9 @@
   let marginEl = $state<HTMLElement>();
   let wide = $state(false);
   let rendered = $state(0);
-  let unavailable = $state(false);
+  let download = $state<Download>('loading');
+  let offline = $state(false);
+  let retrying = $state(false);
   let unplaced = $state(new Set<string>());
   let placedTops = $state<{ highlight: Highlight; top: number }[]>([]);
   let articleHeight = $state(0);
@@ -43,7 +47,7 @@
 
   const d = $derived(doc.value);
   const row = $derived(content.value);
-  const bookLike = $derived(d?.content_state === 'none' || d?.kind === 'book');
+  const notice = $derived(d ? noticeFor(d, row?.html, download, offline) : null);
 
   $effect(() => {
     if (d && !origin) origin = d.location;
@@ -60,20 +64,40 @@
     return () => void (document.title = 'Doppio');
   });
 
-  // Fetch the body when the replica does not hold the current one.
-  let ensured = '';
+  $effect(() => {
+    const { phase } = app.status;
+    if (phase !== 'syncing') offline = phase === 'offline';
+  });
+
+  // Fetch the body when the replica does not hold the current one, and again after a sync gets
+  // through if the server could not be reached before.
+  let asked = '';
+  let askedAfter: number | null = null;
   $effect(() => {
     const cur = d;
     const r = app.replica;
     const e = app.engine;
+    const synced = app.status.lastSyncedAt;
     if (!cur || !r || !e || cur.content_state === 'none') return;
-    const key = `${cur.id}:${cur.content_id}`;
-    if (key === ensured) return;
-    ensured = key;
+    const key = `${cur.id}:${cur.content_id}:${cur.content_state}`;
+    if (key === asked && (synced === askedAfter || untrack(() => download) !== 'offline')) return;
+    asked = key;
+    askedAfter = synced;
+    download = 'loading';
     void ensureContent(r, e.api, cur, { fetchImage: patientFetch }).then((got) => {
-      unavailable = !got;
+      if (asked === key && typeof got === 'string') download = got;
     });
   });
+
+  async function tryAgain() {
+    const e = app.engine;
+    if (!e || !d) return;
+    retrying = true;
+    const res = await settle<Document>(e.api.POST('/api/v1/documents/{id}/refetch', { params: { path: { id: d.id } } }));
+    retrying = false;
+    if (res.ok) void e.cycle({ force: true });
+    else toast(res.failure.status === 'network' ? 'The server cannot be reached. Try again later.' : `The server could not try again: ${res.failure.message}`);
+  }
 
   // Mark seen once per open.
   let markedSeen = false;
@@ -327,12 +351,12 @@
 
   function relocate(to: Location) {
     if (!d || !app.mutations) return;
-    const from = d.location;
-    if (from === to) return;
+    const was = { location: d.location, seen: d.seen };
+    if (was.location === to) return;
     void app.mutations.moveDocument(d.id, to);
     toast({ archive: 'Archived.', later: 'Saved for later.', inbox: 'Moved to inbox.', feed: 'Moved.' }[to], {
       label: 'Undo',
-      run: () => void app.mutations?.moveDocument(id, from),
+      run: () => void app.mutations?.undoMove(id, was),
     });
     if (to === 'archive') leave();
   }
@@ -413,19 +437,17 @@
           <TagEditor tags={d.tags} suggestions={docTags.value} label="Article tags" onchange={(tags) => void app.mutations?.setDocumentTags(d.id, tags)} />
         </header>
 
-        {#if bookLike}
-          <p class="hint block">This is a book from Kindle. It has no text here, only your highlights.</p>
-        {:else if !row && unavailable}
-          <div class="block">
-            <p><strong>This article is not saved on this device.</strong></p>
-            <p class="hint">Connect to the internet to read it. It will be kept for offline use after that.</p>
+        {#if notice}
+          <div class="block" role="status" data-testid="body-notice">
+            <p>{notice.text}</p>
+            {#if notice.hint}<p class="hint">{notice.hint}</p>{/if}
+            {#if notice.failed}
+              <p class="again">
+                <button type="button" class="btn small" disabled={retrying} onclick={tryAgain}>Try again</button>
+                {#if d.url}<a class="btn quiet small" href={d.url} target="_blank" rel="noopener noreferrer">Open original</a>{/if}
+              </p>
+            {/if}
           </div>
-        {:else if !row}
-          <p class="hint block" role="status">{d.content_state === 'pending' ? 'The page is still being fetched.' : 'Loading the article.'}</p>
-        {:else if d.content_state === 'pending'}
-          <p class="hint block" role="status">Showing what the feed sent. The full page is still being fetched.</p>
-        {:else if d.content_state === 'failed'}
-          <p class="hint block">The page could not be fetched, so this is what the feed sent.</p>
         {/if}
 
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -487,7 +509,9 @@
   .title { display: grid; gap: 0.7rem; margin-bottom: 1.6rem; }
   h1 { font-family: var(--font-read); font-size: clamp(1.6rem, 5.5vw, 2.25rem); line-height: 1.15; letter-spacing: -0.012em; font-weight: 700; text-wrap: balance; font-variation-settings: 'opsz' 36; }
   .byline { display: flex; flex-wrap: wrap; gap: 0.15rem 1.1rem; font-size: 0.9rem; color: var(--steel); }
-  .block { margin-bottom: 1.2rem; padding: 0.7rem 0.9rem; border-left: 3px solid var(--rule); }
+  .block { margin-bottom: 1.2rem; padding: 0.7rem 0.9rem; border-left: 3px solid var(--rule); display: grid; gap: 0.5rem; color: var(--steel); }
+  .again { display: flex; flex-wrap: wrap; gap: 0.4rem; color: var(--ink); }
+  .again a { text-decoration: none; }
   .state { padding: 3rem 1.2rem; max-width: 30rem; margin-inline: auto; display: grid; gap: 0.8rem; color: var(--steel); }
   .end { margin-top: 3rem; display: flex; justify-content: center; }
   .margin[hidden] { display: none; }

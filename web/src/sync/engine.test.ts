@@ -199,6 +199,19 @@ describe('the engine', () => {
     }
   });
 
+  it('restores both the place and the unread mark of a moved article', async () => {
+    const server = new SimServer();
+    server.external.saveDocument('d1', 'https://a.test/1');
+    const c = await connect(server);
+    await c.engine.cycle({ force: true });
+    await c.m.moveDocument('d1', 'archive');
+    await c.engine.cycle({ force: true });
+    expect(server.documents.get('d1')!.value).toMatchObject({ location: 'archive', seen: true });
+    await c.m.undoMove('d1', { location: 'inbox', seen: false });
+    await c.engine.cycle({ force: true });
+    expect(server.documents.get('d1')!.value).toMatchObject({ location: 'inbox', seen: false });
+  });
+
   it('two tabs for one person never flush at once', async () => {
     const server = new SimServer();
     server.external.saveDocument('d1', 'https://a.test/1');
@@ -231,7 +244,7 @@ describe('a server that accepts connections and never answers', () => {
   it('lets go of an article body that never comes', async () => {
     const { r, engine, close } = await hung();
     const doc = makeDoc();
-    expect(await ensureContent(r, engine.api, doc)).toBeNull();
+    expect(await ensureContent(r, engine.api, doc)).toBe('offline');
     close();
   });
 });

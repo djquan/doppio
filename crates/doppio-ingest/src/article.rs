@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use dom_query::{Document, NodeRef};
 use dom_smoothie::{Config, Readability};
+use jiff::{Timestamp, civil::DateTime, tz::Offset};
 use url::Url;
 
 use crate::depth::tame;
@@ -91,7 +92,10 @@ pub fn sanitize(fragment: &str, base: Option<&Url>, images: &dyn ImageRewriter) 
     let (prepared, produced) = prepare(limited.as_ref(), base, images);
     let mut html = CLEANER.clean(&prepared).to_string();
     if let Some(fixed) = enforce(&html, &produced) {
-        html = fixed;
+        html = CLEANER.clean(&fixed).to_string();
+        if enforce(&html, &produced).is_some() {
+            html = escape(&Document::fragment(html.as_str()).text());
+        }
     }
     let doc = Document::fragment(html.as_str());
     let text = doc.text().to_string();
@@ -621,99 +625,12 @@ fn prepare_image(
     }
 }
 
-// ---- dates ----
-
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-fn days_in_month(y: i64, m: i64) -> i64 {
-    match m {
-        2 if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    }
-}
-
-fn number(s: &str, from: usize, len: usize) -> Option<i64> {
-    let part = s.get(from..from + len)?;
-    part.bytes()
-        .all(|b| b.is_ascii_digit())
-        .then(|| part.parse().ok())
-        .flatten()
-}
-
-/// An ISO 8601 date or date and time, as milliseconds since the Unix epoch.
+/// An ISO 8601 date, or date and time, as milliseconds since the Unix epoch. No zone means UTC.
 fn parse_time(s: &str) -> Option<i64> {
     let s = s.trim();
-    let (y, m, d) = (number(s, 0, 4)?, number(s, 5, 2)?, number(s, 8, 2)?);
-    if s.as_bytes().get(4) != Some(&b'-') || s.as_bytes().get(7) != Some(&b'-') {
-        return None;
-    }
-    if !(1..=12).contains(&m) || d < 1 || d > days_in_month(y, m) {
-        return None;
-    }
-    let mut seconds = days_from_civil(y, m, d) * 86_400;
-    let mut millis = 0;
-    let rest = s.get(10..)?;
-    if !rest.is_empty() {
-        let rest = rest.strip_prefix(['T', 't', ' '])?;
-        let (h, mi) = (number(rest, 0, 2)?, number(rest, 3, 2)?);
-        if rest.as_bytes().get(2) != Some(&b':') || h > 23 || mi > 59 {
-            return None;
-        }
-        seconds += h * 3600 + mi * 60;
-        let mut tail = &rest[5..];
-        if let Some(t) = tail.strip_prefix(':') {
-            let sec = number(t, 0, 2)?;
-            if sec > 60 {
-                return None;
-            }
-            seconds += sec.min(59);
-            tail = &t[2..];
-            if let Some(frac) = tail.strip_prefix(['.', ',']) {
-                let digits: String = frac
-                    .chars()
-                    .take_while(char::is_ascii_digit)
-                    .take(3)
-                    .collect();
-                millis = format!("{digits:0<3}").parse().ok()?;
-                tail = frac.trim_start_matches(|c: char| c.is_ascii_digit());
-            }
-        }
-        seconds -= zone_offset(tail.trim())?;
-    }
-    Some(seconds * 1000 + millis)
-}
-
-/// Seconds east of UTC for `Z`, `+HH:MM`, `+HHMM`, `+HH` or nothing.
-fn zone_offset(z: &str) -> Option<i64> {
-    if z.is_empty()
-        || z.eq_ignore_ascii_case("z")
-        || z.eq_ignore_ascii_case("utc")
-        || z.eq_ignore_ascii_case("gmt")
-    {
-        return Some(0);
-    }
-    let sign = match z.as_bytes().first()? {
-        b'+' => 1,
-        b'-' => -1,
-        _ => return None,
-    };
-    let digits: String = z[1..].chars().filter(|c| *c != ':').collect();
-    if !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let (h, m) = match digits.len() {
-        2 => (number(&digits, 0, 2)?, 0),
-        4 => (number(&digits, 0, 2)?, number(&digits, 2, 2)?),
-        _ => return None,
-    };
-    (h < 24 && m < 60).then_some(sign * (h * 3600 + m * 60))
+    let time = s
+        .parse::<Timestamp>()
+        .or_else(|_| Offset::UTC.to_timestamp(s.parse::<DateTime>()?))
+        .ok()?;
+    Some(time.as_millisecond())
 }

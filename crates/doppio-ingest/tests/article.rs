@@ -1135,7 +1135,6 @@ fn an_unreadable_publish_time_is_none() {
         "yesterday",
         "2020-13-01",
         "2020-02-30",
-        "20200229",
         "2020-02-29T25:00:00Z",
         "",
     ] {

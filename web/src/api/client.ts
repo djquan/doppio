@@ -74,14 +74,29 @@ export function withTimeout(fetchImpl: typeof fetch, patience: Patience = PATIEN
   };
 }
 
-export interface ApiFailure {
-  status: number | 'network';
-  code?: ErrorCode;
-  message: string;
-  retryAfterMs?: number;
-}
+/** `network` means Doppio did not answer. A page from a proxy or a hotel is no answer either. */
+export type ApiFailure =
+  | { status: 'network'; code?: undefined; message: string; retryAfterMs?: number }
+  | { status: number; code: ErrorCode; message: string; retryAfterMs?: number };
 
 export type Result<T> = { ok: true; data: T } | { ok: false; failure: ApiFailure };
+
+type Field = 'string' | 'number' | 'boolean' | 'list';
+/** What a real answer holds: nothing (a 204), a list, or an object with at least these fields. */
+export type Expected = 'nothing' | 'list' | Record<string, Field>;
+
+export const USER = { id: 'string', username: 'string' } as const;
+export const STATUS = { setup_required: 'boolean' } as const;
+
+const holds = (value: unknown, field: Field) => (field === 'list' ? Array.isArray(value) : typeof value === field);
+
+function fits(response: Response, data: unknown, expected?: Expected): boolean {
+  if (response.status === 204) return expected === undefined || expected === 'nothing';
+  if (expected === 'nothing' || typeof data !== 'object' || data === null) return false;
+  if (expected === undefined) return true;
+  if (expected === 'list') return Array.isArray(data);
+  return Object.entries(expected).every(([name, field]) => holds((data as Record<string, unknown>)[name], field));
+}
 
 interface Raw {
   data?: unknown;
@@ -89,25 +104,34 @@ interface Raw {
   response: Response;
 }
 
-/** Fold openapi-fetch's two shapes, and a thrown network error, into one. */
-export async function settle<T>(call: Promise<Raw>): Promise<Result<T>> {
+/**
+ * Fold openapi-fetch's two shapes, a thrown network error, and answers that are not Doppio's
+ * into one. Only Doppio's own error, which has a code, can refuse a change or say a row is gone.
+ */
+export async function settle<T>(call: Promise<Raw>, expected?: Expected): Promise<Result<T>> {
+  const unreachable = (retryAfterMs?: number): Result<T> => ({
+    ok: false,
+    failure: { status: 'network', message: 'You are offline, or the server cannot be reached.', retryAfterMs },
+  });
   let raw: Raw;
   try {
     raw = await call;
   } catch {
-    return { ok: false, failure: { status: 'network', message: 'You are offline, or the server cannot be reached.' } };
+    return unreachable();
   }
-  if (raw.response.ok) return { ok: true, data: raw.data as T };
-  const err = raw.error as { error?: { code?: ErrorCode; message?: string } } | undefined;
-  const header = raw.response.headers.get('retry-after');
-  const seconds = header ? Number(header) : NaN;
+  const { response } = raw;
+  if (response.ok) return fits(response, raw.data, expected) ? { ok: true, data: raw.data as T } : unreachable();
+  const seconds = Number(response.headers.get('retry-after'));
+  const retryAfterMs = seconds > 0 ? seconds * 1000 : undefined;
+  const error = (raw.error as { error?: { code?: unknown; message?: string } } | null | undefined)?.error;
+  if (typeof error?.code !== 'string') return unreachable(retryAfterMs);
   return {
     ok: false,
     failure: {
-      status: raw.response.status,
-      code: err?.error?.code,
-      message: err?.error?.message ?? `The server answered ${raw.response.status}.`,
-      retryAfterMs: Number.isFinite(seconds) ? seconds * 1000 : undefined,
+      status: response.status,
+      code: error.code as ErrorCode,
+      message: error.message ?? `The server answered ${response.status}.`,
+      retryAfterMs,
     },
   };
 }

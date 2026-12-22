@@ -20,7 +20,7 @@ export async function newClient(server: SimServer, now: () => number = () => ser
   const notices: string[] = [];
   const engine = createEngine({
     replica: r,
-    fetch: server.fetch,
+    fetch: (...a) => server.fetch(...a),
     base: 'http://doppio.test',
     notice: (m) => notices.push(m),
     random: () => 0,

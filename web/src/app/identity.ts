@@ -1,4 +1,4 @@
-import { createApi, settle, withTimeout, type Result } from '../api/client.ts';
+import { createApi, settle, USER as A_USER, withTimeout, type Result } from '../api/client.ts';
 import type { User } from '../api/types.ts';
 
 /**
@@ -35,7 +35,7 @@ async function locked<T>(mode: LockMode, fn: () => Promise<T>): Promise<T> {
 }
 
 async function ask(): Promise<Result<User>> {
-  const me = await settle<User>(publicApi.GET('/api/v1/me'));
+  const me = await settle<User>(publicApi.GET('/api/v1/me'), A_USER);
   if (me.ok) remember(me.data);
   if (me.ok || me.failure.status === 401) localStorage.removeItem(CHANGING);
   return me;
@@ -57,7 +57,7 @@ export function signInWith(request: () => Promise<Result<User>>): Promise<Result
 export function signOut(): Promise<Result<undefined>> {
   return locked('exclusive', async () => {
     localStorage.setItem(CHANGING, '1');
-    const res = await settle<undefined>(publicApi.DELETE('/api/v1/session'));
+    const res = await settle<undefined>(publicApi.DELETE('/api/v1/session'), 'nothing');
     remember(null);
     if (res.ok || res.failure.status !== 'network') localStorage.removeItem(CHANGING);
     return res;

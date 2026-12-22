@@ -1,28 +1,19 @@
-import type { ErrorCode } from '../api/types.ts';
+import type { ApiFailure } from '../api/client.ts';
 import { goneIs404, labelOf, type Op } from './ops.ts';
 
-/** What came back from sending one request. */
-export type Outcome =
-  | { status: 'network' }
-  | { status: number; code?: ErrorCode; retryAfterMs?: number };
-
-/** What to do about it. */
+/** What to do about a request that failed. */
 export type Verdict =
   | { kind: 'done' }
   | { kind: 'pause'; reason: 'signed-out' }
-  | { kind: 'drop'; message: string | null }
+  | { kind: 'drop'; message: string }
   | { kind: 'retry'; afterMs?: number; offline: boolean };
 
-export function classify(op: Op, outcome: Outcome): Verdict {
-  if (outcome.status === 'network') return { kind: 'retry', offline: true };
-  const { status } = outcome;
-  if (status >= 200 && status < 300) return { kind: 'done' };
+export function classify(op: Op, failure: ApiFailure): Verdict {
+  const { status, retryAfterMs: afterMs } = failure;
+  if (status === 'network') return { kind: 'retry', afterMs, offline: true };
   if (status === 401) return { kind: 'pause', reason: 'signed-out' };
-  if (status === 408 || status === 425 || status === 429) {
-    return { kind: 'retry', afterMs: outcome.retryAfterMs, offline: false };
-  }
   if (status === 404 && goneIs404(op)) return { kind: 'done' };
-  if (status === 502 && outcome.code === 'upstream') {
+  if (failure.code === 'upstream') {
     return {
       kind: 'drop',
       message:
@@ -31,7 +22,11 @@ export function classify(op: Op, outcome: Outcome): Verdict {
           : 'A site this depends on did not answer, so the change was dropped.',
     };
   }
-  if (status >= 500) return { kind: 'retry', afterMs: outcome.retryAfterMs, offline: false };
+  // A change to one's own library is only forbidden when a proxy rewrites the request's origin,
+  // so the change itself is fine and has to wait.
+  if (status >= 500 || status === 403 || status === 408 || status === 425 || status === 429) {
+    return { kind: 'retry', afterMs, offline: false };
+  }
   return { kind: 'drop', message: `The server refused a ${labelOf(op)}, so it was undone.` };
 }
 

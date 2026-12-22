@@ -73,6 +73,7 @@ export type NoBody = 'offline' | 'missing';
 async function store(r: Replica, api: Api, id: string, now: number, fetchImage: ContentDeps['fetchImage']): Promise<ContentRow | NoBody> {
   const res = await settle<{ document_id: string; content_id: number; html: string }>(
     api.GET('/api/v1/documents/{id}/content', { params: { path: { id } } }),
+    { content_id: 'number', html: 'string' },
   );
   if (!res.ok) return res.failure.status === 'network' ? 'offline' : 'missing';
   const images = imagesIn(res.data.html);

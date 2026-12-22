@@ -1,10 +1,10 @@
-import { API_PREFIX, createApi, settle, withTimeout, type Api, type ApiFailure, type Patience } from '../api/client.ts';
+import { API_PREFIX, createApi, settle, withTimeout, type Api, type ApiFailure, type Patience, type Result } from '../api/client.ts';
 import type { Change, Document, Highlight, Subscription } from '../api/types.ts';
 import { getMeta, type OutboxEntry } from '../replica/db.ts';
 import type { Replica } from '../replica/replica.ts';
 import { store, type Store } from '../lib/store.ts';
-import { backoffMs, classify, type Outcome } from './classify.ts';
-import { requestOf, touchesOf, type Op } from './ops.ts';
+import { backoffMs, classify, type Verdict } from './classify.ts';
+import { answerOf, DOCUMENT, requestOf, touchesOf, type Op } from './ops.ts';
 import type { Key } from './rows.ts';
 import { adoptExisting, applyServer, sweepMissing } from './writes.ts';
 
@@ -73,34 +73,22 @@ export function createEngine(deps: EngineDeps): Engine {
     if (scopes.includes('first-sync')) status.update((s) => ({ ...s, ready: true }));
   });
 
-  async function send(op: Op): Promise<Outcome & { json?: unknown }> {
-    const req = requestOf(op);
-    try {
-      const res = await request(
-        new Request(`${deps.base}${API_PREFIX}${req.path}`, {
-          method: req.method,
-          headers: req.body === undefined ? {} : { 'content-type': 'application/json' },
-          body: req.body === undefined ? undefined : JSON.stringify(req.body),
+  function send(op: Op): Promise<Result<unknown>> {
+    const { method, path, body } = requestOf(op);
+    const call = async () => {
+      const response = await request(
+        new Request(`${deps.base}${API_PREFIX}${path}`, {
+          method,
+          headers: body === undefined ? {} : { 'content-type': 'application/json' },
+          body: body === undefined ? undefined : JSON.stringify(body),
           credentials: 'same-origin',
         }),
       );
-      const text = await res.text();
-      let json: unknown;
-      try {
-        json = text ? JSON.parse(text) : undefined;
-      } catch {
-        json = undefined;
-      }
-      const retry = Number(res.headers.get('retry-after'));
-      return {
-        status: res.status,
-        json,
-        code: (json as { error?: { code?: never } } | undefined)?.error?.code,
-        retryAfterMs: Number.isFinite(retry) && retry > 0 ? retry * 1000 : undefined,
-      };
-    } catch {
-      return { status: 'network' };
-    }
+      const text = await response.text();
+      const json: unknown = text ? JSON.parse(text) : undefined;
+      return response.ok ? { data: json, response } : { error: json, response };
+    };
+    return settle(call(), answerOf(op));
   }
 
   function scheduleRetry(afterMs: number | undefined) {
@@ -144,6 +132,7 @@ export function createEngine(deps: EngineDeps): Engine {
     do {
       const page = await settle<{ highlights: Highlight[]; next?: string | null }>(
         api.GET('/api/v1/highlights', { params: { query: { document_id: documentId, limit: 200, before } } }),
+        { highlights: 'list' },
       );
       if (!page.ok) return null;
       all.push(...page.data.highlights);
@@ -164,7 +153,7 @@ export function createEngine(deps: EngineDeps): Engine {
     }
     const settleChange = async (changes: Change[]) => applyServer(r, changes);
     for (const id of docIds) {
-      const doc = await settle<Document>(api.GET('/api/v1/documents/{id}', { params: { path: { id } } }));
+      const doc = await settle<Document>(api.GET('/api/v1/documents/{id}', { params: { path: { id } } }), DOCUMENT);
       if (!doc.ok) {
         if (doc.failure.status === 404) await settleChange([{ type: 'document_deleted', id }]);
         else ok = false;
@@ -184,7 +173,7 @@ export function createEngine(deps: EngineDeps): Engine {
       ]);
     }
     if (keys.some((k) => k.kind === 'subscription')) {
-      const subs = await settle<Subscription[]>(api.GET('/api/v1/subscriptions'));
+      const subs = await settle<Subscription[]>(api.GET('/api/v1/subscriptions'), 'list');
       if (!subs.ok) ok = false;
       else {
         const have = new Set(subs.data.map((s) => s.id));
@@ -243,12 +232,12 @@ export function createEngine(deps: EngineDeps): Engine {
       const first = await r.db.getAll('outbox', undefined, 1);
       const entry = first[0];
       if (!entry) return 'done';
-      const outcome = await send(entry.op);
+      const answer = await send(entry.op);
       if (stopped) return 'paused';
-      const verdict = classify(entry.op, outcome);
+      const verdict: Verdict = answer.ok ? { kind: 'done' } : classify(entry.op, answer.failure);
       switch (verdict.kind) {
         case 'done': {
-          const existing = existingRow(entry.op, outcome.json);
+          const existing = existingRow(entry.op, answer.ok ? answer.data : undefined);
           if (existing) await adoptExisting(r, entry, existing.tempId, existing.row);
           else await finish(entry, 'remove');
           attempt = 0;
@@ -259,7 +248,7 @@ export function createEngine(deps: EngineDeps): Engine {
           return 'paused';
         case 'drop': {
           if (!(await finish(entry, 'remove', touchesOf(entry.op)))) break;
-          if (verdict.message) deps.notice(verdict.message);
+          deps.notice(verdict.message);
           await settleRefetches();
           break;
         }
@@ -281,6 +270,7 @@ export function createEngine(deps: EngineDeps): Engine {
     for (;;) {
       const res = await settle<{ changes: Change[]; cursor: number; has_more: boolean }>(
         api.GET('/api/v1/sync', { params: { query: { cursor, limit: PAGE } } }),
+        { changes: 'list', cursor: 'number', has_more: 'boolean' },
       );
       if (!res.ok) return failedPull(res.failure);
       const page = res.data;
@@ -305,7 +295,7 @@ export function createEngine(deps: EngineDeps): Engine {
   }
 
   async function failedPull(f: ApiFailure): Promise<Flow> {
-    if (f.status === 410 || f.code === 'cursor_gone') {
+    if (f.code === 'cursor_gone') {
       await r.db.put('meta', 0, CURSOR);
       return pull();
     }

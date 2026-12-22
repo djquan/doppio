@@ -1,4 +1,4 @@
-import { settle, type ApiFailure } from '../api/client.ts';
+import { settle, STATUS, USER, type ApiFailure } from '../api/client.ts';
 import type { User } from '../api/types.ts';
 import { deleteReplica } from '../replica/db.ts';
 import { closeReplica, openUserReplica, type Replica } from '../replica/replica.ts';
@@ -141,7 +141,7 @@ function followUser(): Promise<void> {
 
 /** The server may have been set up afresh since this browser last saw it. */
 async function offerSetup(): Promise<boolean> {
-  const status = await settle<{ setup_required: boolean }>(publicApi.GET('/api/v1/status'));
+  const status = await settle<{ setup_required: boolean }>(publicApi.GET('/api/v1/status'), STATUS);
   if (!status.ok || !status.data.setup_required) return false;
   await deactivate();
   app.phase = 'setup';
@@ -182,13 +182,13 @@ async function finishAuth(user: User): Promise<void> {
 }
 
 export const login = (username: string, password: string) =>
-  signIn(() => settle(publicApi.POST('/api/v1/session', { body: { username, password } })));
+  signIn(() => settle(publicApi.POST('/api/v1/session', { body: { username, password } }), USER));
 
 export const setup = (token: string, username: string, password: string) =>
-  signIn(() => settle(publicApi.POST('/api/v1/setup', { body: { setup_token: token, username, password } })));
+  signIn(() => settle(publicApi.POST('/api/v1/setup', { body: { setup_token: token, username, password } }), USER));
 
 export const join = (code: string, username: string, password: string) =>
-  signIn(() => settle(publicApi.POST('/api/v1/invites/accept', { body: { code, username, password } })));
+  signIn(() => settle(publicApi.POST('/api/v1/invites/accept', { body: { code, username, password } }), USER));
 
 export async function pendingCount(): Promise<number> {
   return app.replica ? app.replica.db.count('outbox') : 0;

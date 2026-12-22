@@ -10,6 +10,7 @@ import type {
   Subscription,
   SubscribeRequest,
 } from '../api/types.ts';
+import type { Expected } from '../api/client.ts';
 import { removeDocument, type Key, type Rows } from './rows.ts';
 
 /** One API request waiting to be sent. The outbox is an ordered list of these. */
@@ -40,6 +41,8 @@ interface OpDef<O extends Op> {
   /** Does a 404 mean the work is already done? */
   gone404: boolean;
   request(op: O): Req;
+  /** What the server answers when it took the request. */
+  answer: Expected;
   /** The change shown at once, before the server has heard of it. Safe to run again. */
   effect(rows: Rows, op: O): void;
   /** Rows the effect reads or writes, so they can be loaded first. */
@@ -102,6 +105,10 @@ function patchedHighlight(h: Highlight, patch: PatchHighlightRequest): Highlight
   };
 }
 
+export const DOCUMENT = { id: 'string', location: 'string', content_id: 'number' } as const;
+const HIGHLIGHT = { id: 'string', document_id: 'string', quote: 'string' } as const;
+const SUBSCRIPTION = { id: 'string', feed_url: 'string' } as const;
+
 const doc = (id: string): Key => ({ kind: 'document', id });
 const hl = (id: string): Key => ({ kind: 'highlight', id });
 const sub = (id: string): Key => ({ kind: 'subscription', id });
@@ -110,6 +117,7 @@ export const OPS: Table = {
   saveDocument: {
     label: 'saved page',
     gone404: false,
+    answer: DOCUMENT,
     request: (op) => ({ method: 'PUT', path: `/documents/${op.id}`, body: op.body }),
     effect(rows, op) {
       if (!rows.documents.has(op.id)) rows.documents.set(op.id, blankDocument(op.id, op.body));
@@ -120,6 +128,7 @@ export const OPS: Table = {
   patchDocument: {
     label: 'change to an article',
     gone404: false,
+    answer: DOCUMENT,
     request: (op) => ({ method: 'PATCH', path: `/documents/${op.id}`, body: op.body }),
     effect(rows, op) {
       const d = rows.documents.get(op.id);
@@ -131,6 +140,7 @@ export const OPS: Table = {
   markSeen: {
     label: 'read marks',
     gone404: false,
+    answer: 'nothing',
     request: (op) => ({ method: 'POST', path: '/documents/seen', body: op.body }),
     effect(rows, op) {
       for (const id of op.body.ids) {
@@ -147,6 +157,7 @@ export const OPS: Table = {
   deleteDocument: {
     label: 'deleted article',
     gone404: true,
+    answer: 'nothing',
     request: (op) => ({ method: 'DELETE', path: `/documents/${op.id}` }),
     effect: (rows, op) => removeDocument(rows, op.id),
     touches: (op) => [doc(op.id)],
@@ -155,6 +166,7 @@ export const OPS: Table = {
   putHighlight: {
     label: 'highlight',
     gone404: false,
+    answer: HIGHLIGHT,
     request: (op) => ({ method: 'PUT', path: `/highlights/${op.id}`, body: op.body }),
     effect(rows, op) {
       if (rows.highlights.has(op.id) || !rows.documents.has(op.body.document_id)) return;
@@ -178,6 +190,7 @@ export const OPS: Table = {
   patchHighlight: {
     label: 'change to a highlight',
     gone404: false,
+    answer: HIGHLIGHT,
     request: (op) => ({ method: 'PATCH', path: `/highlights/${op.id}`, body: op.body }),
     effect(rows, op) {
       const h = rows.highlights.get(op.id);
@@ -189,6 +202,7 @@ export const OPS: Table = {
   deleteHighlight: {
     label: 'deleted highlight',
     gone404: true,
+    answer: 'nothing',
     request: (op) => ({ method: 'DELETE', path: `/highlights/${op.id}` }),
     effect: (rows, op) => void rows.highlights.delete(op.id),
     touches: (op) => [hl(op.id)],
@@ -197,6 +211,7 @@ export const OPS: Table = {
   putSubscription: {
     label: 'followed feed',
     gone404: false,
+    answer: SUBSCRIPTION,
     request: (op) => ({ method: 'PUT', path: `/subscriptions/${op.id}`, body: op.body }),
     effect(rows, op) {
       if (rows.subscriptions.has(op.id)) return;
@@ -217,6 +232,7 @@ export const OPS: Table = {
   patchSubscription: {
     label: 'change to a feed',
     gone404: false,
+    answer: SUBSCRIPTION,
     request: (op) => ({ method: 'PATCH', path: `/subscriptions/${op.id}`, body: op.body }),
     effect(rows, op) {
       const s = rows.subscriptions.get(op.id);
@@ -234,6 +250,7 @@ export const OPS: Table = {
   deleteSubscription: {
     label: 'unfollowed feed',
     gone404: true,
+    answer: 'nothing',
     request: (op) => ({ method: 'DELETE', path: `/subscriptions/${op.id}` }),
     effect: (rows, op) => void rows.subscriptions.delete(op.id),
     touches: (op) => [sub(op.id)],
@@ -249,6 +266,7 @@ export const labelOf = (op: Op): string => def(op).label;
 export const touchesOf = (op: Op): Key[] => def(op).touches(op);
 export const effectOf = (rows: Rows, op: Op): void => def(op).effect(rows, op);
 export const rewriteOp = (op: Op, from: string, to: string): Op => def(op).rewrite(op, from, to);
+export const answerOf = (op: Op): Expected => def(op).answer;
 export const goneIs404 = (op: Op): boolean => def(op).gone404;
 
 /** Show the server's rows with every pending request applied again on top, in order. */

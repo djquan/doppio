@@ -26,8 +26,8 @@ export interface Fixture {
   /** What dan and sam each have on the server. */
   library: Library;
   sams: Library;
-  /** `hang` accepts every connection and answers nothing. */
-  mode: 'ok' | 'hang';
+  /** `hang` accepts every connection and answers nothing. `proxy` answers the API with a proxy's 502 page. */
+  mode: 'ok' | 'hang' | 'proxy';
   /** Close the port, as when the server is stopped. */
   down(): Promise<void>;
   up(): Promise<void>;
@@ -53,6 +53,7 @@ export async function startFixture(): Promise<Fixture> {
     if (fixture.mode === 'hang') return;
     const url = new URL(req.url!, 'http://x');
     if (url.pathname.startsWith('/api/v1/')) {
+      if (fixture.mode === 'proxy') return void res.writeHead(502, { 'content-type': 'text/html' }).end('<h1>Bad Gateway</h1>');
       const path = url.pathname.slice('/api/v1'.length);
       const who = people.get(/doppio_session=(\w+)/.exec(req.headers.cookie ?? '')?.[1] ?? '');
       if (path === '/status') return send(res, 200, { version: 'fixture', setup_required: false });

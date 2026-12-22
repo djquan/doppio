@@ -5,7 +5,18 @@ import { closeReplica, openUserReplica, type Replica } from '../replica/replica.
 import { syncContent, DEFAULT_BUDGET, IMAGE_CACHE } from '../sync/content.ts';
 import { createEngine, type Engine, type SyncStatus } from '../sync/engine.ts';
 import { createMutations, type Mutations } from '../sync/mutations.ts';
-import { askWhoIsSignedIn, cachedUser, fetchAs, onUserChange, patientFetch, publicApi, signInWith, signOut } from './identity.ts';
+import {
+  askWhoIsSignedIn,
+  cachedUser,
+  fetchAs,
+  finishSignOut,
+  onUserChange,
+  patientFetch,
+  publicApi,
+  signingOut,
+  signInWith,
+  startSignOut,
+} from './identity.ts';
 import { go, route } from './router.ts';
 import { toast, toasts } from './toasts.ts';
 
@@ -152,6 +163,13 @@ async function offerSetup(): Promise<boolean> {
 /** Someone who was here before gets their library at once. The engine finds out if the session ended. */
 export async function boot(): Promise<void> {
   onUserChange(() => void followUser());
+  retrySignOut();
+  const leaving = signingOut();
+  if (leaving) {
+    await deleteReplica(leaving);
+    void finishSignOut().then((told) => told && offerSetup());
+    return show(null);
+  }
   const user = cachedUser();
   if (user && route.get().name !== 'join') return show(user);
   const [fresh, me] = await Promise.all([offerSetup(), askWhoIsSignedIn()]);
@@ -194,11 +212,20 @@ export async function pendingCount(): Promise<number> {
   return app.replica ? app.replica.db.count('outbox') : 0;
 }
 
-/** Delete this person's local copy and end the session. */
+/** While the server has not heard of a sign out, tell it as soon as it answers again. */
+function retrySignOut(): void {
+  const retry = () => void (signingOut() && document.visibilityState === 'visible' && finishSignOut());
+  addEventListener('focus', retry);
+  addEventListener('online', retry);
+  document.addEventListener('visibilitychange', retry);
+  setInterval(retry, 30_000);
+}
+
+/** Delete this person's local copy and end the session, now here and as soon as possible on the server. */
 export async function logout(): Promise<{ serverReached: boolean }> {
   const user = app.user;
   app.engine?.stop();
-  const res = await signOut();
+  if (user) startSignOut(user.id);
   await show(null);
   if (user) await deleteReplica(user.id);
   try {
@@ -206,5 +233,5 @@ export async function logout(): Promise<{ serverReached: boolean }> {
   } catch {
     /* no cache storage */
   }
-  return { serverReached: res.ok || res.failure.status !== 'network' };
+  return { serverReached: await finishSignOut() };
 }

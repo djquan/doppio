@@ -1,4 +1,4 @@
-import { createApi, settle, USER as A_USER, withTimeout, type Result } from '../api/client.ts';
+import { createApi, settle, USER as PERSON, withTimeout, type Result } from '../api/client.ts';
 import type { User } from '../api/types.ts';
 
 /**
@@ -8,9 +8,13 @@ import type { User } from '../api/types.ts';
  * Requests made for a person hold a shared lock, and signing in or out holds it exclusively. The
  * cookie therefore cannot change between the check and the request. CHANGING is set while the
  * cookie may be anyone's. If a tab dies halfway, the mark stays and the next tab asks the server.
+ *
+ * SIGNING_OUT holds the id of someone who signed out here before the server heard of it. Until it
+ * has, the cookie still works, so nobody asks who it belongs to and no library opens from it.
  */
 const USER = 'doppio.user';
 const CHANGING = 'doppio.session-changing';
+const SIGNING_OUT = 'doppio.signing-out';
 const LOCK = 'doppio-session';
 
 export const patientFetch = withTimeout((...a) => fetch(...a));
@@ -34,8 +38,15 @@ async function locked<T>(mode: LockMode, fn: () => Promise<T>): Promise<T> {
   return navigator.locks ? await navigator.locks.request(LOCK, { mode }, fn) : fn();
 }
 
+/** Who signed out here without the server knowing yet. */
+export const signingOut = (): string | null => localStorage.getItem(SIGNING_OUT);
+
+const signedOut: Result<User> = { ok: false, failure: { status: 401, code: 'unauthorized', message: 'You signed out.' } };
+
 async function ask(): Promise<Result<User>> {
-  const me = await settle<User>(publicApi.GET('/api/v1/me'), A_USER);
+  if (signingOut()) return signedOut;
+  const me = await settle<User>(publicApi.GET('/api/v1/me'), PERSON);
+  if (signingOut()) return signedOut;
   if (me.ok) remember(me.data);
   if (me.ok || me.failure.status === 401) localStorage.removeItem(CHANGING);
   return me;
@@ -43,26 +54,38 @@ async function ask(): Promise<Result<User>> {
 
 export const askWhoIsSignedIn = (): Promise<Result<User>> => locked('shared', ask);
 
-/** Run a request that sets the session cookie. */
+/** Run a request that sets the session cookie. Someone signing in replaces a sign out that waited. */
 export function signInWith(request: () => Promise<Result<User>>): Promise<Result<User>> {
   return locked('exclusive', async () => {
+    if (signingOut()) await endSession();
     localStorage.setItem(CHANGING, '1');
     const res = await request();
-    if (res.ok) remember(res.data);
+    if (res.ok) {
+      localStorage.removeItem(SIGNING_OUT);
+      remember(res.data);
+    }
     if (res.ok || res.failure.status !== 'network') localStorage.removeItem(CHANGING);
     return res;
   });
 }
 
-export function signOut(): Promise<Result<undefined>> {
-  return locked('exclusive', async () => {
-    localStorage.setItem(CHANGING, '1');
-    const res = await settle<undefined>(publicApi.DELETE('/api/v1/session'), 'nothing');
-    remember(null);
-    if (res.ok || res.failure.status !== 'network') localStorage.removeItem(CHANGING);
-    return res;
-  });
+/** Forget this person here and now, whatever the server says about it later. */
+export function startSignOut(userId: string): void {
+  localStorage.setItem(SIGNING_OUT, userId);
+  remember(null);
 }
+
+async function endSession(): Promise<boolean> {
+  const res = await settle<undefined>(publicApi.DELETE('/api/v1/session'), 'nothing');
+  if (res.ok) {
+    localStorage.removeItem(SIGNING_OUT);
+    localStorage.removeItem(CHANGING);
+  }
+  return res.ok;
+}
+
+/** Tell the server about a sign out that it has not heard of. Returns whether it knows now. */
+export const finishSignOut = (): Promise<boolean> => locked('exclusive', async () => !signingOut() || endSession());
 
 /** A fetch that only works while `userId` is the person signed in. Otherwise nothing is sent. */
 export function fetchAs(userId: string, onOtherPerson: () => void): typeof fetch {

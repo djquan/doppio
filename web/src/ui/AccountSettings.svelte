@@ -90,7 +90,7 @@
 
   async function signOut() {
     const { serverReached } = await logout();
-    if (!serverReached) toast('Signed out here. The server could not be reached, so your session there lasts until it expires.');
+    if (!serverReached) toast('Signed out on this device. The server could not be reached, so Doppio will tell it as soon as it answers.');
   }
   const link = $derived(invite ? `${location.origin}/#/join/${invite.code}` : '');
 </script>

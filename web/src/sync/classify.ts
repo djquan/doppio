@@ -6,7 +6,8 @@ export type Verdict =
   | { kind: 'done' }
   | { kind: 'pause'; reason: 'signed-out' }
   | { kind: 'drop'; message: string }
-  | { kind: 'retry'; afterMs?: number; offline: boolean };
+  /** `thisChange` means others may still get through. */
+  | { kind: 'retry'; afterMs?: number; offline: boolean; thisChange?: boolean };
 
 export function classify(op: Op, failure: ApiFailure): Verdict {
   const { status, retryAfterMs: afterMs } = failure;
@@ -24,7 +25,8 @@ export function classify(op: Op, failure: ApiFailure): Verdict {
   }
   // A change to one's own library is only forbidden when a proxy rewrites the request's origin,
   // so the change itself is fine and has to wait.
-  if (status >= 500 || status === 403 || status === 408 || status === 425 || status === 429) {
+  if (status >= 500) return { kind: 'retry', afterMs, offline: false, thisChange: true };
+  if (status === 403 || status === 408 || status === 425 || status === 429) {
     return { kind: 'retry', afterMs, offline: false };
   }
   return { kind: 'drop', message: `The server refused a ${labelOf(op)}, so it was undone.` };

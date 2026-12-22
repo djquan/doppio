@@ -110,7 +110,7 @@ export async function enqueue(r: Replica, asked: Op[], now: number = Date.now())
     if (last && isProgressOnly(op) && isProgressOnly(last.op) && last.op.id === op.id) {
       await outbox.put({ ...last, op: { ...last.op, body: { ...last.op.body, ...op.body } }, rev: last.rev + 1 });
     } else {
-      await outbox.add({ op, attempts: 0, rev: 0, queuedAt: now });
+      await outbox.add({ op, rev: 0, queuedAt: now });
     }
   }
   const scopes = await persist(tx, before, after);
@@ -235,10 +235,11 @@ export async function adoptExisting(r: Replica, finished: OutboxEntry, tempId: s
   r.bus.emit([...scopes, 'outbox']);
 }
 
-/** Delete rows the server no longer has after a fresh bootstrap, except ones still waiting to be created. */
+/** Finish a fresh bootstrap: delete rows the server no longer has, except ones still waiting to be created. */
 export async function sweepMissing(
   r: Replica,
   keep: { documents: Set<string>; highlights: Set<string>; subscriptions: Set<string> },
+  cursor: number,
 ): Promise<void> {
   const tx = beginTx(r.db);
   const pending = (await pendingOps(tx)).flatMap((e) => touchesOf(e.op));
@@ -268,6 +269,7 @@ export async function sweepMissing(
       scopes.add('subscriptions');
     }
   }
+  await tx.objectStore('meta').put(cursor, 'cursor');
   await tx.done;
   if (scopes.size) r.bus.emit([...scopes]);
 }

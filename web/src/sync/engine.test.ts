@@ -418,6 +418,68 @@ it('keeps every highlight of a document with more than one page of them after a 
   expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
 });
 
+describe('a change the server keeps failing on', () => {
+  const failing = (path: string) => (req: { method: string; path: string }): Fault => (req.method !== 'GET' && req.path === path ? 'server-error' : 'none');
+
+  it('waits without holding up changes to other rows, and is sent once the server can take it', async () => {
+    const server = new SimServer();
+    server.external.saveDocument('d1', 'https://a.test/1');
+    server.external.saveDocument('d2', 'https://a.test/2');
+    const c = await connect(server);
+    await c.engine.cycle({ force: true });
+    await c.m.setDocumentTags('d1', ['x']);
+    const behindIt = await c.m.createHighlight({ documentId: 'd1', quote: 'one', anchor: null, color: 'pink' });
+    await c.m.editHighlight(behindIt, { note: 'n' });
+    const elsewhere = await c.m.createHighlight({ documentId: 'd2', quote: 'two', anchor: null, color: 'pink' });
+    server.fault = failing('/documents/d1');
+    server.external.patchDocument('d2', { tags: ['laptop'] });
+    await c.engine.cycle({ force: true });
+
+    expect([...server.highlights.keys()]).toEqual([elsewhere]);
+    expect((await c.r.db.getAll('outbox')).map((e) => e.op.type)).toEqual(['patchDocument', 'putHighlight', 'patchHighlight']);
+    expect(await c.r.db.get('documents', 'd2')).toMatchObject({ tags: ['laptop'] });
+    expect(c.engine.status.get()).toMatchObject({ phase: 'retrying', pending: 3 });
+    expect(c.engine.status.get().lastSyncedAt).not.toBeNull();
+    expect(c.notices).toEqual([]);
+
+    server.fault = () => 'none';
+    await c.engine.cycle({ force: true });
+    expect(server.highlights.get(behindIt)!.value.note).toBe('n');
+    expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+  });
+
+  it('does not send the whole queue at a server that fails on everything', async () => {
+    const server = new SimServer();
+    const c = await connect(server);
+    await c.engine.cycle({ force: true });
+    for (let i = 0; i < 30; i++) await c.m.saveUrl(`https://a.test/${i}`);
+    server.fault = (req) => (req.method === 'GET' ? 'none' : 'server-error');
+    await c.engine.cycle({ force: true });
+    expect(server.requests.filter((r) => r.startsWith('PUT')).length).toBe(5);
+    expect(await c.r.db.count('outbox')).toBe(30);
+  });
+});
+
+it('without locks, a tab that finishes an old download late does not skip what the other tab fetched', async () => {
+  const server = new SimServer();
+  server.external.saveDocument('d1', 'https://a.test/1');
+  const c = await connect(server);
+  await c.engine.cycle({ force: true });
+  const cursors: unknown[] = [];
+  const watch = async () => void cursors.push(await c.r.db.get('meta', 'cursor'));
+  server.external.saveDocument('d2', 'https://a.test/2');
+  let late = true;
+  c.r.bus.listen((scopes) => {
+    // The other tab, whose write lands right after this one stored its page.
+    if (!late || !scopes.includes('documents')) return;
+    late = false;
+    void c.r.db.put('meta', 1, 'cursor').then(watch);
+  });
+  await c.engine.cycle({ force: true });
+  await expect.poll(() => cursors).toEqual([1]);
+  expect(await c.r.db.get('meta', 'cursor')).toBe(1);
+});
+
 describe('a change that loses to a later one', () => {
   /** A phone whose clock runs behind the laptop's. */
   async function behind() {

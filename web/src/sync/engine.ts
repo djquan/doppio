@@ -43,6 +43,7 @@ export interface Engine {
 const CURSOR = 'cursor';
 const PAGE = 500;
 const RECHECKS = 6;
+const FAILURES = 5;
 
 export function createEngine(deps: EngineDeps): Engine {
   const { replica: r } = deps;
@@ -219,11 +220,29 @@ export function createEngine(deps: EngineDeps): Engine {
 
   type Flow = 'done' | 'paused' | 'retry' | 'offline';
 
+  /** The first request after `seq` that touches none of the rows in `held`. */
+  async function nextAfter(seq: number, held: Set<string>): Promise<OutboxEntry | undefined> {
+    for (const entry of await r.db.getAll('outbox', IDBKeyRange.lowerBound(seq, true))) {
+      const ids = touchesOf(entry.op).map((k) => k.id);
+      if (!ids.some((id) => held.has(id))) return entry;
+      for (const id of ids) held.add(id);
+    }
+    return undefined;
+  }
+
+  /**
+   * Send the outbox in order. A change that Doppio fails on is never dropped. It stays queued, along
+   * with every later change to the same rows, and the changes to other rows go ahead. When several
+   * in a row fail, the trouble is the server and not a change, so the rest waits.
+   */
   async function flush(): Promise<Flow> {
-    for (;;) {
-      const first = await r.db.getAll('outbox', undefined, 1);
-      const entry = first[0];
-      if (!entry) return 'done';
+    const held = new Set<string>();
+    let after = 0;
+    let failures = 0;
+    let retryAfterMs: number | undefined;
+    while (failures < FAILURES) {
+      const entry = held.size ? await nextAfter(after, held) : (await r.db.getAll('outbox', undefined, 1))[0];
+      if (!entry) break;
       const answer = await send(entry.op);
       if (stopped) return 'paused';
       const verdict: Verdict = answer.ok ? { kind: 'done' } : classify(entry.op, answer.failure);
@@ -231,7 +250,7 @@ export function createEngine(deps: EngineDeps): Engine {
         case 'done': {
           if (answer.ok) await take(entry, answer.data);
           else await finishEntry(r, entry);
-          attempt = 0;
+          attempt = failures = 0;
           break;
         }
         case 'pause':
@@ -244,12 +263,22 @@ export function createEngine(deps: EngineDeps): Engine {
           break;
         }
         case 'retry': {
-          status.update((s) => ({ ...s, phase: verdict.offline ? 'offline' : 'retrying' }));
-          scheduleRetry(verdict.afterMs);
-          return verdict.offline ? 'offline' : 'retry';
+          if (verdict.offline || !verdict.thisChange) {
+            status.update((s) => ({ ...s, phase: verdict.offline ? 'offline' : 'retrying' }));
+            scheduleRetry(verdict.afterMs);
+            return verdict.offline ? 'offline' : 'retry';
+          }
+          failures += 1;
+          retryAfterMs = Math.max(retryAfterMs ?? 0, verdict.afterMs ?? 0);
+          after = entry.seq!;
+          for (const k of touchesOf(entry.op)) held.add(k.id);
         }
       }
     }
+    if (!held.size) return 'done';
+    status.update((s) => ({ ...s, phase: 'retrying' }));
+    scheduleRetry(retryAfterMs);
+    return 'retry';
   }
 
   async function pull(): Promise<Flow> {
@@ -272,12 +301,12 @@ export function createEngine(deps: EngineDeps): Engine {
         }
       }
       const last = !page.has_more;
+      // The cursor is only ever written along with the rows it stands for.
       await applyServer(r, page.changes, { cursor: boot ? undefined : page.cursor });
       noteUnfetched(page.changes);
       cursor = page.cursor;
       if (last) {
-        if (boot) await sweepMissing(r, boot);
-        await r.db.put('meta', cursor, CURSOR);
+        if (boot) await sweepMissing(r, boot, cursor);
         if (boot) r.bus.emit(['first-sync']);
         return 'done';
       }
@@ -307,9 +336,9 @@ export function createEngine(deps: EngineDeps): Engine {
     await settleRefetches();
     const pulled = await pull();
     await refreshPending();
-    if (pulled !== 'done' || sent !== 'done') return;
-    retryAt = 0;
-    status.update((s) => ({ ...s, phase: 'idle', lastSyncedAt: now(), ready: true }));
+    if (pulled !== 'done') return;
+    if (sent === 'done') retryAt = 0;
+    status.update((s) => ({ ...s, phase: sent === 'done' ? 'idle' : 'retrying', lastSyncedAt: now(), ready: true }));
     recheckUnfetched();
     await deps.afterSync?.(api, r);
   }

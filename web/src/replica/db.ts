@@ -5,7 +5,6 @@ import type { Op } from '../sync/ops.ts';
 export interface OutboxEntry {
   seq?: number;
   op: Op;
-  attempts: number;
   /** Bumped when a later edit is folded into this entry, so an in-flight send does not delete it. */
   rev: number;
   queuedAt: number;

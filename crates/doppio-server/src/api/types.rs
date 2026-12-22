@@ -122,10 +122,8 @@ pub enum DocumentKind {
 pub enum DocumentSource {
     Feed,
     Saved,
-    /// Known only through its Readwise highlights.
-    Readwise,
-    /// Imported from Readwise Reader.
-    Reader,
+    /// A Kindle book, known through its highlights.
+    Kindle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -236,7 +234,7 @@ pub enum HighlightColor {
 #[serde(rename_all = "snake_case")]
 pub enum HighlightSource {
     Doppio,
-    Readwise,
+    Kindle,
 }
 
 /// Offsets are UTF-16 code units into the canonical text of `content_id`.
@@ -390,34 +388,4 @@ pub struct SnippetPart {
 pub struct SearchResults {
     /// Best match first.
     pub hits: Vec<SearchHit>,
-}
-
-// Imports
-
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct StartReadwiseImportRequest {
-    /// Used for this import only. Never stored.
-    pub token: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ImportState {
-    Running,
-    Done,
-    Failed,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct ReadwiseImport {
-    pub state: ImportState,
-    pub documents_added: i64,
-    pub documents_existing: i64,
-    pub highlights_added: i64,
-    pub highlights_existing: i64,
-    /// How many of the added highlights were found in their article's text.
-    pub highlights_anchored: i64,
-    pub error: Option<String>,
-    pub started_at: Millis,
-    pub finished_at: Option<Millis>,
 }

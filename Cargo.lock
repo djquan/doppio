@@ -2503,6 +2503,7 @@ dependencies = [
  "quote",
  "regex",
  "syn 3.0.10",
+ "uuid",
 ]
 
 [[package]]

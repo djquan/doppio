@@ -19,7 +19,7 @@ flowchart LR
         Store[Store, one writer]
     end
     DB[(SQLite, WAL, FTS5)]
-    Net((Feeds, pages, images, Readwise))
+    Net((Feeds, pages, images))
     Web <--> API
     Later <-.-> API
     API --> Store
@@ -31,8 +31,8 @@ flowchart LR
 
 | Part | Owns | Does not own |
 | --- | --- | --- |
-| `crates/doppio-ingest` | Feed parsing, feed discovery, article extraction, sanitizing, the canonical text, anchoring, OPML, Readwise JSON. Pure functions | Any IO |
-| `crates/doppio-server` | The `doppio` binary: HTTP API, auth, store, fetching, polling, imports, the image proxy, serving the built web app | Parsing rules |
+| `crates/doppio-ingest` | Feed parsing, feed discovery, article extraction, sanitizing, the canonical text, anchoring, OPML. Pure functions | Any IO |
+| `crates/doppio-server` | The `doppio` binary: HTTP API, auth, store, fetching, polling, OPML import, the image proxy, serving the built web app | Parsing rules |
 | `web` | The web app: local replica, outbox, sync engine, UI | Any rule the server does not also enforce |
 
 The web app has no private endpoints. Anything it can do, an extension or app can do with an API token.
@@ -112,14 +112,7 @@ All paths are under `/api/v1`. Times are integer milliseconds since the Unix epo
 | `POST /subscriptions/{id}/refresh` | Poll now |
 | `GET /opml`, `POST /opml` | Export, import |
 | `GET /search` | Full text over documents and highlights |
-| `POST /imports/readwise`, `GET /imports/readwise` | Start an import, watch it |
 | `GET /images/{signature}/{url}` | Image proxy |
-
-## Readwise import
-
-Two sources, joined. `v3/list` gives saved Reader documents with their HTML (not the `feed` location). `v2/export` gives every highlight, grouped by book. A book from Reader names the Reader document in `external_id`, so its highlights land on that document and are anchored by searching for the quote. Any other book, Kindle included, becomes a `book` or `article` document without a body.
-
-Rows are keyed by `(user_id, source, external_id)`, so running it again adds only what is new and never overwrites an edit made in Doppio. The Readwise token stays in memory for the length of the import and is never stored or logged. Readwise's API does not list feeds, so subscriptions come over as OPML.
 
 ## Budgets
 
@@ -134,4 +127,4 @@ Checked by `scripts/bench.sh` against 50,000 documents and 20,000 highlights.
 
 ## Not in the first version
 
-Kindle sync, email newsletters, daily review, PDF and EPUB, and the browser extension. The model already has room for them: Kindle and newsletters are new values of `source`, and the extension uses `PUT /documents/{id}` with `html`.
+Kindle sync, email newsletters, daily review, PDF and EPUB, and the browser extension. The model already has room for them: Newsletters are a new value of `source` (Kindle is already one), and the extension uses `PUT /documents/{id}` with `html`.

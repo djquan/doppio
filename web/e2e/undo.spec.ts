@@ -31,7 +31,9 @@ test('undo after archiving from the reader keeps an article that was read as rea
   await page.getByRole('link', { name: FIRST }).click();
   await expect.poll(() => onServer(fx).seen).toBe(true);
   await page.getByRole('button', { name: 'Archive', exact: true }).click();
-  await page.getByRole('button', { name: 'Undo' }).first().click();
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await expect.poll(() => onServer(fx).location).toBe('archive');
+  await page.getByRole('status').filter({ hasText: 'Archived.' }).getByRole('button', { name: 'Undo' }).click();
   await expect.poll(() => onServer(fx)).toMatchObject({ location: 'inbox', seen: true });
 });
 

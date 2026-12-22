@@ -351,12 +351,13 @@
 
   function relocate(to: Location) {
     if (!d || !app.mutations) return;
-    const was = { location: d.location, seen: d.seen };
-    if (was.location === to) return;
-    void app.mutations.moveDocument(d.id, to);
+    // The reader closes before Undo is pressed, and its props are gone by then.
+    const { id: moved, location, seen } = d;
+    if (location === to) return;
+    void app.mutations.moveDocument(moved, to);
     toast({ archive: 'Archived.', later: 'Saved for later.', inbox: 'Moved to inbox.', feed: 'Moved.' }[to], {
       label: 'Undo',
-      run: () => void app.mutations?.undoMove(id, was),
+      run: () => void app.mutations?.undoMove(moved, { location, seen }),
     });
     if (to === 'archive') leave();
   }

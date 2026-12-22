@@ -92,11 +92,12 @@ async fn put_highlight(
         tags: validate::tags(request.tags.unwrap_or_default())?,
         at: validate::clamp_at(request.at),
     };
-    let user = auth.user.id;
+    let (user, now) = (auth.user.id, app.work.clock().now());
     let (highlight, created) = app
         .store
-        .write(move |tx| store::put_highlight(tx, user, new))
+        .write(move |tx| store::put_highlight(tx, user, new, now))
         .await?;
+    app.work.wake();
     let status = if created {
         StatusCode::CREATED
     } else {

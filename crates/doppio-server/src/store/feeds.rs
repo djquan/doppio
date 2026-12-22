@@ -309,7 +309,7 @@ pub fn apply_poll(
 }
 
 /// Gives every live subscription of the feed a new revision, so its change reaches clients.
-fn bump_subscriptions(tx: &mut WriteTx<'_>, feed_id: i64) -> Result<()> {
+pub(super) fn bump_subscriptions(tx: &mut WriteTx<'_>, feed_id: i64) -> Result<()> {
     for (sub, user) in live_subscribers(tx.conn(), feed_id)? {
         let user = user.to_string();
         let rev = tx.bump(&user)?.get();
@@ -340,6 +340,7 @@ fn relocate_feed(tx: &mut WriteTx<'_>, old: i64, new_url: &str, now: Millis) -> 
     if target == old {
         return Ok(Relocated::InPlace);
     }
+    move_entries(tx, old, target)?;
     for (sub, user) in live_subscribers(tx.conn(), old)? {
         let user_text = user.to_string();
         let sub_text = sub.to_string();
@@ -388,6 +389,39 @@ fn relocate_feed(tx: &mut WriteTx<'_>, old: i64, new_url: &str, now: Millis) -> 
         params![old, NEVER],
     )?;
     Ok(Relocated::Merged(target))
+}
+
+/// Gives the entries of `old` to `target`, so that a document keeps its entry and the next poll
+/// does not make it again. Where `target` has the entry already, the documents move to that one.
+fn move_entries(tx: &mut WriteTx<'_>, old: i64, target: i64) -> Result<()> {
+    let moving: Vec<(String, String, i64)> = {
+        let mut stmt = tx.conn().prepare(
+            "SELECT d.id, d.user_id, theirs.id FROM documents d
+             JOIN feed_entries ours ON ours.id = d.feed_entry_id
+             JOIN feed_entries theirs ON theirs.feed_id = ?2 AND theirs.guid = ours.guid
+             WHERE ours.feed_id = ?1 AND d.released = 0
+               AND NOT EXISTS (SELECT 1 FROM documents have
+                               WHERE have.user_id = d.user_id AND have.feed_entry_id = theirs.id
+                                 AND have.released = 0)",
+        )?;
+        stmt.query_map([old, target], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<std::result::Result<_, _>>()?
+    };
+    for (doc, user, entry) in moving {
+        let rev = tx.bump(&user)?.get();
+        tx.conn().execute(
+            "UPDATE documents SET feed_entry_id = ?2, rev = ?3 WHERE id = ?1",
+            params![doc, entry, rev],
+        )?;
+    }
+    tx.conn().execute(
+        "UPDATE feed_entries SET feed_id = ?2 WHERE feed_id = ?1
+           AND guid NOT IN (SELECT guid FROM feed_entries WHERE feed_id = ?2)",
+        [old, target],
+    )?;
+    Ok(())
 }
 
 struct Known {
@@ -458,15 +492,68 @@ fn new_content(entry: &PreparedEntry) -> NewContent<'_> {
     }
 }
 
-pub(super) fn has_live_highlights(conn: &Connection, document_id: &str) -> Result<bool> {
+/// Whether a person highlighted the body this document shows, so that it must stay.
+pub(super) fn body_is_highlighted(conn: &Connection, document_id: &str) -> Result<bool> {
     Ok(conn
         .query_row(
-            "SELECT 1 FROM highlights WHERE document_id = ?1 AND deleted_at IS NULL LIMIT 1",
+            "SELECT 1 FROM highlights h
+             JOIN documents d ON d.id = h.document_id
+             JOIN contents c ON c.id = d.content_id
+             WHERE h.document_id = ?1 AND h.deleted_at IS NULL AND c.text <> '' LIMIT 1",
             [document_id],
             |_| Ok(()),
         )
         .optional()?
         .is_some())
+}
+
+struct Follower {
+    subscription: Uuid,
+    user: Uuid,
+    /// How many more entries this person gets, if they followed since the last poll.
+    room: Option<usize>,
+}
+
+fn followers(conn: &Connection, feed_id: i64) -> Result<Vec<Follower>> {
+    let mut out = Vec::new();
+    for (subscription, user) in live_subscribers(conn, feed_id)? {
+        let (new, has): (bool, i64) = conn.query_row(
+            "SELECT s.created_at >= COALESCE(f.last_polled_at, 0),
+                    (SELECT COUNT(*) FROM documents d
+                     WHERE d.subscription_id = s.id AND d.deleted_at IS NULL)
+             FROM subscriptions s JOIN feeds f ON f.id = s.feed_id WHERE s.id = ?1",
+            [subscription.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        out.push(Follower {
+            subscription,
+            user,
+            room: new
+                .then(|| NEW_SUBSCRIBER_ENTRIES.saturating_sub(usize::try_from(has).unwrap_or(0))),
+        });
+    }
+    Ok(out)
+}
+
+/// Whether the person has this entry, or deleted it.
+fn entry_is_taken(conn: &Connection, user: Uuid, entry_id: i64) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM documents WHERE user_id = ?1 AND feed_entry_id = ?2 AND released = 0",
+            params![user.to_string(), entry_id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+/// An entry a poll brought that some follower may not have yet.
+struct Arrival<'a> {
+    entry_id: i64,
+    content_id: i64,
+    entry: &'a PreparedEntry,
+    /// It was known, and only its body had been cleaned up. Only new followers get it.
+    old: bool,
 }
 
 fn ingest_entries(
@@ -476,10 +563,9 @@ fn ingest_entries(
     now: Millis,
 ) -> Result<()> {
     let known = known_entries(tx.conn(), feed_id)?;
-    let first_poll = known.is_empty();
-    let subscribers = live_subscribers(tx.conn(), feed_id)?;
+    let mut followers = followers(tx.conn(), feed_id)?;
     let mut seen_guids = HashSet::new();
-    let mut fresh: Vec<(i64, i64, &PreparedEntry)> = Vec::new();
+    let mut arrivals: Vec<Arrival<'_>> = Vec::new();
     for entry in entries {
         if !seen_guids.insert(entry.guid.as_str()) {
             continue;
@@ -488,7 +574,12 @@ fn ingest_entries(
             None => {
                 let content_id = insert_content(tx, &new_content(entry), now)?;
                 let entry_id = insert_entry(tx, feed_id, entry, content_id, now)?;
-                fresh.push((entry_id, content_id, entry));
+                arrivals.push(Arrival {
+                    entry_id,
+                    content_id,
+                    entry,
+                    old: false,
+                });
             }
             Some(old) if old.fingerprint != entry.fingerprint => {
                 if keeps_fetched_page(tx.conn(), old.entry_id, entry)? {
@@ -525,20 +616,50 @@ fn ingest_entries(
                 )?;
                 refresh_documents(tx, old.entry_id, content_id, entry)?;
                 queue_if_teaser(tx, old.entry_id, entry, now)?;
+                if old.fingerprint.is_empty() {
+                    arrivals.push(Arrival {
+                        entry_id: old.entry_id,
+                        content_id,
+                        entry,
+                        old: true,
+                    });
+                }
             }
             Some(_) => {}
         }
     }
-    let mut order: Vec<usize> = (0..fresh.len()).collect();
-    if first_poll {
-        order.sort_by_key(|&i| std::cmp::Reverse(fresh[i].2.published_at.unwrap_or(now)));
-        order.truncate(NEW_SUBSCRIBER_ENTRIES);
-    }
-    for i in order {
-        let (entry_id, content_id, entry) = fresh[i];
-        queue_if_teaser(tx, entry_id, entry, now)?;
-        for &(sub, user) in &subscribers {
-            insert_entry_document(tx, user, sub, entry_id, content_id, entry, now)?;
+    arrivals.sort_by_key(|arrival| std::cmp::Reverse(arrival.entry.published_at.unwrap_or(now)));
+    let everyone_is_new = followers.iter().all(|follower| follower.room.is_some());
+    for (rank, arrival) in arrivals.iter().enumerate() {
+        let Arrival {
+            entry_id,
+            content_id,
+            entry,
+            old,
+        } = *arrival;
+        if !old && (rank < NEW_SUBSCRIBER_ENTRIES || !everyone_is_new) {
+            queue_if_teaser(tx, entry_id, entry, now)?;
+        }
+        for follower in &mut followers {
+            let wants = match follower.room {
+                Some(room) => room > 0,
+                None => !old,
+            };
+            if !wants || entry_is_taken(tx.conn(), follower.user, entry_id)? {
+                continue;
+            }
+            insert_entry_document(
+                tx,
+                follower.user,
+                follower.subscription,
+                entry_id,
+                content_id,
+                entry,
+                now,
+            )?;
+            if let Some(room) = &mut follower.room {
+                *room -= 1;
+            }
         }
     }
     Ok(())
@@ -667,7 +788,7 @@ fn refresh_documents(
         ContentState::Ready
     };
     for (doc, user) in docs {
-        if has_live_highlights(tx.conn(), &doc)? {
+        if body_is_highlighted(tx.conn(), &doc)? {
             continue;
         }
         let rev = tx.bump(&user)?.get();
@@ -693,6 +814,22 @@ fn refresh_documents(
     Ok(())
 }
 
+/// Asks the next poll to bring back the bodies that were cleaned up, for a new follower.
+fn refill_old_entries(tx: &mut WriteTx<'_>, feed_id: i64, empty: i64, now: Millis) -> Result<()> {
+    let emptied = tx.conn().execute(
+        "UPDATE feed_entries SET fingerprint = x'' WHERE feed_id = ?1 AND content_id = ?2",
+        [feed_id, empty],
+    )?;
+    if emptied > 0 {
+        tx.conn().execute(
+            "UPDATE feeds SET etag = NULL, last_modified = NULL, next_poll_at = MIN(next_poll_at, ?2)
+             WHERE id = ?1",
+            params![feed_id, now],
+        )?;
+    }
+    Ok(())
+}
+
 /// Gives a new subscriber the feed's most recent entries, leaving out ones the person already
 /// has under another address or has deleted.
 pub fn fan_out_existing(
@@ -703,6 +840,7 @@ pub fn fan_out_existing(
     now: Millis,
 ) -> Result<()> {
     let empty = empty_content(tx, now)?;
+    refill_old_entries(tx, feed_id, empty, now)?;
     struct Row {
         id: i64,
         entry: PreparedEntry,
@@ -749,7 +887,7 @@ pub fn fan_out_existing(
         if !urls.is_empty() {
             let marks = vec!["?"; urls.len()].join(",");
             let mut stmt = tx.conn().prepare(&format!(
-                "SELECT url FROM documents WHERE user_id = ?1 AND url IN ({marks})"
+                "SELECT url FROM documents WHERE user_id = ?1 AND released = 0 AND url IN ({marks})"
             ))?;
             let mut values: Vec<&dyn rusqlite::ToSql> = vec![&user_text];
             values.extend(urls.iter().map(|u| u as &dyn rusqlite::ToSql));
@@ -760,16 +898,9 @@ pub fn fan_out_existing(
         }
     }
     for row in rows {
-        let entry_taken: bool = tx
-            .conn()
-            .query_row(
-                "SELECT 1 FROM documents WHERE user_id = ?1 AND feed_entry_id = ?2",
-                params![user_text, row.id],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        if entry_taken || row.entry.url.as_ref().is_some_and(|url| have.contains(url)) {
+        if entry_is_taken(tx.conn(), user, row.id)?
+            || row.entry.url.as_ref().is_some_and(|url| have.contains(url))
+        {
             continue;
         }
         let mut entry = row.entry;

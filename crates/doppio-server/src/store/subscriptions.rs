@@ -85,7 +85,7 @@ pub fn insert_subscription(
 /// never to be polled. A new follower makes either due at once. A feed polled in this same
 /// moment, as when the follower caused the first fetch, is left alone.
 fn wake_dormant_feed(tx: &mut WriteTx<'_>, feed_id: i64, now: Millis) -> Result<()> {
-    tx.conn().execute(
+    let woken = tx.conn().execute(
         "UPDATE feeds SET next_poll_at = ?2, failures = 0, last_error = NULL
          WHERE id = ?1 AND (next_poll_at = ?3
             OR (COALESCE(last_polled_at, 0) < ?2
@@ -93,6 +93,9 @@ fn wake_dormant_feed(tx: &mut WriteTx<'_>, feed_id: i64, now: Millis) -> Result<
                                 WHERE s.feed_id = ?1 AND s.deleted_at IS NULL)))",
         params![feed_id, now, super::feeds::NEVER],
     )?;
+    if woken > 0 {
+        super::feeds::bump_subscriptions(tx, feed_id)?;
+    }
     Ok(())
 }
 

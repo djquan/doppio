@@ -491,6 +491,7 @@ pub async fn add_kindle_highlight(
                     tags: Vec::new(),
                     at: now_ms(),
                 },
+                now_ms(),
             )?;
             Ok(id)
         })
@@ -689,6 +690,7 @@ pub async fn seed_corpus(store: &Store, user: Uuid, documents: usize, highlights
                             tags: Vec::new(),
                             at: 1_700_000_000_000 + i64::try_from(n).unwrap_or(0) * 30_000,
                         },
+                        now_ms(),
                     )?;
                 }
                 Ok(())

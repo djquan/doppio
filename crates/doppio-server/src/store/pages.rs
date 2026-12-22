@@ -5,7 +5,8 @@ use uuid::Uuid;
 
 use super::contents::{NewContent, insert_content, text_len};
 use super::documents::{DOCUMENT_COLUMNS, document_from_row};
-use super::feeds::has_live_highlights;
+use super::feeds::body_is_highlighted;
+use super::highlights::place_highlights;
 use super::text::Text;
 use super::tx::WriteTx;
 use crate::api::types::{ContentState, Document, Millis};
@@ -164,7 +165,7 @@ pub(super) fn replace_body(
             rev
         ],
     )?;
-    Ok(())
+    place_highlights(tx, user, doc, content_id, &body.text)
 }
 
 fn finish_job(tx: &mut WriteTx<'_>, job: &PageJob) -> Result<()> {
@@ -226,7 +227,7 @@ fn apply_to_document(
     let Some((user, title, url)) = row else {
         return Ok(());
     };
-    let highlighted = has_live_highlights(tx.conn(), &id_text)?;
+    let highlighted = body_is_highlighted(tx.conn(), &id_text)?;
     let placeholder = title.is_empty() || url.as_deref() == Some(title.as_str());
     match outcome {
         PageOutcome::Fetched(body) if !highlighted => {
@@ -281,7 +282,7 @@ fn apply_to_entry(
             };
             for (doc, user) in docs {
                 match new_content_id {
-                    Some(content) if !has_live_highlights(tx.conn(), &doc)? => {
+                    Some(content) if !body_is_highlighted(tx.conn(), &doc)? => {
                         replace_body(tx, &user, &doc, content, &body, None)?;
                     }
                     _ => set_state(tx, &user, &doc, ContentState::Ready)?,

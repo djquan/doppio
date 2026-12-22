@@ -2,8 +2,8 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use uuid::Uuid;
 
-use super::contents::text_of;
-use super::documents::last_writer_wins;
+use super::contents::{document_content_id, text_of};
+use super::documents::{last_writer_wins, restore_document};
 use super::text::{Binds, Keyset, Page, Text, enum_col, tags_col, tags_json, uuid_col};
 use super::tx::WriteTx;
 use crate::anchoring;
@@ -132,11 +132,13 @@ pub struct NewHighlight {
 }
 
 /// Creates a highlight, or returns the one this id already made. The boolean says which.
-/// An id that is someone else's, or was deleted, is not found.
+/// An id that is someone else's, or was deleted, is not found. A deleted document comes back:
+/// the highlight may have been made offline, before the device heard of the deletion.
 pub fn put_highlight(
     tx: &mut WriteTx<'_>,
     user_id: Uuid,
     new: NewHighlight,
+    now: Millis,
 ) -> Result<(Highlight, bool)> {
     let user = user_id.to_string();
     let existing: Option<(String, Option<Millis>)> = tx
@@ -157,15 +159,15 @@ pub fn put_highlight(
         None => {}
     }
 
-    let content_id: i64 = tx
-        .conn()
-        .query_row(
-            "SELECT content_id FROM documents WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
-            params![new.document_id.to_string(), user],
-            |row| row.get(0),
-        )
-        .optional()?
-        .ok_or_else(Error::not_found)?;
+    let (document_id, content_id) = match document_content_id(tx.conn(), user_id, new.document_id)?
+    {
+        Some(content) => (new.document_id, content),
+        None => {
+            let live = restore_document(tx, user_id, new.document_id, now)?;
+            let content = document_content_id(tx.conn(), user_id, live)?;
+            (live, content.ok_or_else(Error::not_found)?)
+        }
+    };
 
     let anchor = match &new.anchor {
         Some(given) => text_of(tx.conn(), content_id)?
@@ -184,7 +186,7 @@ pub fn put_highlight(
         params![
             new.id.to_string(),
             user,
-            new.document_id.to_string(),
+            document_id.to_string(),
             new.source.as_str(),
             new.external_id,
             new.quote,
@@ -203,6 +205,51 @@ pub fn put_highlight(
     )?;
     let highlight = get_highlight(tx.conn(), user_id, new.id)?.ok_or_else(Error::not_found)?;
     Ok((highlight, true))
+}
+
+/// Anchors the document's unanchored highlights to a new body where their quote is in it.
+pub(super) fn place_highlights(
+    tx: &mut WriteTx<'_>,
+    user: &str,
+    document: &str,
+    content_id: i64,
+    text: &str,
+) -> Result<()> {
+    let loose: Vec<(String, String)> = {
+        let mut stmt = tx.conn().prepare(
+            "SELECT id, quote FROM highlights
+             WHERE document_id = ?1 AND deleted_at IS NULL AND content_id IS NULL",
+        )?;
+        stmt.query_map([document], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<std::result::Result<_, _>>()?
+    };
+    let anywhere = Anchor {
+        content_id,
+        start: 0,
+        end: 0,
+        prefix: String::new(),
+        suffix: String::new(),
+    };
+    for (id, quote) in loose {
+        let Some(anchor) = anchoring::resolve(text, content_id, &quote, &anywhere) else {
+            continue;
+        };
+        let rev = tx.bump(user)?.get();
+        tx.conn().execute(
+            "UPDATE highlights SET content_id = ?2, anchor_start = ?3, anchor_end = ?4,
+                anchor_prefix = ?5, anchor_suffix = ?6, rev = ?7 WHERE id = ?1",
+            params![
+                id,
+                content_id,
+                anchor.start,
+                anchor.end,
+                anchor.prefix,
+                anchor.suffix,
+                rev
+            ],
+        )?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone)]

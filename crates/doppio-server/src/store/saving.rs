@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::contents::{NewContent, empty_content, insert_content};
 use super::documents::{DocumentChange, NewDocument, change_document, insert_document};
-use super::feeds::has_live_highlights;
+use super::feeds::body_is_highlighted;
 use super::feeds::{fan_out_existing, upsert_feed};
 use super::pages::{PageBody, queue_document_page, replace_body};
 use super::subscriptions::{NewSubscription, get_subscription, insert_subscription};
@@ -198,11 +198,11 @@ pub fn follow_feed(
 pub struct ImportedFeed {
     pub url: String,
     pub title: Option<String>,
-    pub site_url: Option<String>,
     pub folder: Option<String>,
 }
 
-/// Follows every feed in the list. Nothing is fetched here: a new feed is due at once and the
+/// Follows every feed in the list. The names are the person's own: a feed is shared, so nothing
+/// from the file is stored on it. Nothing is fetched here: a new feed is due at once and the
 /// poller picks it up. Returns how many were added and how many were already followed.
 pub fn import_feeds(
     tx: &mut WriteTx<'_>,
@@ -212,8 +212,7 @@ pub fn import_feeds(
 ) -> Result<(i64, i64)> {
     let (mut added, mut already) = (0, 0);
     for feed in feeds {
-        let title = feed.title.as_deref().unwrap_or(&feed.url);
-        let feed_id = upsert_feed(tx, &feed.url, title, feed.site_url.as_deref(), now)?;
+        let feed_id = upsert_feed(tx, &feed.url, &feed.url, None, now)?;
         let followed: bool = tx
             .conn()
             .query_row(
@@ -234,7 +233,7 @@ pub fn import_feeds(
                 id,
                 user_id: user,
                 feed_id,
-                title: None,
+                title: feed.title.as_deref(),
                 folder: feed.folder.as_deref(),
             },
             now,
@@ -264,7 +263,7 @@ fn adopt_body(tx: &mut WriteTx<'_>, input: &SaveInput, id: Uuid, now: Millis) ->
     let Some((state, current_title)) = found else {
         return Ok(());
     };
-    if !matches!(state.as_str(), "pending" | "failed") || has_live_highlights(tx.conn(), &id_text)?
+    if !matches!(state.as_str(), "pending" | "failed") || body_is_highlighted(tx.conn(), &id_text)?
     {
         return Ok(());
     }

@@ -326,7 +326,6 @@ async fn import_opml(
             feeds.push(store::ImportedFeed {
                 url: url.to_string(),
                 title: outline.title,
-                site_url: outline.site_url,
                 folder: outline.folder,
             });
         }

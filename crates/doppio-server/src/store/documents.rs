@@ -349,9 +349,8 @@ pub fn delete_document(tx: &mut WriteTx<'_>, user_id: Uuid, id: Uuid, now: Milli
     }
 }
 
-/// Deletes a document and its highlights. With `release` the tombstone also lets go of its
-/// feed entry and address, so that following the feed again can bring the item back. A
-/// person's own deletion keeps both, which is what stops the item from returning.
+/// Deletes a document and its highlights. With `release`, following the feed again can bring
+/// the item back. After a person's own deletion it cannot.
 pub(super) fn delete_document_in(
     tx: &mut WriteTx<'_>,
     user: &str,
@@ -372,13 +371,71 @@ pub(super) fn delete_document_in(
     let empty = super::contents::empty_content(tx, now)?;
     let rev = tx.bump(user)?.get();
     tx.conn().execute(
-        "UPDATE documents SET deleted_at = ?2, rev = ?3, content_id = ?4,
-            feed_entry_id = CASE WHEN ?5 THEN NULL ELSE feed_entry_id END,
-            url = CASE WHEN ?5 THEN NULL ELSE url END
+        "UPDATE documents SET deleted_at = ?2, rev = ?3, content_id = ?4, released = ?5
          WHERE id = ?1",
         params![id, now, rev, empty, release],
     )?;
     Ok(())
+}
+
+/// The live document a highlight on the deleted document `id` belongs to. That is the copy the
+/// person has by now, from following the feed or saving the page again, or else `id` itself,
+/// brought back with its body. A body that is gone is fetched again.
+pub(super) fn restore_document(
+    tx: &mut WriteTx<'_>,
+    user_id: Uuid,
+    id: Uuid,
+    now: Millis,
+) -> Result<Uuid> {
+    let (user, id_text) = (user_id.to_string(), id.to_string());
+    let (entry, url): (Option<i64>, Option<String>) = tx
+        .conn()
+        .query_row(
+            "SELECT feed_entry_id, url FROM documents
+             WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NOT NULL",
+            params![id_text, user],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(Error::not_found)?;
+    let copy: Option<String> = tx
+        .conn()
+        .query_row(
+            "SELECT id FROM documents WHERE user_id = ?1 AND deleted_at IS NULL
+               AND ((feed_entry_id = ?2 AND released = 0) OR url = ?3)
+             ORDER BY created_at, id LIMIT 1",
+            params![user, entry, url],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(copy) = copy {
+        return Uuid::parse_str(&copy).map_err(|_| Error::internal("a stored id is not a uuid"));
+    }
+
+    let empty = super::contents::empty_content(tx, now)?;
+    let body: Option<i64> = tx
+        .conn()
+        .query_row(
+            "SELECT content_id FROM feed_entries WHERE id = ?1 AND content_id <> ?2",
+            params![entry, empty],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let state = match (body, &url) {
+        (Some(_), _) => ContentState::Ready,
+        (None, Some(url)) => {
+            super::pages::queue_document_page(tx, id, url, now)?;
+            ContentState::Pending
+        }
+        (None, None) => ContentState::None,
+    };
+    let rev = tx.bump(&user)?.get();
+    tx.conn().execute(
+        "UPDATE documents SET deleted_at = NULL, released = 0, content_id = ?2,
+            content_state = ?3, rev = ?4 WHERE id = ?1",
+        params![id_text, body.unwrap_or(empty), state.as_str(), rev],
+    )?;
+    Ok(id)
 }
 
 /// Whether `id` is a live document of this user.

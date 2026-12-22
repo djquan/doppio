@@ -14,6 +14,7 @@ test('save a page, read it offline, highlight it, and the highlight survives a r
   await page.getByRole('button', { name: 'Save to inbox' }).click();
   await page.getByRole('link', { name: /Origin article/ }).click();
   await expect(page.getByText('The quick brown fox')).toBeVisible();
+  await installApp(page);
 
   await context.setOffline(true);
   await page.reload();

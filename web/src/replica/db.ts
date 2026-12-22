@@ -5,10 +5,11 @@ import type { Op } from '../sync/ops.ts';
 export interface OutboxEntry {
   seq?: number;
   op: Op;
-  attempts: number;
   /** Bumped when a later edit is folded into this entry, so an in-flight send does not delete it. */
   rev: number;
   queuedAt: number;
+  /** Articles to read again after this is sent, because it may have lost for them. */
+  reread?: string[];
 }
 
 export interface ContentRow {
@@ -43,8 +44,35 @@ export type StoreName = 'documents' | 'highlights' | 'subscriptions' | 'content'
 
 export const dbNameFor = (userId: string) => `doppio-${userId}`;
 
-export function openReplica(userId: string): Promise<Db> {
+/**
+ * Why the local copy cannot be used. `blocked` and `slow` may pass by themselves. `replaced` and
+ * `closed` end a copy that was open.
+ */
+export type Trouble = 'blocked' | 'slow' | 'newer' | 'failed' | 'replaced' | 'closed';
+
+const SLOW_MS = 8000;
+
+/** Every version has to let go when a later one wants to upgrade, or that one never opens. */
+export async function openReplica(userId: string, onTrouble: (t: Trouble) => void = () => {}): Promise<Db> {
+  const slow = setTimeout(() => onTrouble('slow'), SLOW_MS);
+  try {
+    return await open(userId, onTrouble);
+  } catch (e) {
+    onTrouble((e as DOMException).name === 'VersionError' ? 'newer' : 'failed');
+    throw e;
+  } finally {
+    clearTimeout(slow);
+  }
+}
+
+function open(userId: string, onTrouble: (t: Trouble) => void): Promise<Db> {
   return openDB<Schema>(dbNameFor(userId), 1, {
+    blocked: () => onTrouble('blocked'),
+    blocking(_current, next, event) {
+      (event.target as unknown as IDBDatabase).close();
+      if (next !== null) onTrouble('replaced');
+    },
+    terminated: () => onTrouble('closed'),
     upgrade(db) {
       const docs = db.createObjectStore('documents', { keyPath: 'id' });
       docs.createIndex('by-location', ['location', 'sort_at']);
@@ -60,6 +88,24 @@ export function openReplica(userId: string): Promise<Db> {
   });
 }
 
+/** The images shown by any library in this browser. Several people can share one. */
+export async function imagesInUse(): Promise<Set<string>> {
+  const used = new Set<string>();
+  for (const { name } of await indexedDB.databases()) {
+    if (!name?.startsWith(dbNameFor(''))) continue;
+    const db = await openDB<Schema>(name, undefined, {
+      // It was deleted just now. Making it anew would leave an empty library behind.
+      upgrade: (_db, _old, _new, tx) => tx.abort(),
+      blocking: (_current, _next, event) => (event.target as unknown as IDBDatabase).close(),
+    }).catch(() => null);
+    if (!db) continue;
+    for (const row of await db.getAll('content')) for (const url of row.images) used.add(url);
+    for (const doc of await db.getAll('documents')) if (doc.image_url) used.add(doc.image_url);
+    db.close();
+  }
+  return used;
+}
+
 export async function deleteReplica(userId: string): Promise<void> {
   await new Promise<void>((resolve) => {
     const req = indexedDB.deleteDatabase(dbNameFor(userId));
@@ -70,6 +116,9 @@ export async function deleteReplica(userId: string): Promise<void> {
 export async function getMeta<T>(db: Db, key: string): Promise<T | undefined> {
   return (await db.get('meta', key)) as T | undefined;
 }
+
+/** Rows whose request was dropped or may have lost, to be read again. */
+export const REFETCH = 'refetch';
 
 export const replacedBy = (id: string) => `replaced:${id}`;
 

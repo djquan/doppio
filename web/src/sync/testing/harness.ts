@@ -14,13 +14,14 @@ export interface Client {
   close(): Promise<void>;
 }
 
-export async function newClient(server: SimServer, now: () => number = () => server.now): Promise<Client> {
+/** Every action takes a millisecond, because the server takes only a later one. */
+export async function newClient(server: SimServer, now: () => number = () => (server.now += 1)): Promise<Client> {
   const userId = `user-${++counter}-${Math.random().toString(36).slice(2)}`;
   const r = await openUserReplica(userId);
   const notices: string[] = [];
   const engine = createEngine({
     replica: r,
-    fetch: server.fetch,
+    fetch: (...a) => server.fetch(...a),
     base: 'http://doppio.test',
     notice: (m) => notices.push(m),
     random: () => 0,

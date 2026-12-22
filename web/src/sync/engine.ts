@@ -1,12 +1,12 @@
-import { API_PREFIX, createApi, settle, withTimeout, type Api, type ApiFailure, type Patience } from '../api/client.ts';
+import { API_PREFIX, createApi, settle, withTimeout, type Api, type ApiFailure, type Patience, type Result } from '../api/client.ts';
 import type { Change, Document, Highlight, Subscription } from '../api/types.ts';
-import { getMeta, type OutboxEntry } from '../replica/db.ts';
+import { getMeta, REFETCH, type OutboxEntry } from '../replica/db.ts';
 import type { Replica } from '../replica/replica.ts';
 import { store, type Store } from '../lib/store.ts';
-import { backoffMs, classify, type Outcome } from './classify.ts';
-import { requestOf, touchesOf, type Op } from './ops.ts';
-import type { Key } from './rows.ts';
-import { adoptExisting, applyServer, sweepMissing } from './writes.ts';
+import { backoffMs, classify, type Verdict } from './classify.ts';
+import { answerOf, DOCUMENT, requestOf, touchesOf, type Op } from './ops.ts';
+import { keyOf, type Key } from './rows.ts';
+import { adoptExisting, applyServer, finishEntry, sweepMissing } from './writes.ts';
 
 export interface SyncStatus {
   phase: 'idle' | 'syncing' | 'offline' | 'retrying' | 'signed-out';
@@ -41,9 +41,9 @@ export interface Engine {
 }
 
 const CURSOR = 'cursor';
-const REFETCH = 'refetch';
 const PAGE = 500;
 const RECHECKS = 6;
+const FAILURES = 5;
 
 export function createEngine(deps: EngineDeps): Engine {
   const { replica: r } = deps;
@@ -73,34 +73,22 @@ export function createEngine(deps: EngineDeps): Engine {
     if (scopes.includes('first-sync')) status.update((s) => ({ ...s, ready: true }));
   });
 
-  async function send(op: Op): Promise<Outcome & { json?: unknown }> {
-    const req = requestOf(op);
-    try {
-      const res = await request(
-        new Request(`${deps.base}${API_PREFIX}${req.path}`, {
-          method: req.method,
-          headers: req.body === undefined ? {} : { 'content-type': 'application/json' },
-          body: req.body === undefined ? undefined : JSON.stringify(req.body),
+  function send(op: Op): Promise<Result<unknown>> {
+    const { method, path, body } = requestOf(op);
+    const call = async () => {
+      const response = await request(
+        new Request(`${deps.base}${API_PREFIX}${path}`, {
+          method,
+          headers: body === undefined ? {} : { 'content-type': 'application/json' },
+          body: body === undefined ? undefined : JSON.stringify(body),
           credentials: 'same-origin',
         }),
       );
-      const text = await res.text();
-      let json: unknown;
-      try {
-        json = text ? JSON.parse(text) : undefined;
-      } catch {
-        json = undefined;
-      }
-      const retry = Number(res.headers.get('retry-after'));
-      return {
-        status: res.status,
-        json,
-        code: (json as { error?: { code?: never } } | undefined)?.error?.code,
-        retryAfterMs: Number.isFinite(retry) && retry > 0 ? retry * 1000 : undefined,
-      };
-    } catch {
-      return { status: 'network' };
-    }
+      const text = await response.text();
+      const json: unknown = text ? JSON.parse(text) : undefined;
+      return response.ok ? { data: json, response } : { error: json, response };
+    };
+    return settle(call(), answerOf(op));
   }
 
   function scheduleRetry(afterMs: number | undefined) {
@@ -144,6 +132,7 @@ export function createEngine(deps: EngineDeps): Engine {
     do {
       const page = await settle<{ highlights: Highlight[]; next?: string | null }>(
         api.GET('/api/v1/highlights', { params: { query: { document_id: documentId, limit: 200, before } } }),
+        { highlights: 'list' },
       );
       if (!page.ok) return null;
       all.push(...page.data.highlights);
@@ -164,7 +153,7 @@ export function createEngine(deps: EngineDeps): Engine {
     }
     const settleChange = async (changes: Change[]) => applyServer(r, changes);
     for (const id of docIds) {
-      const doc = await settle<Document>(api.GET('/api/v1/documents/{id}', { params: { path: { id } } }));
+      const doc = await settle<Document>(api.GET('/api/v1/documents/{id}', { params: { path: { id } } }), DOCUMENT);
       if (!doc.ok) {
         if (doc.failure.status === 404) await settleChange([{ type: 'document_deleted', id }]);
         else ok = false;
@@ -184,7 +173,7 @@ export function createEngine(deps: EngineDeps): Engine {
       ]);
     }
     if (keys.some((k) => k.kind === 'subscription')) {
-      const subs = await settle<Subscription[]>(api.GET('/api/v1/subscriptions'));
+      const subs = await settle<Subscription[]>(api.GET('/api/v1/subscriptions'), 'list');
       if (!subs.ok) ok = false;
       else {
         const have = new Set(subs.data.map((s) => s.id));
@@ -203,74 +192,93 @@ export function createEngine(deps: EngineDeps): Engine {
     if (keys.length && (await refetchTruth(keys))) await r.db.delete('meta', REFETCH);
   }
 
-  /**
-   * Update or remove an entry after its request was answered. An entry that was edited meanwhile
-   * holds a newer request, so it always stays. Returns whether it was unedited.
-   */
-  async function finish(entry: OutboxEntry, then: 'remove' | 'keep', refetch: Key[] = []): Promise<boolean> {
-    const tx = r.db.transaction(['outbox', 'meta'], 'readwrite');
-    const outbox = tx.objectStore('outbox');
-    const current = await outbox.get(entry.seq!);
-    const unedited = current?.rev === entry.rev;
-    if (current && then === 'keep') await outbox.put({ ...current, attempts: current.attempts + 1 });
-    else if (current && !unedited) await outbox.put({ ...current, attempts: 0 });
-    else if (current) await outbox.delete(entry.seq!);
-    if (unedited && refetch.length) {
-      const queued = ((await tx.objectStore('meta').get(REFETCH)) as Key[] | undefined) ?? [];
-      await tx.objectStore('meta').put([...queued, ...refetch], REFETCH);
+  /** The row a request was answered with. */
+  function rowIn(op: Op, data: unknown): Change | undefined {
+    switch (op.type) {
+      case 'saveDocument':
+      case 'patchDocument':
+        return { type: 'document', document: data as Document };
+      case 'putHighlight':
+      case 'patchHighlight':
+        return { type: 'highlight', highlight: data as Highlight };
+      case 'putSubscription':
+      case 'patchSubscription':
+        return { type: 'subscription', subscription: data as Subscription };
+      default:
+        return undefined;
     }
-    await tx.done;
-    r.bus.emit(['outbox']);
-    return unedited;
   }
 
   /** A save or a follow of something already there answers with the existing row, under its own id. */
-  function existingRow(op: Op, json: unknown): { tempId: string; row: Change } | null {
-    if (op.type !== 'saveDocument' && op.type !== 'putSubscription') return null;
-    const found = json as Document | Subscription | undefined;
-    if (!found?.id || found.id === op.id) return null;
-    const row: Change =
-      op.type === 'saveDocument'
-        ? { type: 'document', document: found as Document }
-        : { type: 'subscription', subscription: found as Subscription };
-    return { tempId: op.id, row };
+  async function take(entry: OutboxEntry, data: unknown): Promise<void> {
+    const { op } = entry;
+    const row = rowIn(op, data);
+    const creates = op.type === 'saveDocument' || op.type === 'putSubscription';
+    if (row && creates && keyOf(row).id !== op.id) await adoptExisting(r, entry, op.id, row);
+    else await finishEntry(r, entry, { row });
   }
 
   type Flow = 'done' | 'paused' | 'retry' | 'offline';
 
+  /** The first request after `seq` that touches none of the rows in `held`. */
+  async function nextAfter(seq: number, held: Set<string>): Promise<OutboxEntry | undefined> {
+    for (const entry of await r.db.getAll('outbox', IDBKeyRange.lowerBound(seq, true))) {
+      const ids = touchesOf(entry.op).map((k) => k.id);
+      if (!ids.some((id) => held.has(id))) return entry;
+      for (const id of ids) held.add(id);
+    }
+    return undefined;
+  }
+
+  /**
+   * Send the outbox in order. A change that Doppio fails on is never dropped. It stays queued, along
+   * with every later change to the same rows, and the changes to other rows go ahead. When several
+   * in a row fail, the trouble is the server and not a change, so the rest waits.
+   */
   async function flush(): Promise<Flow> {
-    for (;;) {
-      const first = await r.db.getAll('outbox', undefined, 1);
-      const entry = first[0];
-      if (!entry) return 'done';
-      const outcome = await send(entry.op);
+    const held = new Set<string>();
+    let after = 0;
+    let failures = 0;
+    let retryAfterMs: number | undefined;
+    while (failures < FAILURES) {
+      const entry = held.size ? await nextAfter(after, held) : (await r.db.getAll('outbox', undefined, 1))[0];
+      if (!entry) break;
+      const answer = await send(entry.op);
       if (stopped) return 'paused';
-      const verdict = classify(entry.op, outcome);
+      const verdict: Verdict = answer.ok ? { kind: 'done' } : classify(entry.op, answer.failure);
       switch (verdict.kind) {
         case 'done': {
-          const existing = existingRow(entry.op, outcome.json);
-          if (existing) await adoptExisting(r, entry, existing.tempId, existing.row);
-          else await finish(entry, 'remove');
-          attempt = 0;
+          if (answer.ok) await take(entry, answer.data);
+          else await finishEntry(r, entry);
+          attempt = failures = 0;
           break;
         }
         case 'pause':
           status.update((s) => ({ ...s, phase: 'signed-out' }));
           return 'paused';
         case 'drop': {
-          if (!(await finish(entry, 'remove', touchesOf(entry.op)))) break;
-          if (verdict.message) deps.notice(verdict.message);
+          if (!(await finishEntry(r, entry, { refetch: touchesOf(entry.op) }))) break;
+          deps.notice(verdict.message);
           await settleRefetches();
           break;
         }
         case 'retry': {
-          await finish(entry, 'keep');
-          status.update((s) => ({ ...s, phase: verdict.offline ? 'offline' : 'retrying' }));
-          scheduleRetry(verdict.afterMs);
-          return verdict.offline ? 'offline' : 'retry';
+          if (verdict.offline || !verdict.thisChange) {
+            status.update((s) => ({ ...s, phase: verdict.offline ? 'offline' : 'retrying' }));
+            scheduleRetry(verdict.afterMs);
+            return verdict.offline ? 'offline' : 'retry';
+          }
+          failures += 1;
+          retryAfterMs = Math.max(retryAfterMs ?? 0, verdict.afterMs ?? 0);
+          after = entry.seq!;
+          for (const k of touchesOf(entry.op)) held.add(k.id);
         }
       }
     }
+    if (!held.size) return 'done';
+    status.update((s) => ({ ...s, phase: 'retrying' }));
+    scheduleRetry(retryAfterMs);
+    return 'retry';
   }
 
   async function pull(): Promise<Flow> {
@@ -281,6 +289,7 @@ export function createEngine(deps: EngineDeps): Engine {
     for (;;) {
       const res = await settle<{ changes: Change[]; cursor: number; has_more: boolean }>(
         api.GET('/api/v1/sync', { params: { query: { cursor, limit: PAGE } } }),
+        { changes: 'list', cursor: 'number', has_more: 'boolean' },
       );
       if (!res.ok) return failedPull(res.failure);
       const page = res.data;
@@ -292,12 +301,12 @@ export function createEngine(deps: EngineDeps): Engine {
         }
       }
       const last = !page.has_more;
+      // The cursor is only ever written along with the rows it stands for.
       await applyServer(r, page.changes, { cursor: boot ? undefined : page.cursor });
       noteUnfetched(page.changes);
       cursor = page.cursor;
       if (last) {
-        if (boot) await sweepMissing(r, boot);
-        await r.db.put('meta', cursor, CURSOR);
+        if (boot) await sweepMissing(r, boot, cursor);
         if (boot) r.bus.emit(['first-sync']);
         return 'done';
       }
@@ -305,7 +314,7 @@ export function createEngine(deps: EngineDeps): Engine {
   }
 
   async function failedPull(f: ApiFailure): Promise<Flow> {
-    if (f.status === 410 || f.code === 'cursor_gone') {
+    if (f.code === 'cursor_gone') {
       await r.db.put('meta', 0, CURSOR);
       return pull();
     }
@@ -327,9 +336,9 @@ export function createEngine(deps: EngineDeps): Engine {
     await settleRefetches();
     const pulled = await pull();
     await refreshPending();
-    if (pulled !== 'done' || sent !== 'done') return;
-    retryAt = 0;
-    status.update((s) => ({ ...s, phase: 'idle', lastSyncedAt: now(), ready: true }));
+    if (pulled !== 'done') return;
+    if (sent === 'done') retryAt = 0;
+    status.update((s) => ({ ...s, phase: sent === 'done' ? 'idle' : 'retrying', lastSyncedAt: now(), ready: true }));
     recheckUnfetched();
     await deps.afterSync?.(api, r);
   }

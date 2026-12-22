@@ -18,6 +18,11 @@ describe('routes', () => {
       r.name === 'feed' && !r.sub ? { name: 'feed', sub: undefined } : r.name === 'read' ? expect.objectContaining(r) : r,
     );
   });
+  it('opens a screen for an address with a stray percent sign', () => {
+    expect(parseRoute('#/%')).toEqual({ name: 'list', place: 'inbox' });
+    expect(parseRoute('#/join/50%')).toEqual({ name: 'join', code: '50%' });
+    expect(parseRoute('#/search?q=50%')).toEqual({ name: 'search', q: '50%' });
+  });
   it('opens the inbox by default and for unknown places', () => {
     expect(parseRoute('')).toEqual({ name: 'list', place: 'inbox' });
     expect(parseRoute('#/nowhere')).toEqual({ name: 'list', place: 'inbox' });

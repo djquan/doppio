@@ -1,5 +1,5 @@
 import type { Change, Document, Highlight, Subscription } from '../api/types.ts';
-import { replacedBy, type Db, type OutboxEntry } from '../replica/db.ts';
+import { REFETCH, replacedBy, type Db, type OutboxEntry } from '../replica/db.ts';
 import type { Scope } from '../replica/events.ts';
 import type { Replica } from '../replica/replica.ts';
 import { effectOf, reapply, rewriteOp, touchesOf, type Op } from './ops.ts';
@@ -110,7 +110,7 @@ export async function enqueue(r: Replica, asked: Op[], now: number = Date.now())
     if (last && isProgressOnly(op) && isProgressOnly(last.op) && last.op.id === op.id) {
       await outbox.put({ ...last, op: { ...last.op, body: { ...last.op.body, ...op.body } }, rev: last.rev + 1 });
     } else {
-      await outbox.add({ op, attempts: 0, rev: 0, queuedAt: now });
+      await outbox.add({ op, rev: 0, queuedAt: now });
     }
   }
   const scopes = await persist(tx, before, after);
@@ -124,19 +124,61 @@ export interface ApplyOptions {
   cursor?: number;
 }
 
-/** Take the server's word, then put every pending request back on top of it. */
-export async function applyServer(r: Replica, changes: Change[], opts: ApplyOptions = {}): Promise<void> {
-  const tx = beginTx(r.db);
-  const pending = (await pendingOps(tx)).map((e) => e.op);
-  const keys = [...changes.map(keyOf), ...pending.flatMap(touchesOf)];
-  const before = await loadRows(tx, keys);
+/** Replace rows by the server's, then put every pending request back on top of them. */
+async function takeRows(tx: Tx, changes: Change[]): Promise<Set<Scope>> {
+  const waiting = await pendingOps(tx);
+  await noteHidden(tx, waiting, changes);
+  const pending = waiting.map((e) => e.op);
+  const before = await loadRows(tx, [...changes.map(keyOf), ...pending.flatMap(touchesOf)]);
   const after = cloneRows(before);
   for (const c of changes) applyChange(after, c);
   reapply(after, pending);
-  const scopes = await persist(tx, before, after);
+  return persist(tx, before, after);
+}
+
+/**
+ * The answer to a read mark does not say which articles it lost for. If one of them changed on the
+ * server while the mark waited, remember to read that article again once the mark is sent.
+ */
+async function noteHidden(tx: Tx, waiting: OutboxEntry[], changes: Change[]): Promise<void> {
+  const changed = new Set(changes.flatMap((c) => (c.type === 'document' ? [c.document.id] : [])));
+  for (const e of waiting) {
+    if (e.op.type !== 'markSeen') continue;
+    const hidden = e.op.body.ids.filter((id) => changed.has(id));
+    if (hidden.length) await tx.objectStore('outbox').put({ ...e, reread: [...new Set([...(e.reread ?? []), ...hidden])] });
+  }
+}
+
+export async function applyServer(r: Replica, changes: Change[], opts: ApplyOptions = {}): Promise<void> {
+  const tx = beginTx(r.db);
+  const scopes = await takeRows(tx, changes);
   if (opts.cursor !== undefined) await tx.objectStore('meta').put(opts.cursor, 'cursor');
   await tx.done;
   if (scopes.size) r.bus.emit([...scopes]);
+}
+
+/**
+ * Take a request off the queue once it was answered, along with the row the server answered with.
+ * That row counts even after a 200, because the change may have lost to a later one. An entry that
+ * was edited meanwhile holds a newer request, so it stays. Returns whether it was unedited.
+ */
+export async function finishEntry(r: Replica, sent: OutboxEntry, answer: { row?: Change; refetch?: Key[] } = {}): Promise<boolean> {
+  const tx = beginTx(r.db);
+  const current = await tx.objectStore('outbox').get(sent.seq!);
+  const unedited = current?.rev === sent.rev;
+  if (unedited) {
+    await tx.objectStore('outbox').delete(sent.seq!);
+    const reread = (current.reread ?? []).map((id): Key => ({ kind: 'document', id }));
+    const refetch = [...(answer.refetch ?? []), ...reread];
+    if (refetch.length) {
+      const queued = ((await tx.objectStore('meta').get(REFETCH)) as Key[] | undefined) ?? [];
+      await tx.objectStore('meta').put([...queued, ...refetch], REFETCH);
+    }
+  }
+  const scopes = answer.row ? await takeRows(tx, [answer.row]) : new Set<Scope>();
+  await tx.done;
+  r.bus.emit([...scopes, 'outbox']);
+  return unedited;
 }
 
 /**
@@ -193,10 +235,11 @@ export async function adoptExisting(r: Replica, finished: OutboxEntry, tempId: s
   r.bus.emit([...scopes, 'outbox']);
 }
 
-/** Delete rows the server no longer has after a fresh bootstrap, except ones still waiting to be created. */
+/** Finish a fresh bootstrap: delete rows the server no longer has, except ones still waiting to be created. */
 export async function sweepMissing(
   r: Replica,
   keep: { documents: Set<string>; highlights: Set<string>; subscriptions: Set<string> },
+  cursor: number,
 ): Promise<void> {
   const tx = beginTx(r.db);
   const pending = (await pendingOps(tx)).flatMap((e) => touchesOf(e.op));
@@ -226,6 +269,7 @@ export async function sweepMissing(
       scopes.add('subscriptions');
     }
   }
+  await tx.objectStore('meta').put(cursor, 'cursor');
   await tx.done;
   if (scopes.size) r.bus.emit([...scopes]);
 }

@@ -14,8 +14,8 @@ const clients: Client[] = [];
 afterEach(async () => {
   while (clients.length) await clients.pop()!.close();
 });
-async function connect(server: SimServer) {
-  const c = await newClient(server);
+async function connect(server: SimServer, now?: () => number) {
+  const c = await newClient(server, now);
   clients.push(c);
   return c;
 }
@@ -418,6 +418,132 @@ it('keeps every highlight of a document with more than one page of them after a 
   expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
 });
 
+describe('a change the server keeps failing on', () => {
+  const failing = (path: string) => (req: { method: string; path: string }): Fault => (req.method !== 'GET' && req.path === path ? 'server-error' : 'none');
+
+  it('waits without holding up changes to other rows, and is sent once the server can take it', async () => {
+    const server = new SimServer();
+    server.external.saveDocument('d1', 'https://a.test/1');
+    server.external.saveDocument('d2', 'https://a.test/2');
+    const c = await connect(server);
+    await c.engine.cycle({ force: true });
+    await c.m.setDocumentTags('d1', ['x']);
+    const behindIt = await c.m.createHighlight({ documentId: 'd1', quote: 'one', anchor: null, color: 'pink' });
+    await c.m.editHighlight(behindIt, { note: 'n' });
+    const elsewhere = await c.m.createHighlight({ documentId: 'd2', quote: 'two', anchor: null, color: 'pink' });
+    server.fault = failing('/documents/d1');
+    server.external.patchDocument('d2', { tags: ['laptop'] });
+    await c.engine.cycle({ force: true });
+
+    expect([...server.highlights.keys()]).toEqual([elsewhere]);
+    expect((await c.r.db.getAll('outbox')).map((e) => e.op.type)).toEqual(['patchDocument', 'putHighlight', 'patchHighlight']);
+    expect(await c.r.db.get('documents', 'd2')).toMatchObject({ tags: ['laptop'] });
+    expect(c.engine.status.get()).toMatchObject({ phase: 'retrying', pending: 3 });
+    expect(c.engine.status.get().lastSyncedAt).not.toBeNull();
+    expect(c.notices).toEqual([]);
+
+    server.fault = () => 'none';
+    await c.engine.cycle({ force: true });
+    expect(server.highlights.get(behindIt)!.value.note).toBe('n');
+    expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+  });
+
+  it('does not send the whole queue at a server that fails on everything', async () => {
+    const server = new SimServer();
+    const c = await connect(server);
+    await c.engine.cycle({ force: true });
+    for (let i = 0; i < 30; i++) await c.m.saveUrl(`https://a.test/${i}`);
+    server.fault = (req) => (req.method === 'GET' ? 'none' : 'server-error');
+    await c.engine.cycle({ force: true });
+    expect(server.requests.filter((r) => r.startsWith('PUT')).length).toBe(5);
+    expect(await c.r.db.count('outbox')).toBe(30);
+  });
+});
+
+it('without locks, a tab that finishes an old download late does not skip what the other tab fetched', async () => {
+  const server = new SimServer();
+  server.external.saveDocument('d1', 'https://a.test/1');
+  const c = await connect(server);
+  await c.engine.cycle({ force: true });
+  const cursors: unknown[] = [];
+  const watch = async () => void cursors.push(await c.r.db.get('meta', 'cursor'));
+  server.external.saveDocument('d2', 'https://a.test/2');
+  let late = true;
+  c.r.bus.listen((scopes) => {
+    // The other tab, whose write lands right after this one stored its page.
+    if (!late || !scopes.includes('documents')) return;
+    late = false;
+    void c.r.db.put('meta', 1, 'cursor').then(watch);
+  });
+  await c.engine.cycle({ force: true });
+  await expect.poll(() => cursors).toEqual([1]);
+  expect(await c.r.db.get('meta', 'cursor')).toBe(1);
+});
+
+describe('a change that loses to a later one', () => {
+  /** A phone whose clock runs behind the laptop's. */
+  async function behind() {
+    const server = new SimServer();
+    server.external.saveDocument('d1', 'https://a.test/1');
+    server.external.highlight('h1', 'd1');
+    const c = await connect(server, () => (server.now += 1) - 1000);
+    await c.engine.cycle({ force: true });
+    server.now += 5000;
+    return { server, c };
+  }
+
+  it('shows the place and tags the server kept', async () => {
+    const { server, c } = await behind();
+    server.external.patchDocument('d1', { location: 'archive', seen: true, tags: ['laptop'] });
+    await c.engine.cycle({ force: true });
+    await c.m.moveDocument('d1', 'later');
+    await c.m.setDocumentTags('d1', ['phone']);
+    await c.engine.cycle({ force: true });
+    expect(await c.r.db.get('documents', 'd1')).toMatchObject({ location: 'archive', tags: ['laptop'] });
+    expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+  });
+
+  it('shows the note the server kept', async () => {
+    const { server, c } = await behind();
+    server.external.patchHighlight('h1', { note: 'from the laptop' });
+    await c.engine.cycle({ force: true });
+    await c.m.editHighlight('h1', { note: 'from the phone' });
+    await c.engine.cycle({ force: true });
+    expect((await c.r.db.get('highlights', 'h1'))!.note).toBe('from the laptop');
+  });
+
+  it('keeps what is still waiting on top of the answer', async () => {
+    const { server, c } = await behind();
+    server.external.patchDocument('d1', { location: 'archive' });
+    await c.engine.cycle({ force: true });
+    await c.m.moveDocument('d1', 'later');
+    server.inFlight = async (req) => {
+      if (req.method !== 'PATCH') return;
+      server.inFlight = () => {};
+      await c.m.setDocumentTags('d1', ['typed meanwhile']);
+      server.fault = () => 'network';
+    };
+    await c.engine.cycle({ force: true });
+    expect(await c.r.db.get('documents', 'd1')).toMatchObject({ location: 'archive', tags: ['typed meanwhile'] });
+  });
+
+  it('shows an article as unread when it was marked unread elsewhere while a read mark waited', async () => {
+    const server = new SimServer();
+    server.external.saveDocument('d1', 'https://a.test/1');
+    const c = await connect(server);
+    await c.engine.cycle({ force: true });
+    await c.m.setSeen(['d1'], true);
+    server.now += 10;
+    server.external.patchDocument('d1', { seen: false, tags: ['x'] });
+    server.fault = (req) => (req.method === 'GET' ? 'none' : 'server-error');
+    await c.engine.cycle({ force: true });
+    expect(await c.r.db.get('documents', 'd1')).toMatchObject({ seen: true, tags: ['x'] });
+    server.fault = () => 'none';
+    await c.engine.cycle({ force: true });
+    expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+  });
+});
+
 describe('convergence', () => {
   const faults: Fault[] = ['network', 'lost-response', 'hang', 'server-error'];
   const feeds = Array.from({ length: 5 }, (_, i) => `https://f.test/${i}`);
@@ -430,7 +556,10 @@ describe('convergence', () => {
       const server = new SimServer();
       for (let i = 0; i < 4; i++) server.external.saveDocument(`s${i}`, `https://a.test/${i}`);
       server.external.follow('f0', feeds[0]!);
-      const c = await connect(server);
+      // Every third phone has a clock that is behind. The answer to a read mark does not say that it
+      // lost to a clock ahead of it, so those phones do not send any.
+      const late = seed % 3 === 0 ? 40 : 0;
+      const c = await connect(server, () => (server.now += 1) - late);
       await c.engine.cycle({ force: true });
       server.inFlight = async (req) => {
         const docs = await c.r.db.getAll('documents');
@@ -451,7 +580,7 @@ describe('convergence', () => {
         const roll = rng();
         if (roll < 0.1) heldDocs.push(await c.m.saveUrl(pick(urls)));
         else if (roll < 0.2 && doc) await c.m.moveDocument(doc.id, pick(['inbox', 'later', 'archive'] as const));
-        else if (roll < 0.28 && doc) await c.m.setSeen([doc.id], rng() < 0.5);
+        else if (roll < 0.28 && doc) await c.m.setSeen([doc.id], !late && rng() < 0.5);
         else if (roll < 0.33 && doc) await c.m.setProgress(doc.id, Math.round(rng() * 100) / 100);
         else if (roll < 0.4 && doc) await c.m.setDocumentTags(doc.id, rng() < 0.5 ? ['x'] : ['x', 'y']);
         else if (roll < 0.45 && doc) await c.m.deleteDocument(doc.id);
@@ -463,6 +592,7 @@ describe('convergence', () => {
         else if (roll < 0.72 && subId) await c.m.unfollow(subId);
         else if (roll < 0.78) server.external.patchDocument(pick([...server.documents.keys(), 's0']), { location: pick(['inbox', 'later', 'archive'] as const), seen: rng() < 0.5 });
         else if (roll < 0.8 && server.documents.size) server.external.deleteDocument(pick([...server.documents.keys()]));
+        else if (roll < 0.81 && server.highlights.size) server.external.patchHighlight(pick([...server.highlights.keys()]), { note: 'laptop' + step });
         else if (roll < 0.82) server.external.saveDocument(`x${step}`, pick(urls.slice(0, 6)));
         else if (roll < 0.83) server.external.follow(`y${step}`, pick(feeds));
         else {

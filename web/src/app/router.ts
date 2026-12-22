@@ -17,11 +17,20 @@ export type Route =
 const PLACES: Place[] = ['inbox', 'later', 'archive'];
 const TABS: SettingsTab[] = ['feeds', 'account', 'reading'];
 
+/** A hash typed or cut off by hand may hold a stray `%`. */
+function decoded(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
 export function parseRoute(hash: string): Route {
   const raw = hash.replace(/^#/, '');
   const [pathPart = '', query = ''] = raw.split('?', 2) as [string, string?];
   const q = new URLSearchParams(query);
-  const seg = pathPart.split('/').filter(Boolean).map(decodeURIComponent);
+  const seg = pathPart.split('/').filter(Boolean).map(decoded);
   const [a, b] = seg;
   if (!a) return { name: 'list', place: 'inbox' };
   if (PLACES.includes(a as Place)) return { name: 'list', place: a as Place };

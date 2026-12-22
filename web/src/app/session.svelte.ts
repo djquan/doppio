@@ -1,11 +1,22 @@
-import { settle, type ApiFailure } from '../api/client.ts';
+import { settle, STATUS, USER, type ApiFailure } from '../api/client.ts';
 import type { User } from '../api/types.ts';
-import { deleteReplica } from '../replica/db.ts';
+import { deleteReplica, type Trouble } from '../replica/db.ts';
 import { closeReplica, openUserReplica, type Replica } from '../replica/replica.ts';
-import { syncContent, DEFAULT_BUDGET, IMAGE_CACHE } from '../sync/content.ts';
+import { syncContent, sweepImages, DEFAULT_BUDGET, IMAGE_CACHE } from '../sync/content.ts';
 import { createEngine, type Engine, type SyncStatus } from '../sync/engine.ts';
 import { createMutations, type Mutations } from '../sync/mutations.ts';
-import { askWhoIsSignedIn, cachedUser, fetchAs, onUserChange, patientFetch, publicApi, signInWith, signOut } from './identity.ts';
+import {
+  askWhoIsSignedIn,
+  cachedUser,
+  fetchAs,
+  finishSignOut,
+  onUserChange,
+  patientFetch,
+  publicApi,
+  signingOut,
+  signInWith,
+  startSignOut,
+} from './identity.ts';
 import { go, route } from './router.ts';
 import { toast, toasts } from './toasts.ts';
 
@@ -29,6 +40,8 @@ class App {
   mutations = $state.raw<Mutations | null>(null);
   failure = $state.raw<ApiFailure | null>(null);
   status = $state.raw<SyncStatus>({ phase: 'idle', pending: 0, lastSyncedAt: null, ready: false });
+  /** Set while the copy on this device cannot be used. */
+  trouble = $state<Trouble | null>(null);
   /** Set when the session ended while changes were waiting. */
   signedOut = $state(false);
 }
@@ -41,7 +54,21 @@ let unsubscribeStatus: (() => void) | null = null;
 async function activate(user: User): Promise<void> {
   if (app.user?.id === user.id && app.phase === 'ready') return;
   await deactivate();
-  const replica = await openUserReplica(user.id);
+  app.user = user;
+  let replica: Replica;
+  try {
+    replica = await openUserReplica(user.id, (t) => {
+      app.trouble = t;
+      app.engine?.stop();
+    });
+  } catch (e) {
+    console.error('the local copy did not open', e);
+    app.phase = 'boot';
+    return;
+  }
+  app.trouble = null;
+  const storage = typeof caches === 'undefined' ? undefined : caches;
+  const refused = new Set<string>();
   const engine = createEngine({
     replica,
     fetch: fetchAs(user.id, () => void followUser()),
@@ -52,7 +79,8 @@ async function activate(user: User): Promise<void> {
         syncContent(r, a, {
           budget: offlineBudget(),
           fetchImage: patientFetch,
-          caches: typeof caches === 'undefined' ? undefined : caches,
+          caches: storage,
+          refused,
           online: () => navigator.onLine && app.replica === r,
         }).catch((e) => {
           if (app.replica === r) console.error('prefetch failed', e);
@@ -62,7 +90,6 @@ async function activate(user: User): Promise<void> {
       else void locks.request(`doppio-prefetch-${r.userId}`, { ifAvailable: true }, (l) => (l ? prefetch() : undefined));
     },
   });
-  app.user = user;
   app.replica = replica;
   app.engine = engine;
   app.mutations = createMutations(replica, () => engine.kick());
@@ -85,7 +112,7 @@ async function deactivate(): Promise<void> {
   app.engine?.stop();
   if (app.replica) closeReplica(app.replica);
   app.engine = app.replica = app.mutations = null;
-  app.user = null;
+  app.user = app.trouble = null;
   toasts.set([]);
 }
 
@@ -141,7 +168,7 @@ function followUser(): Promise<void> {
 
 /** The server may have been set up afresh since this browser last saw it. */
 async function offerSetup(): Promise<boolean> {
-  const status = await settle<{ setup_required: boolean }>(publicApi.GET('/api/v1/status'));
+  const status = await settle<{ setup_required: boolean }>(publicApi.GET('/api/v1/status'), STATUS);
   if (!status.ok || !status.data.setup_required) return false;
   await deactivate();
   app.phase = 'setup';
@@ -152,6 +179,13 @@ async function offerSetup(): Promise<boolean> {
 /** Someone who was here before gets their library at once. The engine finds out if the session ended. */
 export async function boot(): Promise<void> {
   onUserChange(() => void followUser());
+  retrySignOut();
+  const leaving = signingOut();
+  if (leaving) {
+    await removeLibrary(leaving);
+    void finishSignOut().then((told) => told && offerSetup());
+    return show(null);
+  }
   const user = cachedUser();
   if (user && route.get().name !== 'join') return show(user);
   const [fresh, me] = await Promise.all([offerSetup(), askWhoIsSignedIn()]);
@@ -182,29 +216,40 @@ async function finishAuth(user: User): Promise<void> {
 }
 
 export const login = (username: string, password: string) =>
-  signIn(() => settle(publicApi.POST('/api/v1/session', { body: { username, password } })));
+  signIn(() => settle(publicApi.POST('/api/v1/session', { body: { username, password } }), USER));
 
 export const setup = (token: string, username: string, password: string) =>
-  signIn(() => settle(publicApi.POST('/api/v1/setup', { body: { setup_token: token, username, password } })));
+  signIn(() => settle(publicApi.POST('/api/v1/setup', { body: { setup_token: token, username, password } }), USER));
 
 export const join = (code: string, username: string, password: string) =>
-  signIn(() => settle(publicApi.POST('/api/v1/invites/accept', { body: { code, username, password } })));
+  signIn(() => settle(publicApi.POST('/api/v1/invites/accept', { body: { code, username, password } }), USER));
 
 export async function pendingCount(): Promise<number> {
   return app.replica ? app.replica.db.count('outbox') : 0;
 }
 
-/** Delete this person's local copy and end the session. */
+/** Delete someone's local copy and the images nobody else in this browser needs. */
+async function removeLibrary(userId: string): Promise<void> {
+  await deleteReplica(userId);
+  if (typeof caches === 'undefined') return;
+  await sweepImages(caches).catch(() => caches.delete(IMAGE_CACHE));
+}
+
+/** While the server has not heard of a sign out, tell it as soon as it answers again. */
+function retrySignOut(): void {
+  const retry = () => void (signingOut() && document.visibilityState === 'visible' && finishSignOut());
+  addEventListener('focus', retry);
+  addEventListener('online', retry);
+  document.addEventListener('visibilitychange', retry);
+  setInterval(retry, 30_000);
+}
+
+/** Delete this person's local copy and end the session, now here and as soon as possible on the server. */
 export async function logout(): Promise<{ serverReached: boolean }> {
   const user = app.user;
   app.engine?.stop();
-  const res = await signOut();
+  if (user) startSignOut(user.id);
   await show(null);
-  if (user) await deleteReplica(user.id);
-  try {
-    await caches.delete(IMAGE_CACHE);
-  } catch {
-    /* no cache storage */
-  }
-  return { serverReached: res.ok || res.failure.status !== 'network' };
+  if (user) await removeLibrary(user.id);
+  return { serverReached: await finishSignOut() };
 }

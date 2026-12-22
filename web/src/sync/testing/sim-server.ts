@@ -2,8 +2,9 @@ import type { Document, Highlight, Subscription } from '../../api/types.ts';
 
 /**
  * A small in-memory model of the server's sync rules, used by tests as the `fetch` the engine
- * talks to. It follows docs/architecture.md: a rev per write, tombstones, last writer wins per
- * field group, saves and follows that return the existing row, and a 410 for a cursor ahead of it.
+ * talks to. It follows crates/doppio-server/src/store: a value is taken only if `at` is newer than
+ * the field's clock, a rev is spent only when something changed, a deleted id never comes back,
+ * saves and follows return the existing row, and a cursor ahead of it gets a 410.
  */
 
 /** `lost-response` and `hang` apply the request first, `refused` does not. A hung one never answers. */
@@ -61,15 +62,45 @@ export class SimServer {
     row.rev = ++this.rev;
   }
 
-  private lww<T extends object>(row: Row<T>, group: string, at: number, set: () => void): void {
-    const clock = row.clocks[group] ?? -1;
-    if (at < clock) return;
-    row.clocks[group] = at;
-    set();
+  /** Give each named field its new value if `at` is newer than the field's clock. */
+  private lww<T extends object>(row: Row<T>, fields: (keyof T & string)[], body: Partial<T> & { at: number }): void {
+    const at = this.clamp(body.at);
+    let changed = false;
+    for (const field of fields) {
+      const value = body[field];
+      if (value == null || at <= (row.clocks[field] ?? 0)) continue;
+      row.clocks[field] = at;
+      row.value = { ...row.value, [field]: value };
+      changed = true;
+    }
+    if (changed) this.bump(row);
+  }
+
+  private clamp(at: number): number {
+    return Math.min(Math.max(at, 0), this.now);
+  }
+
+  private static tags(tags: string[] | null | undefined): string[] {
+    return [...new Set((tags ?? []).map((t) => t.trim()).filter(Boolean))];
+  }
+
+  /** Why the server refuses this body whatever it is for. */
+  private static invalid(body: any): boolean {
+    const long = (text: unknown, max: number) => typeof text === 'string' && text.length > max;
+    return (
+      long(body?.note, 20_000) ||
+      long(body?.quote, 20_000) ||
+      (typeof body?.quote === 'string' && !body.quote.trim()) ||
+      (body?.progress != null && !(body.progress >= 0 && body.progress <= 1)) ||
+      body?.ids?.length > 1000 ||
+      SimServer.tags(body?.tags).some((t) => t.length > 64) ||
+      SimServer.tags(body?.tags).length > 50
+    );
   }
 
   private route(method: string, path: string, q: URLSearchParams, body: any): Response {
     let m: RegExpMatchArray | null;
+    if (SimServer.invalid(body)) return this.err(400, 'invalid');
     if (method === 'GET' && path === '/sync') return this.sync(Number(q.get('cursor') ?? 0), Number(q.get('limit') ?? 200));
     if (method === 'GET' && path === '/subscriptions') return this.json(200, [...this.subscriptions.values()].map((r) => r.value));
     if (method === 'GET' && path === '/highlights') {
@@ -101,7 +132,7 @@ export class SimServer {
       if (method === 'PUT') {
         const have = this.highlights.get(id);
         if (have) return this.json(200, have.value);
-        if (!this.documents.has(body.document_id)) return this.err(404, 'not_found');
+        if (this.deleted.has(id) || !this.documents.has(body.document_id)) return this.err(404, 'not_found');
         const value: Highlight = {
           id,
           document_id: body.document_id,
@@ -109,12 +140,13 @@ export class SimServer {
           quote: body.quote,
           note: body.note ?? '',
           color: body.color ?? 'yellow',
-          tags: body.tags ?? [],
+          tags: SimServer.tags(body.tags),
           anchor: body.anchor ?? null,
           position: null,
-          highlighted_at: body.at,
+          highlighted_at: this.clamp(body.at),
         };
-        const row: Row<Highlight> = { value, rev: 0, clocks: { note: body.at, color: body.at, tags: body.at } };
+        const at = value.highlighted_at;
+        const row: Row<Highlight> = { value, rev: 0, clocks: { note: at, color: at, tags: at } };
         this.bump(row);
         this.highlights.set(id, row);
         return this.json(201, value);
@@ -122,10 +154,7 @@ export class SimServer {
       if (method === 'PATCH') {
         const row = this.highlights.get(id);
         if (!row) return this.err(404, 'not_found');
-        this.lww(row, 'note', body.at, () => body.note != null && (row.value = { ...row.value, note: body.note }));
-        this.lww(row, 'color', body.at, () => body.color != null && (row.value = { ...row.value, color: body.color }));
-        this.lww(row, 'tags', body.at, () => body.tags != null && (row.value = { ...row.value, tags: body.tags }));
-        this.bump(row);
+        this.lww(row, ['note', 'color', 'tags'], body.tags ? { ...body, tags: SimServer.tags(body.tags) } : body);
         return this.json(200, row.value);
       }
       if (method === 'DELETE') return this.remove('highlight', id, this.highlights);
@@ -134,14 +163,15 @@ export class SimServer {
       const id = m[1]!;
       if (method === 'PUT') {
         const have = this.subscriptions.get(id) ?? [...this.subscriptions.values()].find((r) => r.value.feed_url === body.feed_url);
+        if (this.deleted.has(id)) return this.err(404, 'not_found');
         if (have) return this.json(200, have.value);
         if (String(body.feed_url).includes('dead')) return this.err(502, 'upstream');
         const value: Subscription = {
           id,
           feed_url: body.feed_url,
           site_url: null,
-          title: body.title || body.feed_url,
-          folder: body.folder || null,
+          title: body.title?.trim() || body.feed_url,
+          folder: body.folder?.trim() || null,
           problem: null,
           created_at: this.now,
         };
@@ -153,27 +183,44 @@ export class SimServer {
       if (method === 'PATCH') {
         const row = this.subscriptions.get(id);
         if (!row) return this.err(404, 'not_found');
-        if (body.title) row.value = { ...row.value, title: body.title };
-        if (body.folder !== undefined && body.folder !== null) row.value = { ...row.value, folder: body.folder || null };
-        this.bump(row);
+        const { title, folder } = row.value;
+        if (body.title != null) row.value = { ...row.value, title: body.title.trim() || row.value.feed_url };
+        if (body.folder != null) row.value = { ...row.value, folder: body.folder.trim() || null };
+        if (title !== row.value.title || folder !== row.value.folder) this.bump(row);
         return this.json(200, row.value);
       }
-      if (method === 'DELETE') return this.remove('subscription', id, this.subscriptions);
+      if (method === 'DELETE') {
+        const untouched = (d: Document) =>
+          d.subscription_id === id && d.location === 'feed' && !d.tags.length && ![...this.highlights.values()].some((h) => h.value.document_id === d.id);
+        if (this.subscriptions.has(id)) {
+          for (const { value } of [...this.documents.values()]) if (untouched(value)) this.remove('document', value.id, this.documents);
+        }
+        return this.remove('subscription', id, this.subscriptions);
+      }
     }
     return this.err(404, 'not_found');
   }
 
   private saveDocument(id: string, body: any): Response {
+    if (String(body.url).includes('bad') || body.title?.trim().length > 500) return this.err(400, 'invalid');
+    if (this.deleted.has(id)) return this.err(404, 'not_found');
+    const known = this.documents.get(id);
+    if (known) return this.json(200, known.value);
     const same = [...this.documents.values()].find((r) => r.value.url === body.url);
-    if (same) return this.json(200, same.value);
-    if (String(body.url).includes('bad')) return this.err(400, 'invalid');
+    if (same) {
+      if (same.value.location === 'feed') {
+        const tags = SimServer.tags(body.tags);
+        this.lww(same, ['location', 'tags'], { location: body.location ?? 'inbox', tags: tags.length ? tags : undefined, at: body.at });
+      }
+      return this.json(200, same.value);
+    }
     const value: Document = {
       id,
       kind: 'article',
       source: 'saved',
       subscription_id: null,
       url: body.url,
-      title: body.title ?? body.url,
+      title: body.title?.trim() || body.url,
       author: null,
       site_name: null,
       image_url: null,
@@ -185,10 +232,10 @@ export class SimServer {
       location: body.location ?? 'inbox',
       seen: false,
       progress: 0,
-      tags: body.tags ?? [],
-      sort_at: body.at,
+      tags: SimServer.tags(body.tags),
+      sort_at: this.clamp(body.at),
     };
-    const at = body.at;
+    const at = value.sort_at;
     const row: Row<Document> = { value, rev: 0, clocks: { location: at, seen: at, progress: at, tags: at } };
     this.bump(row);
     this.documents.set(id, row);
@@ -198,29 +245,19 @@ export class SimServer {
   patchDocument(id: string, body: any): Row<Document> | undefined {
     const row = this.documents.get(id);
     if (!row) return undefined;
-    const at = Math.min(body.at, this.now);
-    this.lww(row, 'location', at, () => body.location != null && (row.value = { ...row.value, location: body.location }));
-    this.lww(row, 'seen', at, () => body.seen != null && (row.value = { ...row.value, seen: body.seen }));
-    this.lww(row, 'progress', at, () => body.progress != null && (row.value = { ...row.value, progress: body.progress }));
-    this.lww(row, 'tags', at, () => body.tags != null && (row.value = { ...row.value, tags: body.tags }));
-    this.bump(row);
+    this.lww(row, ['location', 'seen', 'progress', 'tags'], body.tags ? { ...body, tags: SimServer.tags(body.tags) } : body);
     return row;
   }
 
   private remove<T>(kind: Tomb['kind'], id: string, rows: Map<string, Row<T>>): Response {
     const row = rows.get(id);
     if (!row) return this.deleted.has(id) ? this.json(204) : this.err(404, 'not_found');
+    if (kind === 'document') {
+      for (const [hid, h] of [...this.highlights]) if (h.value.document_id === id) this.remove('highlight', hid, this.highlights);
+    }
     rows.delete(id);
     this.deleted.add(id);
     this.tombs.push({ rev: ++this.rev, kind, id });
-    if (kind === 'document') {
-      for (const [hid, h] of this.highlights) {
-        if (h.value.document_id === id) {
-          this.highlights.delete(hid);
-          this.tombs.push({ rev: ++this.rev, kind: 'highlight', id: hid });
-        }
-      }
-    }
     return this.json(204);
   }
 
@@ -252,6 +289,8 @@ export class SimServer {
   /** The other device: change the server directly, as if from a laptop. */
   external = {
     patchDocument: (id: string, body: any) => void this.patchDocument(id, { at: this.now, ...body }),
+    patchHighlight: (id: string, body: any) =>
+      void this.route('PATCH', `/highlights/${id}`, new URLSearchParams(), { at: this.now, ...body }),
     deleteDocument: (id: string) => void this.remove('document', id, this.documents),
     saveDocument: (id: string, url: string) => void this.saveDocument(id, { url, at: this.now }),
     follow: (id: string, feed_url: string) => void this.route('PUT', `/subscriptions/${id}`, new URLSearchParams(), { feed_url }),

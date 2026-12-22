@@ -2,7 +2,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vitest/config';
 import { VitePWA } from 'vite-plugin-pwa';
 
-const apiTarget = process.env.DOPPIO_API ?? 'http://127.0.0.1:8080';
+const apiTarget = process.env.DOPPIO_API ?? 'http://127.0.0.1:7380';
 
 export default defineConfig({
   plugins: [

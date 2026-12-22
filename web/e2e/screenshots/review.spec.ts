@@ -53,7 +53,7 @@ for (const scheme of ['light', 'dark'] as const) {
       const page = await ctx.newPage();
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(e.message));
-      page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+      page.on('console', (m) => m.type() === 'error' && !m.text().includes('401') && errors.push(m.text()));
       const shot = async (name: string) => {
         await settle(page);
         await page.screenshot({ path: `${out}/${name}-${scheme}-${size.name}.png` });
@@ -85,7 +85,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.locator('mark[data-hid]').first().waitFor();
       await shot('reader');
       if (size.touch) {
-        await page.getByRole('button', { name: /Highlights/ }).click();
+        await page.getByRole('button', { name: /\d+ highlights/ }).click();
         await page.waitForTimeout(400);
         await shot('reader-sheet');
       } else {

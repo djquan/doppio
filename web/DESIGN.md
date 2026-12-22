@@ -1,0 +1,65 @@
+# Doppio web design
+
+## Idea
+
+A double shot is two streams from one basket. The reader is one spout. What you keep is the
+other. They run side by side and are the same size.
+
+- On a wide screen, a highlight's quote and note sit in the margin, level with the passage.
+- On a phone the same margin is a sheet you pull up from the bottom edge.
+- The icon draws the idea: one bowl, two spouts, one stream porcelain and one yellow ink.
+
+## Color
+
+Everything is quiet except the four highlight inks, which are the only saturated colors.
+
+| Token | Light | Dark |
+| --- | --- | --- |
+| ground | porcelain `#F2F5F4` | roast brown `#1F1815` |
+| ink | near-black green | porcelain |
+| enamel (accent, active state) | bottle green `#12463D` | pale green |
+| steel (secondary text) | steel grey | warm grey |
+| inks | yellow, green, blue, pink | the same hues, deeper as a wash |
+
+Contrast is checked by `src/styles/contrast.test.ts`, which parses `tokens.css` and asserts
+WCAG AA for text pairs and for body text on each ink, in both themes.
+
+## Type
+
+Literata (variable, with italics) for article text and quotes. Schibsted Grotesk for every
+piece of interface. Both are bundled through Fontsource, so nothing loads from a third party.
+
+## Layout
+
+- Phone first, tested at 360 px. A bottom bar holds Inbox, Later, Feed, Highlights and More.
+  Targets are at least 44 px and the bar respects the safe-area insets.
+- From 880 px the bar becomes a side rail. The reader grows a margin column to the right of
+  the text.
+- Lists are dense and typographic: title, excerpt, site and age on one line where there is room,
+  two lines on a phone. No cards, no thumbnails.
+- Unseen items have a small square marker and a heavier title. Seen items are regular weight.
+
+## Behavior that shapes the look
+
+- A list never reshuffles under the reader. New items wait behind "N new items. Show". Items
+  moved away stay as a row with an Undo.
+- Moving, archiving and marking read always say what happened and offer Undo.
+- Empty states say what to do next.
+- Motion is limited to short fades and the sheet. `prefers-reduced-motion` removes it.
+- Focus is always visible. Every keyboard shortcut is in one table (`src/app/keys.ts`) that
+  also renders the help dialog.
+
+## Not used
+
+Cream and terracotta, card grids, uppercase eyebrow labels, middle-dot metadata strings,
+arrows on links, em dashes anywhere, and any CSS framework or component library.
+
+## Deviations from the plan
+
+- Highlights use wrapped `mark` elements, not the CSS Custom Highlight API. Marks can take
+  focus and clicks, and print. The cost is that painting splits text nodes, so anchors are
+  always computed against `textContent` offsets and painting never changes that string.
+- The margin collapses to a sheet below 880 px of reader width, measured on the reader and
+  not the viewport, so a narrow window with the side rail still gets the sheet.
+- Content Security Policy is `script-src 'self'; style-src 'self'`, set as a meta tag until
+  the server sends the header. Nothing in the app needs `unsafe-inline`.

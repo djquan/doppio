@@ -1,5 +1,5 @@
 import type { Document, Highlight, Location, Subscription } from '../api/types.ts';
-import type { Db } from './db.ts';
+import { replacementOf, type Db } from './db.ts';
 
 export async function listByLocation(db: Db, location: Location): Promise<Document[]> {
   const range = IDBKeyRange.bound([location, 0], [location, Number.MAX_SAFE_INTEGER]);
@@ -23,9 +23,11 @@ export async function listBySubscription(db: Db, subscriptionId: string): Promis
   return out;
 }
 
-export const getDocument = (db: Db, id: string): Promise<Document | undefined> => db.get('documents', id);
-export const getDocuments = async (db: Db, ids: string[]): Promise<Document[]> =>
-  (await Promise.all(ids.map((id) => db.get('documents', id)))).filter((d): d is Document => !!d);
+/** The document with this id, or the one that replaced it when a save found it already there. */
+export const findDocument = (db: Db, id: string): Promise<Document | undefined> =>
+  replacementOf(db, id).then((real) => db.get('documents', real));
+export const findDocuments = async (db: Db, ids: string[]): Promise<Document[]> =>
+  (await Promise.all(ids.map((id) => findDocument(db, id)))).filter((d): d is Document => !!d);
 
 export const highlightsOf = async (db: Db, documentId: string): Promise<Highlight[]> =>
   (await db.getAllFromIndex('highlights', 'by-document', documentId)).sort((a, b) => a.highlighted_at - b.highlighted_at);

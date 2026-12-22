@@ -44,7 +44,7 @@ interface OpDef<O extends Op> {
   effect(rows: Rows, op: O): void;
   /** Rows the effect reads or writes, so they can be loaded first. */
   touches(op: O): Key[];
-  /** Point the request at another document id. */
+  /** Point the request at another document or subscription. */
   rewrite(op: O, from: string, to: string): O;
 }
 
@@ -229,7 +229,7 @@ export const OPS: Table = {
       });
     },
     touches: (op) => [sub(op.id)],
-    rewrite: (op) => op,
+    rewrite: (op, from, to) => (op.id === from ? { ...op, id: to } : op),
   },
   deleteSubscription: {
     label: 'unfollowed feed',
@@ -237,7 +237,7 @@ export const OPS: Table = {
     request: (op) => ({ method: 'DELETE', path: `/subscriptions/${op.id}` }),
     effect: (rows, op) => void rows.subscriptions.delete(op.id),
     touches: (op) => [sub(op.id)],
-    rewrite: (op) => op,
+    rewrite: (op, from, to) => (op.id === from ? { ...op, id: to } : op),
   },
 };
 
@@ -254,9 +254,4 @@ export const goneIs404 = (op: Op): boolean => def(op).gone404;
 /** Show the server's rows with every pending request applied again on top, in order. */
 export function reapply(rows: Rows, pending: readonly Op[]): void {
   for (const op of pending) effectOf(rows, op);
-}
-
-/** A save came back with the id of a document that already existed. */
-export function rewriteIdInOutbox(pending: readonly Op[], from: string, to: string): Op[] {
-  return pending.map((op) => rewriteOp(op, from, to));
 }

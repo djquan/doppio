@@ -70,3 +70,10 @@ export async function deleteReplica(userId: string): Promise<void> {
 export async function getMeta<T>(db: Db, key: string): Promise<T | undefined> {
   return (await db.get('meta', key)) as T | undefined;
 }
+
+export const replacedBy = (id: string) => `replaced:${id}`;
+
+/** A save or follow that finds the row already there gets another id. This is that id, or the same one. */
+export async function replacementOf(db: Db, id: string): Promise<string> {
+  return (await getMeta<string>(db, replacedBy(id))) ?? id;
+}

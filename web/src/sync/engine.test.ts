@@ -1,4 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import type { Scope } from '../replica/events.ts';
+import { findDocument } from '../replica/queries.ts';
+import { closeReplica, openUserReplica } from '../replica/replica.ts';
+import { makeDoc } from '../testing/factories.ts';
+import { serve } from '../testing/http-server.ts';
+import { ensureContent } from './content.ts';
+import { createEngine } from './engine.ts';
+import { createMutations } from './mutations.ts';
 import { newClient, replicaSnapshot, mulberry32, type Client } from './testing/harness.ts';
 import { SimServer, type Fault } from './testing/sim-server.ts';
 
@@ -183,27 +191,169 @@ describe('the engine', () => {
   });
 });
 
+describe('a server that accepts connections and never answers', () => {
+  async function hung() {
+    const server = await serve(() => {});
+    const r = await openUserReplica(`hung-${Math.random()}`);
+    const engine = createEngine({ replica: r, fetch, base: server.url, notice: () => {}, patience: { quiet: 100, visiting: 100 } });
+    const m = createMutations(r, () => {});
+    return { r, engine, m, close: () => (engine.stop(), server.close(), closeReplica(r)) };
+  }
+
+  it('leaves the engine offline with the change still queued', async () => {
+    const { r, engine, m, close } = await hung();
+    await m.saveUrl('https://a.test/1');
+    await engine.cycle({ force: true });
+    expect(engine.status.get()).toMatchObject({ phase: 'offline', pending: 1 });
+    expect(await r.db.count('documents')).toBe(1);
+    close();
+  });
+
+  it('lets go of an article body that never comes', async () => {
+    const { r, engine, close } = await hung();
+    const doc = makeDoc();
+    expect(await ensureContent(r, engine.api, doc)).toBeNull();
+    close();
+  });
+});
+
+describe('edits that land while a request is in flight', () => {
+  /** Run `edit` once, while the server holds the answer to the first progress update. */
+  async function during(fault: Fault, edit: (c: Client) => Promise<void>) {
+    const server = new SimServer();
+    server.external.saveDocument('d1', 'https://a.test/1');
+    const c = await connect(server);
+    await c.engine.cycle({ force: true });
+    await c.m.setProgress('d1', 0.2);
+    let done = false;
+    server.fault = (req) => (req.method === 'PATCH' && !done ? fault : 'none');
+    server.inFlight = async (req) => {
+      if (req.method !== 'PATCH' || done) return;
+      done = true;
+      await edit(c);
+    };
+    await c.engine.cycle({ force: true });
+    return { server, c };
+  }
+
+  it('keeps a newer progress when the request has to be retried', async () => {
+    const { server, c } = await during('lost-response', (c) => c.m.setProgress('d1', 0.8));
+    expect((await c.r.db.getAll('outbox')).map((e) => e.op)).toMatchObject([{ body: { progress: 0.8 } }]);
+    await c.engine.cycle({ force: true });
+    expect(server.documents.get('d1')!.value.progress).toBe(0.8);
+    expect((await c.r.db.get('documents', 'd1'))!.progress).toBe(0.8);
+  });
+
+  it('still sends a newer progress when the older one was refused', async () => {
+    const { server, c } = await during('refused', (c) => c.m.setProgress('d1', 0.8));
+    expect(server.documents.get('d1')!.value.progress).toBe(0.8);
+    expect((await c.r.db.get('documents', 'd1'))!.progress).toBe(0.8);
+    expect(c.notices).toEqual([]);
+  });
+
+  it('sends a newer progress after the older one was taken', async () => {
+    const { server, c } = await during('none', (c) => c.m.setProgress('d1', 0.8));
+    expect(server.documents.get('d1')!.value.progress).toBe(0.8);
+    expect(await c.r.db.count('outbox')).toBe(0);
+  });
+});
+
+describe('a create that finds the row already there', () => {
+  it('replaces a followed feed with the one that exists, and sends queued edits to it', async () => {
+    const server = new SimServer();
+    server.external.follow('server-sub', 'https://f.test/feed');
+    const c = await connect(server);
+    const tempId = await c.m.follow('https://f.test/feed');
+    await c.m.editSubscription(tempId, { folder: 'News' });
+    await c.engine.cycle({ force: true });
+    expect(await c.r.db.get('subscriptions', tempId)).toBeUndefined();
+    expect(server.subscriptions.get('server-sub')!.value.folder).toBe('News');
+    expect(c.notices).toEqual([]);
+    expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+  });
+
+  it('keeps showing a queued move and tags while they wait to be sent', async () => {
+    const server = new SimServer();
+    server.external.saveDocument('server-id', 'https://a.test/same');
+    const c = await connect(server);
+    const tempId = await c.m.saveUrl('https://a.test/same');
+    await c.m.moveDocument(tempId, 'later');
+    await c.m.setDocumentTags(tempId, ['x']);
+    let whileSending: unknown;
+    server.fault = (req) => (req.method === 'PATCH' ? 'lost-response' : 'none');
+    server.inFlight = async (req) => {
+      if (req.method === 'PATCH') whileSending = await c.r.db.get('documents', 'server-id');
+    };
+    const seen: Scope[] = [];
+    c.r.bus.listen((s) => void seen.push(...s));
+    await c.r.db.put('content', { document_id: tempId, content_id: 0, html: '', images: [], fetched_at: 0, opened_at: 0 });
+    await c.engine.cycle({ force: true });
+    expect(whileSending).toMatchObject({ location: 'later', tags: ['x'] });
+    expect(seen).toContain('content');
+  });
+
+  it('sends an edit made on the temporary id after it was replaced to the real document', async () => {
+    const server = new SimServer();
+    server.external.saveDocument('server-id', 'https://a.test/same');
+    const c = await connect(server);
+    const tempId = await c.m.saveUrl('https://a.test/same');
+    await c.engine.cycle({ force: true });
+    await c.m.setDocumentTags(tempId, ['late']);
+    await c.m.createHighlight({ documentId: tempId, quote: 'q', anchor: null, color: 'pink' });
+    await c.engine.cycle({ force: true });
+    expect(server.documents.get('server-id')!.value.tags).toEqual(['late']);
+    expect([...server.highlights.values()].map((h) => h.value.document_id)).toEqual(['server-id']);
+    expect(c.notices).toEqual([]);
+    expect((await findDocument(c.r.db, tempId))!.id).toBe('server-id');
+  });
+});
+
+it('keeps every highlight of a document with more than one page of them after a refused change', async () => {
+  const server = new SimServer();
+  server.external.saveDocument('d1', 'https://a.test/1');
+  for (let i = 0; i < 450; i++) server.external.highlight(`h${i}`, 'd1');
+  const c = await connect(server);
+  await c.engine.cycle({ force: true });
+  expect(await c.r.db.count('highlights')).toBe(450);
+  await c.m.setDocumentTags('d1', ['x']);
+  server.fault = (req) => (req.method === 'PATCH' ? 'refused' : 'none');
+  await c.engine.cycle({ force: true });
+  expect(await c.r.db.count('highlights')).toBe(450);
+  expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+});
+
 describe('convergence', () => {
-  const faults: Fault[] = ['network', 'lost-response', 'server-error'];
+  const faults: Fault[] = ['network', 'lost-response', 'hang', 'server-error'];
+  const feeds = Array.from({ length: 5 }, (_, i) => `https://f.test/${i}`);
   const urls = Array.from({ length: 6 }, (_, i) => `https://a.test/${i}`).concat('https://a.test/bad');
 
-  for (let seed = 1; seed <= 40; seed++) {
+  for (let seed = 1; seed <= 80; seed++) {
     it(`reaches the server state after random edits, syncs and failures (seed ${seed})`, async () => {
       const rng = mulberry32(seed);
       const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rng() * xs.length)]!;
       const server = new SimServer();
       for (let i = 0; i < 4; i++) server.external.saveDocument(`s${i}`, `https://a.test/${i}`);
+      server.external.follow('f0', feeds[0]!);
       const c = await connect(server);
       await c.engine.cycle({ force: true });
+      server.inFlight = async (req) => {
+        const docs = await c.r.db.getAll('documents');
+        if (req.method !== 'GET' && docs.length && rng() < 0.3) await c.m.setProgress(pick(docs).id, Math.round(rng() * 100) / 100);
+      };
+      // Ids a screen may still hold after the row behind them was replaced.
+      const heldDocs: string[] = [];
+      const heldSubs: string[] = [];
 
       for (let step = 0; step < 45; step++) {
         server.now += 1 + Math.floor(rng() * 5);
         const docs = await c.r.db.getAll('documents');
         const hls = await c.r.db.getAll('highlights');
         const subs = await c.r.db.getAll('subscriptions');
-        const doc = docs.length ? pick(docs) : undefined;
+        const held = heldDocs.length > 0 && rng() < 0.2;
+        const doc = held ? { id: pick(heldDocs) } : docs.length ? pick(docs) : undefined;
+        const subId = heldSubs.length > 0 && rng() < 0.3 ? pick(heldSubs) : subs.length ? pick(subs).id : undefined;
         const roll = rng();
-        if (roll < 0.1) await c.m.saveUrl(pick(urls));
+        if (roll < 0.1) heldDocs.push(await c.m.saveUrl(pick(urls)));
         else if (roll < 0.2 && doc) await c.m.moveDocument(doc.id, pick(['inbox', 'later', 'archive'] as const));
         else if (roll < 0.28 && doc) await c.m.setSeen([doc.id], rng() < 0.5);
         else if (roll < 0.33 && doc) await c.m.setProgress(doc.id, Math.round(rng() * 100) / 100);
@@ -212,12 +362,13 @@ describe('convergence', () => {
         else if (roll < 0.55 && doc) await c.m.createHighlight({ documentId: doc.id, quote: 'q' + step, anchor: null, color: pick(['yellow', 'green', 'blue', 'pink'] as const) });
         else if (roll < 0.6 && hls.length) await c.m.editHighlight(pick(hls).id, { note: 'n' + step });
         else if (roll < 0.63 && hls.length) await c.m.deleteHighlight(pick(hls).id);
-        else if (roll < 0.67) await c.m.follow(rng() < 0.2 ? 'https://dead.test/f' : `https://f.test/${step}`);
-        else if (roll < 0.7 && subs.length) await c.m.editSubscription(pick(subs).id, { folder: pick(['', 'News', 'Tech']) });
-        else if (roll < 0.72 && subs.length) await c.m.unfollow(pick(subs).id);
+        else if (roll < 0.67) heldSubs.push(await c.m.follow(rng() < 0.2 ? 'https://dead.test/f' : pick(feeds)));
+        else if (roll < 0.7 && subId) await c.m.editSubscription(subId, { folder: pick(['', 'News', 'Tech']) });
+        else if (roll < 0.72 && subId) await c.m.unfollow(subId);
         else if (roll < 0.78) server.external.patchDocument(pick([...server.documents.keys(), 's0']), { location: pick(['inbox', 'later', 'archive'] as const), seen: rng() < 0.5 });
         else if (roll < 0.8 && server.documents.size) server.external.deleteDocument(pick([...server.documents.keys()]));
-        else if (roll < 0.83) server.external.saveDocument(`x${step}`, pick(urls.slice(0, 6)));
+        else if (roll < 0.82) server.external.saveDocument(`x${step}`, pick(urls.slice(0, 6)));
+        else if (roll < 0.83) server.external.follow(`y${step}`, pick(feeds));
         else {
           server.fault = () => (rng() < 0.4 ? pick(faults) : 'none');
           await c.engine.cycle({ force: true });
@@ -225,6 +376,7 @@ describe('convergence', () => {
       }
 
       server.fault = () => 'none';
+      server.inFlight = () => {};
       for (let i = 0; i < 4 && (await c.r.db.count('outbox')) > 0; i++) await c.engine.cycle({ force: true });
       await c.engine.cycle({ force: true });
       expect(await c.r.db.count('outbox')).toBe(0);

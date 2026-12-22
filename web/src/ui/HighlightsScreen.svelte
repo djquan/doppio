@@ -3,7 +3,7 @@
   import { live } from '../app/live.svelte.ts';
   import { toast } from '../app/toasts.ts';
   import { age, host, plural } from '../lib/format.ts';
-  import { allHighlights, allTags, getDocuments } from '../replica/queries.ts';
+  import { allHighlights, allTags, findDocuments } from '../replica/queries.ts';
   import ScreenHead from './ScreenHead.svelte';
 
   let { tag }: { tag?: string } = $props();
@@ -12,7 +12,7 @@
   const tags = live(() => 0, (r) => allTags(r.db), [] as string[]);
   const filtered = $derived(tag ? all.value.filter((h) => h.tags.includes(tag)) : all.value);
   const docIds = $derived([...new Set(filtered.map((h) => h.document_id))]);
-  const docs = live(() => docIds.join(','), (r) => getDocuments(r.db, docIds), [] as Document[]);
+  const docs = live(() => docIds.join(','), (r) => findDocuments(r.db, docIds), [] as Document[]);
 
   const groups = $derived.by(() => {
     const byDoc = new Map<string, Highlight[]>();

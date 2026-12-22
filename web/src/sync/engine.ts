@@ -1,12 +1,12 @@
-import { API_PREFIX, createApi, settle, type Api, type ApiFailure } from '../api/client.ts';
+import { API_PREFIX, createApi, settle, withTimeout, type Api, type ApiFailure, type Patience } from '../api/client.ts';
 import type { Change, Document, Highlight, Subscription } from '../api/types.ts';
-import { getMeta } from '../replica/db.ts';
+import { getMeta, type OutboxEntry } from '../replica/db.ts';
 import type { Replica } from '../replica/replica.ts';
 import { store, type Store } from '../lib/store.ts';
 import { backoffMs, classify, type Outcome } from './classify.ts';
 import { requestOf, touchesOf, type Op } from './ops.ts';
 import type { Key } from './rows.ts';
-import { adoptExistingDocument, applyServer, sweepMissing } from './writes.ts';
+import { adoptExisting, applyServer, sweepMissing } from './writes.ts';
 
 export interface SyncStatus {
   phase: 'idle' | 'syncing' | 'offline' | 'retrying' | 'signed-out';
@@ -23,6 +23,7 @@ export interface EngineDeps {
   notice(message: string): void;
   now?(): number;
   random?(): number;
+  patience?: Patience;
   /** Runs after a clean pull, still holding the leader lock. */
   afterSync?(api: Api, r: Replica): Promise<void>;
 }
@@ -45,7 +46,9 @@ export function createEngine(deps: EngineDeps): Engine {
   const { replica: r } = deps;
   const now = deps.now ?? Date.now;
   const random = deps.random ?? Math.random;
-  const api = createApi(deps.fetch, deps.base);
+  const halt = new AbortController();
+  const request = withTimeout(deps.fetch, deps.patience, halt.signal);
+  const api = createApi(request, deps.base);
   const status = store<SyncStatus>({ phase: 'idle', pending: 0, lastSyncedAt: null, ready: false });
 
   let running: Promise<void> | null = null;
@@ -68,7 +71,7 @@ export function createEngine(deps: EngineDeps): Engine {
   async function send(op: Op): Promise<Outcome & { json?: unknown }> {
     const req = requestOf(op);
     try {
-      const res = await deps.fetch(
+      const res = await request(
         new Request(`${deps.base}${API_PREFIX}${req.path}`, {
           method: req.method,
           headers: req.body === undefined ? {} : { 'content-type': 'application/json' },
@@ -103,6 +106,20 @@ export function createEngine(deps: EngineDeps): Engine {
     if (!stopped) timer = setTimeout(() => void cycle(), wait);
   }
 
+  async function highlightsOnServer(documentId: string): Promise<Highlight[] | null> {
+    const all: Highlight[] = [];
+    let before: string | undefined;
+    do {
+      const page = await settle<{ highlights: Highlight[]; next?: string | null }>(
+        api.GET('/api/v1/highlights', { params: { query: { document_id: documentId, limit: 200, before } } }),
+      );
+      if (!page.ok) return null;
+      all.push(...page.data.highlights);
+      before = page.data.next ?? undefined;
+    } while (before);
+    return all;
+  }
+
   /** Re-read rows whose request was dropped, so the screen shows what the server holds. */
   async function refetchTruth(keys: Key[]): Promise<boolean> {
     let ok = true;
@@ -121,18 +138,16 @@ export function createEngine(deps: EngineDeps): Engine {
         else ok = false;
         continue;
       }
-      const hs = await settle<{ highlights: Highlight[] }>(
-        api.GET('/api/v1/highlights', { params: { query: { document_id: id, limit: 200 } } }),
-      );
-      if (!hs.ok) {
+      const highlights = await highlightsOnServer(id);
+      if (!highlights) {
         ok = false;
         continue;
       }
-      const have = new Set(hs.data.highlights.map((h) => h.id));
+      const have = new Set(highlights.map((h) => h.id));
       const local = await r.db.getAllFromIndex('highlights', 'by-document', id);
       await settleChange([
         { type: 'document', document: doc.data },
-        ...hs.data.highlights.map((highlight) => ({ type: 'highlight' as const, highlight })),
+        ...highlights.map((highlight) => ({ type: 'highlight' as const, highlight })),
         ...local.filter((h) => !have.has(h.id)).map((h) => ({ type: 'highlight_deleted' as const, id: h.id })),
       ]);
     }
@@ -151,13 +166,42 @@ export function createEngine(deps: EngineDeps): Engine {
     return ok;
   }
 
-  async function settleRefetches(extra: Key[] = []): Promise<void> {
-    const queued = (await getMeta<Key[]>(r.db, REFETCH)) ?? [];
-    const keys = [...queued, ...extra];
-    if (keys.length === 0) return;
-    const ok = await refetchTruth(keys);
-    if (ok) await r.db.delete('meta', REFETCH);
-    else await r.db.put('meta', keys, REFETCH);
+  async function settleRefetches(): Promise<void> {
+    const keys = (await getMeta<Key[]>(r.db, REFETCH)) ?? [];
+    if (keys.length && (await refetchTruth(keys))) await r.db.delete('meta', REFETCH);
+  }
+
+  /**
+   * Update or remove an entry after its request was answered. An entry that was edited meanwhile
+   * holds a newer request, so it always stays. Returns whether it was unedited.
+   */
+  async function finish(entry: OutboxEntry, then: 'remove' | 'keep', refetch: Key[] = []): Promise<boolean> {
+    const tx = r.db.transaction(['outbox', 'meta'], 'readwrite');
+    const outbox = tx.objectStore('outbox');
+    const current = await outbox.get(entry.seq!);
+    const unedited = current?.rev === entry.rev;
+    if (current && then === 'keep') await outbox.put({ ...current, attempts: current.attempts + 1 });
+    else if (current && !unedited) await outbox.put({ ...current, attempts: 0 });
+    else if (current) await outbox.delete(entry.seq!);
+    if (unedited && refetch.length) {
+      const queued = ((await tx.objectStore('meta').get(REFETCH)) as Key[] | undefined) ?? [];
+      await tx.objectStore('meta').put([...queued, ...refetch], REFETCH);
+    }
+    await tx.done;
+    r.bus.emit(['outbox']);
+    return unedited;
+  }
+
+  /** A save or a follow of something already there answers with the existing row, under its own id. */
+  function existingRow(op: Op, json: unknown): { tempId: string; row: Change } | null {
+    if (op.type !== 'saveDocument' && op.type !== 'putSubscription') return null;
+    const found = json as Document | Subscription | undefined;
+    if (!found?.id || found.id === op.id) return null;
+    const row: Change =
+      op.type === 'saveDocument'
+        ? { type: 'document', document: found as Document }
+        : { type: 'subscription', subscription: found as Subscription };
+    return { tempId: op.id, row };
   }
 
   type Flow = 'done' | 'paused' | 'retry' | 'offline';
@@ -168,20 +212,13 @@ export function createEngine(deps: EngineDeps): Engine {
       const entry = first[0];
       if (!entry) return 'done';
       const outcome = await send(entry.op);
+      if (stopped) return 'paused';
       const verdict = classify(entry.op, outcome);
       switch (verdict.kind) {
         case 'done': {
-          const json = (outcome as { json?: unknown }).json as Document | undefined;
-          if (entry.op.type === 'saveDocument' && json && json.id && json.id !== entry.op.id) {
-            await adoptExistingDocument(r, entry.op.id, json, entry);
-          } else {
-            const tx = r.db.transaction('outbox', 'readwrite');
-            const current = await tx.store.get(entry.seq!);
-            if (current && current.rev === entry.rev) await tx.store.delete(entry.seq!);
-            else if (current) await tx.store.put({ ...current, attempts: 0 });
-            await tx.done;
-            r.bus.emit(['outbox']);
-          }
+          const existing = existingRow(entry.op, outcome.json);
+          if (existing) await adoptExisting(r, entry, existing.tempId, existing.row);
+          else await finish(entry, 'remove');
           attempt = 0;
           break;
         }
@@ -189,14 +226,13 @@ export function createEngine(deps: EngineDeps): Engine {
           status.update((s) => ({ ...s, phase: 'signed-out' }));
           return 'paused';
         case 'drop': {
-          await r.db.delete('outbox', entry.seq!);
-          r.bus.emit(['outbox']);
+          if (!(await finish(entry, 'remove', touchesOf(entry.op)))) break;
           if (verdict.message) deps.notice(verdict.message);
-          await settleRefetches(touchesOf(entry.op));
+          await settleRefetches();
           break;
         }
         case 'retry': {
-          await r.db.put('outbox', { ...entry, attempts: entry.attempts + 1 });
+          await finish(entry, 'keep');
           status.update((s) => ({ ...s, phase: verdict.offline ? 'offline' : 'retrying' }));
           scheduleRetry(verdict.afterMs);
           return verdict.offline ? 'offline' : 'retry';
@@ -287,11 +323,12 @@ export function createEngine(deps: EngineDeps): Engine {
           try {
             await leader(() => once(force));
           } catch (e) {
+            if (stopped) return;
             console.error('sync cycle failed', e);
             status.update((s) => ({ ...s, phase: 'retrying' }));
             scheduleRetry(undefined);
           }
-        } while (again);
+        } while (again && !stopped);
       } finally {
         running = null;
       }
@@ -314,6 +351,7 @@ export function createEngine(deps: EngineDeps): Engine {
     },
     stop() {
       stopped = true;
+      halt.abort();
       clearTimeout(timer);
       clearTimeout(kickTimer);
       unsubscribeBus();

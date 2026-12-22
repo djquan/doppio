@@ -3,10 +3,11 @@ import type { Document, Highlight, Subscription } from '../../api/types.ts';
 /**
  * A small in-memory model of the server's sync rules, used by tests as the `fetch` the engine
  * talks to. It follows docs/architecture.md: a rev per write, tombstones, last writer wins per
- * field group, saves that return the existing document, and a 410 for a cursor ahead of it.
+ * field group, saves and follows that return the existing row, and a 410 for a cursor ahead of it.
  */
 
-export type Fault = 'none' | 'network' | 'lost-response' | 'server-error' | 'signed-out';
+/** `lost-response` and `hang` apply the request first, `refused` does not. A hung one never answers. */
+export type Fault = 'none' | 'network' | 'lost-response' | 'hang' | 'refused' | 'server-error' | 'signed-out';
 
 interface Row<T> {
   value: T;
@@ -24,11 +25,13 @@ export class SimServer {
   tombs: Tomb[] = [];
   deleted = new Set<string>();
   fault: (req: { method: string; path: string }) => Fault = () => 'none';
+  /** Runs after a request was applied and before its response arrives. */
+  inFlight: (req: { method: string; path: string }) => Promise<void> | void = () => {};
   now = 1_000_000;
   requests: string[] = [];
 
   fetch: typeof fetch = async (input, init) => {
-    const req = input instanceof Request ? input : new Request(input, init);
+    const req = new Request(input, init);
     const url = new URL(req.url);
     const path = url.pathname.replace(/^\/api\/v1/, '');
     this.requests.push(`${req.method} ${path}`);
@@ -37,7 +40,9 @@ export class SimServer {
     if (fault === 'signed-out') return this.json(401, { error: { code: 'unauthorized', message: 'sign in' } });
     if (fault === 'server-error') return this.json(500, { error: { code: 'internal', message: 'boom' } });
     const body = req.method === 'GET' || req.method === 'DELETE' ? undefined : await req.json().catch(() => undefined);
-    const res = this.route(req.method, path, url.searchParams, body);
+    const res = fault === 'refused' ? this.err(400, 'invalid') : this.route(req.method, path, url.searchParams, body);
+    await this.inFlight({ method: req.method, path });
+    if (fault === 'hang') return new Promise(() => {});
     if (fault === 'lost-response') throw new TypeError('connection reset');
     return res;
   };
@@ -68,7 +73,9 @@ export class SimServer {
     if (method === 'GET' && path === '/highlights') {
       const doc = q.get('document_id');
       const hs = [...this.highlights.values()].map((r) => r.value).filter((h) => !doc || h.document_id === doc);
-      return this.json(200, { highlights: hs, next: null });
+      const from = Number(q.get('before') ?? 0);
+      const to = from + Math.min(200, Number(q.get('limit') ?? 50));
+      return this.json(200, { highlights: hs.slice(from, to), next: to < hs.length ? String(to) : null });
     }
     if (method === 'POST' && path === '/documents/seen') {
       for (const id of body.ids as string[]) this.patchDocument(id, { seen: true, at: body.at });
@@ -124,7 +131,7 @@ export class SimServer {
     if ((m = path.match(/^\/subscriptions\/([^/]+)$/))) {
       const id = m[1]!;
       if (method === 'PUT') {
-        const have = this.subscriptions.get(id);
+        const have = this.subscriptions.get(id) ?? [...this.subscriptions.values()].find((r) => r.value.feed_url === body.feed_url);
         if (have) return this.json(200, have.value);
         if (String(body.feed_url).includes('dead')) return this.err(502, 'upstream');
         const value: Subscription = {
@@ -245,5 +252,8 @@ export class SimServer {
     patchDocument: (id: string, body: any) => void this.patchDocument(id, { at: this.now, ...body }),
     deleteDocument: (id: string) => void this.remove('document', id, this.documents),
     saveDocument: (id: string, url: string) => void this.saveDocument(id, { url, at: this.now }),
+    follow: (id: string, feed_url: string) => void this.route('PUT', `/subscriptions/${id}`, new URLSearchParams(), { feed_url }),
+    highlight: (id: string, document_id: string) =>
+      void this.route('PUT', `/highlights/${id}`, new URLSearchParams(), { document_id, quote: id, at: this.now }),
   };
 }

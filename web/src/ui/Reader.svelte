@@ -8,7 +8,7 @@
   import { app } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
   import { age, fullDate, host, readingTime } from '../lib/format.ts';
-  import { allDocumentTags, allTags, getDocument, highlightsOf } from '../replica/queries.ts';
+  import { allDocumentTags, allTags, findDocument, highlightsOf } from '../replica/queries.ts';
   import { ensureContent } from '../sync/content.ts';
   import { anchorFor, blockAt, blocksOf, paintMarks, resolveSpan, spanOfRange, type Placement, type Span } from '../reader/anchor.ts';
   import HighlightEditor from './HighlightEditor.svelte';
@@ -20,7 +20,7 @@
 
   let { id, highlight: focusHighlight }: { id: string; highlight?: string } = $props();
 
-  const doc = live(() => id, (r, i) => getDocument(r.db, i), undefined as Document | undefined);
+  const doc = live(() => id, (r, i) => findDocument(r.db, i), undefined as Document | undefined);
   const hls = live(() => id, (r, i) => highlightsOf(r.db, i), [] as Highlight[]);
   const content = live(() => id, (r, i) => r.db.get('content', i), undefined);
   const docTags = live(() => 0, (r) => allDocumentTags(r.db), [] as string[]);

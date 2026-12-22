@@ -24,6 +24,7 @@ export async function newClient(server: SimServer, now: () => number = () => ser
     base: 'http://doppio.test',
     notice: (m) => notices.push(m),
     random: () => 0,
+    patience: { quiet: 15, visiting: 15 },
   });
   const m = createMutations(r, () => {}, now);
   return {

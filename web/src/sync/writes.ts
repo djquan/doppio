@@ -1,5 +1,5 @@
 import type { Change, Document, Highlight, Subscription } from '../api/types.ts';
-import type { Db, OutboxEntry } from '../replica/db.ts';
+import { replacedBy, type Db, type OutboxEntry } from '../replica/db.ts';
 import type { Scope } from '../replica/events.ts';
 import type { Replica } from '../replica/replica.ts';
 import { effectOf, reapply, rewriteOp, touchesOf, type Op } from './ops.ts';
@@ -82,13 +82,25 @@ function isProgressOnly(op: Op): op is Extract<Op, { type: 'patchDocument' }> {
   return progress !== undefined && Object.values(rest).every((v) => v === undefined);
 }
 
+/** The same request, aimed at the real rows if it names temporary ones that were replaced. */
+async function aimed(tx: Tx, op: Op): Promise<Op> {
+  let out = op;
+  for (const { id } of touchesOf(op)) {
+    const real = (await tx.objectStore('meta').get(replacedBy(id))) as string | undefined;
+    if (real) out = rewriteOp(out, id, real);
+  }
+  return out;
+}
+
 /**
  * Show the change now and queue its request, in one transaction. A crash cannot leave one
  * without the other.
  */
-export async function enqueue(r: Replica, ops: Op[], now: number = Date.now()): Promise<void> {
-  if (ops.length === 0) return;
+export async function enqueue(r: Replica, asked: Op[], now: number = Date.now()): Promise<void> {
+  if (asked.length === 0) return;
   const tx = beginTx(r.db);
+  const ops: Op[] = [];
+  for (const op of asked) ops.push(await aimed(tx, op));
   const before = await loadRows(tx, ops.flatMap(touchesOf));
   const after = cloneRows(before);
   const outbox = tx.objectStore('outbox');
@@ -127,33 +139,35 @@ export async function applyServer(r: Replica, changes: Change[], opts: ApplyOpti
   if (scopes.size) r.bus.emit([...scopes]);
 }
 
-/** A save returned an existing document. Replace the temporary row and repoint the queue. */
-export async function adoptExistingDocument(
-  r: Replica,
-  tempId: string,
-  existing: Document,
-  finished: OutboxEntry,
-): Promise<void> {
+/**
+ * A save or a follow returned a row that already existed. Replace the temporary row, repoint the
+ * queue, and remember the real id for screens and edits that still hold the temporary one.
+ */
+export async function adoptExisting(r: Replica, finished: OutboxEntry, tempId: string, existing: Change): Promise<void> {
+  const real = keyOf(existing);
   const tx = beginTx(r.db);
   const outbox = tx.objectStore('outbox');
-  for (const e of await outbox.getAll()) {
-    if (e.seq === finished.seq) continue;
-    const op = rewriteOp(e.op, tempId, existing.id);
-    if (op !== e.op) await outbox.put({ ...e, op, rev: e.rev + 1 });
-  }
-  const highlights = tx.objectStore('highlights');
-  for (const h of await highlights.index('by-document').getAll(tempId)) {
-    await highlights.put({ ...h, document_id: existing.id });
-  }
-  await tx.objectStore('documents').delete(tempId);
-  await tx.objectStore('documents').put(existing);
-  await tx.objectStore('content').delete(tempId);
   await outbox.delete(finished.seq!);
+  await tx.objectStore('meta').put(real.id, replacedBy(tempId));
+  const pending: Op[] = [];
+  for (const e of await pendingOps(tx)) {
+    const op = rewriteOp(e.op, tempId, real.id);
+    if (op !== e.op) await outbox.put({ ...e, op, rev: e.rev + 1 });
+    pending.push(op);
+  }
+  const before = await loadRows(tx, [{ kind: real.kind, id: tempId }, real, ...pending.flatMap(touchesOf)]);
+  const after = cloneRows(before);
+  for (const [id, h] of after.highlights) if (h.document_id === tempId) after.highlights.set(id, { ...h, document_id: real.id });
+  after.documents.delete(tempId);
+  after.subscriptions.delete(tempId);
+  applyChange(after, existing);
+  reapply(after, pending);
+  const scopes = await persist(tx, before, after);
   await tx.done;
-  r.bus.emit(['documents', 'highlights', 'outbox']);
+  r.bus.emit([...scopes, 'outbox']);
 }
 
-/** Delete a rows the server no longer has after a fresh bootstrap, except ones still waiting to be created. */
+/** Delete rows the server no longer has after a fresh bootstrap, except ones still waiting to be created. */
 export async function sweepMissing(
   r: Replica,
   keep: { documents: Set<string>; highlights: Set<string>; subscriptions: Set<string> },

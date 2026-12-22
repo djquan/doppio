@@ -1151,3 +1151,43 @@ async fn bodies_nothing_refers_to_are_removed_and_the_ones_still_in_use_are_not(
     assert_eq!(body.status, StatusCode::OK);
     assert!(body.json["html"].as_str().unwrap().contains("entry"));
 }
+
+#[tokio::test]
+async fn images_asked_for_and_abandoned_do_not_use_up_the_places_for_the_next_image() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    let mut tags = String::new();
+    for n in 0..12 {
+        origin.set(
+            &format!("/slow{n}.png"),
+            Route::image(crate::fixtures::PNG).delay(Duration::from_millis(300)),
+        );
+        tags += &format!("<img src=\"{}\">", origin.url(&format!("/slow{n}.png")));
+    }
+    origin.set("/fast.png", Route::image(crate::fixtures::PNG));
+    tags += &format!("<img src=\"{}\">", origin.url("/fast.png"));
+    let page = format!(
+        "<html><head><title>Many</title></head><body><article><p>{}</p>{tags}</article></body></html>",
+        crate::fixtures::words("many", 200)
+    );
+    let id = Uuid::now_v7();
+    alice.put(&format!("/documents/{id}"), &json!({"url": "https://many.test/a", "html": page, "at": 1})).await;
+    let html = alice.get(&format!("/documents/{id}/content")).await.json["html"].as_str().unwrap().to_owned();
+    let paths: Vec<String> = image_urls(&html).iter().map(|url| url.trim_start_matches("/api/v1").to_owned()).collect();
+    assert_eq!(paths.len(), 13);
+
+    let impatient = reqwest::Client::builder().timeout(Duration::from_millis(50)).build().unwrap();
+    for path in &paths[..12] {
+        let outcome = impatient
+            .get(format!("{}/api/v1{path}", server.base()))
+            .bearer_auth(&alice.token)
+            .send()
+            .await;
+        assert!(outcome.is_err(), "the client gave up");
+    }
+    let patient = tokio::time::timeout(Duration::from_secs(5), alice.get(&paths[12]))
+        .await
+        .expect("the next image is not stuck behind abandoned ones");
+    assert_eq!(patient.status, StatusCode::OK);
+}

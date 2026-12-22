@@ -127,7 +127,17 @@ impl ImageCache {
                     let cache = self.clone();
                     let address = address.to_owned();
                     let owned = key.clone();
-                    let shared = async move { cache.fetch_and_keep(&address, &owned).await }
+                    let task = tokio::spawn(async move {
+                        let result = cache.fetch_and_keep(&address, &owned).await;
+                        cache
+                            .0
+                            .pending
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .remove(&owned);
+                        result
+                    });
+                    let shared = async move { task.await.unwrap_or(Err(ImageError::Upstream)) }
                         .boxed()
                         .shared();
                     pending.insert(key.clone(), shared.clone());
@@ -135,13 +145,7 @@ impl ImageCache {
                 }
             }
         };
-        let result = shared.await;
-        self.0
-            .pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&key);
-        result
+        shared.await
     }
 
     async fn fetch_and_keep(

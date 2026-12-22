@@ -114,12 +114,16 @@ async fn save_document(
                 if store::document_is_foreign(conn, user, id)? {
                     return Err(Error::not_found());
                 }
-                store::already_saved(conn, user, id, &address)
+                store::saved_state(conn, user, id, &address)
             })
             .await?
     };
+    let wants_body = matches!(
+        known,
+        None | Some(ContentState::Pending | ContentState::Failed)
+    );
     let body = match request.html {
-        Some(html) if !known && !html.trim().is_empty() => {
+        Some(html) if wants_body && !html.trim().is_empty() => {
             let extractor = app.work.extractor();
             let page = match extractor.page(html.clone(), url.clone()).await {
                 Some(page) => Some(page),

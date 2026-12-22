@@ -44,9 +44,7 @@ async fn discover(
 ) -> Result<Json<Vec<FeedCandidate>>> {
     let url = address_of(&request.url)?;
     Ok(Json(
-        app.work
-            .within(discovery::discover(&app.work, url))
-            .await?,
+        app.work.within(discovery::discover(&app.work, url)).await?,
     ))
 }
 

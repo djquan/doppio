@@ -301,7 +301,11 @@ impl Work {
     }
 
     fn hold(&self, key: Key) {
-        let until = self.0.clock.now().saturating_add(Self::ms(self.0.tuning.hold));
+        let until = self
+            .0
+            .clock
+            .now()
+            .saturating_add(Self::ms(self.0.tuning.hold));
         self.0
             .running
             .lock()
@@ -311,7 +315,11 @@ impl Work {
     }
 
     fn is_held(&self, key: Key, now: Millis) -> bool {
-        let mut running = self.0.running.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut running = self
+            .0
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         match running.held.get(&key) {
             Some(&until) if until > now => true,
             Some(_) => {

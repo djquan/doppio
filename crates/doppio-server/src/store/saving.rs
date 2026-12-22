@@ -5,8 +5,9 @@ use uuid::Uuid;
 
 use super::contents::{NewContent, empty_content, insert_content};
 use super::documents::{DocumentChange, NewDocument, change_document, insert_document};
+use super::feeds::has_live_highlights;
 use super::feeds::{fan_out_existing, upsert_feed};
-use super::pages::{PageBody, queue_document_page};
+use super::pages::{PageBody, queue_document_page, replace_body};
 use super::subscriptions::{NewSubscription, get_subscription, insert_subscription};
 use super::tx::WriteTx;
 use crate::api::types::{
@@ -45,6 +46,7 @@ pub fn save_document(
         .optional()?;
     match by_id {
         Some((owner, None)) if owner == user => {
+            adopt_body(tx, &input, input.id, now)?;
             return Ok((existing(tx, input.user, input.id)?, false));
         }
         Some(_) => return Err(Error::not_found()),
@@ -62,6 +64,7 @@ pub fn save_document(
         .optional()?;
     if let Some((id, location)) = same_page {
         let id = Uuid::parse_str(&id).map_err(|_| Error::internal("a stored id is not a uuid"))?;
+        adopt_body(tx, &input, id, now)?;
         if location == "feed" {
             let change = DocumentChange {
                 location: Some(input.location),
@@ -242,15 +245,81 @@ pub fn import_feeds(
     Ok((added, already))
 }
 
-/// Whether this person already has the document `id`, or a live document at `url`.
-pub fn already_saved(conn: &rusqlite::Connection, user: Uuid, id: Uuid, url: &str) -> Result<bool> {
-    Ok(conn
+/// A page the client sent for a document that is still waiting for its fetch, or whose fetch
+/// failed, becomes its body, unless a highlight is anchored to what is there. This is how a
+/// browser extension rescues a page the server could not reach.
+fn adopt_body(tx: &mut WriteTx<'_>, input: &SaveInput, id: Uuid, now: Millis) -> Result<()> {
+    let Some(body) = &input.body else {
+        return Ok(());
+    };
+    let id_text = id.to_string();
+    let found: Option<(String, String)> = tx
+        .conn()
         .query_row(
-            "SELECT 1 FROM documents
+            "SELECT content_state, title FROM documents WHERE id = ?1",
+            [&id_text],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((state, current_title)) = found else {
+        return Ok(());
+    };
+    if !matches!(state.as_str(), "pending" | "failed") || has_live_highlights(tx.conn(), &id_text)?
+    {
+        return Ok(());
+    }
+    let title = input
+        .title
+        .clone()
+        .filter(|title| !title.is_empty())
+        .or_else(|| body.title.clone());
+    let new_title = (current_title == input.url)
+        .then_some(title.clone())
+        .flatten();
+    let content = insert_content(
+        tx,
+        &NewContent {
+            title: new_title.as_deref().unwrap_or(&current_title),
+            html: &body.html,
+            text: &body.text,
+            word_count: body.word_count,
+        },
+        now,
+    )?;
+    replace_body(
+        tx,
+        &input.user.to_string(),
+        &id_text,
+        content,
+        body,
+        new_title.as_deref(),
+    )?;
+    tx.conn().execute(
+        "DELETE FROM page_fetches WHERE document_id = ?1",
+        [&id_text],
+    )?;
+    Ok(())
+}
+
+/// The fetch state of this person's document `id`, or the one saved at `url`.
+pub fn saved_state(
+    conn: &rusqlite::Connection,
+    user: Uuid,
+    id: Uuid,
+    url: &str,
+) -> Result<Option<ContentState>> {
+    let state: Option<String> = conn
+        .query_row(
+            "SELECT content_state FROM documents
              WHERE user_id = ?1 AND deleted_at IS NULL AND (id = ?2 OR url = ?3) LIMIT 1",
             params![user.to_string(), id.to_string(), url],
-            |_| Ok(()),
+            |row| row.get(0),
         )
-        .optional()?
-        .is_some())
+        .optional()?;
+    Ok(state.map(|state| match state.as_str() {
+        "pending" => ContentState::Pending,
+        "failed" => ContentState::Failed,
+        "none" => ContentState::None,
+        _ => ContentState::Ready,
+    }))
 }

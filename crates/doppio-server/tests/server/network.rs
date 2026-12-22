@@ -232,7 +232,10 @@ async fn a_saved_page_that_cannot_be_fetched_keeps_the_url_and_ends_failed_after
     assert_eq!(state().await, "failed");
     let body = alice.get(&format!("/documents/{id}/content")).await.json;
     assert_eq!(body["html"], "", "no made-up text is stored as the body");
-    assert_eq!(alice.get("/search?q=could+not+read+this+page").await.json["hits"], json!([]));
+    assert_eq!(
+        alice.get("/search?q=could+not+read+this+page").await.json["hits"],
+        json!([])
+    );
     server.advance(100 * HOUR);
     server.settle().await;
     assert_eq!(origin.hit_count("/down"), 4, "no more tries once failed");
@@ -1302,7 +1305,13 @@ async fn a_teaser_that_changes_at_every_poll_does_not_replace_a_fetched_page_or_
     let teaser = |score: u32| {
         rss(
             "Scores",
-            &[Item { guid: "g", title: "Scores", link: &link, html: &format!("<p>Short note. {score} points</p>"), date: &date(1) }],
+            &[Item {
+                guid: "g",
+                title: "Scores",
+                link: &link,
+                html: &format!("<p>Short note. {score} points</p>"),
+                date: &date(1),
+            }],
         )
     };
     origin.set("/feed", Route::feed(teaser(1)));
@@ -1320,8 +1329,15 @@ async fn a_teaser_that_changes_at_every_poll_does_not_replace_a_fetched_page_or_
     }
     let after = alice.get(&format!("/documents/{id}")).await.json;
     assert_eq!(after["content_state"], "ready");
-    assert_eq!(origin.hit_count("/post"), 1, "the page was not fetched again");
-    let body = alice.get(&format!("/documents/{id}/content")).await.json["html"].as_str().unwrap().to_owned();
+    assert_eq!(
+        origin.hit_count("/post"),
+        1,
+        "the page was not fetched again"
+    );
+    let body = alice.get(&format!("/documents/{id}/content")).await.json["html"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert!(body.contains("fullpageword"), "the fetched body stayed");
 }
 
@@ -1335,12 +1351,25 @@ async fn only_the_entries_that_get_a_document_cause_a_page_fetch() {
     let items: Vec<Item<'_>> = list
         .iter()
         .zip(&dates)
-        .map(|((guid, title, _), date)| Item { guid, title, link: "", html: "<p>tiny</p>", date })
+        .map(|((guid, title, _), date)| Item {
+            guid,
+            title,
+            link: "",
+            html: "<p>tiny</p>",
+            date,
+        })
         .collect();
     let links: Vec<String> = (0..200).map(|n| origin.url(&format!("/p{n}"))).collect();
-    let items: Vec<Item<'_>> = items.into_iter().zip(&links).map(|(item, link)| Item { link, ..item }).collect();
+    let items: Vec<Item<'_>> = items
+        .into_iter()
+        .zip(&links)
+        .map(|(item, link)| Item { link, ..item })
+        .collect();
     for n in 0..200 {
-        origin.set(&format!("/p{n}"), Route::html(article_page("Page", "pagebody")));
+        origin.set(
+            &format!("/p{n}"),
+            Route::html(article_page("Page", "pagebody")),
+        );
     }
     origin.set("/feed", Route::feed(rss("Big", &items)));
     subscribe(&alice, &origin.url("/feed")).await;
@@ -1354,7 +1383,10 @@ async fn when_saving_a_result_fails_the_request_is_not_repeated_over_and_over() 
     let server = TestServer::start().await;
     let origin = Origin::start().await;
     let alice = server.admin("alice").await;
-    origin.set("/feed", Route::feed(feed_xml("Broken Disk", "b", 2, &long_body())));
+    origin.set(
+        "/feed",
+        Route::feed(feed_xml("Broken Disk", "b", 2, &long_body())),
+    );
     origin.set("/page", Route::html(article_page("Page", "pagebody")));
     subscribe(&alice, &origin.url("/feed")).await;
     alice
@@ -1376,8 +1408,14 @@ async fn when_saving_a_result_fails_the_request_is_not_repeated_over_and_over() 
 
     server.advance(2 * HOUR);
     server.sql("DROP TRIGGER refuse_feeds; DROP TRIGGER refuse_docs;");
-    tokio::time::timeout(Duration::from_secs(10), server.settle()).await.expect("settles");
-    assert_eq!(origin.hit_count("/page"), 2, "tried again later, and this time it was saved");
+    tokio::time::timeout(Duration::from_secs(10), server.settle())
+        .await
+        .expect("settles");
+    assert_eq!(
+        origin.hit_count("/page"),
+        2,
+        "tried again later, and this time it was saved"
+    );
 }
 
 #[tokio::test]
@@ -1385,20 +1423,33 @@ async fn an_absurd_retry_after_from_a_page_or_a_feed_is_held_to_a_day_and_does_n
     let server = TestServer::start().await;
     let origin = Origin::start().await;
     let alice = server.admin("alice").await;
-    origin.set("/page", Route::status(503).header("retry-after", "9223372036854775807"));
+    origin.set(
+        "/page",
+        Route::status(503).header("retry-after", "9223372036854775807"),
+    );
     origin.set("/feed", Route::feed(feed_xml("Odd", "o", 1, &long_body())));
     subscribe(&alice, &origin.url("/feed")).await;
     alice
-        .put(&format!("/documents/{}", Uuid::now_v7()), &json!({"url": origin.url("/page"), "at": 1}))
+        .put(
+            &format!("/documents/{}", Uuid::now_v7()),
+            &json!({"url": origin.url("/page"), "at": 1}),
+        )
         .await;
-    origin.set("/feed", Route::status(429).header("retry-after", "9223372036854775807"));
+    origin.set(
+        "/feed",
+        Route::status(429).header("retry-after", "9223372036854775807"),
+    );
     server.advance(HOUR);
     server.settle().await;
     assert_eq!(origin.hit_count("/page"), 1);
     server.advance(25 * HOUR);
     server.settle().await;
     assert_eq!(origin.hit_count("/page"), 2, "a day, not forever");
-    assert_eq!(origin.hit_count("/feed"), 3, "the feed was asked again within a day too");
+    assert_eq!(
+        origin.hit_count("/feed"),
+        3,
+        "the feed was asked again within a day too"
+    );
 }
 
 #[tokio::test]
@@ -1410,12 +1461,24 @@ async fn looking_up_or_following_a_feed_does_not_wait_behind_a_backlog_of_backgr
     for n in 0..40 {
         origin.set(
             &format!("/f{n}"),
-            Route::feed(feed_xml("Backlog", &format!("q{n}"), 1, &long_body())).delay(Duration::from_millis(200)),
+            Route::feed(feed_xml("Backlog", &format!("q{n}"), 1, &long_body()))
+                .delay(Duration::from_millis(200)),
         );
-        outlines += &format!("<outline type=\"rss\" text=\"F{n}\" xmlUrl=\"{}\"/>", origin.url(&format!("/f{n}")));
+        outlines += &format!(
+            "<outline type=\"rss\" text=\"F{n}\" xmlUrl=\"{}\"/>",
+            origin.url(&format!("/f{n}"))
+        );
     }
-    let opml = format!("<?xml version=\"1.0\"?><opml version=\"2.0\"><body>{outlines}</body></opml>");
-    alice.send(alice.request(reqwest::Method::POST, "/opml").header("content-type", "text/x-opml").body(opml)).await;
+    let opml =
+        format!("<?xml version=\"1.0\"?><opml version=\"2.0\"><body>{outlines}</body></opml>");
+    alice
+        .send(
+            alice
+                .request(reqwest::Method::POST, "/opml")
+                .header("content-type", "text/x-opml")
+                .body(opml),
+        )
+        .await;
     origin.set("/mine", Route::feed(feed_xml("Mine", "m", 1, &long_body())));
 
     let background = {
@@ -1424,11 +1487,106 @@ async fn looking_up_or_following_a_feed_does_not_wait_behind_a_backlog_of_backgr
     };
     tokio::time::sleep(Duration::from_millis(300)).await;
     let started = std::time::Instant::now();
-    let found = alice.post("/subscriptions/discover", &json!({"url": origin.url("/mine")})).await;
+    let found = alice
+        .post(
+            "/subscriptions/discover",
+            &json!({"url": origin.url("/mine")}),
+        )
+        .await;
     assert_eq!(found.status, StatusCode::OK);
     let (status, _) = subscribe(&alice, &origin.url("/mine")).await;
     assert_eq!(status, StatusCode::CREATED);
-    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
-    assert!(!background.is_finished(), "the backlog was still being worked through");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(
+        !background.is_finished(),
+        "the backlog was still being worked through"
+    );
     background.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_client_sending_the_page_rescues_a_pending_or_failed_save_and_leaves_a_ready_one_alone() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set("/wall", Route::status(403));
+    let url = origin.url("/wall");
+    let id = Uuid::now_v7();
+    alice
+        .put(&format!("/documents/{id}"), &json!({"url": url, "at": 1}))
+        .await;
+    server.settle().await;
+    assert_eq!(
+        alice.get(&format!("/documents/{id}")).await.json["content_state"],
+        "failed"
+    );
+
+    let rescued = alice
+        .put(
+            &format!("/documents/{}", Uuid::now_v7()),
+            &json!({"url": url, "html": article_page("Behind The Wall", "paywalled"), "at": 2}),
+        )
+        .await;
+    assert_eq!(rescued.status, StatusCode::OK);
+    assert_eq!(rescued.json["id"], id.to_string());
+    assert_eq!(rescued.json["content_state"], "ready");
+    assert_eq!(rescued.json["title"], "Behind The Wall");
+    let body = alice.get(&format!("/documents/{id}/content")).await.json["html"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(body.contains("paywalled"));
+
+    let pending = Uuid::now_v7();
+    let second = origin.url("/other");
+    origin.set("/other", Route::html(article_page("Other", "fetched")));
+    alice
+        .put(
+            &format!("/documents/{pending}"),
+            &json!({"url": second, "at": 3}),
+        )
+        .await;
+    alice
+        .put(
+            &format!("/documents/{pending}"),
+            &json!({"url": second, "html": article_page("Sent", "sentbody"), "at": 4}),
+        )
+        .await;
+    server.settle().await;
+    assert_eq!(
+        origin.hit_count("/other"),
+        0,
+        "the queued fetch was dropped"
+    );
+    let body = alice
+        .get(&format!("/documents/{pending}/content"))
+        .await
+        .json["html"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(body.contains("sentbody"));
+
+    let again = alice
+        .put(
+            &format!("/documents/{pending}"),
+            &json!({"url": second, "html": article_page("Changed", "ignoredbody"), "at": 5}),
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::OK);
+    let body = alice
+        .get(&format!("/documents/{pending}/content"))
+        .await
+        .json["html"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        body.contains("sentbody") && !body.contains("ignoredbody"),
+        "a ready page is left alone"
+    );
 }

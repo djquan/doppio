@@ -137,7 +137,7 @@ fn set_state(tx: &mut WriteTx<'_>, user: &str, doc: &str, state: ContentState) -
     Ok(())
 }
 
-fn replace_body(
+pub(super) fn replace_body(
     tx: &mut WriteTx<'_>,
     user: &str,
     doc: &str,
@@ -215,15 +215,15 @@ fn apply_to_document(
     now: Millis,
 ) -> Result<()> {
     let id_text = id.to_string();
-    let row: Option<(String, i64, String, Option<String>)> = tx
+    let row: Option<(String, String, Option<String>)> = tx
         .conn()
         .query_row(
-            "SELECT user_id, content_id, title, url FROM documents WHERE id = ?1 AND deleted_at IS NULL",
+            "SELECT user_id, title, url FROM documents WHERE id = ?1 AND deleted_at IS NULL",
             [&id_text],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let Some((user, content_id, title, url)) = row else {
+    let Some((user, title, url)) = row else {
         return Ok(());
     };
     let highlighted = has_live_highlights(tx.conn(), &id_text)?;

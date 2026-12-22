@@ -6,20 +6,20 @@
   import { toast } from '../app/toasts.ts';
   import type { Location } from '../api/types.ts';
 
-  const state = fromStore(saveDialog);
+  const dlg = fromStore(saveDialog);
   let dialog = $state<HTMLDialogElement>();
   let url = $state('');
   let problem = $state('');
   let input = $state<HTMLInputElement>();
 
   $effect(() => {
-    if (state.current.open && !dialog?.open) {
-      url = state.current.url;
+    if (dlg.current.open && !dialog?.open) {
+      url = dlg.current.url;
       problem = '';
       dialog?.showModal();
       queueMicrotask(() => input?.select());
     }
-    if (!state.current.open && dialog?.open) dialog.close();
+    if (!dlg.current.open && dialog?.open) dialog.close();
   });
 
   function valid(s: string): string | null {

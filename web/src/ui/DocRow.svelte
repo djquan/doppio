@@ -32,7 +32,7 @@
     <button type="button" class="btn quiet small" onclick={() => onundo(doc.id)}>Undo</button>
   </li>
 {:else}
-  <li class="row" class:unseen={!doc.seen} class:focused data-id={doc.id}>
+  <li class={["row", !doc.seen && "unseen", focused && "focused"]} data-id={doc.id}>
     <a class="open" href={`#/read/${doc.id}`} onfocus={() => onfocus?.(doc.id)}>
       {#if !doc.seen}<span class="sr">Unread. </span>{/if}<span class="title">{doc.title}</span>
       {#if doc.excerpt}<span class="excerpt">{doc.excerpt}</span>{/if}
@@ -55,7 +55,7 @@
   .row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'open acts' 'meta acts'; align-items: center; column-gap: 0.5rem; padding: 0.55rem 0.5rem 0.55rem 1.1rem; border-bottom: 1px solid var(--rule); }
   .row.unseen::before { content: ''; position: absolute; left: 0.4rem; top: 1.05rem; width: 0.4rem; height: 0.4rem; background: var(--enamel); border-radius: 1px; }
   .row.focused { background: var(--enamel-soft); box-shadow: inset 3px 0 0 var(--enamel); }
-  .open { grid-area: open; text-decoration: none; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 450; line-height: 1.3; }
+  .open { grid-area: open; text-decoration: none; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 450; line-height: 1.3; }
   .open::after { content: ''; position: absolute; inset: 0; }
   .unseen .open { font-weight: 650; }
   .excerpt { display: none; }

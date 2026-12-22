@@ -8,7 +8,7 @@
   import { fromStore } from 'svelte/store';
 
   const current = fromStore(route);
-  const status = $derived(app.engine ? fromStore(app.engine.status) : null);
+  const status = $derived(app.status);
 
   const counts = live(() => 0, (r) => unseenCounts(r.db), { inbox: 0, later: 0, feed: 0, bySubscription: {} } as Counts);
 
@@ -66,10 +66,10 @@
       </button>
     </li>
   </ul>
-  {#if status?.current.phase === 'offline'}
+  {#if status.phase === 'offline'}
     <p class="state" role="status">Offline. Changes are kept here.</p>
-  {:else if status && status.current.pending > 0 && status.current.phase !== 'signed-out'}
-    <p class="state num" role="status">{status.current.pending} {status.current.pending === 1 ? 'change' : 'changes'} to send</p>
+  {:else if status.pending > 0 && status.phase !== 'signed-out'}
+    <p class="state num" role="status">{status.pending} {status.pending === 1 ? 'change' : 'changes'} to send</p>
   {/if}
   {#if menuOpen}
     <ul id="more-menu" class="menu phone-only">

@@ -8,6 +8,7 @@
   let username = $state('');
   let password = $state('');
   let token = $state('');
+  // svelte-ignore state_referenced_locally
   let invite = $state(code);
   let busy = $state(false);
   let failure = $state<ApiFailure | null>(null);
@@ -35,7 +36,7 @@
   }
 </script>
 
-<main class="auth" class:inline>
+<main class={["auth", inline && "inline"]}>
   <form onsubmit={submit} aria-labelledby="auth-title">
     {#if !inline}
       <div class="mark"><Brand size={44} /></div>

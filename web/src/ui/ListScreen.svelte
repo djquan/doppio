@@ -1,75 +1,27 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import type { Document, Location } from '../api/types.ts';
-  import { go } from '../app/router.ts';
+  import type { Document } from '../api/types.ts';
   import { live } from '../app/live.svelte.ts';
-  import { offer, recallFocus, rememberFocus } from '../app/keyctx.ts';
   import { app } from '../app/session.svelte.ts';
-  import { toast } from '../app/toasts.ts';
   import { openSave } from '../app/dialogs.ts';
   import { plural } from '../lib/format.ts';
   import { listByLocation } from '../replica/queries.ts';
-  import { fromStore } from 'svelte/store';
   import DocRow from './DocRow.svelte';
   import ScreenHead from './ScreenHead.svelte';
   import { frozenDocs } from './frozenDocs.svelte.ts';
+  import { listFocus } from './listFocus.svelte.ts';
 
   let { place }: { place: 'inbox' | 'later' | 'archive' } = $props();
 
   const titles = { inbox: 'Inbox', later: 'Later', archive: 'Archive' } as const;
+  // svelte-ignore state_referenced_locally
   const members = live(() => place, (r, p) => listByLocation(r.db, p), [] as Document[]);
   const frozen = frozenDocs(members, () => place);
   const rows = $derived(frozen.rows);
   const unseenHere = $derived(rows.filter((d) => d.location === place && !d.seen).length);
-  const sync = $derived(app.engine ? fromStore(app.engine.status) : null);
 
-  let focusedId = $state<string | null>(recallFocus(place) ?? null);
   const live_rows = $derived(rows.filter((d) => d.location === place));
-  $effect(() => {
-    if (focusedId && !rows.some((d) => d.id === focusedId)) focusedId = null;
-  });
-
-  function move(delta: 1 | -1) {
-    const ids = live_rows.map((d) => d.id);
-    if (!ids.length) return;
-    const i = focusedId ? ids.indexOf(focusedId) : -1;
-    const next = ids[Math.min(ids.length - 1, Math.max(0, i + delta))]!;
-    focusedId = next;
-    rememberFocus(place, next);
-    queueMicrotask(() => document.querySelector(`[data-id="${next}"]`)?.scrollIntoView({ block: 'nearest' }));
-  }
-
-  function relocate(id: string, to: Location) {
-    const doc = rows.find((d) => d.id === id);
-    if (!doc || !app.mutations) return;
-    const from = doc.location;
-    void app.mutations.moveDocument(id, to);
-    const said = { archive: 'Archived', later: 'Saved for later', inbox: 'Moved to inbox', feed: 'Moved' }[to];
-    toast(`${said}.`, { label: 'Undo', run: () => void app.mutations?.moveDocument(id, from) });
-  }
-
-  onMount(() =>
-    offer({
-      list: {
-        move,
-        open() {
-          if (focusedId) go(`#/read/${focusedId}`);
-        },
-        move_to(to) {
-          if (focusedId && to !== place) {
-            const ids = live_rows.map((d) => d.id);
-            const i = ids.indexOf(focusedId);
-            relocate(focusedId, to);
-            focusedId = ids[i + 1] ?? ids[i - 1] ?? null;
-          }
-        },
-        toggleSeen() {
-          const d = rows.find((x) => x.id === focusedId);
-          if (d) void app.mutations?.setSeen([d.id], !d.seen);
-        },
-      },
-    }),
-  );
+  // svelte-ignore state_referenced_locally
+  const keys = listFocus(place, () => live_rows, () => rows);
 
   const empty = {
     inbox: 'Nothing in your inbox. Paste a link anywhere to save it, or follow a feed in Settings.',
@@ -90,15 +42,15 @@
       <DocRow
         {doc}
         {place}
-        focused={doc.id === focusedId}
-        onmove={relocate}
+        focused={doc.id === keys.focusedId}
+        onmove={(id, to) => keys.relocate(id, to)}
         onundo={(id) => void app.mutations?.moveDocument(id, place)}
-        onfocus={(id) => ((focusedId = id), rememberFocus(place, id))}
+        onfocus={(id) => keys.focus(id)}
       />
     {/each}
   </ul>
 {:else if members.ready}
-  {#if !sync?.current.ready}
+  {#if !app.status.ready}
     <p class="empty" role="status">Loading your library.</p>
   {:else}
     <div class="empty">

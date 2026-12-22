@@ -1,0 +1,107 @@
+<script lang="ts">
+  import type { Document, Highlight } from '../api/types.ts';
+  import { live } from '../app/live.svelte.ts';
+  import { toast } from '../app/toasts.ts';
+  import { age, host, plural } from '../lib/format.ts';
+  import { allHighlights, allTags, getDocuments } from '../replica/queries.ts';
+  import ScreenHead from './ScreenHead.svelte';
+
+  let { tag }: { tag?: string } = $props();
+
+  const all = live(() => 0, (r) => allHighlights(r.db), [] as Highlight[]);
+  const tags = live(() => 0, (r) => allTags(r.db), [] as string[]);
+  const filtered = $derived(tag ? all.value.filter((h) => h.tags.includes(tag)) : all.value);
+  const docIds = $derived([...new Set(filtered.map((h) => h.document_id))]);
+  const docs = live(() => docIds.join(','), (r) => getDocuments(r.db, docIds), [] as Document[]);
+
+  const groups = $derived.by(() => {
+    const byDoc = new Map<string, Highlight[]>();
+    for (const h of filtered) byDoc.set(h.document_id, [...(byDoc.get(h.document_id) ?? []), h]);
+    const byId = new Map(docs.value.map((d) => [d.id, d]));
+    return [...byDoc.entries()].map(([id, hs]) => ({
+      doc: byId.get(id),
+      id,
+      items: hs.sort((a, b) => (a.anchor?.start ?? a.position ?? a.highlighted_at) - (b.anchor?.start ?? b.position ?? b.highlighted_at)),
+      latest: Math.max(...hs.map((h) => h.highlighted_at)),
+    })).sort((a, b) => b.latest - a.latest);
+  });
+
+  async function copy(h: Highlight) {
+    try {
+      await navigator.clipboard.writeText(h.note ? `${h.quote}\n\n${h.note}` : h.quote);
+      toast('Copied.');
+    } catch {
+      toast('Could not copy. Select the text and copy it by hand.');
+    }
+  }
+</script>
+
+<ScreenHead title="Highlights" note={all.ready ? plural(filtered.length, 'highlight') : ''} showSave={false} />
+
+{#if tags.value.length}
+  <nav class="filters" aria-label="Filter by tag">
+    <a href="#/highlights" aria-current={!tag ? 'true' : undefined}>All</a>
+    {#each tags.value as t (t)}
+      <a href={`#/highlights?tag=${encodeURIComponent(t)}`} aria-current={tag === t ? 'true' : undefined}>{t}</a>
+    {/each}
+  </nav>
+{/if}
+
+<div class="wrap">
+  {#each groups as g (g.id)}
+    <section class="doc">
+      <header>
+        <h2><a href={`#/read/${g.id}`}>{g.doc?.title ?? 'Untitled'}</a></h2>
+        <p class="meta">{g.doc ? g.doc.site_name || host(g.doc.url) : ''}</p>
+      </header>
+      <ul>
+        {#each g.items as h (h.id)}
+          <li data-ink={h.color}>
+            <a class="quote" href={`#/read/${g.id}?h=${h.id}`}>{h.quote}</a>
+            {#if h.note}<p class="note">{h.note}</p>{/if}
+            <p class="foot">
+              <span class="num">{age(h.highlighted_at)}</span>
+              {#each h.tags as t (t)}<a class="tag" href={`#/highlights?tag=${encodeURIComponent(t)}`}>{t}</a>{/each}
+              <button type="button" class="btn quiet small" onclick={() => copy(h)}>Copy</button>
+            </p>
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {:else}
+    {#if all.ready}
+      <div class="empty">
+        {#if tag}
+          <p>No highlights are tagged {tag}.</p>
+          <p><a class="btn" href="#/highlights">Show all highlights</a></p>
+        {:else}
+          <p>No highlights yet. Open an article, select a passage, and pick a color. What you keep collects here, and in the margin of the article.</p>
+          <p><a class="btn primary" href="#/inbox">Go to the inbox</a></p>
+        {/if}
+      </div>
+    {/if}
+  {/each}
+</div>
+
+<style>
+  .filters { display: flex; gap: 0.4rem; padding: 0 1.1rem 0.6rem; overflow-x: auto; scrollbar-width: none; }
+  .filters a { flex: none; text-decoration: none; padding: 0 0.85rem; min-height: 2.25rem; display: inline-flex; align-items: center; border-radius: 1.2rem; border: 1px solid var(--rule); font-size: 0.9rem; }
+  .filters a[aria-current='true'] { background: var(--enamel); color: var(--on-enamel); border-color: var(--enamel); font-weight: 600; }
+  .wrap { max-width: 46rem; padding: 0 1.1rem; }
+  .doc { margin-bottom: 2.2rem; }
+  header { padding-bottom: 0.4rem; border-bottom: 2px solid var(--ink); margin-bottom: 0.4rem; }
+  h2 { font-size: 1.1rem; line-height: 1.3; letter-spacing: -0.005em; }
+  h2 a { text-decoration: none; }
+  h2 a:hover { text-decoration: underline; }
+  .meta { font-size: 0.85rem; color: var(--steel); }
+  li { position: relative; padding: 0.7rem 0 0.7rem 1rem; border-bottom: 1px solid var(--rule); display: grid; gap: 0.35rem; }
+  li::before { content: ''; position: absolute; left: 0; top: 0.8rem; bottom: 0.8rem; width: 4px; border-radius: 2px; background: var(--ink-solid); }
+  .quote { font-family: var(--font-read); font-size: 1.05rem; line-height: 1.55; text-decoration: none; }
+  .quote:hover { text-decoration: underline; text-decoration-color: var(--ink-solid); text-decoration-thickness: 2px; }
+  .note { font-size: 0.95rem; color: var(--steel); white-space: pre-wrap; }
+  .foot { display: flex; gap: 0.7rem; align-items: center; font-size: 0.82rem; color: var(--steel); flex-wrap: wrap; }
+  .tag { text-decoration: none; background: var(--enamel-soft); padding: 0.1rem 0.55rem; border-radius: 1rem; }
+  .foot .btn { margin-left: auto; }
+  .empty { padding: 1.5rem 0; max-width: 30rem; color: var(--steel); display: grid; gap: 1rem; }
+  .empty a { text-decoration: none; justify-self: start; }
+</style>

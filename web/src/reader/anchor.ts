@@ -50,7 +50,7 @@ export function anchorFor(text: string, span: Span, contentId: number): { quote:
 /** Where a highlight sits in this text, or null when it cannot be placed. */
 export function resolveSpan(
   text: string,
-  h: { quote: string; anchor: Anchor | null },
+  h: { quote: string; anchor?: Anchor | null },
   contentId: number,
 ): Span | null {
   const { quote, anchor } = h;

@@ -77,11 +77,18 @@ export function hrefFor(route: Route): string {
 
 export const route = store<Route>(parseRoute(typeof location === 'undefined' ? '' : location.hash));
 
+/** How many screens the person has opened in this tab, so "back" knows whether there is somewhere to go. */
+let opened = 0;
+export const canGoBack = () => opened > 0;
+
 export function go(href: string, opts: { replace?: boolean } = {}): void {
   const target = href.startsWith('#') ? href : `#${href}`;
   if (location.hash === target) return;
   if (opts.replace) history.replaceState(null, '', target);
-  else location.hash = target;
+  else {
+    opened += 1;
+    location.hash = target;
+  }
   route.set(parseRoute(location.hash));
 }
 

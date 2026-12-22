@@ -3,7 +3,7 @@ import type { User } from '../api/types.ts';
 import { deleteReplica } from '../replica/db.ts';
 import { closeReplica, openUserReplica, type Replica } from '../replica/replica.ts';
 import { syncContent, DEFAULT_BUDGET, IMAGE_CACHE } from '../sync/content.ts';
-import { createEngine, type Engine } from '../sync/engine.ts';
+import { createEngine, type Engine, type SyncStatus } from '../sync/engine.ts';
 import { createMutations, type Mutations } from '../sync/mutations.ts';
 import { go, route } from './router.ts';
 import { toast } from './toasts.ts';
@@ -28,6 +28,7 @@ class App {
   engine = $state.raw<Engine | null>(null);
   mutations = $state.raw<Mutations | null>(null);
   failure = $state.raw<ApiFailure | null>(null);
+  status = $state.raw<SyncStatus>({ phase: 'idle', pending: 0, lastSyncedAt: null, ready: false });
   /** Set when the session ended while changes were waiting. */
   signedOut = $state(false);
 }
@@ -76,6 +77,7 @@ async function activate(user: User): Promise<void> {
   app.mutations = createMutations(replica, () => engine.kick());
   app.signedOut = false;
   unsubscribeStatus = engine.status.subscribe((s) => {
+    app.status = s;
     app.signedOut = s.phase === 'signed-out';
   });
   stopTriggers = installTriggers(engine);

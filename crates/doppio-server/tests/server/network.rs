@@ -1853,6 +1853,109 @@ async fn looking_up_or_following_a_feed_does_not_wait_behind_a_backlog_of_backgr
     background.await.unwrap();
 }
 
+async fn body_of(account: &Account, id: &str) -> String {
+    account.get(&format!("/documents/{id}/content")).await.json["html"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+async fn send_page(account: &Account, id: &str, url: &str, seed: &str) {
+    let sent = account
+        .put(
+            &format!("/documents/{id}"),
+            &json!({"url": url, "html": article_page("Sent", seed), "at": 2}),
+        )
+        .await;
+    assert_eq!(sent.json["content_state"], "ready", "{}", sent.json);
+}
+
+fn teaser_feed(link: &str, teaser: &str) -> String {
+    rss(
+        "Walled",
+        &[Item {
+            guid: "wall-1",
+            title: "Behind the wall",
+            link,
+            html: teaser,
+            date: &date(10),
+        }],
+    )
+}
+
+#[tokio::test]
+async fn a_feed_article_the_person_sent_themselves_is_never_replaced_by_the_feed() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    let bob = server.member(&alice, "bob").await;
+    let link = origin.url("/article");
+    origin.set("/article", Route::html(article_page("Fetched", "fetched")));
+    origin.set("/feed", Route::feed(teaser_feed(&link, "Read more")));
+    subscribe(&alice, &origin.url("/feed")).await;
+    subscribe(&bob, &origin.url("/feed")).await;
+    let doc = documents(&alice, "").await[0].clone();
+    let id = doc["id"].as_str().unwrap();
+    assert_eq!(doc["content_state"], "pending");
+    send_page(&alice, id, &link, "sentbody").await;
+
+    server.settle().await;
+    assert!(body_of(&alice, id).await.contains("sentbody"));
+    let bobs = documents(&bob, "").await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        body_of(&bob, &bobs).await.contains("fetched"),
+        "the other follower still gets the fetched page"
+    );
+
+    origin.set("/article", Route::status(403));
+    let moved = format!("{link}?v=2");
+    origin.set(
+        "/feed",
+        Route::feed(teaser_feed(&moved, "Read more, corrected")),
+    );
+    server.advance(2 * HOUR);
+    server.settle().await;
+    let doc = alice.get(&format!("/documents/{id}")).await.json;
+    assert_eq!(doc["content_state"], "ready");
+    assert!(body_of(&alice, id).await.contains("sentbody"));
+}
+
+#[tokio::test]
+async fn a_page_sent_while_it_is_being_fetched_stays_and_the_next_page_is_still_fetched() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set(
+        "/slow",
+        Route::html(article_page("Slow", "fetched")).delay(Duration::from_millis(600)),
+    );
+    origin.set("/next", Route::html(article_page("Next", "nextbody")));
+    let (slow, next) = (Uuid::now_v7().to_string(), Uuid::now_v7().to_string());
+    let url = origin.url("/slow");
+    alice
+        .put(&format!("/documents/{slow}"), &json!({"url": url, "at": 1}))
+        .await;
+    let meanwhile = async {
+        while origin.hit_count("/slow") == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        send_page(&alice, &slow, &url, "sentbody").await;
+        alice
+            .put(
+                &format!("/documents/{next}"),
+                &json!({"url": origin.url("/next"), "at": 3}),
+            )
+            .await;
+    };
+    tokio::join!(server.settle(), meanwhile);
+    server.settle().await;
+    assert!(body_of(&alice, &slow).await.contains("sentbody"));
+    assert!(body_of(&alice, &next).await.contains("nextbody"));
+}
+
 #[tokio::test]
 async fn a_client_sending_the_page_rescues_a_pending_or_failed_save_and_leaves_a_ready_one_alone() {
     let server = TestServer::start().await;

@@ -285,13 +285,15 @@ fn adopt_body(tx: &mut WriteTx<'_>, input: &SaveInput, id: Uuid, now: Millis) ->
         },
         now,
     )?;
+    let user = input.user.to_string();
     replace_body(
         tx,
-        &input.user.to_string(),
+        &user,
         &id_text,
         content,
         body,
         new_title.as_deref(),
+        true,
     )?;
     tx.conn().execute(
         "DELETE FROM page_fetches WHERE document_id = ?1",

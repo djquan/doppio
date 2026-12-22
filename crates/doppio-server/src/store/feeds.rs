@@ -768,7 +768,7 @@ fn insert_entry_document(
 }
 
 /// A changed entry gives each subscriber's document the new body, unless the person has
-/// highlighted the old one. Whether it was seen does not change.
+/// highlighted the old one or sent it themselves. Whether it was seen does not change.
 fn refresh_documents(
     tx: &mut WriteTx<'_>,
     entry_id: i64,
@@ -777,7 +777,8 @@ fn refresh_documents(
 ) -> Result<()> {
     let docs: Vec<(String, String)> = {
         let mut stmt = tx.conn().prepare(
-            "SELECT id, user_id FROM documents WHERE feed_entry_id = ?1 AND deleted_at IS NULL",
+            "SELECT id, user_id FROM documents
+             WHERE feed_entry_id = ?1 AND deleted_at IS NULL AND own_body = 0",
         )?;
         stmt.query_map([entry_id], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<std::result::Result<_, _>>()?

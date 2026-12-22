@@ -431,7 +431,7 @@ pub(super) fn restore_document(
     };
     let rev = tx.bump(&user)?.get();
     tx.conn().execute(
-        "UPDATE documents SET deleted_at = NULL, released = 0, content_id = ?2,
+        "UPDATE documents SET deleted_at = NULL, released = 0, own_body = 0, content_id = ?2,
             content_state = ?3, rev = ?4 WHERE id = ?1",
         params![id_text, body.unwrap_or(empty), state.as_str(), rev],
     )?;

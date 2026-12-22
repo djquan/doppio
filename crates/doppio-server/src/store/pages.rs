@@ -145,13 +145,15 @@ pub(super) fn replace_body(
     content_id: i64,
     body: &PageBody,
     replace_title: Option<&str>,
+    own: bool,
 ) -> Result<()> {
     let rev = tx.bump(user)?.get();
     tx.conn().execute(
         "UPDATE documents SET content_id = ?2, excerpt = ?3, word_count = ?4,
             author = COALESCE(?5, author), site_name = COALESCE(?6, site_name),
             image_url = COALESCE(?7, image_url), published_at = COALESCE(?8, published_at),
-            title = COALESCE(?9, title), content_state = 'ready', rev = ?10 WHERE id = ?1",
+            title = COALESCE(?9, title), content_state = 'ready', rev = ?10,
+            own_body = ?11 WHERE id = ?1",
         params![
             doc,
             content_id,
@@ -162,7 +164,8 @@ pub(super) fn replace_body(
             body.image_url,
             body.published_at,
             replace_title,
-            rev
+            rev,
+            own
         ],
     )?;
     place_highlights(tx, user, doc, content_id, &body.text)
@@ -183,13 +186,22 @@ fn new_content<'a>(title: &'a str, body: &'a PageBody) -> NewContent<'a> {
     }
 }
 
-/// Applies the outcome of a fetch and removes the job when it is over, in one transaction.
+/// Applies the outcome of a fetch and removes the job when it is over, in one transaction. A
+/// job that is gone by now was dropped because the person sent the page, so nothing happens.
 pub fn apply_page(
     tx: &mut WriteTx<'_>,
     job: &PageJob,
     outcome: PageOutcome,
     now: Millis,
 ) -> Result<()> {
+    let wanted: bool = tx.conn().query_row(
+        "SELECT EXISTS (SELECT 1 FROM page_fetches WHERE id = ?1)",
+        [job.id],
+        |row| row.get(0),
+    )?;
+    if !wanted {
+        return Ok(());
+    }
     if let PageOutcome::Retry {
         attempts,
         next_attempt_at,
@@ -234,7 +246,7 @@ fn apply_to_document(
             let new_title = placeholder.then_some(body.title.as_deref()).flatten();
             let content =
                 insert_content(tx, &new_content(new_title.unwrap_or(&title), &body), now)?;
-            replace_body(tx, &user, &id_text, content, &body, new_title)?;
+            replace_body(tx, &user, &id_text, content, &body, new_title, false)?;
         }
         PageOutcome::Fetched(_) => set_state(tx, &user, &id_text, ContentState::Ready)?,
         PageOutcome::Failed => set_state(tx, &user, &id_text, ContentState::Failed)?,
@@ -260,11 +272,12 @@ fn apply_to_entry(
     let Some((content_id, title)) = current else {
         return Ok(());
     };
-    let docs: Vec<(String, String)> = {
+    let docs: Vec<(String, String, String)> = {
         let mut stmt = tx.conn().prepare(
-            "SELECT id, user_id FROM documents WHERE feed_entry_id = ?1 AND deleted_at IS NULL",
+            "SELECT id, user_id, content_state FROM documents
+             WHERE feed_entry_id = ?1 AND deleted_at IS NULL AND own_body = 0",
         )?;
-        stmt.query_map([entry], |row| Ok((row.get(0)?, row.get(1)?)))?
+        stmt.query_map([entry], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
             .collect::<std::result::Result<_, _>>()?
     };
     match outcome {
@@ -280,18 +293,20 @@ fn apply_to_entry(
             } else {
                 None
             };
-            for (doc, user) in docs {
+            for (doc, user, _) in docs {
                 match new_content_id {
                     Some(content) if !body_is_highlighted(tx.conn(), &doc)? => {
-                        replace_body(tx, &user, &doc, content, &body, None)?;
+                        replace_body(tx, &user, &doc, content, &body, None, false)?;
                     }
                     _ => set_state(tx, &user, &doc, ContentState::Ready)?,
                 }
             }
         }
         PageOutcome::Failed => {
-            for (doc, user) in docs {
-                set_state(tx, &user, &doc, ContentState::Failed)?;
+            for (doc, user, state) in docs {
+                if state == ContentState::Pending.as_str() {
+                    set_state(tx, &user, &doc, ContentState::Failed)?;
+                }
             }
         }
         PageOutcome::Retry { .. } => {}

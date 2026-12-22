@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Anonymous</title><link>https://anon.test/</link><description>d</description>
+<item><title>Same title</title><pubDate>Tue, 02 Mar 2021 10:00:00 GMT</pubDate><description>one</description></item>
+<item><title>Same title</title><pubDate>Wed, 03 Mar 2021 10:00:00 GMT</pubDate><description>two</description></item>
+<item><description>No title, no date, no link, only this body</description></item>
+<item></item>
+</channel></rss>

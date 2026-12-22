@@ -21,6 +21,7 @@ feed-rs = "3.1"
 futures-util = "0.3"
 getrandom = "0.4"
 hmac = "0.13"
+jiff = { version = "1.1", default-features = false, features = ["std"] }
 quick-xml = "0.43"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "brotli", "charset", "http2", "json", "stream"] }
 rusqlite = { version = "0.44", features = ["bundled"] }

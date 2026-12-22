@@ -10,9 +10,8 @@ ammonia.workspace = true
 dom_query.workspace = true
 dom_smoothie.workspace = true
 feed-rs.workspace = true
+jiff.workspace = true
 quick-xml.workspace = true
-serde.workspace = true
-serde_json.workspace = true
 thiserror.workspace = true
 url.workspace = true
 

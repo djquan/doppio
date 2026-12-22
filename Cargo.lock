@@ -489,9 +489,8 @@ dependencies = [
  "dom_query",
  "dom_smoothie",
  "feed-rs",
+ "jiff",
  "quick-xml 0.43.0",
- "serde",
- "serde_json",
  "thiserror",
  "url",
 ]

@@ -21,6 +21,8 @@ ARG CARGO_BUILD_JOBS
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
+# The commit, which `GET /status` reports as the version.
+ARG DOPPIO_REVISION
 RUN cargo build --release --locked -p doppio-server
 RUN install -D target/release/doppio /out/usr/local/bin/doppio \
  && install -d -m 0700 /out/data

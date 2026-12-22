@@ -3,7 +3,7 @@
 # a data directory owned by an ordinary user, and real requests over the published port.
 #
 # usage: scripts/test-image.sh [--no-build]
-# environment: IMAGE (default doppio-image-test), CARGO_BUILD_JOBS
+# environment: IMAGE (default doppio-image-test), DOPPIO_REVISION, CARGO_BUILD_JOBS
 # needs: docker, curl, jq, and the Internet for the one check that fetches a public page
 set -uo pipefail
 
@@ -38,9 +38,9 @@ expect "Rust is the version in .tool-versions" grep -qx "ARG RUST_VERSION=$(pinn
 expect "Node is the version in .tool-versions" grep -qx "ARG NODE_VERSION=$(pinned nodejs)" "$root/Dockerfile"
 
 if [ "${1:-}" != --no-build ]; then
-  args=()
+  args=(--build-arg "DOPPIO_REVISION=${DOPPIO_REVISION:-test}")
   [ -z "${CARGO_BUILD_JOBS:-}" ] || args+=(--build-arg "CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS")
-  docker build ${args[@]+"${args[@]}"} -t "$image" "$root" > "$work/build.log" 2>&1 \
+  docker build "${args[@]}" -t "$image" "$root" > "$work/build.log" 2>&1 \
     || { tail -30 "$work/build.log"; die "docker build"; }
 fi
 expect "the image is under 100 MB" test "$(docker image inspect --format '{{.Size}}' "$image")" -lt 100000000
@@ -54,6 +54,8 @@ api=$url/api/v1
 eventually 20 curl -fsS "$api/status" || die "the server answers"
 echo "PASS  the server answers"
 
+[ "${1:-}" = --no-build ] || expect "it says which commit it was built from" \
+  sh -c "curl -fsS '$api/status' | jq -e '.version == \"${DOPPIO_REVISION:-test}\"'"
 healthy() { [ "$(docker inspect --format '{{.State.Health.Status}}' "$name")" = healthy ]; }
 expect "its own health check passes" docker exec "$name" /usr/local/bin/doppio health
 expect "Docker reports it healthy" eventually 45 healthy
@@ -89,6 +91,22 @@ locate
 api=$url/api/v1
 expect "it starts again" eventually 20 curl -fsS "$api/status"
 expect "the account and the article are still there" eventually 5 ready
+# A day later, as far as the names of the copies tell.
+docker stop "$name" > /dev/null
+rm -f "$work"/data/backups/doppio-*.db
+docker start "$name" > /dev/null
+backup() { ls "$work"/data/backups/doppio-*.db; }
+expect "it backs up the database" eventually 20 backup
+restored() {
+  mkdir -m 0700 "$work/restored" && cp "$(backup)" "$work/restored/doppio.db" || return 1
+  docker rm -f "$name" > /dev/null
+  docker run -d --name "$name" --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --user "$(id -u):$(id -g)" -p 127.0.0.1::7380 -v "$work/restored:/data" "$image" > /dev/null || return 1
+  locate
+  api=$url/api/v1
+  eventually 20 ready
+}
+expect "the account and the article come back from the backup" restored
 expect "nothing but the data directory was needed" test -s "$work/data/doppio.db"
 
 exit "$failed"

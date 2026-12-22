@@ -1,6 +1,7 @@
 //! SQLite behind one writer and a few readers. Nothing here blocks the async runtime.
 
 mod accounts;
+mod backup;
 mod contents;
 mod documents;
 mod feeds;
@@ -17,12 +18,13 @@ mod tx;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use tokio::sync::Semaphore;
 
 use crate::error::{Error, Result};
 
 pub use accounts::*;
+pub use backup::*;
 pub use contents::*;
 pub use documents::*;
 pub use feeds::*;
@@ -59,17 +61,21 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Store {
-    /// Opens the database, creating and migrating it if needed.
-    pub fn open(path: &Path) -> Result<Self> {
+    /// Opens the database, creating and migrating it if needed. A copy of it goes to `backups`
+    /// before it is migrated.
+    pub fn open(path: &Path, backups: &Path) -> Result<Self> {
+        Self::open_at(path, backups, MIGRATIONS)
+    }
+
+    fn open_at(path: &Path, backups: &Path, migrations: &[&str]) -> Result<Self> {
         let mut writer = Connection::open(path)?;
         writer.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = FULL;
-             PRAGMA foreign_keys = ON;
              PRAGMA temp_store = MEMORY;
              PRAGMA busy_timeout = 5000;",
         )?;
-        migrate(&mut writer)?;
+        migrate(&mut writer, path, backups, migrations)?;
         skip_revisions(&mut writer)?;
 
         let readers = (0..READERS)
@@ -83,6 +89,10 @@ impl Store {
                 path: path.to_owned(),
             }),
         })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.inner.path
     }
 
     /// Runs `f` on a reader, in one transaction, so everything it sees is one snapshot.
@@ -156,21 +166,39 @@ fn open_reader(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
-fn migrate(conn: &mut Connection) -> Result<()> {
+/// Brings the database to the newest version, one transaction for each step, and leaves foreign
+/// keys enforced. They are off meanwhile, because SQLite can change most of a table only by making
+/// it anew, and dropping the old one would delete every row that refers to it.
+fn migrate(conn: &mut Connection, path: &Path, backups: &Path, migrations: &[&str]) -> Result<()> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     let version = usize::try_from(version).unwrap_or(usize::MAX);
-    if version > MIGRATIONS.len() {
+    if version > migrations.len() {
         return Err(Error::internal(format!(
             "the database is at version {version}, newer than this binary knows ({})",
-            MIGRATIONS.len()
+            migrations.len()
         )));
     }
-    for (index, sql) in MIGRATIONS.iter().enumerate().skip(version) {
+    if (1..migrations.len()).contains(&version) {
+        let backup = back_up_before_upgrade(path, backups, version)?;
+        tracing::info!(from = version, to = migrations.len(), backup = %backup.display(), "upgrading the database");
+    }
+    conn.execute_batch("PRAGMA foreign_keys = OFF")?;
+    for (index, sql) in migrations.iter().enumerate().skip(version) {
+        let number = index + 1;
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
-        tx.execute_batch(&format!("PRAGMA user_version = {}", index + 1))?;
+        let broken: Option<String> = tx
+            .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))
+            .optional()?;
+        if let Some(table) = broken {
+            return Err(Error::internal(format!(
+                "migration {number} leaves rows in {table} that refer to nothing"
+            )));
+        }
+        tx.execute_batch(&format!("PRAGMA user_version = {number}"))?;
         tx.commit()?;
     }
+    conn.execute_batch("PRAGMA foreign_keys = ON")?;
     Ok(())
 }
 
@@ -199,46 +227,4 @@ pub fn explain(conn: &Connection, sql: &str, params: impl rusqlite::Params) -> R
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn no_connection_needs_a_place_for_temporary_files() {
-        let dir = std::env::temp_dir().join(format!("doppio-store-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).expect("a temp dir");
-        let store = Store::open(&dir.join("doppio.db")).expect("a store");
-        let setting = |conn: &Connection| -> Result<i64> {
-            Ok(conn.query_row("PRAGMA temp_store", [], |row| row.get(0))?)
-        };
-        let memory = 2;
-        assert_eq!(store.read(setting).await.expect("a read"), memory);
-        let writer = store.write(move |tx| setting(tx.conn())).await;
-        assert_eq!(
-            writer.expect("a write"),
-            memory,
-            "the container's root is read-only"
-        );
-        drop(store);
-        std::fs::remove_dir_all(&dir).expect("the temp dir removed");
-    }
-
-    #[tokio::test]
-    async fn reads_keep_working_after_more_of_them_panicked_than_there_are_readers() {
-        let dir = std::env::temp_dir().join(format!("doppio-store-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).expect("a temp dir");
-        let store = Store::open(&dir.join("doppio.db")).expect("a store");
-        for _ in 0..=READERS {
-            let outcome = store.read::<(), _>(|_| panic!("a bug in a query")).await;
-            assert!(outcome.is_err());
-        }
-        let users = store
-            .read(|conn| {
-                Ok(conn.query_row("SELECT count(*) FROM users", [], |r| r.get::<_, i64>(0))?)
-            })
-            .await
-            .expect("a working read");
-        assert_eq!(users, 0);
-        drop(store);
-        std::fs::remove_dir_all(&dir).expect("the temp dir removed");
-    }
-}
+mod tests;

@@ -1,6 +1,7 @@
 //! Background work. It is found by looking at the database, so a crash loses nothing: a feed
 //! is due when its time has passed, and a page is waiting while its row is there.
 
+mod backups;
 mod images;
 mod limiter;
 mod pages;
@@ -8,6 +9,7 @@ mod polls;
 mod retention;
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -149,6 +151,9 @@ struct Inner {
     tasks: tokio::sync::Mutex<JoinSet<()>>,
     looping: Mutex<Option<JoinHandle<()>>>,
     last_retention: Mutex<Option<Millis>>,
+    backup_dir: PathBuf,
+    /// When a backup was last tried, so that one that fails is not tried without a pause.
+    last_backup: Mutex<Option<Millis>>,
 }
 
 #[derive(Clone)]
@@ -191,6 +196,8 @@ impl Work {
             tasks: tokio::sync::Mutex::new(JoinSet::new()),
             looping: Mutex::new(None),
             last_retention: Mutex::new(None),
+            backup_dir: config.backup_dir.clone(),
+            last_backup: Mutex::new(None),
         }));
         if runtime.background {
             let handle = tokio::spawn(work.clone().run_loop());
@@ -354,6 +361,7 @@ impl Work {
     /// Runs what is due, and what that makes due, until nothing is. Tests call this after
     /// moving the clock.
     pub async fn settle(&self) {
+        self.back_up_if_due().await;
         if self.retention_due() {
             self.run_retention().await;
         }
@@ -377,6 +385,7 @@ impl Work {
             if self.0.stopping.load(Ordering::SeqCst) {
                 break;
             }
+            self.back_up_if_due().await;
             if self.retention_due() {
                 self.run_retention().await;
             }

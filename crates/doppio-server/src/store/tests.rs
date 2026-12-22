@@ -1,0 +1,307 @@
+use std::os::unix::fs::PermissionsExt;
+
+use sha2::{Digest, Sha256};
+
+use super::text::Text;
+use super::*;
+use crate::api::types::{
+    ContentState, DocumentKind, DocumentSource, HighlightColor, HighlightSource, Location,
+};
+
+/// What each migration was when it shipped. An installed database ran exactly this text, so a
+/// change to it would reach new installations only. Add the next migration instead.
+const SHIPPED: &[&str] = &["9062ed9b53e969c613b590142e30c40b325d299eca9ceef0b352130a8ac22d9d"];
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!("doppio-store-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).expect("a temp dir");
+        Self(dir)
+    }
+    fn database(&self) -> PathBuf {
+        self.0.join("doppio.db")
+    }
+    fn backups(&self) -> PathBuf {
+        self.0.join("backups")
+    }
+    fn open(&self) -> Store {
+        self.open_at(MIGRATIONS).expect("a store")
+    }
+    fn open_at(&self, migrations: &[&str]) -> Result<Store> {
+        Store::open_at(&self.database(), &self.backups(), migrations)
+    }
+    fn backup_files(&self) -> Vec<PathBuf> {
+        let mut files: Vec<_> = std::fs::read_dir(self.backups())
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.expect("an entry").path())
+            .collect();
+        files.sort();
+        files
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+fn count(conn: &Connection, table: &str) -> i64 {
+    conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+        row.get(0)
+    })
+    .expect("a count")
+}
+
+/// One person with an article that is highlighted and still being fetched.
+const LIBRARY: &str = "
+    INSERT INTO users VALUES ('u', 'dan', 'hash', 1, 0, 1);
+    INSERT INTO contents VALUES (1, 'Title', '<p>portafilter</p>', 'portafilter', 1, 1);
+    UPDATE users SET rev = 1;
+    INSERT INTO documents (id, user_id, kind, source, url, title, excerpt, word_count, content_id,
+        content_state, location, location_at, seen, seen_at, progress, progress_at, tags, tags_at,
+        sort_at, created_at, rev)
+    VALUES ('d', 'u', 'article', 'saved', 'https://a.test/', 'Title', '', 1, 1,
+        'pending', 'inbox', 1, 0, 1, 0, 1, '[]', 1, 1, 1, 1);
+    UPDATE users SET rev = 2;
+    INSERT INTO highlights (id, user_id, document_id, source, quote, note, color, tags,
+        highlighted_at, note_at, color_at, tags_at, rev)
+    VALUES ('h', 'u', 'd', 'doppio', 'portafilter', 'a note', 'yellow', '[]', 1, 1, 1, 1, 2);
+    INSERT INTO page_fetches (document_id, url, next_attempt_at) VALUES ('d', 'https://a.test/', 1);";
+
+fn with_library() -> Dir {
+    let dir = Dir::new();
+    let store = dir.open();
+    lock(&store.inner.writer)
+        .execute_batch(LIBRARY)
+        .expect("a library");
+    dir
+}
+
+/// Makes `documents` anew the way SQLite prescribes, from its own definition.
+fn rebuild_documents(dir: &Dir) -> String {
+    let conn = Connection::open(dir.database()).expect("the database");
+    let sql = |filter: &str| -> Vec<String> {
+        conn.prepare(&format!(
+            "SELECT sql FROM sqlite_schema WHERE tbl_name = 'documents' AND sql IS NOT NULL AND {filter}"
+        ))
+        .and_then(|mut stmt| stmt.query_map([], |row| row.get(0))?.collect())
+        .expect("the definitions")
+    };
+    let table = sql("type = 'table'")[0].replace("CREATE TABLE documents", "CREATE TABLE anew");
+    format!(
+        "{table};
+         INSERT INTO anew SELECT * FROM documents;
+         DROP TABLE documents;
+         ALTER TABLE anew RENAME TO documents;
+         {};",
+        sql("type <> 'table'").join(";")
+    )
+}
+
+#[test]
+fn shipped_migrations_have_not_changed() {
+    let now: Vec<String> = MIGRATIONS
+        .iter()
+        .map(|sql| {
+            Sha256::digest(sql.as_bytes())
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        })
+        .collect();
+    assert_eq!(now, SHIPPED);
+}
+
+#[test]
+fn the_tables_of_values_hold_exactly_what_the_code_knows() {
+    let dir = Dir::new();
+    let store = dir.open();
+    let conn = lock(&store.inner.writer);
+    for (table, known) in [
+        ("document_kinds", DocumentKind::ALL),
+        ("document_sources", DocumentSource::ALL),
+        ("content_states", ContentState::ALL),
+        ("locations", Location::ALL),
+        ("highlight_sources", HighlightSource::ALL),
+        ("highlight_colors", HighlightColor::ALL),
+    ] {
+        let mut known = known.to_vec();
+        known.sort_unstable();
+        let stored: Vec<String> = conn
+            .prepare(&format!("SELECT name FROM {table} ORDER BY name"))
+            .and_then(|mut stmt| stmt.query_map([], |row| row.get(0))?.collect())
+            .expect("the values");
+        assert_eq!(stored, known, "{table}");
+    }
+}
+
+#[test]
+fn an_upgrade_that_makes_a_table_anew_keeps_everything_that_refers_to_it() {
+    let dir = with_library();
+    let rebuild = rebuild_documents(&dir);
+    let store = dir
+        .open_at(&[MIGRATIONS[0], &rebuild])
+        .expect("the upgrade");
+    let conn = lock(&store.inner.writer);
+    for table in ["documents", "highlights", "page_fetches", "contents"] {
+        assert_eq!(count(&conn, table), 1, "{table}");
+    }
+    assert!(
+        conn.execute("DELETE FROM documents", []).is_err(),
+        "foreign keys are enforced again"
+    );
+    assert!(
+        conn.execute("UPDATE documents SET title = 'x'", [])
+            .is_err(),
+        "the revision triggers are back"
+    );
+}
+
+#[test]
+fn a_new_kind_of_document_is_one_row_and_an_older_server_then_refuses_the_database() {
+    let dir = with_library();
+    let newsletters = "INSERT INTO document_sources VALUES ('newsletter')";
+    let store = dir
+        .open_at(&[MIGRATIONS[0], newsletters])
+        .expect("the upgrade");
+    lock(&store.inner.writer)
+        .execute_batch(
+            "UPDATE users SET rev = rev + 1;
+             UPDATE documents SET source = 'newsletter', rev = (SELECT rev FROM users)",
+        )
+        .expect("the new value");
+    drop(store);
+    let err = dir.open_at(MIGRATIONS).err().expect("a refusal");
+    assert!(err.message.contains("newer than this binary"), "{err}");
+}
+
+#[test]
+fn a_migration_that_would_orphan_rows_changes_nothing() {
+    let dir = with_library();
+    let err = dir
+        .open_at(&[MIGRATIONS[0], "DELETE FROM documents"])
+        .err()
+        .expect("a refusal");
+    assert!(err.message.contains("refer to nothing"), "{err}");
+    let store = dir.open();
+    assert_eq!(count(&lock(&store.inner.writer), "documents"), 1);
+}
+
+#[test]
+fn the_copy_made_before_an_upgrade_opens_with_the_older_version() {
+    let dir = with_library();
+    assert!(
+        dir.backup_files().is_empty(),
+        "a new database needs no copy"
+    );
+    let ruinous = "DELETE FROM page_fetches; DELETE FROM highlights; DELETE FROM documents;";
+    drop(dir.open_at(&[MIGRATIONS[0], ruinous]).expect("the upgrade"));
+    let files = dir.backup_files();
+    let [backup] = files.as_slice() else {
+        panic!("one copy, not {files:?}");
+    };
+    let mode = backup
+        .metadata()
+        .expect("its metadata")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600, "it holds password hashes");
+
+    let restored = Dir::new();
+    std::fs::copy(backup, restored.database()).expect("a restore");
+    let store = restored.open();
+    let conn = lock(&store.inner.writer);
+    let note: String = conn
+        .query_row("SELECT note FROM highlights", [], |row| row.get(0))
+        .expect("the highlight");
+    assert_eq!(note, "a note");
+    let found: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM contents_fts WHERE contents_fts MATCH 'portafilter'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("a search");
+    assert_eq!(found, 1);
+}
+
+#[test]
+fn an_upgrade_does_not_start_without_a_copy() {
+    let dir = with_library();
+    std::fs::write(dir.backups(), "in the way").expect("a file where the directory goes");
+    assert!(
+        dir.open_at(&[MIGRATIONS[0], "DELETE FROM page_fetches"])
+            .is_err()
+    );
+    let conn = Connection::open(dir.database()).expect("the database");
+    assert_eq!(count(&conn, "page_fetches"), 1);
+}
+
+#[test]
+fn daily_copies_are_made_once_a_day_and_the_oldest_go() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let dir = with_library();
+    let store = dir.open();
+    std::fs::create_dir_all(dir.backups()).expect("the directory");
+    let precious = dir.backups().join("before-upgrade-from-1-2026-01-01.db");
+    std::fs::write(&precious, "kept").expect("an upgrade copy");
+    let start = 1_798_000_000_000;
+    for day in 0..20 {
+        let now = start + day * DAY;
+        assert!(daily_backup_is_due(&dir.backups(), now));
+        back_up_daily(store.path(), &dir.backups(), now).expect("a copy while the store is open");
+        assert!(!daily_backup_is_due(&dir.backups(), now + 1));
+    }
+    let files = dir.backup_files();
+    assert_eq!(files.len(), 15, "{files:?}");
+    assert!(precious.exists());
+    let newest = Connection::open(files.last().expect("a copy")).expect("it opens");
+    assert_eq!(count(&newest, "highlights"), 1);
+    assert!(!backups_are_overdue(&dir.backups()));
+    drop(newest);
+    for file in files {
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(4 * 24 * 60 * 60);
+        std::fs::File::options()
+            .write(true)
+            .open(file)
+            .and_then(|file| file.set_modified(old))
+            .expect("an older copy");
+    }
+    assert!(backups_are_overdue(&dir.backups()));
+}
+
+#[tokio::test]
+async fn no_connection_needs_a_place_for_temporary_files() {
+    let dir = Dir::new();
+    let store = dir.open();
+    let setting = |conn: &Connection| -> Result<i64> {
+        Ok(conn.query_row("PRAGMA temp_store", [], |row| row.get(0))?)
+    };
+    let memory = 2;
+    assert_eq!(store.read(setting).await.expect("a read"), memory);
+    let writer = store.write(move |tx| setting(tx.conn())).await;
+    assert_eq!(
+        writer.expect("a write"),
+        memory,
+        "the container's root is read-only"
+    );
+}
+
+#[tokio::test]
+async fn reads_keep_working_after_more_of_them_panicked_than_there_are_readers() {
+    let dir = Dir::new();
+    let store = dir.open();
+    for _ in 0..=READERS {
+        let outcome = store.read::<(), _>(|_| panic!("a bug in a query")).await;
+        assert!(outcome.is_err());
+    }
+    let users = store
+        .read(|conn| Ok(count(conn, "users")))
+        .await
+        .expect("a working read");
+    assert_eq!(users, 0);
+}

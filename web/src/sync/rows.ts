@@ -12,6 +12,18 @@ export type Key =
   | { kind: 'highlight'; id: string }
   | { kind: 'subscription'; id: string };
 
+const KNOWN: Record<Change['type'], true> = {
+  document: true,
+  highlight: true,
+  subscription: true,
+  document_deleted: true,
+  highlight_deleted: true,
+  subscription_deleted: true,
+};
+
+/** A newer server may send what this version has no place for. `openReplica` reads it after the update. */
+export const isKnown = (change: { type: string }): change is Change => Object.hasOwn(KNOWN, change.type);
+
 export function keyOf(change: Change): Key {
   switch (change.type) {
     case 'document':

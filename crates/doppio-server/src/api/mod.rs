@@ -20,7 +20,7 @@ use crate::app::AppState;
 pub const PREFIX: &str = "/api/v1";
 
 pub fn router() -> OpenApiRouter<AppState> {
-    let routes = OpenApiRouter::with_openapi(docs::ApiDoc::openapi())
+    let routes = OpenApiRouter::new()
         .merge(accounts::routes())
         .merge(tokens::routes())
         .merge(sync::routes())
@@ -29,11 +29,12 @@ pub fn router() -> OpenApiRouter<AppState> {
         .merge(subscriptions::routes())
         .merge(search::routes())
         .merge(images::routes());
-    OpenApiRouter::new().nest(PREFIX, routes)
+    OpenApiRouter::with_openapi(docs::ApiDoc::openapi()).nest(PREFIX, routes)
 }
 
 pub fn openapi() -> utoipa::openapi::OpenApi {
     let mut doc = router().split_for_parts().1;
+    doc.info.license = None;
     describe_bare_responses(&mut doc);
     doc
 }

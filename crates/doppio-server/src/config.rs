@@ -8,6 +8,8 @@ pub struct ConfigError(String);
 #[derive(Debug, Clone)]
 pub struct Config {
     pub data_dir: PathBuf,
+    /// Where copies of the database go. Best on another disk.
+    pub backup_dir: PathBuf,
     pub listen: SocketAddr,
     /// The built web app. Without it the server is the API alone.
     pub web_dir: Option<PathBuf>,
@@ -30,8 +32,12 @@ impl Config {
         let retention = get("DOPPIO_FEED_RETENTION_DAYS").unwrap_or_else(|| "90".to_owned());
         let image_mb = get("DOPPIO_IMAGE_CACHE_MB").unwrap_or_else(|| "2048".to_owned());
         let private = get("DOPPIO_ALLOW_PRIVATE_NETWORK").unwrap_or_else(|| "0".to_owned());
+        let data_dir =
+            get("DOPPIO_DATA_DIR").map_or_else(|| PathBuf::from("./data"), PathBuf::from);
         Ok(Self {
-            data_dir: get("DOPPIO_DATA_DIR").map_or_else(|| PathBuf::from("./data"), PathBuf::from),
+            backup_dir: get("DOPPIO_BACKUP_DIR")
+                .map_or_else(|| data_dir.join("backups"), PathBuf::from),
+            data_dir,
             listen: listen.parse().map_err(|_| {
                 ConfigError(format!(
                     "DOPPIO_LISTEN must look like 127.0.0.1:7380, not {listen:?}"
@@ -85,6 +91,7 @@ mod tests {
     fn defaults_apply_when_nothing_is_set() {
         let config = config(&[]).expect("defaults are valid");
         assert_eq!(config.data_dir, PathBuf::from("./data"));
+        assert_eq!(config.backup_dir, PathBuf::from("./data/backups"));
         assert_eq!(config.listen.to_string(), "127.0.0.1:7380");
         assert_eq!(config.feed_retention_days, 90);
         assert!(!config.allow_private_network);

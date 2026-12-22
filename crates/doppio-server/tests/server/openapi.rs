@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use serde_json::Value;
+
 fn checked_in() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../openapi.json")
 }
@@ -59,17 +61,207 @@ fn every_ref_in_the_description_resolves_and_no_schema_is_named_after_a_primitiv
     }
 }
 
-fn collect_refs(value: &serde_json::Value, out: &mut Vec<String>) {
+fn collect_refs(value: &Value, out: &mut Vec<String>) {
     match value {
-        serde_json::Value::Object(map) => {
+        Value::Object(map) => {
             for (key, child) in map {
                 match (key.as_str(), child) {
-                    ("$ref", serde_json::Value::String(target)) => out.push(target.clone()),
+                    ("$ref", Value::String(target)) => out.push(target.clone()),
                     _ => collect_refs(child, out),
                 }
             }
         }
-        serde_json::Value::Array(items) => items.iter().for_each(|item| collect_refs(item, out)),
+        Value::Array(items) => items.iter().for_each(|item| collect_refs(item, out)),
         _ => {}
     }
+}
+
+/// The description that installed apps and API clients were built against. `scripts/release.sh`
+/// asks for a new copy of `openapi.json` with each release.
+const RELEASED: &str = include_str!("released-openapi.json");
+
+/// What a client built against `released` would trip over in `current`. Additions are fine.
+fn breaking_changes(released: &Value, current: &Value) -> Vec<String> {
+    let mut found = Vec::new();
+    for (path, item) in object(&released["paths"]) {
+        for (method, old) in object(item) {
+            let label = format!("{method} {path}");
+            let new = &current["paths"][path][method];
+            if new.is_null() {
+                found.push(format!("{label} is gone"));
+                continue;
+            }
+            let successes = |op: &Value| -> Vec<String> {
+                let mut statuses: Vec<_> = object(&op["responses"])
+                    .filter(|(status, _)| status.starts_with('2'))
+                    .map(|(status, reply)| format!("{status} {}", reply["content"]))
+                    .collect();
+                statuses.sort();
+                statuses
+            };
+            if successes(old) != successes(new) {
+                found.push(format!("{label} answers something else"));
+            }
+            if old["requestBody"] != new["requestBody"] {
+                found.push(format!("{label} takes another body"));
+            }
+            let parameters = |op: &Value| op["parameters"].as_array().cloned().unwrap_or_default();
+            for before in parameters(old) {
+                let kept = parameters(new).into_iter().any(|now| {
+                    now["name"] == before["name"]
+                        && now["in"] == before["in"]
+                        && now["schema"]["type"] == before["schema"]["type"]
+                });
+                if !kept {
+                    found.push(format!("{label} lost or changed {}", before["name"]));
+                }
+            }
+            for now in parameters(new) {
+                let was_required = parameters(old)
+                    .iter()
+                    .any(|before| before["name"] == now["name"] && before["required"] == true);
+                if now["required"] == true && !was_required {
+                    found.push(format!("{label} now needs {}", now["name"]));
+                }
+            }
+        }
+    }
+    for (name, old) in object(&released["components"]["schemas"]) {
+        let new = &current["components"]["schemas"][name];
+        if new.is_null() {
+            found.push(format!("{name} is gone"));
+        } else {
+            compare_schemas(name, old, new, name.ends_with("Request"), &mut found);
+        }
+    }
+    found
+}
+
+fn compare_schemas(name: &str, old: &Value, new: &Value, sent: bool, found: &mut Vec<String>) {
+    for (field, before) in object(&old["properties"]) {
+        let now = &new["properties"][field];
+        if now.is_null() {
+            found.push(format!("{name}.{field} is gone"));
+        } else if without_words(before) != without_words(now) {
+            found.push(format!("{name}.{field} has another type"));
+        }
+    }
+    for list in ["enum", "oneOf", "allOf"] {
+        let have = items(&new[list]);
+        for before in items(&old[list]) {
+            if !have.contains(&before) {
+                found.push(format!("{name} lost {before}"));
+            }
+        }
+    }
+    let (needed_before, needed_now) = (items(&old["required"]), items(&new["required"]));
+    let (from, to, what) = if sent {
+        (needed_now, needed_before, "now needs")
+    } else {
+        (needed_before, needed_now, "no longer always has")
+    };
+    for field in from {
+        if !to.contains(&field) {
+            found.push(format!("{name} {what} {field}"));
+        }
+    }
+}
+
+fn object(value: &Value) -> impl Iterator<Item = (&String, &Value)> {
+    value.as_object().into_iter().flatten()
+}
+
+fn items(value: &Value) -> Vec<Value> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(without_words)
+        .collect()
+}
+
+fn without_words(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => map
+            .iter()
+            .filter(|(key, child)| !(*key == "description" && child.is_string()))
+            .map(|(key, child)| (key.clone(), without_words(child)))
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+        Value::Array(list) => list.iter().map(without_words).collect(),
+        other => other.clone(),
+    }
+}
+
+fn current() -> Value {
+    serde_json::from_str(&doppio_server::api::openapi_json()).expect("the description is JSON")
+}
+
+#[test]
+fn nothing_a_released_client_relies_on_has_changed() {
+    let released = serde_json::from_str(RELEASED).expect("the released description is JSON");
+    let found = breaking_changes(&released, &current());
+    assert!(
+        found.is_empty(),
+        "these break clients that are out there; keep the old form or add /api/v2:\n{found:#?}"
+    );
+}
+
+#[test]
+fn the_comparison_sees_what_breaks_a_client_and_allows_what_does_not() {
+    let released = current();
+    let broken = |change: &dyn Fn(&mut Value)| {
+        let mut changed = released.clone();
+        change(&mut changed);
+        assert_ne!(changed, released, "the change did something");
+        breaking_changes(&released, &changed).len()
+    };
+    let schemas = "/components/schemas";
+    let remove = |pointer: String, key: &'static str| {
+        move |doc: &mut Value| {
+            doc.pointer_mut(&pointer)
+                .and_then(Value::as_object_mut)
+                .expect("an object")
+                .remove(key);
+        }
+    };
+    assert_eq!(broken(&remove("/paths".into(), "/api/v1/sync")), 1);
+    assert_eq!(
+        broken(&remove(format!("{schemas}/Document/properties"), "title")),
+        1
+    );
+    assert_eq!(
+        broken(&remove(format!("{schemas}/Document"), "required")),
+        13
+    );
+    assert_eq!(broken(&remove(format!("{schemas}/Location"), "enum")), 4);
+    assert_eq!(
+        broken(
+            &|doc| doc["components"]["schemas"]["SaveDocumentRequest"]["required"]
+                .as_array_mut()
+                .expect("a list")
+                .push("title".into())
+        ),
+        1
+    );
+    assert_eq!(
+        broken(&|doc| {
+            let schemas = &mut doc["components"]["schemas"];
+            schemas["Document"]["properties"]["saved_at"] = serde_json::json!({"type": "integer"});
+            schemas["DocumentSource"]["enum"]
+                .as_array_mut()
+                .expect("a list")
+                .push("newsletter".into());
+            doc["paths"]["/api/v1/newsletters"] = serde_json::json!({"get": {}});
+        }),
+        0
+    );
+}
+
+#[test]
+fn the_description_names_doppio_and_nobody_else() {
+    let info = &current()["info"];
+    assert_eq!(info["title"], "Doppio");
+    assert_eq!(info["contact"], Value::Null);
+    assert_eq!(info["license"], Value::Null);
 }

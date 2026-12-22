@@ -1,6 +1,12 @@
 import type { ApiFailure } from '../api/client.ts';
 import { goneIs404, labelOf, type Op } from './ops.ts';
 
+/**
+ * The refusals that can never turn into a success. An app that has not updated yet may meet one it
+ * does not know, and then keeps the change for the version that does.
+ */
+const FINAL: ReadonlySet<string> = new Set(['invalid', 'not_found', 'conflict', 'too_large']);
+
 /** What to do about a request that failed. */
 export type Verdict =
   | { kind: 'done' }
@@ -23,13 +29,13 @@ export function classify(op: Op, failure: ApiFailure): Verdict {
           : 'A site this depends on did not answer, so the change was dropped.',
     };
   }
-  // A change to one's own library is only forbidden when a proxy rewrites the request's origin,
-  // so the change itself is fine and has to wait.
-  if (status >= 500) return { kind: 'retry', afterMs, offline: false, thisChange: true };
-  if (status === 403 || status === 408 || status === 425 || status === 429) {
-    return { kind: 'retry', afterMs, offline: false };
+  if (FINAL.has(failure.code)) {
+    return { kind: 'drop', message: `The server refused a ${labelOf(op)}, so it was undone.` };
   }
-  return { kind: 'drop', message: `The server refused a ${labelOf(op)}, so it was undone.` };
+  // A change to one's own library is only forbidden when a proxy rewrites the request's origin,
+  // so the change itself is fine and has to wait. So does everything else when the server is busy.
+  const everything = status === 403 || status === 408 || status === 425 || status === 429;
+  return { kind: 'retry', afterMs, offline: false, ...(everything ? {} : { thisChange: true }) };
 }
 
 /** Milliseconds to wait after the nth failed attempt in a row, from 1 s up to a minute. */

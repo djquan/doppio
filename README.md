@@ -13,23 +13,29 @@ A double shot: a feed reader and a highlight manager in one cup. Self-hosted, fo
 ```sh
 docker build -t doppio .
 docker run -d --name doppio --restart unless-stopped \
-  -p 7380:7380 -v /path/to/data:/data --user 1000:1000 doppio
+  -p 7380:7380 -v /path/to/data:/data -v /path/on/another/disk:/backups \
+  -e DOPPIO_BACKUP_DIR=/backups --user 1000:1000 doppio
 docker logs doppio
 ```
 
-`--user` must own the data directory. The first start prints a setup token in the log. Open the app, paste the token, and make the admin account. The admin invites everyone else from Settings.
+`--user` must own both directories. The first start prints a setup token in the log. Open the app, paste the token, and make the admin account. The admin invites everyone else from Settings.
 
-Phones install the app and work offline only over HTTPS, because browsers require it. Put Doppio behind something that has a certificate, such as Tailscale Serve or a reverse proxy.
-[deploy/compose.yaml](deploy/compose.yaml) runs it behind Tailscale Serve.
+Phones install the app and work offline only over HTTPS, because browsers require it. Put Doppio behind something that has a certificate, such as Tailscale Serve or a reverse proxy. Choose an address that can stay. An installed app, its offline copy and its unsent changes belong to the address, so a new one means installing again.
+[deploy/compose.yaml](deploy/compose.yaml) gives Doppio its own address on a tailnet.
 
 | Variable | Default in the image | Meaning |
 | --- | --- | --- |
 | `DOPPIO_LISTEN` | `0.0.0.0:7380` | Address and port |
 | `DOPPIO_DATA_DIR` | `/data` | The database and the image cache |
+| `DOPPIO_BACKUP_DIR` | `/data/backups` | Copies of the database |
 | `DOPPIO_FEED_RETENTION_DAYS` | `90` | Days until a feed article is removed, read or not, unless you moved, tagged or highlighted it. `0` keeps everything |
 | `DOPPIO_IMAGE_CACHE_MB` | `2048` | The most disk the image cache uses |
 
-To back up, stop the container and copy `doppio.db`, or run `sqlite3 doppio.db ".backup copy.db"` while it runs. Copying the file alone while it runs can miss recent changes. If a `doppio.db-wal` is still there after a stop, the server was killed before it could finish, so use the `sqlite3` command. The `images` directory is a cache and needs no backup.
+## Back up and restore
+
+Doppio copies its database to `DOPPIO_BACKUP_DIR` once a day (UTC) and keeps the last 14 copies. It makes another before every upgrade of the database, and never deletes those. Each copy is one complete file, `doppio-<date>.db` or `before-upgrade-from-<version>-<date>.db`. It holds password hashes, so keep it private. The container turns unhealthy when the newest daily copy is more than three days old.
+
+Put the directory on another disk, and copy it off the machine as well. The `images` directory is a cache and needs no backup. Do not copy `doppio.db` itself while the server runs, because that can miss recent changes.
 
 To restore a backup:
 
@@ -37,6 +43,12 @@ To restore a backup:
 2. Delete `doppio.db-wal` and `doppio.db-shm` if they exist. They belong to the old database and can damage the restored one.
 3. Put the backup in place as `doppio.db`, owned by the user the container runs as.
 4. Start the container. Each device notices on its next sync and loads the library again. Changes a device had not sent yet are kept. A device also gives back the highlights it has that the backup does not, with their notes and tags, and saves their articles again. That works only for articles with a web address; for the others, the person is told. Everything else that is newer than the backup is lost, on the devices too. That includes later changes to a note, color or tags if the highlight itself is in the backup.
+
+## Release, upgrade and go back
+
+`scripts/release.sh` builds the commit that is checked out, tests the image, and tags it `doppio:<commit>`. There is no registry, so send it with `docker save doppio:<commit> | gzip | ssh <server> docker load`, then set `DOPPIO_TAG` and run `docker compose up -d`. Keep the image that ran before. `GET /api/v1/status` says which commit is running.
+
+To go back, set `DOPPIO_TAG` to the commit before. If the newer version had upgraded the database, the older one refuses to start and says so. Then restore the `before-upgrade` copy as described above. Everything since the upgrade is lost, except the highlights that a device gives back.
 
 ## Develop
 

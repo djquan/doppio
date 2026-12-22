@@ -1,0 +1,126 @@
+//! Copies of the database, whole and consistent, made while it is in use.
+
+use std::fs::{self, File, OpenOptions};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use rusqlite::{Connection, OpenFlags};
+
+use crate::api::types::Millis;
+use crate::error::{Error, Result};
+
+/// How many daily copies stay. Those made before an upgrade are never removed.
+const DAILY: usize = 14;
+const OVERDUE: Duration = Duration::from_secs(3 * 24 * 60 * 60);
+
+fn day(now: Millis) -> Result<String> {
+    let time = jiff::Timestamp::from_millisecond(now)
+        .map_err(|err| Error::internal(format!("the clock is off: {err}")))?;
+    Ok(time.strftime("%Y-%m-%d").to_string())
+}
+
+fn daily_path(dir: &Path, now: Millis) -> Result<PathBuf> {
+    Ok(dir.join(format!("doppio-{}.db", day(now)?)))
+}
+
+/// The daily copies, oldest first.
+fn dailies(dir: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_prefix("doppio-")?.strip_suffix(".db"))
+                .is_some_and(|day| day.parse::<jiff::civil::Date>().is_ok())
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+pub fn daily_backup_is_due(dir: &Path, now: Millis) -> bool {
+    daily_path(dir, now).is_ok_and(|path| !path.exists())
+}
+
+/// Copies the database for today and removes the oldest daily copies.
+pub fn back_up_daily(database: &Path, dir: &Path, now: Millis) -> Result<()> {
+    copy_to(database, &daily_path(dir, now)?)?;
+    let kept = dailies(dir);
+    for old in &kept[..kept.len().saturating_sub(DAILY)] {
+        fs::remove_file(old).map_err(|err| io_error("remove an old backup", &err))?;
+    }
+    Ok(())
+}
+
+/// The way back from a migration. It is made anew when an upgrade is tried again, because the
+/// older version may have run in between.
+pub fn back_up_before_upgrade(database: &Path, dir: &Path, version: usize) -> Result<PathBuf> {
+    let now = Millis::try_from(
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis(),
+    )
+    .unwrap_or(Millis::MAX);
+    let to = dir.join(format!("before-upgrade-from-{version}-{}.db", day(now)?));
+    copy_to(database, &to)?;
+    Ok(to)
+}
+
+/// True if there are daily copies and the newest is days old, so making them must be failing.
+pub fn backups_are_overdue(dir: &Path) -> bool {
+    dailies(dir)
+        .last()
+        .and_then(|path| path.metadata().ok()?.modified().ok()?.elapsed().ok())
+        .is_some_and(|age| age > OVERDUE)
+}
+
+/// A file with the final name is always a complete copy that was read back.
+fn copy_to(database: &Path, to: &Path) -> Result<()> {
+    let dir = to
+        .parent()
+        .ok_or_else(|| Error::internal("a backup needs a directory"))?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(|err| io_error("create the backup directory", &err))?;
+    let part = to.with_extension("part");
+    // It holds password hashes, so nobody else may read it, not even while it is written.
+    OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&part)
+        .map_err(|err| io_error("write a backup", &err))?;
+
+    let target = part
+        .to_str()
+        .ok_or_else(|| Error::internal("the backup directory is not valid UTF-8"))?;
+    let source = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    source.execute_batch("PRAGMA busy_timeout = 5000; PRAGMA temp_store = MEMORY;")?;
+    source.execute("VACUUM INTO ?1", [target])?;
+    drop(source);
+
+    let copy = Connection::open_with_flags(&part, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let verdict: String = copy.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+    drop(copy);
+    if verdict != "ok" {
+        return Err(Error::internal(format!("the backup is damaged: {verdict}")));
+    }
+
+    let synced = |path: &Path| File::open(path).and_then(|file| file.sync_all());
+    synced(&part)
+        .and_then(|()| fs::rename(&part, to))
+        .and_then(|()| synced(dir))
+        .map_err(|err| io_error("store a backup", &err))
+}
+
+fn io_error(what: &str, err: &std::io::Error) -> Error {
+    Error::internal(format!("cannot {what}: {err}"))
+}

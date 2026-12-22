@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Builds and tests the image for the commit that is checked out, and tags it with that commit.
+#
+# usage: scripts/release.sh
+# environment: CARGO_BUILD_JOBS
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [ -n "$(git status --porcelain)" ]; then
+  echo "Commit first. The image is named after the commit." >&2
+  exit 1
+fi
+if ! cmp -s openapi.json crates/doppio-server/tests/server/released-openapi.json; then
+  cat >&2 <<'EOT'
+The API grew since the last release. From this release on clients rely on it, so run
+  cp openapi.json crates/doppio-server/tests/server/released-openapi.json
+and commit that.
+EOT
+  exit 1
+fi
+
+revision=$(git rev-parse --short=12 HEAD)
+IMAGE=doppio:$revision DOPPIO_REVISION=$revision scripts/test-image.sh
+echo "doppio:$revision is ready"

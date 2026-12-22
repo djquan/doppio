@@ -27,6 +27,10 @@ describe('classify', () => {
   it('keeps a change that is only refused because of where it seems to come from', () => {
     expect(classify(patch, refused(403, 'forbidden')).kind).toBe('retry');
   });
+  it('keeps a change that is refused for a reason only a later version knows', () => {
+    const unheard = refused(422, 'needs_newer_app' as ErrorCode);
+    expect(classify(patch, unheard)).toEqual({ kind: 'retry', offline: false, thisChange: true, afterMs: undefined });
+  });
   it('counts a delete of something already gone as done', () => {
     expect(classify(del, refused(404, 'not_found')).kind).toBe('done');
   });

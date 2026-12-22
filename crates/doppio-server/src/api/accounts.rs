@@ -43,7 +43,9 @@ async fn get_status(State(app): State<AppState>) -> Result<Json<Status>> {
         .read(|conn| Ok(store::user_count(conn)? == 0))
         .await?;
     Ok(Json(Status {
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: option_env!("DOPPIO_REVISION")
+            .unwrap_or(env!("CARGO_PKG_VERSION"))
+            .to_owned(),
         setup_required,
     }))
 }

@@ -1,10 +1,17 @@
 <script lang="ts">
   import { registerSW } from 'virtual:pwa-register';
 
+  const HOUR = 3_600_000;
+
   let needRefresh = $state(false);
   const update = registerSW({
     immediate: true,
     onNeedRefresh: () => (needRefresh = true),
+    // The browser looks for a new version only when a page loads, and an installed app can stay
+    // open for weeks.
+    onRegisteredSW: (_url, registration) => {
+      setInterval(() => void registration?.update().catch(() => {}), HOUR);
+    },
   });
 </script>
 

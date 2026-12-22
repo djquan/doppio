@@ -57,11 +57,18 @@ export type Trouble = 'blocked' | 'slow' | 'newer' | 'failed' | 'replaced' | 'cl
 
 const SLOW_MS = 8000;
 
+/**
+ * Raise this when a store changes, and also when the app starts to use a field or a kind of change
+ * that the last version ignored, or queues a new kind of request. Upgrading reads the whole library
+ * again. An app that is older than the copy then leaves it alone.
+ */
+const VERSION = 1;
+
 /** Every version has to let go when a later one wants to upgrade, or that one never opens. */
-export async function openReplica(userId: string, onTrouble: (t: Trouble) => void = () => {}): Promise<Db> {
+export async function openReplica(userId: string, onTrouble: (t: Trouble) => void = () => {}, version = VERSION): Promise<Db> {
   const slow = setTimeout(() => onTrouble('slow'), SLOW_MS);
   try {
-    return await open(userId, onTrouble);
+    return await open(userId, onTrouble, version);
   } catch (e) {
     onTrouble((e as DOMException).name === 'VersionError' ? 'newer' : 'failed');
     throw e;
@@ -70,15 +77,19 @@ export async function openReplica(userId: string, onTrouble: (t: Trouble) => voi
   }
 }
 
-function open(userId: string, onTrouble: (t: Trouble) => void): Promise<Db> {
-  return openDB<Schema>(dbNameFor(userId), 1, {
+function open(userId: string, onTrouble: (t: Trouble) => void, version: number): Promise<Db> {
+  return openDB<Schema>(dbNameFor(userId), version, {
     blocked: () => onTrouble('blocked'),
     blocking(_current, next, event) {
       (event.target as unknown as IDBDatabase).close();
       if (next !== null) onTrouble('replaced');
     },
     terminated: () => onTrouble('closed'),
-    upgrade(db) {
+    async upgrade(db, from, _to, tx) {
+      if (from > 0) {
+        await tx.objectStore('meta').put(0, 'cursor');
+        return;
+      }
       const docs = db.createObjectStore('documents', { keyPath: 'id' });
       docs.createIndex('by-location', ['location', 'sort_at']);
       docs.createIndex('by-subscription', ['subscription_id', 'sort_at']);

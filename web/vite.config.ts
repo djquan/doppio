@@ -11,6 +11,8 @@ export default defineConfig({
       registerType: 'prompt',
       injectRegister: false,
       manifest: {
+        // What makes this the same app after an update, whatever start_url becomes.
+        id: '/',
         name: 'Doppio',
         short_name: 'Doppio',
         description: 'Read feeds and saved pages, and keep what matters.',

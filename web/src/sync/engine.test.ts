@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Scope } from '../replica/events.ts';
 import { findDocument } from '../replica/queries.ts';
+import { openReplica } from '../replica/db.ts';
 import { closeReplica, openUserReplica } from '../replica/replica.ts';
 import { makeDoc } from '../testing/factories.ts';
 import { serve } from '../testing/http-server.ts';
@@ -29,6 +30,36 @@ describe('the engine', () => {
     await c.engine.cycle({ force: true });
     expect((await c.r.db.getAll('documents')).map((d) => d.id).sort()).toEqual(['d1', 'd2']);
     expect(c.engine.status.get().ready).toBe(true);
+  });
+
+  it('passes over a kind of change only a newer server knows, and reads it after the app was updated', async () => {
+    const server = new SimServer();
+    server.external.saveDocument('d1', 'https://a.test/1');
+    const c = await connect(server);
+    const plain = server.fetch.bind(server);
+    server.fetch = async (...args) => {
+      const res = await plain(...args);
+      if (!new Request(...args).url.includes('/sync')) return res;
+      const page = (await res.json()) as { changes: unknown[] };
+      return Response.json({ ...page, changes: [{ type: 'review', review: { id: 'r1' } }, ...page.changes] });
+    };
+    await c.engine.cycle({ force: true });
+    expect(c.engine.status.get().phase).toBe('idle');
+    expect((await c.r.db.getAllKeys('documents'))).toEqual(['d1']);
+
+    server.fault = () => 'server-error';
+    await c.m.moveDocument('d1', 'later');
+    c.engine.stop();
+    closeReplica(c.r);
+    const updated = await openReplica(c.r.userId, () => {}, 2);
+    expect(await updated.get('meta', 'cursor')).toBe(0);
+    expect(await updated.count('outbox')).toBe(1);
+    expect((await updated.get('documents', 'd1'))!.location).toBe('later');
+    updated.close();
+
+    const troubles: string[] = [];
+    await expect(openReplica(c.r.userId, (t) => troubles.push(t))).rejects.toThrow();
+    expect(troubles).toEqual(['newer']);
   });
 
   it('pages through a long bootstrap', async () => {

@@ -8,7 +8,14 @@ Doppio is a self-hosted reader and highlight manager: a Rust API on SQLite, and 
 - **Stamp `rev` on every write to a synced row**, in the same transaction, through the store's one helper. A write that skips it never reaches a phone.
 - **Never lose a highlight.** A bad anchor is stored unanchored, not refused. Nothing deletes or repoints content that a highlight is anchored to.
 - **Every write can be repeated.** Clients retry from an outbox, so the second identical request must succeed and change nothing.
-- **Never edit a migration that has shipped.** Add the next number.
+- **Never edit a migration that has shipped.** Add the next number, and its hash in `store/tests.rs`. Migrations run with foreign keys off and are checked afterwards, so one may make a table anew.
+- **A new value of an enum is a migration** that adds a row to its table, even when nothing else changes. That is what stops an older server from reading what it does not know.
+
+## Rules for what is already out there
+
+- An installed app may be weeks older than the server, with requests waiting that it wrote then. **`/api/v1` only grows.** A test compares it with the last release. What cannot be done by adding goes to `/api/v2`, next to v1.
+- **Raise `VERSION` in `web/src/replica/db.ts`** when the app starts to use a new field or kind of change, or queues a new kind of request. The app then reads the library again.
+- `/api/v1/images/...` is written into stored articles, so that path stays.
 
 ## Rules for the network
 

@@ -113,8 +113,8 @@ impl Server {
     pub async fn start_with(config: Config, runtime: Runtime) -> Result<Self> {
         std::fs::create_dir_all(&config.data_dir)
             .map_err(|err| Error::internal(format!("cannot create the data directory: {err}")))?;
-        let path = config.database_path();
-        let store = tokio::task::spawn_blocking(move || Store::open(&path))
+        let (path, backups) = (config.database_path(), config.backup_dir.clone());
+        let store = tokio::task::spawn_blocking(move || Store::open(&path, &backups))
             .await
             .map_err(|_| Error::internal("opening the database panicked"))??;
 

@@ -7,7 +7,7 @@ import { store, type Store } from '../lib/store.ts';
 import { uuidv7 } from '../lib/uuid.ts';
 import { backoffMs, classify, type Verdict } from './classify.ts';
 import { answerOf, DOCUMENT, requestOf, touchesOf, type Op } from './ops.ts';
-import { keyOf, type Key } from './rows.ts';
+import { isKnown, keyOf, type Key } from './rows.ts';
 import { addNote, adoptExisting, applyServer, finishEntry, renewHighlight, returnHighlight, sweepMissing } from './writes.ts';
 
 export interface SyncStatus {
@@ -362,7 +362,7 @@ export function createEngine(deps: EngineDeps): Engine {
         { changes: 'list', cursor: 'number', has_more: 'boolean' },
       );
       if (!res.ok) return failedPull(res.failure);
-      const page = res.data;
+      const page = { ...res.data, changes: res.data.changes.filter(isKnown) };
       if (boot) {
         for (const c of page.changes) {
           if (c.type === 'document') boot.documents.add(c.document.id);

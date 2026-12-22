@@ -5,6 +5,21 @@ CREATE TABLE meta (
     value BLOB NOT NULL
 ) STRICT, WITHOUT ROWID;
 
+-- The values a column may hold. A new one is a row here, added by a migration, so no table has to
+-- be rebuilt and a server that does not know the value refuses to open the database.
+CREATE TABLE document_kinds (name TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
+INSERT INTO document_kinds VALUES ('article'), ('book');
+CREATE TABLE document_sources (name TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
+INSERT INTO document_sources VALUES ('feed'), ('saved'), ('kindle');
+CREATE TABLE content_states (name TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
+INSERT INTO content_states VALUES ('pending'), ('ready'), ('failed'), ('none');
+CREATE TABLE locations (name TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
+INSERT INTO locations VALUES ('feed'), ('inbox'), ('later'), ('archive');
+CREATE TABLE highlight_sources (name TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
+INSERT INTO highlight_sources VALUES ('doppio'), ('kindle');
+CREATE TABLE highlight_colors (name TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
+INSERT INTO highlight_colors VALUES ('yellow'), ('green'), ('blue'), ('pink');
+
 CREATE TABLE users (
     id            TEXT PRIMARY KEY,
     username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -121,8 +136,8 @@ CREATE TABLE new_followers (
 CREATE TABLE documents (
     id              TEXT PRIMARY KEY,
     user_id         TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    kind            TEXT NOT NULL CHECK (kind IN ('article', 'book')),
-    source          TEXT NOT NULL CHECK (source IN ('feed', 'saved', 'kindle')),
+    kind            TEXT NOT NULL REFERENCES document_kinds (name),
+    source          TEXT NOT NULL REFERENCES document_sources (name),
     external_id     TEXT,
     subscription_id TEXT REFERENCES subscriptions (id),
     feed_entry_id   INTEGER REFERENCES feed_entries (id) ON DELETE SET NULL,
@@ -135,8 +150,8 @@ CREATE TABLE documents (
     word_count      INTEGER NOT NULL,
     published_at    INTEGER,
     content_id      INTEGER NOT NULL REFERENCES contents (id),
-    content_state   TEXT NOT NULL CHECK (content_state IN ('pending', 'ready', 'failed', 'none')),
-    location        TEXT NOT NULL CHECK (location IN ('feed', 'inbox', 'later', 'archive')),
+    content_state   TEXT NOT NULL REFERENCES content_states (name),
+    location        TEXT NOT NULL REFERENCES locations (name),
     location_at     INTEGER NOT NULL,
     seen            INTEGER NOT NULL CHECK (seen IN (0, 1)),
     seen_at         INTEGER NOT NULL,
@@ -174,11 +189,11 @@ CREATE TABLE highlights (
     id             TEXT NOT NULL UNIQUE,
     user_id        TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     document_id    TEXT NOT NULL REFERENCES documents (id),
-    source         TEXT NOT NULL CHECK (source IN ('doppio', 'kindle')),
+    source         TEXT NOT NULL REFERENCES highlight_sources (name),
     external_id    TEXT,
     quote          TEXT NOT NULL,
     note           TEXT NOT NULL,
-    color          TEXT NOT NULL CHECK (color IN ('yellow', 'green', 'blue', 'pink')),
+    color          TEXT NOT NULL REFERENCES highlight_colors (name),
     tags           TEXT NOT NULL CHECK (json_valid(tags)),
     content_id     INTEGER REFERENCES contents (id),
     anchor_start   INTEGER,

@@ -5,6 +5,9 @@ use crate::api::types::{
 };
 
 pub trait Text: Sized + Copy {
+    /// Every value, as in the table that lists them.
+    #[cfg(test)]
+    const ALL: &'static [&'static str];
     fn as_str(self) -> &'static str;
     fn parse(text: &str) -> Option<Self>;
 }
@@ -12,6 +15,8 @@ pub trait Text: Sized + Copy {
 macro_rules! text_enum {
     ($ty:ty { $($variant:ident => $text:literal),+ $(,)? }) => {
         impl Text for $ty {
+            #[cfg(test)]
+            const ALL: &'static [&'static str] = &[$($text),+];
             fn as_str(self) -> &'static str {
                 match self { $(Self::$variant => $text),+ }
             }

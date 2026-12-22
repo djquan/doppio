@@ -59,6 +59,7 @@ impl TestServer {
     pub async fn start_custom(tweak: impl FnOnce(&mut Config, &mut Runtime)) -> Self {
         let dir = std::env::temp_dir().join(format!("doppio-test-{}", Uuid::now_v7()));
         let mut config = Config {
+            backup_dir: dir.join("backups"),
             data_dir: dir.clone(),
             listen: "127.0.0.1:0".parse().expect("an address"),
             web_dir: None,

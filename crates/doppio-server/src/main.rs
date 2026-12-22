@@ -43,7 +43,11 @@ fn run<F: std::future::Future<Output = Result<bool, String>>>(
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(command(config)) {
+    let outcome = runtime.block_on(command(config));
+    // Long enough to close the database. A copy of a large one can take longer, and Docker kills
+    // what does not end.
+    runtime.shutdown_timeout(std::time::Duration::from_secs(1));
+    match outcome {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(err) => {

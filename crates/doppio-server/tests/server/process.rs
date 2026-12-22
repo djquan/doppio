@@ -112,3 +112,24 @@ fn a_bad_environment_value_stops_the_binary_with_a_message() {
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("DOPPIO_LISTEN"));
 }
+
+#[test]
+fn the_server_does_not_start_when_it_cannot_store_backups() {
+    let dir = std::env::temp_dir().join(format!("doppio-proc-{}", Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let taken = dir.join("a-file");
+    std::fs::write(&taken, "").unwrap();
+    let serve = doppio(&dir, free_port())
+        .arg("serve")
+        .env("DOPPIO_BACKUP_DIR", &taken)
+        .output()
+        .unwrap();
+    assert_eq!(serve.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&serve.stderr);
+    assert!(said.contains("store backups in"), "{said}");
+    assert!(
+        !dir.join("doppio.db").exists(),
+        "it noticed before it made a library"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

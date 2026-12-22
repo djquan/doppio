@@ -33,7 +33,7 @@ Phones install the app and work offline only over HTTPS, because browsers requir
 
 ## Back up and restore
 
-Doppio copies its database to `DOPPIO_BACKUP_DIR` once a day (UTC) and keeps the last 14 copies. It makes another before every upgrade of the database, and never deletes those. Each copy is one complete file, `doppio-<date>.db` or `before-upgrade-from-<version>-<date>.db`. It holds password hashes, so keep it private. The container turns unhealthy when the newest daily copy is more than three days old.
+Doppio copies its database to `DOPPIO_BACKUP_DIR` once a day (UTC) and keeps the last 14 copies. It makes another before every upgrade of the database, and never deletes those. Each copy is one complete file, `doppio-<date>.db` or `before-upgrade-from-<version>-<date>.db`. It holds password hashes, so keep it private. Doppio does not start if it cannot write to the directory, and the container turns unhealthy when the newest daily copy is more than three days old.
 
 Put the directory on another disk, and copy it off the machine as well. The `images` directory is a cache and needs no backup. Do not copy `doppio.db` itself while the server runs, because that can miss recent changes.
 
@@ -49,6 +49,8 @@ To restore a backup:
 `scripts/release.sh` builds the commit that is checked out, tests the image, and tags it `doppio:<commit>`. There is no registry, so send it with `docker save doppio:<commit> | gzip | ssh <server> docker load`, then set `DOPPIO_TAG` and run `docker compose up -d`. Keep the image that ran before. `GET /api/v1/status` says which commit is running.
 
 To go back, set `DOPPIO_TAG` to the commit before. If the newer version had upgraded the database, the older one refuses to start and says so. Then restore the `before-upgrade` copy as described above. Everything since the upgrade is lost, except the highlights that a device gives back.
+
+If the newer version had also raised `VERSION` in `web/src/replica/db.ts`, devices that already took it cannot open their copy with the older app, and give nothing back. They say so, and offer the choice between waiting for the newer version and downloading the library again, which loses their unsent changes. So prefer a fixed new release to going back past such a change.
 
 ## Develop
 

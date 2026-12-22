@@ -79,16 +79,47 @@ pub fn backups_are_overdue(dir: &Path) -> bool {
         .is_some_and(|age| age > OVERDUE)
 }
 
-/// A file with the final name is always a complete copy that was read back.
-fn copy_to(database: &Path, to: &Path) -> Result<()> {
-    let dir = to
-        .parent()
-        .ok_or_else(|| Error::internal("a backup needs a directory"))?;
+/// Makes the directory and proves that files can be stored in it.
+pub fn prepare_backup_dir(dir: &Path) -> Result<()> {
+    let probe = dir.join("doppio-probe.part");
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)
-        .map_err(|err| io_error("create the backup directory", &err))?;
+        .and_then(|()| fs::write(&probe, "probe"))
+        .and_then(|()| fs::remove_file(&probe))
+        .map_err(|err| io_error(&format!("store backups in {}", dir.display()), &err))
+}
+
+/// A file with the final name is always a complete copy that was read back. An unfinished one
+/// does not stay, because it may be what fills the disk.
+fn copy_to(database: &Path, to: &Path) -> Result<()> {
+    let dir = to
+        .parent()
+        .ok_or_else(|| Error::internal("a backup needs a directory"))?;
+    prepare_backup_dir(dir)?;
+    remove_unfinished(dir);
+    let copied = write_copy(database, dir, to);
+    if copied.is_err() {
+        remove_unfinished(dir);
+    }
+    copied
+}
+
+fn remove_unfinished(dir: &Path) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if (name.starts_with("doppio-") || name.starts_with("before-upgrade-"))
+            && (name.ends_with(".part") || name.ends_with(".part-journal"))
+            && let Err(err) = fs::remove_file(entry.path())
+        {
+            tracing::warn!(%err, "an unfinished backup could not be removed");
+        }
+    }
+}
+
+fn write_copy(database: &Path, dir: &Path, to: &Path) -> Result<()> {
     let part = to.with_extension("part");
     // It holds password hashes, so nobody else may read it, not even while it is written.
     OpenOptions::new()

@@ -122,6 +122,18 @@ export async function imagesInUse(): Promise<Set<string>> {
   return used;
 }
 
+/** How many requests wait in a copy of any version. */
+export async function unsentIn(userId: string): Promise<number> {
+  const db = await openDB<Schema>(dbNameFor(userId), undefined, {
+    blocking: (_current, _next, event) => (event.target as unknown as IDBDatabase).close(),
+  });
+  try {
+    return db.objectStoreNames.contains('outbox') ? await db.count('outbox') : 0;
+  } finally {
+    db.close();
+  }
+}
+
 export async function deleteReplica(userId: string): Promise<void> {
   await new Promise<void>((resolve) => {
     const req = indexedDB.deleteDatabase(dbNameFor(userId));

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Builds and tests the image for the commit that is checked out, and tags it with that commit.
 #
+# It checks what a release must not break. Run the other suites before it.
+#
 # usage: scripts/release.sh
 # environment: CARGO_BUILD_JOBS
 set -euo pipefail
@@ -10,6 +12,9 @@ if [ -n "$(git status --porcelain)" ]; then
   echo "Commit first. The image is named after the commit." >&2
   exit 1
 fi
+# These compare with the last release, so they come before a new one takes its place.
+cargo test -q -p doppio-server --lib store::tests
+cargo test -q -p doppio-server --test server openapi
 if ! cmp -s openapi.json crates/doppio-server/tests/server/released-openapi.json; then
   cat >&2 <<'EOT'
 The API grew since the last release. From this release on clients rely on it, so run

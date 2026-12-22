@@ -2,7 +2,8 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { startDoppio } from './support/server.ts';
-import { expect, installApp, setupThroughTheUi, test } from './support/test.ts';
+import type { Page } from '@playwright/test';
+import { expect, installApp, replicaNames, setupThroughTheUi, test } from './support/test.ts';
 
 /** Put a build in place of the running one that differs in its page, as a release does. */
 function release(webDir: string, title: string) {
@@ -67,4 +68,60 @@ test('an app that stays open looks for an update by itself', async ({ page }) =>
     await server.stop();
     rmSync(webDir, { recursive: true, force: true });
   }
+});
+
+/** The library as a later version leaves it, seen from an address without the app. */
+async function openWithLaterVersion(page: Page, url: string) {
+  const [name] = await replicaNames(page);
+  await page.goto(`${url}/icon.svg`);
+  await page.evaluate(
+    (name) =>
+      new Promise<void>((ok, fail) => {
+        const req = indexedDB.open(name!, 2);
+        req.onsuccess = () => (req.result.close(), ok());
+        req.onerror = () => fail(req.error);
+      }),
+    name,
+  );
+  await page.goto(url);
+}
+
+async function saveWithoutTheServer(page: Page) {
+  await page.context().route('**/api/v1/documents/*', (route) => route.abort());
+  await page.getByRole('button', { name: 'Save a link' }).first().click();
+  await page.getByPlaceholder('https://').fill('https://example.org/unsent');
+  await page.getByRole('button', { name: 'Save to inbox' }).click();
+  await expect(page.getByText('example.org').first()).toBeVisible();
+}
+
+test('an app that is older than its library takes the update from the screen that says so', async ({ page }) => {
+  const webDir = mkdtempSync(join(tmpdir(), 'doppio-web-'));
+  cpSync(resolve(import.meta.dirname, '../dist'), webDir, { recursive: true });
+  const server = await startDoppio({ webDir });
+  try {
+    await setupThroughTheUi(page, server);
+    await installApp(page);
+    await openWithLaterVersion(page, server.url);
+    await expect(page.getByRole('heading', { name: 'This page is older than your library' })).toBeVisible();
+    release(webDir, 'doppio-next');
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await page.getByRole('button', { name: 'Reload' }).click();
+    await expect.poll(() => page.title()).toBe('doppio-next');
+  } finally {
+    await server.stop();
+    rmSync(webDir, { recursive: true, force: true });
+  }
+});
+
+test('an app that is older than its library can start over, and says what that loses', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await installApp(page);
+  await saveWithoutTheServer(page);
+  await openWithLaterVersion(page, doppio.url);
+  await page.getByRole('button', { name: 'Use this version instead' }).click();
+  await expect(page.getByText('1 change made here never reached the server and will be lost.')).toBeVisible();
+  await page.getByRole('button', { name: 'Delete this copy and download again' }).click();
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'This page is older than your library' })).toHaveCount(0);
+  await expect(page.getByText('example.org')).toHaveCount(0);
 });

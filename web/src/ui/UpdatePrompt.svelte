@@ -24,5 +24,5 @@
 {/if}
 
 <style>
-  .update { position: fixed; z-index: 55; top: calc(var(--safe-t) + 0.5rem); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 0.5rem; background: var(--raise); border: 1px solid var(--steel); padding: 0.4rem 0.5rem 0.4rem 1rem; border-radius: 0.6rem; box-shadow: 0 8px 24px rgb(0 0 0 / 0.2); width: max-content; max-width: calc(100vw - 1rem); }
+  .update { position: fixed; z-index: 75; top: calc(var(--safe-t) + 0.5rem); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 0.5rem; background: var(--raise); border: 1px solid var(--steel); padding: 0.4rem 0.5rem 0.4rem 1rem; border-radius: 0.6rem; box-shadow: 0 8px 24px rgb(0 0 0 / 0.2); width: max-content; max-width: calc(100vw - 1rem); }
 </style>

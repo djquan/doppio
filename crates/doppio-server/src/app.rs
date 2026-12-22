@@ -114,9 +114,12 @@ impl Server {
         std::fs::create_dir_all(&config.data_dir)
             .map_err(|err| Error::internal(format!("cannot create the data directory: {err}")))?;
         let (path, backups) = (config.database_path(), config.backup_dir.clone());
-        let store = tokio::task::spawn_blocking(move || Store::open(&path, &backups))
-            .await
-            .map_err(|_| Error::internal("opening the database panicked"))??;
+        let store = tokio::task::spawn_blocking(move || {
+            store::prepare_backup_dir(&backups)?;
+            Store::open(&path, &backups)
+        })
+        .await
+        .map_err(|_| Error::internal("opening the database panicked"))??;
 
         let setup_required = store.read(|conn| Ok(store::user_count(conn)? == 0)).await?;
         let setup_token = setup_required.then(|| random_secret("dps_")).transpose()?;

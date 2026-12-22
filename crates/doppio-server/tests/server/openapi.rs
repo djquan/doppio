@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use serde_json::Value;
@@ -91,16 +92,20 @@ fn breaking_changes(released: &Value, current: &Value) -> Vec<String> {
                 found.push(format!("{label} is gone"));
                 continue;
             }
-            let successes = |op: &Value| -> Vec<String> {
-                let mut statuses: Vec<_> = object(&op["responses"])
-                    .filter(|(status, _)| status.starts_with('2'))
-                    .map(|(status, reply)| format!("{status} {}", reply["content"]))
-                    .collect();
-                statuses.sort();
-                statuses
+            let answers = |op: &Value| -> Vec<(String, Value)> {
+                object(&op["responses"])
+                    .map(|(status, reply)| (status.clone(), reply["content"].clone()))
+                    .collect()
             };
-            if successes(old) != successes(new) {
+            let (before, now) = (answers(old), answers(new));
+            let new_success = now
+                .iter()
+                .any(|answer| answer.0.starts_with('2') && !before.contains(answer));
+            if new_success || before.iter().any(|answer| !now.contains(answer)) {
                 found.push(format!("{label} answers something else"));
+            }
+            if old["security"] != new["security"] {
+                found.push(format!("{label} is authenticated in another way"));
             }
             if old["requestBody"] != new["requestBody"] {
                 found.push(format!("{label} takes another body"));
@@ -110,7 +115,7 @@ fn breaking_changes(released: &Value, current: &Value) -> Vec<String> {
                 let kept = parameters(new).into_iter().any(|now| {
                     now["name"] == before["name"]
                         && now["in"] == before["in"]
-                        && now["schema"]["type"] == before["schema"]["type"]
+                        && without_words(&now["schema"]) == without_words(&before["schema"])
                 });
                 if !kept {
                     found.push(format!("{label} lost or changed {}", before["name"]));
@@ -126,18 +131,49 @@ fn breaking_changes(released: &Value, current: &Value) -> Vec<String> {
             }
         }
     }
+    let (sent, received) = (
+        used_by(current, "requestBody"),
+        used_by(current, "responses"),
+    );
     for (name, old) in object(&released["components"]["schemas"]) {
         let new = &current["components"]["schemas"][name];
         if new.is_null() {
             found.push(format!("{name} is gone"));
         } else {
-            compare_schemas(name, old, new, name.ends_with("Request"), &mut found);
+            let role = (sent.contains(name), received.contains(name));
+            compare_schemas(name, old, new, role, &mut found);
         }
     }
     found
 }
 
-fn compare_schemas(name: &str, old: &Value, new: &Value, sent: bool, found: &mut Vec<String>) {
+/// The schemas that every operation's `part` refers to, also through other schemas.
+fn used_by(doc: &Value, part: &str) -> BTreeSet<String> {
+    let mut refs = Vec::new();
+    for (_, item) in object(&doc["paths"]) {
+        for (_, op) in object(item) {
+            collect_refs(&op[part], &mut refs);
+        }
+    }
+    let mut used = BTreeSet::new();
+    while let Some(target) = refs.pop() {
+        if let Some(name) = target.strip_prefix("#/components/schemas/")
+            && used.insert(name.to_owned())
+        {
+            collect_refs(&doc["components"]["schemas"][name], &mut refs);
+        }
+    }
+    used
+}
+
+/// A schema can be sent, received or both, such as an anchor.
+fn compare_schemas(
+    name: &str,
+    old: &Value,
+    new: &Value,
+    (sent, received): (bool, bool),
+    found: &mut Vec<String>,
+) {
     for (field, before) in object(&old["properties"]) {
         let now = &new["properties"][field];
         if now.is_null() {
@@ -155,14 +191,14 @@ fn compare_schemas(name: &str, old: &Value, new: &Value, sent: bool, found: &mut
         }
     }
     let (needed_before, needed_now) = (items(&old["required"]), items(&new["required"]));
-    let (from, to, what) = if sent {
-        (needed_now, needed_before, "now needs")
-    } else {
-        (needed_before, needed_now, "no longer always has")
-    };
-    for field in from {
-        if !to.contains(&field) {
-            found.push(format!("{name} {what} {field}"));
+    for field in needed_now.iter().filter(|_| sent) {
+        if !needed_before.contains(field) {
+            found.push(format!("{name} now needs {field}"));
+        }
+    }
+    for field in needed_before.iter().filter(|_| received) {
+        if !needed_now.contains(field) {
+            found.push(format!("{name} no longer always has {field}"));
         }
     }
 }
@@ -245,6 +281,36 @@ fn the_comparison_sees_what_breaks_a_client_and_allows_what_does_not() {
         1
     );
     assert_eq!(
+        broken(&|doc| doc["components"]["schemas"]["Anchor"]["required"]
+            .as_array_mut()
+            .expect("a list")
+            .push("page".into())),
+        1,
+        "an anchor is sent inside a request"
+    );
+    let sync = "/paths/~1api~1v1~1sync/get";
+    assert_eq!(broken(&remove(format!("{sync}/responses"), "410")), 1);
+    assert_eq!(
+        broken(&|doc| {
+            doc["paths"]["/api/v1/sync"]["get"]["security"]
+                .as_array_mut()
+                .expect("a list")
+                .pop();
+        }),
+        1
+    );
+    assert_eq!(
+        broken(&|doc| {
+            let list = &mut doc["paths"]["/api/v1/documents"]["get"]["parameters"];
+            let place = list
+                .as_array_mut()
+                .and_then(|all| all.iter_mut().find(|one| one["name"] == "location"))
+                .expect("the parameter");
+            place["schema"] = serde_json::json!({"$ref": "#/components/schemas/ContentState"});
+        }),
+        1
+    );
+    assert_eq!(
         broken(&|doc| {
             let schemas = &mut doc["components"]["schemas"];
             schemas["Document"]["properties"]["saved_at"] = serde_json::json!({"type": "integer"});
@@ -252,6 +318,7 @@ fn the_comparison_sees_what_breaks_a_client_and_allows_what_does_not() {
                 .as_array_mut()
                 .expect("a list")
                 .push("newsletter".into());
+            schemas["Anchor"]["properties"]["page"] = serde_json::json!({"type": "integer"});
             doc["paths"]["/api/v1/newsletters"] = serde_json::json!({"get": {}});
         }),
         0

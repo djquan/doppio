@@ -1,6 +1,6 @@
 import { settle, STATUS, USER, type ApiFailure } from '../api/client.ts';
 import type { User } from '../api/types.ts';
-import { deleteReplica, type Trouble } from '../replica/db.ts';
+import { deleteReplica, unsentIn, type Trouble } from '../replica/db.ts';
 import { closeReplica, openUserReplica, type Replica } from '../replica/replica.ts';
 import { syncContent, sweepImages, DEFAULT_BUDGET, IMAGE_CACHE } from '../sync/content.ts';
 import { createEngine, type Engine, type SyncStatus } from '../sync/engine.ts';
@@ -234,6 +234,19 @@ export const join = (code: string, username: string, password: string) =>
 export async function pendingCount(): Promise<number> {
   if (!app.user || !app.replica) return 0;
   return (await app.replica.db.count('outbox')) + draftsOf(app.user.id).length;
+}
+
+/** Changes that wait in a local copy this version cannot open. */
+export async function unsentHere(): Promise<number> {
+  const user = cachedUser();
+  return user ? (await unsentIn(user.id)) : 0;
+}
+
+/** Give up a local copy that a newer version made. What is being typed is kept apart and stays. */
+export async function startOver(): Promise<void> {
+  const user = cachedUser();
+  if (user) await deleteReplica(user.id);
+  location.reload();
 }
 
 /** Delete someone's local copy and the images nobody else in this browser needs. */

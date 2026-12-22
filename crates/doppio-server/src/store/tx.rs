@@ -3,8 +3,8 @@ use rusqlite::{Connection, Transaction};
 use crate::error::Result;
 
 /// The next revision of one user's counter. Every write to a synced row needs one, it is spent
-/// by the write, and only `WriteTx::bump` makes it. Migration 0002 makes the database refuse a
-/// row stamped with anything else.
+/// by the write, and only `WriteTx::bump` makes it. The database refuses a row stamped
+/// with anything else.
 #[derive(Debug)]
 #[must_use = "a revision that no row carries is a gap in the user's counter"]
 pub struct Rev(i64);

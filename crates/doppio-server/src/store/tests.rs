@@ -242,6 +242,33 @@ fn an_upgrade_does_not_start_without_a_copy() {
 }
 
 #[test]
+fn a_copy_that_fails_leaves_nothing_on_the_disk() {
+    use std::os::unix::fs::FileExt;
+
+    let dir = Dir::new();
+    let conn = Connection::open(dir.database()).expect("a database");
+    conn.execute_batch(
+        "CREATE TABLE t (x BLOB);
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+         INSERT INTO t SELECT randomblob(3000) FROM n;",
+    )
+    .expect("some pages");
+    drop(conn);
+    std::fs::create_dir_all(dir.backups()).expect("the directory");
+    let killed = dir.backups().join("doppio-2026-01-01.part");
+    std::fs::write(&killed, "left by a process that was killed").expect("an unfinished copy");
+    let file = std::fs::File::options()
+        .write(true)
+        .open(dir.database())
+        .expect("the file");
+    let size = file.metadata().expect("its size").len();
+    file.write_all_at(&[0xff; 4096], size / 2 / 4096 * 4096)
+        .expect("damage in the middle");
+    back_up_daily(&dir.database(), &dir.backups(), 1_798_000_000_000).expect_err("a failure");
+    assert_eq!(dir.backup_files(), Vec::<PathBuf>::new());
+}
+
+#[test]
 fn daily_copies_are_made_once_a_day_and_the_oldest_go() {
     const DAY: i64 = 24 * 60 * 60 * 1000;
     let dir = with_library();

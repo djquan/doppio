@@ -33,7 +33,8 @@ test('the actions take the place of the date on hover and on keyboard focus, and
   await row.hover();
   await expect(when).toHaveCSS('opacity', '0');
   await expect(row.locator('.acts')).toHaveCSS('opacity', '1');
-  expect(right((await archive.boundingBox())!)).toBeCloseTo(right((await when.boundingBox())!), -1);
+  const icon = (await archive.locator('svg').boundingBox())!;
+  expect(Math.abs(right(icon) - right((await when.boundingBox())!))).toBeLessThan(4);
   expect(await box(page, `${ROW} .open`)).toEqual(before);
 
   await page.mouse.move(0, 0);
@@ -43,10 +44,11 @@ test('the actions take the place of the date on hover and on keyboard focus, and
   await expect(row.locator('.acts')).toHaveCSS('opacity', '1');
 });
 
-test('an unread title is bold but the ellipsis that cuts the line is not', async ({ page, fx }) => {
+test('the ellipsis that cuts a line looks like the excerpt, not like the title', async ({ page, fx }) => {
   await signInThroughTheUi(page, fx, 'dan');
   const line = page.locator(`${ROW}.unseen .open`).first();
   await expect(line).toHaveCSS('text-overflow', 'ellipsis');
-  await expect(line).toHaveCSS('font-weight', '450');
+  const look = (el: Element) => [getComputedStyle(el).color, getComputedStyle(el).fontWeight];
+  expect(await line.evaluate(look)).toEqual(await line.locator('.excerpt').evaluate(look));
   await expect(line.locator('.title')).toHaveCSS('font-weight', '650');
 });

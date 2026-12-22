@@ -73,13 +73,15 @@
 
   @media (min-width: 900px) {
     .row { grid-template-columns: minmax(0, 1fr) 12rem 3.5rem 5.5rem; grid-template-areas: 'open meta when acts'; padding: 0.15rem 1.1rem; min-height: 2.75rem; }
-    .open { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-    .excerpt { display: inline; color: var(--steel); margin-left: 0.8rem; }
+    /* The ellipsis is drawn in the style of the line, so the line is styled as the excerpt. */
+    .open { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--steel); font-weight: 400; }
+    .title { color: var(--ink); font-weight: 450; }
+    .excerpt { display: inline; margin-left: 0.8rem; }
     .meta { display: contents; }
     .site { grid-area: meta; }
     .when { grid-area: when; text-align: right; }
     .state { display: none; }
-    .acts { justify-content: end; }
+    .acts { justify-content: end; margin-right: -0.75rem; }
     .row.unseen::before { top: 50%; margin-top: -0.2rem; }
   }
   /* With a mouse, the actions wait behind the date and take its place. */

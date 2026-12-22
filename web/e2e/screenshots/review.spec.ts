@@ -2,12 +2,25 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { test, type Page } from '@playwright/test';
 import { startFixture, type Fixture } from '../support/fixture.ts';
+import { changeDocument } from '../support/library.ts';
 
 const out = resolve(import.meta.dirname, '../../screenshots-review');
 mkdirSync(out, { recursive: true });
 
 let fx: Fixture;
-test.beforeAll(async () => void (fx = await startFixture()));
+let failedSaved: string;
+let failedFed: string;
+test.beforeAll(async () => {
+  fx = await startFixture();
+  const fail = (title: string, body: boolean) => {
+    const { id } = [...fx.library.sim.documents.values()].find((r) => r.value.title === title)!.value;
+    changeDocument(fx.library, id, { content_state: 'failed' });
+    if (!body) fx.library.contents.delete(id);
+    return id;
+  };
+  failedSaved = fail('A short note about short notes', false);
+  failedFed = fail('Water is an ingredient', true);
+});
 test.afterAll(async () => fx.stop());
 
 const sizes = [
@@ -53,7 +66,7 @@ for (const scheme of ['light', 'dark'] as const) {
       const page = await ctx.newPage();
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(e.message));
-      page.on('console', (m) => m.type() === 'error' && !m.text().includes('401') && errors.push(m.text()));
+      page.on('console', (m) => m.type() === 'error' && !/401|404/.test(m.text()) && errors.push(m.text()));
       const shot = async (name: string) => {
         await settle(page);
         await page.screenshot({ path: `${out}/${name}-${scheme}-${size.name}.png` });
@@ -68,6 +81,10 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.getByRole('heading', { name: 'Inbox' }).waitFor();
       await page.getByText('The case for slow software').waitFor();
       await shot('list');
+      if (!size.touch) {
+        await page.locator('.list .row').nth(1).hover();
+        await shot('list-hover');
+      }
 
       await page.goto(`${fx.url}/#/feed`);
       await page.getByText('Slow Reader Weekly').first().waitFor();
@@ -97,6 +114,17 @@ for (const scheme of ['light', 'dark'] as const) {
         await page.waitForTimeout(500);
         await shot('reader-selection');
       }
+
+      await page.goto(`${fx.url}/#/read/${failedSaved}`);
+      await page.getByText('The page could not be fetched.').waitFor();
+      await shot('reader-failed');
+      await page.goto(`${fx.url}/#/read/${failedFed}`);
+      await page.getByText('this is what the feed sent').waitFor();
+      await shot('reader-failed-feed');
+
+      await page.goto(`${fx.url}/?title=${encodeURIComponent('How ink is made')}&text=${encodeURIComponent('https://example.org/ink')}#/inbox`);
+      await page.getByRole('dialog', { name: 'Save a link' }).waitFor();
+      await shot('save-shared');
 
       if (errors.length) throw new Error(errors.join('\n'));
       await ctx.close();

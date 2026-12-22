@@ -87,11 +87,16 @@ async fn a_quote_found_at_its_utf16_anchor_is_stored_anchored() {
     assert_eq!(reply.json["anchor"]["start"], start);
     assert_eq!(reply.json["anchor"]["end"], end);
     assert_eq!(reply.json["anchor"]["content_id"], w.content_id);
-    assert_eq!(reply.json["anchor"]["prefix"], "then the ");
+    assert!(
+        reply.json["anchor"]["prefix"]
+            .as_str()
+            .unwrap()
+            .ends_with("then the ")
+    );
 }
 
 #[tokio::test]
-async fn a_quote_that_is_not_at_its_anchor_is_stored_unanchored_not_refused() {
+async fn offsets_that_miss_the_quote_are_corrected_by_searching_for_it() {
     let w = world().await;
     let (start, end) = utf16_range(TEXT, "quick brown fox");
     let cases = [
@@ -99,7 +104,7 @@ async fn a_quote_that_is_not_at_its_anchor_is_stored_unanchored_not_refused() {
         json!({"content_id": w.content_id, "start": end, "end": start, "prefix": "", "suffix": ""}),
         json!({"content_id": w.content_id, "start": 0, "end": 99999, "prefix": "", "suffix": ""}),
         json!({"content_id": w.content_id, "start": -4, "end": 3, "prefix": "", "suffix": ""}),
-        json!({"content_id": w.content_id + 1000, "start": start, "end": end, "prefix": "", "suffix": ""}),
+        json!({"content_id": w.content_id + 1000, "start": 5, "end": 9, "prefix": "", "suffix": ""}),
     ];
     for anchor in cases {
         let reply = w
@@ -110,9 +115,26 @@ async fn a_quote_that_is_not_at_its_anchor_is_stored_unanchored_not_refused() {
             )
             .await;
         assert_eq!(reply.status, StatusCode::CREATED, "{anchor}");
-        assert_eq!(reply.json["anchor"], Value::Null, "{anchor}");
-        assert_eq!(reply.json["quote"], "quick brown fox");
+        assert_eq!(reply.json["anchor"]["start"], start, "{anchor}");
+        assert_eq!(reply.json["anchor"]["end"], end, "{anchor}");
+        assert_eq!(reply.json["anchor"]["content_id"], w.content_id, "{anchor}");
     }
+}
+
+#[tokio::test]
+async fn a_quote_that_is_nowhere_in_the_body_is_stored_unanchored_not_refused() {
+    let w = world().await;
+    let anchor = json!({"content_id": w.content_id, "start": 0, "end": 5, "prefix": "", "suffix": ""});
+    let reply = w
+        .alice
+        .put(
+            &format!("/highlights/{}", Uuid::now_v7()),
+            &create(&w, "a sentence this article never said", Some(anchor)),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED);
+    assert_eq!(reply.json["anchor"], Value::Null);
+    assert_eq!(reply.json["quote"], "a sentence this article never said");
 }
 
 #[tokio::test]

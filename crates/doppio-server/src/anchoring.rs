@@ -1,82 +1,44 @@
-//! Checks that a highlight's quote sits where its anchor says.
+//! Finds where a highlight's quote sits in a body.
 //!
-//! This is the one place that will call `doppio_ingest::anchor::{slice, locate}`. Until it
-//! does, an anchor is kept only when the quote is exactly at its offsets, and anything else
-//! is stored unanchored. The highlight is never refused.
+//! The offsets a client sends are trusted only when the quote is exactly there. Otherwise the
+//! quote is searched for, with its context to choose between repeats, so a highlight made on
+//! an older body still anchors to the current one. A quote that cannot be found is stored
+//! unanchored. The highlight is never refused.
+
+use doppio_ingest::anchor::{Span, context, locate, slice};
 
 use crate::api::types::Anchor;
 
-const CONTEXT_UNITS: usize = 32;
-
-/// The anchor to store for `quote`, or `None` to store it unanchored.
-pub fn resolve(text: &str, quote: &str, anchor: &Anchor) -> Option<Anchor> {
-    let start = usize::try_from(anchor.start).ok()?;
-    let end = usize::try_from(anchor.end).ok()?;
-    if start >= end || slice_utf16(text, start, end)? != quote {
-        return None;
-    }
+/// The anchor to store for `quote` in the body `content_id`, whose canonical text is `text`,
+/// or `None` to store it unanchored.
+pub fn resolve(text: &str, content_id: i64, quote: &str, given: &Anchor) -> Option<Anchor> {
+    let exact = (given.content_id == content_id)
+        .then(|| {
+            let span = Span {
+                start: usize::try_from(given.start).ok()?,
+                end: usize::try_from(given.end).ok()?,
+            };
+            (span.start < span.end && slice(text, span) == Some(quote)).then_some(span)
+        })
+        .flatten();
+    let span = exact.or_else(|| locate(text, quote, &given.prefix, &given.suffix))?;
+    let (prefix, suffix) = context(text, span);
     Some(Anchor {
-        content_id: anchor.content_id,
-        start: anchor.start,
-        end: anchor.end,
-        prefix: tail_units(&anchor.prefix),
-        suffix: head_units(&anchor.suffix),
+        content_id,
+        start: i64::try_from(span.start).ok()?,
+        end: i64::try_from(span.end).ok()?,
+        prefix,
+        suffix,
     })
-}
-
-/// The text between two UTF-16 offsets, or `None` if they are out of range or split a pair.
-fn slice_utf16(text: &str, start: usize, end: usize) -> Option<&str> {
-    let (mut units, mut from, mut to) = (0, None, None);
-    for (index, ch) in text.char_indices() {
-        if units == start {
-            from = Some(index);
-        }
-        if units == end {
-            to = Some(index);
-            break;
-        }
-        units += ch.len_utf16();
-    }
-    if from.is_none() && units == start {
-        from = Some(text.len());
-    }
-    if to.is_none() && units == end {
-        to = Some(text.len());
-    }
-    text.get(from?..to?)
-}
-
-fn head_units(text: &str) -> String {
-    let mut units = 0;
-    text.chars()
-        .take_while(|ch| {
-            units += ch.len_utf16();
-            units <= CONTEXT_UNITS
-        })
-        .collect()
-}
-
-fn tail_units(text: &str) -> String {
-    let mut units = 0;
-    let mut kept: Vec<char> = text
-        .chars()
-        .rev()
-        .take_while(|ch| {
-            units += ch.len_utf16();
-            units <= CONTEXT_UNITS
-        })
-        .collect();
-    kept.reverse();
-    kept.into_iter().collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn anchor(start: i64, end: i64) -> Anchor {
+    fn anchor(content_id: i64, start: i64, end: i64) -> Anchor {
         Anchor {
-            content_id: 1,
+            content_id,
             start,
             end,
             prefix: String::new(),
@@ -86,31 +48,38 @@ mod tests {
 
     #[test]
     fn offsets_count_utf16_units_not_bytes_or_chars() {
-        let text = "a😀b cat";
-        assert!(resolve(text, "cat", &anchor(5, 8)).is_some());
-        assert!(resolve(text, "cat", &anchor(4, 7)).is_none());
-        assert!(resolve(text, "😀", &anchor(1, 3)).is_some());
+        let text = "a\u{1f600}b cat";
+        assert_eq!(resolve(text, 1, "cat", &anchor(1, 5, 8)).map(|a| a.start), Some(5));
+        assert_eq!(resolve(text, 1, "\u{1f600}", &anchor(1, 1, 3)).map(|a| a.end), Some(3));
     }
 
     #[test]
-    fn an_offset_inside_a_surrogate_pair_is_unanchored() {
-        assert!(resolve("a😀b", "b", &anchor(2, 4)).is_none());
-        assert!(resolve("a😀b", "😀", &anchor(1, 2)).is_none());
+    fn wrong_offsets_are_corrected_by_searching_for_the_quote() {
+        let found = resolve("one two three", 2, "three", &anchor(2, 0, 5)).expect("found");
+        assert_eq!((found.start, found.end, found.content_id), (8, 13, 2));
+        assert_eq!(found.prefix, "one two ");
     }
 
     #[test]
-    fn the_end_of_the_text_is_a_valid_offset() {
-        assert!(resolve("abc", "c", &anchor(2, 3)).is_some());
-        assert!(resolve("abc", "c", &anchor(2, 4)).is_none());
+    fn a_highlight_from_an_older_body_is_moved_to_the_current_one() {
+        let mut old = anchor(1, 4, 7);
+        old.prefix = "the ".into();
+        let found = resolve("a new intro. the end of it", 9, "end", &old).expect("found");
+        assert_eq!((found.content_id, found.start, found.end), (9, 17, 20));
+    }
+
+    #[test]
+    fn a_quote_that_is_not_in_the_text_stays_unanchored() {
+        assert!(resolve("abc", 1, "zzz", &anchor(1, 0, 3)).is_none());
+        assert!(resolve("abc", 1, "c", &anchor(1, 2, 400)).is_some());
+        assert!(resolve("abc", 1, "c", &anchor(1, -3, 1)).is_some());
     }
 
     #[test]
     fn context_is_cut_to_32_units_on_a_character_boundary() {
-        let mut a = anchor(0, 1);
-        a.prefix = "x".repeat(40);
-        a.suffix = "😀".repeat(20);
-        let kept = resolve("q", "q", &a).expect("anchored");
-        assert_eq!(kept.prefix.len(), 32);
-        assert_eq!(kept.suffix.chars().count(), 16);
+        let text = format!("{}q{}", "x".repeat(40), "\u{1f600}".repeat(20));
+        let found = resolve(&text, 1, "q", &anchor(1, 40, 41)).expect("anchored");
+        assert_eq!(found.prefix.len(), 32);
+        assert_eq!(found.suffix.chars().count(), 16);
     }
 }

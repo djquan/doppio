@@ -168,9 +168,9 @@ pub fn put_highlight(
         .ok_or_else(Error::not_found)?;
 
     let anchor = match &new.anchor {
-        Some(anchor) if anchor.content_id == content_id => text_of(tx.conn(), content_id)?
-            .and_then(|text| anchoring::resolve(&text, &new.quote, anchor)),
-        _ => None,
+        Some(given) => text_of(tx.conn(), content_id)?
+            .and_then(|text| anchoring::resolve(&text, content_id, &new.quote, given)),
+        None => None,
     };
 
     let rev = tx.bump(&user)?.get();

@@ -42,6 +42,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0003_lookups.sql"),
     include_str!("../../migrations/0004_released.sql"),
     include_str!("../../migrations/0005_own_pages.sql"),
+    include_str!("../../migrations/0006_revision_gaps.sql"),
 ];
 
 const READERS: usize = 4;
@@ -75,6 +76,7 @@ impl Store {
              PRAGMA busy_timeout = 5000;",
         )?;
         migrate(&mut writer)?;
+        skip_revisions(&mut writer)?;
 
         let readers = (0..READERS)
             .map(|_| open_reader(path))
@@ -175,6 +177,23 @@ fn migrate(conn: &mut Connection) -> Result<()> {
         tx.execute_batch(&format!("PRAGMA user_version = {}", index + 1))?;
         tx.commit()?;
     }
+    Ok(())
+}
+
+/// Moves every user's counter ahead by a random step and records the gap. Two runs that start
+/// from the same backup then hand out different revisions, so `sync_page` can tell a device
+/// that saw the other one.
+fn skip_revisions(conn: &mut Connection) -> Result<()> {
+    let mut bytes = [0u8; 4];
+    getrandom::fill(&mut bytes).map_err(|err| Error::internal(err.to_string()))?;
+    let step = i64::from(u32::from_le_bytes(bytes)) + 2;
+    let tx = conn.transaction()?;
+    tx.execute(
+        "INSERT INTO revision_gaps (user_id, after, until) SELECT id, rev, rev + ?1 FROM users",
+        [step],
+    )?;
+    tx.execute("UPDATE users SET rev = rev + ?1", [step])?;
+    tx.commit()?;
     Ok(())
 }
 

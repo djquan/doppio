@@ -178,10 +178,16 @@ impl TestServer {
     }
 
     /// Stops the server and keeps the data directory, then starts it again on the same files.
-    pub async fn restart(&mut self) {
+    /// Stops the server and returns the path of its database, for a test to copy or replace.
+    pub async fn stop(&mut self) -> PathBuf {
         if let Some(server) = self.server.take() {
             server.stop().await.expect("the server stops");
         }
+        self.config.database_path()
+    }
+
+    pub async fn restart(&mut self) {
+        self.stop().await;
         self.server = Some(
             Server::start_with(self.config.clone(), self.runtime.clone())
                 .await

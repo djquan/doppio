@@ -64,7 +64,7 @@ Each user has a counter, `users.rev`. A write to a synced row increments it and 
 - If the person deleted the temporary row before the create was sent, they took it back. The client drops everything queued for that row, so the delete never reaches the document or subscription that was already there.
 - The web app syncs when it opens, regains focus or changes something, and once a minute. While a page it knows of is `pending`, it also looks again after 1, 2, 4, 8, 16 and 32 seconds.
 - A highlight for a document that was deleted meanwhile brings the document back, because it may have been made offline. If the person has the page again under another id, the highlight joins that one. If the body is gone, the page is fetched again and the highlight is placed in it.
-- A cursor ahead of the server (after restoring a backup) gets a 410, and the client bootstraps again. Its outbox survives.
+- A cursor this library never handed out gets a 410, and the client bootstraps again. Its outbox survives. That happens after an older backup is restored. To tell such a cursor from its own, the server moves every counter ahead by a random step when it starts, and records the gap in `revision_gaps`. A cursor inside a gap, or ahead of the counter, came from the lost state.
 
 ## Background work
 

@@ -61,7 +61,13 @@ pub fn sync_page(conn: &Connection, user_id: Uuid, cursor: i64, limit: usize) ->
     let current: i64 = conn.query_row("SELECT rev FROM users WHERE id = ?1", [&user], |row| {
         row.get(0)
     })?;
-    if cursor > current {
+    let skipped: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM revision_gaps
+                        WHERE user_id = ?1 AND after < ?2 AND until > ?2)",
+        params![user, cursor],
+        |row| row.get(0),
+    )?;
+    if cursor > current || skipped {
         return Err(Error::cursor_gone());
     }
     let fetch = i64::try_from(limit + 1).unwrap_or(i64::MAX);

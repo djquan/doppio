@@ -30,6 +30,13 @@ Phones install the app and work offline only over HTTPS, because browsers requir
 
 To back up, stop the container and copy `doppio.db`, or run `sqlite3 doppio.db ".backup copy.db"` while it runs. Copying the file alone while it runs can miss recent changes. The `images` directory is a cache and needs no backup.
 
+To restore a backup:
+
+1. Stop the container.
+2. Delete `doppio.db-wal` and `doppio.db-shm` if they exist. They belong to the old database and can damage the restored one.
+3. Put the backup in place as `doppio.db`, owned by the user the container runs as.
+4. Start the container. Each device notices on its next sync and loads the library again. Changes a device had not sent yet are kept.
+
 ## Develop
 
 ```sh

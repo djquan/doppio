@@ -242,6 +242,59 @@ async fn a_cursor_ahead_of_the_server_is_a_410() {
 }
 
 #[tokio::test]
+async fn a_device_that_saw_more_than_a_restored_backup_holds_is_told_to_start_over() {
+    let mut server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let save = async |server: &TestServer, count: usize| {
+        for n in 0..count {
+            add_saved_document(
+                &server.store(),
+                alice.id,
+                &format!("page {n}"),
+                "text",
+                Location::Inbox,
+            )
+            .await;
+        }
+    };
+    let sync = async |server: &TestServer, cursor: i64| {
+        let reply = server
+            .raw(reqwest::Method::GET, &format!("/sync?cursor={cursor}"))
+            .bearer_auth(&alice.token)
+            .send()
+            .await
+            .unwrap();
+        let status = reply.status();
+        (status, reply.json::<Value>().await.unwrap())
+    };
+    save(&server, 2).await;
+    let old_phone = sync(&server, 0).await.1["cursor"].as_i64().unwrap();
+
+    let database = server.stop().await;
+    let backup = database.with_extension("backup");
+    std::fs::copy(&database, &backup).unwrap();
+    server.restart().await;
+    let (status, page) = sync(&server, old_phone).await;
+    assert_eq!(status, StatusCode::OK, "a plain restart costs nothing");
+    assert_eq!(page["changes"], json!([]));
+
+    save(&server, 3).await;
+    let phone = sync(&server, old_phone).await.1["cursor"].as_i64().unwrap();
+    server.stop().await;
+    std::fs::copy(&backup, &database).unwrap();
+    server.restart().await;
+    save(&server, 7).await;
+
+    let (status, body) = sync(&server, phone).await;
+    assert_eq!(status, StatusCode::GONE, "{body}");
+    let (status, page) = sync(&server, old_phone).await;
+    assert_eq!(status, StatusCode::OK, "this one saw nothing that was lost");
+    assert_eq!(page["changes"].as_array().unwrap().len(), 7);
+    let (_, page) = sync(&server, 0).await;
+    assert_eq!(page["changes"].as_array().unwrap().len(), 9);
+}
+
+#[tokio::test]
 async fn revisions_belong_to_each_user_so_one_users_cursor_means_nothing_to_another() {
     let server = TestServer::start().await;
     let alice = server.admin("alice").await;

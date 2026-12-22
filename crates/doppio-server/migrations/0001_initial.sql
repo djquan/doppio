@@ -51,7 +51,9 @@ CREATE TABLE contents (
 CREATE VIRTUAL TABLE contents_fts USING fts5 (
     title, text,
     content = 'contents', content_rowid = 'id',
-    tokenize = "porter unicode61 remove_diacritics 2"
+    tokenize = "porter unicode61 remove_diacritics 2",
+    -- A prefix query on the last word, as typed so far, reads one list instead of every longer word.
+    prefix = '2 3'
 );
 CREATE TRIGGER contents_fts_insert AFTER INSERT ON contents BEGIN
     INSERT INTO contents_fts (rowid, title, text) VALUES (new.id, new.title, new.text);
@@ -189,7 +191,8 @@ CREATE UNIQUE INDEX highlights_external ON highlights (user_id, source, external
 CREATE VIRTUAL TABLE highlights_fts USING fts5 (
     quote, note,
     content = 'highlights', content_rowid = 'seq',
-    tokenize = "porter unicode61 remove_diacritics 2"
+    tokenize = "porter unicode61 remove_diacritics 2",
+    prefix = '2 3'
 );
 CREATE TRIGGER highlights_fts_insert AFTER INSERT ON highlights BEGIN
     INSERT INTO highlights_fts (rowid, quote, note) VALUES (new.seq, new.quote, new.note);

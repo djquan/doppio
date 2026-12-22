@@ -114,6 +114,10 @@ All paths are under `/api/v1`. Times are integer milliseconds since the Unix epo
 | `GET /search` | Full text over documents and highlights |
 | `GET /images/{signature}/{url}` | Image proxy |
 
+## Search
+
+SQLite FTS5 over bodies (title weighted above text) and over highlights, ranked by bm25. Whatever a person types is cut into letters and digits and each word is quoted, so no input is a syntax error. The last word matches as a prefix once it has two characters, which the index answers from prefix lists. Ranking looks at the 5,000 newest matching bodies, so a word that is in most of a large library stays fast and still shows recent articles first.
+
 ## Budgets
 
 Checked by `scripts/bench.sh` against 50,000 documents and 20,000 highlights.

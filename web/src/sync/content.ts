@@ -1,6 +1,6 @@
 import { settle, type Api } from '../api/client.ts';
 import type { Document } from '../api/types.ts';
-import type { ContentRow } from '../replica/db.ts';
+import { imagesInUse, type ContentRow } from '../replica/db.ts';
 import type { Replica } from '../replica/replica.ts';
 
 export const DEFAULT_BUDGET = 200;
@@ -59,29 +59,76 @@ export async function protectedDocuments(r: Replica, now: number): Promise<Set<s
   return out;
 }
 
-export interface ContentDeps {
+export interface ImageDeps {
+  fetchImage?: (url: string) => Promise<Response>;
+  caches?: CacheStorage;
+  /** Images Doppio said it cannot get. They are not asked for again until the app opens anew. */
+  refused?: Set<string>;
+}
+
+export interface ContentDeps extends ImageDeps {
   budget: number;
   now?: () => number;
-  fetchImage?: (url: string) => Promise<unknown>;
-  caches?: CacheStorage;
   online?: () => boolean;
+}
+
+const imageKey = (url: string) => {
+  const { pathname, search } = new URL(url, 'http://any');
+  return pathname + search;
+};
+
+/**
+ * Store the images that are missing on this device. The page does this and not the worker, which
+ * does not see the first visit. Anything but an image or Doppio's own error ends the round, and
+ * the next sync tries again.
+ */
+export async function keepImages(urls: Iterable<string>, deps: ImageDeps): Promise<void> {
+  const { fetchImage, refused = new Set() } = deps;
+  const cache = await deps.caches?.open(IMAGE_CACHE);
+  if (!cache || !fetchImage) return;
+  const have = new Set((await cache.keys()).map((r) => imageKey(r.url)));
+  const queue = [...new Set(urls)].filter((u) => !have.has(imageKey(u)) && !refused.has(u));
+  const worker = async () => {
+    for (let url = queue.shift(); url; url = queue.shift()) {
+      try {
+        const response = await fetchImage(url);
+        if (response.ok && response.headers.get('content-type')?.startsWith('image/')) {
+          await cache.put(url, response);
+          continue;
+        }
+        const told = await settle(response.json().then((error: unknown) => ({ error, response })));
+        if (!told.ok && (told.failure.code === 'not_found' || told.failure.code === 'upstream')) refused.add(url);
+        else queue.length = 0;
+      } catch {
+        queue.length = 0;
+      }
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+}
+
+/** Drop stored images that no library in this browser shows any more, whoever it belongs to. */
+export async function sweepImages(storage: CacheStorage | undefined): Promise<void> {
+  if (!(await storage?.has(IMAGE_CACHE))) return;
+  const used = new Set([...(await imagesInUse())].map(imageKey));
+  const cache = await storage!.open(IMAGE_CACHE);
+  for (const request of await cache.keys()) if (!used.has(imageKey(request.url))) await cache.delete(request);
 }
 
 /** Why there is no body: no answer from the server, or it has none. */
 export type NoBody = 'offline' | 'missing';
 
-async function store(r: Replica, api: Api, id: string, now: number, fetchImage: ContentDeps['fetchImage']): Promise<ContentRow | NoBody> {
+async function store(r: Replica, api: Api, id: string, now: number): Promise<ContentRow | NoBody> {
   const res = await settle<{ document_id: string; content_id: number; html: string }>(
     api.GET('/api/v1/documents/{id}/content', { params: { path: { id } } }),
     { content_id: 'number', html: 'string' },
   );
   if (!res.ok) return res.failure.status === 'network' ? 'offline' : 'missing';
-  const images = imagesIn(res.data.html);
   const row: ContentRow = {
     document_id: id,
     content_id: res.data.content_id,
     html: res.data.html,
-    images,
+    images: imagesIn(res.data.html),
     fetched_at: now,
     opened_at: 0,
   };
@@ -89,7 +136,6 @@ async function store(r: Replica, api: Api, id: string, now: number, fetchImage: 
   if (old) row.opened_at = old.opened_at;
   await r.db.put('content', row);
   r.bus.emit(['content']);
-  await Promise.all(images.map((u) => fetchImage?.(u)?.catch(() => undefined)));
   return row;
 }
 
@@ -101,9 +147,10 @@ export async function ensureContent(r: Replica, api: Api, doc: Document, deps: P
     await r.db.put('content', { ...have, opened_at: now });
     return { ...have, opened_at: now };
   }
-  const got = await store(r, api, doc.id, now, deps.fetchImage);
+  const got = await store(r, api, doc.id, now);
   if (typeof got === 'string') return have ?? got;
   got.opened_at = now;
+  void keepImages(got.images, { fetchImage: deps.fetchImage, caches: globalThis.caches });
   await r.db.put('content', got);
   return got;
 }
@@ -124,20 +171,18 @@ export async function syncContent(r: Replica, api: Api, deps: ContentDeps): Prom
   const worker = async () => {
     for (let id = queue.shift(); id; id = queue.shift()) {
       if (deps.online && !deps.online()) return;
-      if ((await store(r, api, id, now, deps.fetchImage)) === 'offline') return;
+      if ((await store(r, api, id, now)) === 'offline') return;
     }
   };
   await Promise.all([worker(), worker(), worker()]);
 
   if (plan.evict.length) {
-    const evicted = new Map(cachedRows.filter((c) => plan.evict.includes(c.document_id)).map((c) => [c.document_id, c]));
     const tx = r.db.transaction('content', 'readwrite');
     for (const id of plan.evict) await tx.store.delete(id);
     await tx.done;
     r.bus.emit(['content']);
-    const stillUsed = new Set((await r.db.getAll('content')).flatMap((c) => c.images));
-    const cache = await deps.caches?.open(IMAGE_CACHE);
-    for (const row of evicted.values()) for (const url of row.images) if (!stillUsed.has(url)) await cache?.delete(url);
+    await sweepImages(deps.caches);
   }
+  if (!deps.online || deps.online()) await keepImages((await r.db.getAll('content')).flatMap((c) => c.images), deps);
   return plan;
 }

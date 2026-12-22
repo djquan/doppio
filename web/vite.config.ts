@@ -36,13 +36,20 @@ export default defineConfig({
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//],
         cleanupOutdatedCaches: true,
+        clientsClaim: true,
         runtimeCaching: [
           {
             urlPattern: ({ url }) => url.pathname.startsWith('/api/v1/images/'),
             handler: 'CacheFirst',
             options: {
               cacheName: 'doppio-images',
-              cacheableResponse: { statuses: [200] },
+              plugins: [
+                {
+                  // A proxy may answer with a page, which would then stay in the image's place.
+                  cacheWillUpdate: async ({ response }) =>
+                    response.status === 200 && response.headers.get('content-type')?.startsWith('image/') ? response : null,
+                },
+              ],
             },
           },
         ],

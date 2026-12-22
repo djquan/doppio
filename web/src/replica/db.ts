@@ -88,6 +88,24 @@ function open(userId: string, onTrouble: (t: Trouble) => void): Promise<Db> {
   });
 }
 
+/** The images shown by any library in this browser. Several people can share one. */
+export async function imagesInUse(): Promise<Set<string>> {
+  const used = new Set<string>();
+  for (const { name } of await indexedDB.databases()) {
+    if (!name?.startsWith(dbNameFor(''))) continue;
+    const db = await openDB<Schema>(name, undefined, {
+      // It was deleted just now. Making it anew would leave an empty library behind.
+      upgrade: (_db, _old, _new, tx) => tx.abort(),
+      blocking: (_current, _next, event) => (event.target as unknown as IDBDatabase).close(),
+    }).catch(() => null);
+    if (!db) continue;
+    for (const row of await db.getAll('content')) for (const url of row.images) used.add(url);
+    for (const doc of await db.getAll('documents')) if (doc.image_url) used.add(doc.image_url);
+    db.close();
+  }
+  return used;
+}
+
 export async function deleteReplica(userId: string): Promise<void> {
   await new Promise<void>((resolve) => {
     const req = indexedDB.deleteDatabase(dbNameFor(userId));

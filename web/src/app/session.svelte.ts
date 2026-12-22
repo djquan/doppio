@@ -2,7 +2,7 @@ import { settle, STATUS, USER, type ApiFailure } from '../api/client.ts';
 import type { User } from '../api/types.ts';
 import { deleteReplica, type Trouble } from '../replica/db.ts';
 import { closeReplica, openUserReplica, type Replica } from '../replica/replica.ts';
-import { syncContent, DEFAULT_BUDGET, IMAGE_CACHE } from '../sync/content.ts';
+import { syncContent, sweepImages, DEFAULT_BUDGET, IMAGE_CACHE } from '../sync/content.ts';
 import { createEngine, type Engine, type SyncStatus } from '../sync/engine.ts';
 import { createMutations, type Mutations } from '../sync/mutations.ts';
 import {
@@ -67,6 +67,8 @@ async function activate(user: User): Promise<void> {
     return;
   }
   app.trouble = null;
+  const storage = typeof caches === 'undefined' ? undefined : caches;
+  const refused = new Set<string>();
   const engine = createEngine({
     replica,
     fetch: fetchAs(user.id, () => void followUser()),
@@ -77,7 +79,8 @@ async function activate(user: User): Promise<void> {
         syncContent(r, a, {
           budget: offlineBudget(),
           fetchImage: patientFetch,
-          caches: typeof caches === 'undefined' ? undefined : caches,
+          caches: storage,
+          refused,
           online: () => navigator.onLine && app.replica === r,
         }).catch((e) => {
           if (app.replica === r) console.error('prefetch failed', e);
@@ -179,7 +182,7 @@ export async function boot(): Promise<void> {
   retrySignOut();
   const leaving = signingOut();
   if (leaving) {
-    await deleteReplica(leaving);
+    await removeLibrary(leaving);
     void finishSignOut().then((told) => told && offerSetup());
     return show(null);
   }
@@ -225,6 +228,13 @@ export async function pendingCount(): Promise<number> {
   return app.replica ? app.replica.db.count('outbox') : 0;
 }
 
+/** Delete someone's local copy and the images nobody else in this browser needs. */
+async function removeLibrary(userId: string): Promise<void> {
+  await deleteReplica(userId);
+  if (typeof caches === 'undefined') return;
+  await sweepImages(caches).catch(() => caches.delete(IMAGE_CACHE));
+}
+
 /** While the server has not heard of a sign out, tell it as soon as it answers again. */
 function retrySignOut(): void {
   const retry = () => void (signingOut() && document.visibilityState === 'visible' && finishSignOut());
@@ -240,11 +250,6 @@ export async function logout(): Promise<{ serverReached: boolean }> {
   app.engine?.stop();
   if (user) startSignOut(user.id);
   await show(null);
-  if (user) await deleteReplica(user.id);
-  try {
-    await caches.delete(IMAGE_CACHE);
-  } catch {
-    /* no cache storage */
-  }
+  if (user) await removeLibrary(user.id);
   return { serverReached: await finishSignOut() };
 }

@@ -1,0 +1,262 @@
+import type {
+  CreateHighlightRequest,
+  Document,
+  Highlight,
+  MarkSeenRequest,
+  PatchDocumentRequest,
+  PatchHighlightRequest,
+  PatchSubscriptionRequest,
+  SaveDocumentRequest,
+  Subscription,
+  SubscribeRequest,
+} from '../api/types.ts';
+import { removeDocument, type Key, type Rows } from './rows.ts';
+
+/** One API request waiting to be sent. The outbox is an ordered list of these. */
+export type Op =
+  | { type: 'saveDocument'; id: string; body: SaveDocumentRequest }
+  | { type: 'patchDocument'; id: string; body: PatchDocumentRequest }
+  | { type: 'markSeen'; body: MarkSeenRequest }
+  | { type: 'deleteDocument'; id: string }
+  | { type: 'putHighlight'; id: string; body: CreateHighlightRequest }
+  | { type: 'patchHighlight'; id: string; body: PatchHighlightRequest }
+  | { type: 'deleteHighlight'; id: string }
+  | { type: 'putSubscription'; id: string; at: number; body: SubscribeRequest }
+  | { type: 'patchSubscription'; id: string; body: PatchSubscriptionRequest }
+  | { type: 'deleteSubscription'; id: string };
+
+export type OpType = Op['type'];
+export type OpOf<T extends OpType> = Extract<Op, { type: T }>;
+
+export interface Req {
+  method: 'PUT' | 'PATCH' | 'POST' | 'DELETE';
+  path: string;
+  body?: unknown;
+}
+
+interface OpDef<O extends Op> {
+  /** How the person names what this request changes, for messages. */
+  label: string;
+  /** Does a 404 mean the work is already done? */
+  gone404: boolean;
+  request(op: O): Req;
+  /** The change shown at once, before the server has heard of it. Safe to run again. */
+  effect(rows: Rows, op: O): void;
+  /** Rows the effect reads or writes, so they can be loaded first. */
+  touches(op: O): Key[];
+  /** Point the request at another document id. */
+  rewrite(op: O, from: string, to: string): O;
+}
+
+type Table = { [T in OpType]: OpDef<OpOf<T>> };
+
+function hostOf(url: string): string | null {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return null;
+  }
+}
+
+function blankDocument(id: string, body: SaveDocumentRequest): Document {
+  const host = hostOf(body.url);
+  return {
+    id,
+    kind: 'article',
+    source: 'saved',
+    subscription_id: null,
+    url: body.url,
+    title: body.title?.trim() || body.url,
+    author: null,
+    site_name: host,
+    image_url: null,
+    excerpt: '',
+    word_count: 0,
+    published_at: null,
+    content_id: 0,
+    content_state: 'pending',
+    location: body.location ?? 'inbox',
+    seen: false,
+    progress: 0,
+    tags: body.tags ?? [],
+    sort_at: body.at,
+  };
+}
+
+function patchedDocument(doc: Document, patch: PatchDocumentRequest): Document {
+  return {
+    ...doc,
+    location: patch.location ?? doc.location,
+    seen: patch.seen ?? doc.seen,
+    progress: patch.progress ?? doc.progress,
+    tags: patch.tags ?? doc.tags,
+  };
+}
+
+function patchedHighlight(h: Highlight, patch: PatchHighlightRequest): Highlight {
+  return {
+    ...h,
+    note: patch.note ?? h.note,
+    color: patch.color ?? h.color,
+    tags: patch.tags ?? h.tags,
+  };
+}
+
+const doc = (id: string): Key => ({ kind: 'document', id });
+const hl = (id: string): Key => ({ kind: 'highlight', id });
+const sub = (id: string): Key => ({ kind: 'subscription', id });
+
+export const OPS: Table = {
+  saveDocument: {
+    label: 'saved page',
+    gone404: false,
+    request: (op) => ({ method: 'PUT', path: `/documents/${op.id}`, body: op.body }),
+    effect(rows, op) {
+      if (!rows.documents.has(op.id)) rows.documents.set(op.id, blankDocument(op.id, op.body));
+    },
+    touches: (op) => [doc(op.id)],
+    rewrite: (op) => op,
+  },
+  patchDocument: {
+    label: 'change to an article',
+    gone404: false,
+    request: (op) => ({ method: 'PATCH', path: `/documents/${op.id}`, body: op.body }),
+    effect(rows, op) {
+      const d = rows.documents.get(op.id);
+      if (d) rows.documents.set(op.id, patchedDocument(d, op.body));
+    },
+    touches: (op) => [doc(op.id)],
+    rewrite: (op, from, to) => (op.id === from ? { ...op, id: to } : op),
+  },
+  markSeen: {
+    label: 'read marks',
+    gone404: false,
+    request: (op) => ({ method: 'POST', path: '/documents/seen', body: op.body }),
+    effect(rows, op) {
+      for (const id of op.body.ids) {
+        const d = rows.documents.get(id);
+        if (d && !d.seen) rows.documents.set(id, { ...d, seen: true });
+      }
+    },
+    touches: (op) => op.body.ids.map(doc),
+    rewrite: (op, from, to) => ({
+      ...op,
+      body: { ...op.body, ids: op.body.ids.map((i) => (i === from ? to : i)) },
+    }),
+  },
+  deleteDocument: {
+    label: 'deleted article',
+    gone404: true,
+    request: (op) => ({ method: 'DELETE', path: `/documents/${op.id}` }),
+    effect: (rows, op) => removeDocument(rows, op.id),
+    touches: (op) => [doc(op.id)],
+    rewrite: (op, from, to) => (op.id === from ? { ...op, id: to } : op),
+  },
+  putHighlight: {
+    label: 'highlight',
+    gone404: false,
+    request: (op) => ({ method: 'PUT', path: `/highlights/${op.id}`, body: op.body }),
+    effect(rows, op) {
+      if (rows.highlights.has(op.id) || !rows.documents.has(op.body.document_id)) return;
+      rows.highlights.set(op.id, {
+        id: op.id,
+        document_id: op.body.document_id,
+        source: 'doppio',
+        quote: op.body.quote,
+        note: op.body.note ?? '',
+        color: op.body.color ?? 'yellow',
+        tags: op.body.tags ?? [],
+        anchor: op.body.anchor ?? null,
+        position: null,
+        highlighted_at: op.body.at,
+      });
+    },
+    touches: (op) => [hl(op.id), doc(op.body.document_id)],
+    rewrite: (op, from, to) =>
+      op.body.document_id === from ? { ...op, body: { ...op.body, document_id: to } } : op,
+  },
+  patchHighlight: {
+    label: 'change to a highlight',
+    gone404: false,
+    request: (op) => ({ method: 'PATCH', path: `/highlights/${op.id}`, body: op.body }),
+    effect(rows, op) {
+      const h = rows.highlights.get(op.id);
+      if (h) rows.highlights.set(op.id, patchedHighlight(h, op.body));
+    },
+    touches: (op) => [hl(op.id)],
+    rewrite: (op) => op,
+  },
+  deleteHighlight: {
+    label: 'deleted highlight',
+    gone404: true,
+    request: (op) => ({ method: 'DELETE', path: `/highlights/${op.id}` }),
+    effect: (rows, op) => void rows.highlights.delete(op.id),
+    touches: (op) => [hl(op.id)],
+    rewrite: (op) => op,
+  },
+  putSubscription: {
+    label: 'followed feed',
+    gone404: false,
+    request: (op) => ({ method: 'PUT', path: `/subscriptions/${op.id}`, body: op.body }),
+    effect(rows, op) {
+      if (rows.subscriptions.has(op.id)) return;
+      const s: Subscription = {
+        id: op.id,
+        feed_url: op.body.feed_url,
+        site_url: null,
+        title: op.body.title?.trim() || hostOf(op.body.feed_url) || op.body.feed_url,
+        folder: op.body.folder?.trim() || null,
+        problem: null,
+        created_at: op.at,
+      };
+      rows.subscriptions.set(op.id, s);
+    },
+    touches: (op) => [sub(op.id)],
+    rewrite: (op) => op,
+  },
+  patchSubscription: {
+    label: 'change to a feed',
+    gone404: false,
+    request: (op) => ({ method: 'PATCH', path: `/subscriptions/${op.id}`, body: op.body }),
+    effect(rows, op) {
+      const s = rows.subscriptions.get(op.id);
+      if (!s) return;
+      const { title, folder } = op.body;
+      rows.subscriptions.set(op.id, {
+        ...s,
+        title: title === undefined || title === null || title === '' ? s.title : title,
+        folder: folder === undefined || folder === null ? s.folder : folder === '' ? null : folder,
+      });
+    },
+    touches: (op) => [sub(op.id)],
+    rewrite: (op) => op,
+  },
+  deleteSubscription: {
+    label: 'unfollowed feed',
+    gone404: true,
+    request: (op) => ({ method: 'DELETE', path: `/subscriptions/${op.id}` }),
+    effect: (rows, op) => void rows.subscriptions.delete(op.id),
+    touches: (op) => [sub(op.id)],
+    rewrite: (op) => op,
+  },
+};
+
+type Erased = OpDef<Op>;
+const def = (op: Op): Erased => OPS[op.type] as unknown as Erased;
+
+export const requestOf = (op: Op): Req => def(op).request(op);
+export const labelOf = (op: Op): string => def(op).label;
+export const touchesOf = (op: Op): Key[] => def(op).touches(op);
+export const effectOf = (rows: Rows, op: Op): void => def(op).effect(rows, op);
+export const rewriteOp = (op: Op, from: string, to: string): Op => def(op).rewrite(op, from, to);
+export const goneIs404 = (op: Op): boolean => def(op).gone404;
+
+/** Show the server's rows with every pending request applied again on top, in order. */
+export function reapply(rows: Rows, pending: readonly Op[]): void {
+  for (const op of pending) effectOf(rows, op);
+}
+
+/** A save came back with the id of a document that already existed. */
+export function rewriteIdInOutbox(pending: readonly Op[], from: string, to: string): Op[] {
+  return pending.map((op) => rewriteOp(op, from, to));
+}

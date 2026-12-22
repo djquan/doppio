@@ -1,0 +1,37 @@
+{
+  "name": "doppio-web",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "gen:api": "npm --prefix tools/openapi run gen",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "test": "vitest run",
+    "build": "vite build && node scripts/size-budget.mjs",
+    "e2e": "playwright test",
+    "screenshots": "playwright test --config playwright.screenshots.config.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@sveltejs/ts-content-mapper": "0.2.2",
+    "@sveltejs/vite-plugin-svelte": "7.4.0",
+    "@types/node": "26.6.12",
+    "fake-indexeddb": "6.2.9",
+    "jsdom": "31.3.0",
+    "svelte": "5.63.0",
+    "svelte-check": "4.8.2",
+    "typescript": "7.1.2",
+    "vite": "8.4.5",
+    "vite-plugin-pwa": "2.0.0",
+    "vitest": "5.1.2",
+    "workbox-build": "7.4.1",
+    "workbox-window": "7.4.1"
+  },
+  "dependencies": {
+    "@fontsource-variable/literata": "5.3.1",
+    "@fontsource-variable/schibsted-grotesk": "5.3.1",
+    "idb": "8.0.4",
+    "openapi-fetch": "0.17.0"
+  }
+}

@@ -1,0 +1,249 @@
+import type { Document, Highlight, Subscription } from '../../api/types.ts';
+
+/**
+ * A small in-memory model of the server's sync rules, used by tests as the `fetch` the engine
+ * talks to. It follows docs/architecture.md: a rev per write, tombstones, last writer wins per
+ * field group, saves that return the existing document, and a 410 for a cursor ahead of it.
+ */
+
+export type Fault = 'none' | 'network' | 'lost-response' | 'server-error' | 'signed-out';
+
+interface Row<T> {
+  value: T;
+  rev: number;
+  clocks: Record<string, number>;
+}
+
+type Tomb = { rev: number; kind: 'document' | 'highlight' | 'subscription'; id: string };
+
+export class SimServer {
+  rev = 0;
+  documents = new Map<string, Row<Document>>();
+  highlights = new Map<string, Row<Highlight>>();
+  subscriptions = new Map<string, Row<Subscription>>();
+  tombs: Tomb[] = [];
+  deleted = new Set<string>();
+  fault: (req: { method: string; path: string }) => Fault = () => 'none';
+  now = 1_000_000;
+  requests: string[] = [];
+
+  fetch: typeof fetch = async (input, init) => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    const url = new URL(req.url);
+    const path = url.pathname.replace(/^\/api\/v1/, '');
+    this.requests.push(`${req.method} ${path}`);
+    const fault = this.fault({ method: req.method, path });
+    if (fault === 'network') throw new TypeError('network down');
+    if (fault === 'signed-out') return this.json(401, { error: { code: 'unauthorized', message: 'sign in' } });
+    if (fault === 'server-error') return this.json(500, { error: { code: 'internal', message: 'boom' } });
+    const body = req.method === 'GET' || req.method === 'DELETE' ? undefined : await req.json().catch(() => undefined);
+    const res = this.route(req.method, path, url.searchParams, body);
+    if (fault === 'lost-response') throw new TypeError('connection reset');
+    return res;
+  };
+
+  private json(status: number, body?: unknown): Response {
+    if (status === 204 || body === undefined) return new Response(null, { status });
+    return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  }
+  private err(status: number, code: string): Response {
+    return this.json(status, { error: { code, message: code } });
+  }
+
+  private bump<T>(row: Row<T>): void {
+    row.rev = ++this.rev;
+  }
+
+  private lww<T extends object>(row: Row<T>, group: string, at: number, set: () => void): void {
+    const clock = row.clocks[group] ?? -1;
+    if (at < clock) return;
+    row.clocks[group] = at;
+    set();
+  }
+
+  private route(method: string, path: string, q: URLSearchParams, body: any): Response {
+    let m: RegExpMatchArray | null;
+    if (method === 'GET' && path === '/sync') return this.sync(Number(q.get('cursor') ?? 0), Number(q.get('limit') ?? 200));
+    if (method === 'GET' && path === '/subscriptions') return this.json(200, [...this.subscriptions.values()].map((r) => r.value));
+    if (method === 'GET' && path === '/highlights') {
+      const doc = q.get('document_id');
+      const hs = [...this.highlights.values()].map((r) => r.value).filter((h) => !doc || h.document_id === doc);
+      return this.json(200, { highlights: hs, next: null });
+    }
+    if (method === 'POST' && path === '/documents/seen') {
+      for (const id of body.ids as string[]) this.patchDocument(id, { seen: true, at: body.at });
+      return this.json(204);
+    }
+    if ((m = path.match(/^\/documents\/([^/]+)$/))) {
+      const id = m[1]!;
+      if (method === 'GET') {
+        const r = this.documents.get(id);
+        return r ? this.json(200, r.value) : this.err(404, 'not_found');
+      }
+      if (method === 'PUT') return this.saveDocument(id, body);
+      if (method === 'PATCH') {
+        const r = this.patchDocument(id, body);
+        return r ? this.json(200, r.value) : this.err(404, 'not_found');
+      }
+      if (method === 'DELETE') return this.remove('document', id, this.documents);
+    }
+    if ((m = path.match(/^\/highlights\/([^/]+)$/))) {
+      const id = m[1]!;
+      if (method === 'PUT') {
+        const have = this.highlights.get(id);
+        if (have) return this.json(200, have.value);
+        if (!this.documents.has(body.document_id)) return this.err(404, 'not_found');
+        const value: Highlight = {
+          id,
+          document_id: body.document_id,
+          source: 'doppio',
+          quote: body.quote,
+          note: body.note ?? '',
+          color: body.color ?? 'yellow',
+          tags: body.tags ?? [],
+          anchor: body.anchor ?? null,
+          position: null,
+          highlighted_at: body.at,
+        };
+        const row: Row<Highlight> = { value, rev: 0, clocks: { note: body.at, color: body.at, tags: body.at } };
+        this.bump(row);
+        this.highlights.set(id, row);
+        return this.json(201, value);
+      }
+      if (method === 'PATCH') {
+        const row = this.highlights.get(id);
+        if (!row) return this.err(404, 'not_found');
+        this.lww(row, 'note', body.at, () => body.note != null && (row.value = { ...row.value, note: body.note }));
+        this.lww(row, 'color', body.at, () => body.color != null && (row.value = { ...row.value, color: body.color }));
+        this.lww(row, 'tags', body.at, () => body.tags != null && (row.value = { ...row.value, tags: body.tags }));
+        this.bump(row);
+        return this.json(200, row.value);
+      }
+      if (method === 'DELETE') return this.remove('highlight', id, this.highlights);
+    }
+    if ((m = path.match(/^\/subscriptions\/([^/]+)$/))) {
+      const id = m[1]!;
+      if (method === 'PUT') {
+        const have = this.subscriptions.get(id);
+        if (have) return this.json(200, have.value);
+        if (String(body.feed_url).includes('dead')) return this.err(502, 'upstream');
+        const value: Subscription = {
+          id,
+          feed_url: body.feed_url,
+          site_url: null,
+          title: body.title || body.feed_url,
+          folder: body.folder || null,
+          problem: null,
+          created_at: this.now,
+        };
+        const row: Row<Subscription> = { value, rev: 0, clocks: {} };
+        this.bump(row);
+        this.subscriptions.set(id, row);
+        return this.json(201, value);
+      }
+      if (method === 'PATCH') {
+        const row = this.subscriptions.get(id);
+        if (!row) return this.err(404, 'not_found');
+        if (body.title) row.value = { ...row.value, title: body.title };
+        if (body.folder !== undefined && body.folder !== null) row.value = { ...row.value, folder: body.folder || null };
+        this.bump(row);
+        return this.json(200, row.value);
+      }
+      if (method === 'DELETE') return this.remove('subscription', id, this.subscriptions);
+    }
+    return this.err(404, 'not_found');
+  }
+
+  private saveDocument(id: string, body: any): Response {
+    const same = [...this.documents.values()].find((r) => r.value.url === body.url);
+    if (same) return this.json(200, same.value);
+    if (String(body.url).includes('bad')) return this.err(400, 'invalid');
+    const value: Document = {
+      id,
+      kind: 'article',
+      source: 'saved',
+      subscription_id: null,
+      url: body.url,
+      title: body.title ?? body.url,
+      author: null,
+      site_name: null,
+      image_url: null,
+      excerpt: 'Excerpt of ' + body.url,
+      word_count: 100,
+      published_at: null,
+      content_id: 1,
+      content_state: 'ready',
+      location: body.location ?? 'inbox',
+      seen: false,
+      progress: 0,
+      tags: body.tags ?? [],
+      sort_at: body.at,
+    };
+    const at = body.at;
+    const row: Row<Document> = { value, rev: 0, clocks: { location: at, seen: at, progress: at, tags: at } };
+    this.bump(row);
+    this.documents.set(id, row);
+    return this.json(201, value);
+  }
+
+  patchDocument(id: string, body: any): Row<Document> | undefined {
+    const row = this.documents.get(id);
+    if (!row) return undefined;
+    const at = Math.min(body.at, this.now);
+    this.lww(row, 'location', at, () => body.location != null && (row.value = { ...row.value, location: body.location }));
+    this.lww(row, 'seen', at, () => body.seen != null && (row.value = { ...row.value, seen: body.seen }));
+    this.lww(row, 'progress', at, () => body.progress != null && (row.value = { ...row.value, progress: body.progress }));
+    this.lww(row, 'tags', at, () => body.tags != null && (row.value = { ...row.value, tags: body.tags }));
+    this.bump(row);
+    return row;
+  }
+
+  private remove<T>(kind: Tomb['kind'], id: string, rows: Map<string, Row<T>>): Response {
+    const row = rows.get(id);
+    if (!row) return this.deleted.has(id) ? this.json(204) : this.err(404, 'not_found');
+    rows.delete(id);
+    this.deleted.add(id);
+    this.tombs.push({ rev: ++this.rev, kind, id });
+    if (kind === 'document') {
+      for (const [hid, h] of this.highlights) {
+        if (h.value.document_id === id) {
+          this.highlights.delete(hid);
+          this.tombs.push({ rev: ++this.rev, kind: 'highlight', id: hid });
+        }
+      }
+    }
+    return this.json(204);
+  }
+
+  private sync(cursor: number, limit: number): Response {
+    if (cursor > this.rev) return this.err(410, 'cursor_gone');
+    type Item = { rev: number; change: unknown };
+    const items: Item[] = [];
+    for (const r of this.documents.values()) if (r.rev > cursor) items.push({ rev: r.rev, change: { type: 'document', document: r.value } });
+    for (const r of this.highlights.values()) if (r.rev > cursor) items.push({ rev: r.rev, change: { type: 'highlight', highlight: r.value } });
+    for (const r of this.subscriptions.values()) if (r.rev > cursor) items.push({ rev: r.rev, change: { type: 'subscription', subscription: r.value } });
+    if (cursor > 0) for (const t of this.tombs) if (t.rev > cursor) items.push({ rev: t.rev, change: { type: `${t.kind}_deleted`, id: t.id } });
+    items.sort((a, b) => a.rev - b.rev);
+    const page = items.slice(0, limit);
+    const has_more = items.length > page.length;
+    const last = page.at(-1)?.rev ?? cursor;
+    return this.json(200, { changes: page.map((i) => i.change), cursor: has_more ? last : this.rev, has_more });
+  }
+
+  /** What an honest client should end up holding. */
+  snapshot() {
+    const sort = <T extends { id: string }>(xs: T[]) => xs.sort((a, b) => a.id.localeCompare(b.id));
+    return {
+      documents: sort([...this.documents.values()].map((r) => r.value)),
+      highlights: sort([...this.highlights.values()].map((r) => r.value)),
+      subscriptions: sort([...this.subscriptions.values()].map((r) => r.value)),
+    };
+  }
+
+  /** The other device: change the server directly, as if from a laptop. */
+  external = {
+    patchDocument: (id: string, body: any) => void this.patchDocument(id, { at: this.now, ...body }),
+    deleteDocument: (id: string) => void this.remove('document', id, this.documents),
+    saveDocument: (id: string, url: string) => void this.saveDocument(id, { url, at: this.now }),
+  };
+}

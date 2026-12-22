@@ -1,0 +1,29 @@
+import type { components } from './schema.d.ts';
+
+type S = components['schemas'];
+
+export type Document = S['Document'];
+export type Highlight = S['Highlight'];
+export type Subscription = S['Subscription'];
+export type Anchor = S['Anchor'];
+export type Change = S['Change'];
+export type SyncPage = S['SyncPage'];
+export type Location = S['Location'];
+export type HighlightColor = S['HighlightColor'];
+export type User = S['User'];
+export type ApiToken = S['ApiToken'];
+export type SearchHit = S['SearchHit'];
+export type SnippetPart = S['SnippetPart'];
+export type FeedCandidate = S['FeedCandidate'];
+export type ErrorCode = S['ErrorCode'];
+
+export type SaveDocumentRequest = S['SaveDocumentRequest'];
+export type PatchDocumentRequest = S['PatchDocumentRequest'];
+export type CreateHighlightRequest = S['CreateHighlightRequest'];
+export type PatchHighlightRequest = S['PatchHighlightRequest'];
+export type SubscribeRequest = S['SubscribeRequest'];
+export type PatchSubscriptionRequest = S['PatchSubscriptionRequest'];
+export type MarkSeenRequest = S['MarkSeenRequest'];
+
+export const COLORS: readonly HighlightColor[] = ['yellow', 'green', 'blue', 'pink'];
+export const PLACES: readonly Location[] = ['inbox', 'later', 'archive', 'feed'];

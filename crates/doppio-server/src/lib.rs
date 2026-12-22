@@ -4,11 +4,14 @@ pub mod anchoring;
 pub mod api;
 pub mod app;
 pub mod auth;
+pub mod clock;
 pub mod config;
 pub mod error;
+pub mod fetch;
 pub mod health;
 pub mod http;
 pub mod store;
+#[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod web;
 

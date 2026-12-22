@@ -21,7 +21,7 @@ docker logs doppio
 `--user` must own both directories. The first start prints a setup token in the log. Open the app, paste the token, and make the admin account. The admin invites everyone else from Settings.
 
 Phones install the app and work offline only over HTTPS, because browsers require it. Put Doppio behind something that has a certificate, such as Tailscale Serve or a reverse proxy. Choose an address that can stay. An installed app, its offline copy and its unsent changes belong to the address, so a new one means installing again.
-[deploy/compose.yaml](deploy/compose.yaml) gives Doppio its own address on a tailnet.
+[deploy/compose.yaml](deploy/compose.yaml) runs it behind Tailscale Serve.
 
 | Variable | Default in the image | Meaning |
 | --- | --- | --- |

@@ -1,13 +1,10 @@
-# Doppio on a home server, with an address of its own on the tailnet: https://doppio.<tailnet>.ts.net
+# Doppio on a home server, reached over HTTPS through Tailscale Serve:
+#   tailscale serve --bg --https=8448 http://127.0.0.1:7380
 #
-# The address must never change, because an installed app and its offline copy belong to it. That is
-# why it is not a port on the server's name.
+# Keep the server's name and the port. An installed app and its offline copy belong to that address.
 #
 # Before the first start:
-#   install -d -o 99 -g 100 -m 700 /mnt/cache/appdata/doppio /mnt/cache/appdata/doppio-tailscale /mnt/data/backups/doppio
-#   install -m 644 serve.json /mnt/cache/appdata/doppio-tailscale/serve.json
-# After it, open the login link in `docker logs doppio-tailscale`, then turn off key expiry for the
-# machine "doppio" in the Tailscale admin console, or the address stops working after some months.
+#   install -d -o 99 -g 100 -m 700 /mnt/cache/appdata/doppio /mnt/data/backups/doppio
 #
 # DOPPIO_TAG is the commit that scripts/release.sh built. Going back is described in the README.
 services:
@@ -23,6 +20,8 @@ services:
     environment:
       TZ: America/Los_Angeles
       DOPPIO_BACKUP_DIR: /backups
+    ports:
+      - "127.0.0.1:7380:7380"
     # A pool that is not mounted must stop the start. Docker would make an empty directory instead.
     volumes:
       - type: bind
@@ -32,28 +31,4 @@ services:
       - type: bind
         source: /mnt/data/backups/doppio
         target: /backups
-        bind: { create_host_path: false }
-
-  tailscale:
-    image: tailscale/tailscale:v1.104.7
-    container_name: doppio-tailscale
-    hostname: doppio
-    user: "99:100"
-    restart: unless-stopped
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    mem_limit: 256m
-    environment:
-      TS_HOSTNAME: doppio
-      TS_USERSPACE: "true"
-      TS_AUTH_ONCE: "true"
-      TS_STATE_DIR: /state
-      TS_SOCKET: /tmp/tailscaled.sock
-      TS_SERVE_CONFIG: /state/serve.json
-    tmpfs: ["/tmp:uid=99,gid=100,mode=700"]
-    volumes:
-      - type: bind
-        source: /mnt/cache/appdata/doppio-tailscale
-        target: /state
         bind: { create_host_path: false }

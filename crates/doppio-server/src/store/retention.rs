@@ -33,7 +33,7 @@ pub fn expire_feed_documents(tx: &mut WriteTx<'_>, cutoff: Millis, now: Millis) 
         .collect::<std::result::Result<_, _>>()?
     };
     for (id, user) in &due {
-        delete_document_in(tx, user, id, now)?;
+        delete_document_in(tx, user, id, now, false)?;
     }
     Ok(due.len())
 }
@@ -43,6 +43,13 @@ pub fn expire_feed_documents(tx: &mut WriteTx<'_>, cutoff: Millis, now: Millis) 
 /// many entries changed.
 pub fn compact_entries(tx: &mut WriteTx<'_>, cutoff: Option<Millis>, now: Millis) -> Result<usize> {
     let empty = empty_content(tx, now)?;
+    tx.conn().execute(
+        "UPDATE feeds SET etag = NULL, last_modified = NULL
+         WHERE (etag IS NOT NULL OR last_modified IS NOT NULL)
+           AND NOT EXISTS (SELECT 1 FROM subscriptions s
+                           WHERE s.feed_id = feeds.id AND s.deleted_at IS NULL)",
+        [],
+    )?;
     let orphaned = tx.conn().execute(
         "DELETE FROM feed_entries WHERE id IN (
             SELECT e.id FROM feed_entries e

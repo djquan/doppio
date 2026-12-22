@@ -345,15 +345,19 @@ pub fn delete_document(tx: &mut WriteTx<'_>, user_id: Uuid, id: Uuid, now: Milli
     match deleted_at {
         None => Err(Error::not_found()),
         Some(Some(_)) => Ok(()),
-        Some(None) => delete_document_in(tx, &user, &id.to_string(), now),
+        Some(None) => delete_document_in(tx, &user, &id.to_string(), now, false),
     }
 }
 
+/// Deletes a document and its highlights. With `release` the tombstone also lets go of its
+/// feed entry and address, so that following the feed again can bring the item back. A
+/// person's own deletion keeps both, which is what stops the item from returning.
 pub(super) fn delete_document_in(
     tx: &mut WriteTx<'_>,
     user: &str,
     id: &str,
     now: Millis,
+    release: bool,
 ) -> Result<()> {
     let highlights: Vec<String> = {
         let mut stmt = tx
@@ -368,8 +372,11 @@ pub(super) fn delete_document_in(
     let empty = super::contents::empty_content(tx, now)?;
     let rev = tx.bump(user)?.get();
     tx.conn().execute(
-        "UPDATE documents SET deleted_at = ?2, rev = ?3, content_id = ?4 WHERE id = ?1",
-        params![id, now, rev, empty],
+        "UPDATE documents SET deleted_at = ?2, rev = ?3, content_id = ?4,
+            feed_entry_id = CASE WHEN ?5 THEN NULL ELSE feed_entry_id END,
+            url = CASE WHEN ?5 THEN NULL ELSE url END
+         WHERE id = ?1",
+        params![id, now, rev, empty, release],
     )?;
     Ok(())
 }

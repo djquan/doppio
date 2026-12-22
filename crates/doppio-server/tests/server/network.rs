@@ -1172,12 +1172,26 @@ async fn images_asked_for_and_abandoned_do_not_use_up_the_places_for_the_next_im
         crate::fixtures::words("many", 200)
     );
     let id = Uuid::now_v7();
-    alice.put(&format!("/documents/{id}"), &json!({"url": "https://many.test/a", "html": page, "at": 1})).await;
-    let html = alice.get(&format!("/documents/{id}/content")).await.json["html"].as_str().unwrap().to_owned();
-    let paths: Vec<String> = image_urls(&html).iter().map(|url| url.trim_start_matches("/api/v1").to_owned()).collect();
+    alice
+        .put(
+            &format!("/documents/{id}"),
+            &json!({"url": "https://many.test/a", "html": page, "at": 1}),
+        )
+        .await;
+    let html = alice.get(&format!("/documents/{id}/content")).await.json["html"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let paths: Vec<String> = image_urls(&html)
+        .iter()
+        .map(|url| url.trim_start_matches("/api/v1").to_owned())
+        .collect();
     assert_eq!(paths.len(), 13);
 
-    let impatient = reqwest::Client::builder().timeout(Duration::from_millis(50)).build().unwrap();
+    let impatient = reqwest::Client::builder()
+        .timeout(Duration::from_millis(50))
+        .build()
+        .unwrap();
     for path in &paths[..12] {
         let outcome = impatient
             .get(format!("{}/api/v1{path}", server.base()))
@@ -1190,4 +1204,87 @@ async fn images_asked_for_and_abandoned_do_not_use_up_the_places_for_the_next_im
         .await
         .expect("the next image is not stuck behind abandoned ones");
     assert_eq!(patient.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn following_a_feed_again_brings_back_what_unfollowing_removed_but_not_what_the_person_deleted()
+ {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set(
+        "/feed",
+        Route::feed(feed_xml("Again", "a", 5, &long_body())).etag("\"v1\""),
+    );
+    let (_, first) = subscribe(&alice, &origin.url("/feed")).await;
+    let docs = documents(&alice, "?location=feed").await;
+    let mine = docs[0]["id"].as_str().unwrap().to_owned();
+    alice.delete(&format!("/documents/{mine}")).await;
+
+    alice
+        .delete(&format!("/subscriptions/{}", first["id"].as_str().unwrap()))
+        .await;
+    assert_eq!(documents(&alice, "?location=feed").await.len(), 0);
+
+    let (status, second) = subscribe(&alice, &origin.url("/feed")).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        documents(&alice, "?location=feed").await.len(),
+        4,
+        "the entries came straight back"
+    );
+    alice
+        .delete(&format!(
+            "/subscriptions/{}",
+            second["id"].as_str().unwrap()
+        ))
+        .await;
+
+    server.advance(2 * 24 * HOUR);
+    server.settle().await;
+    subscribe(&alice, &origin.url("/feed")).await;
+    server.settle().await;
+    let back = documents(&alice, "?location=feed").await;
+    assert_eq!(
+        back.len(),
+        4,
+        "after the entries were cleaned up, the next poll fetched them again"
+    );
+    assert!(back.iter().all(|doc| doc["id"] != mine.as_str()));
+}
+
+#[tokio::test]
+async fn a_feed_that_was_gone_is_polled_again_when_someone_follows_its_address() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    let bob = server.member(&alice, "bob").await;
+    origin.set(
+        "/feed",
+        Route::feed(feed_xml("Revived", "v", 2, &long_body())),
+    );
+    subscribe(&alice, &origin.url("/feed")).await;
+    origin.set("/feed", Route::status(410));
+    server.advance(HOUR);
+    server.settle().await;
+    let hits = origin.hit_count("/feed");
+    server.advance(60 * 24 * HOUR);
+    server.settle().await;
+    assert_eq!(origin.hit_count("/feed"), hits, "dead stays dead");
+
+    origin.set(
+        "/feed",
+        Route::feed(feed_xml("Revived", "v", 3, &long_body())),
+    );
+    subscribe(&bob, &origin.url("/feed")).await;
+    server.settle().await;
+    assert!(
+        origin.hit_count("/feed") > hits,
+        "following it again made it due"
+    );
+    assert_eq!(documents(&bob, "?location=feed").await.len(), 3);
+    assert_eq!(
+        alice.get("/subscriptions").await.json[0]["problem"],
+        Value::Null
+    );
 }

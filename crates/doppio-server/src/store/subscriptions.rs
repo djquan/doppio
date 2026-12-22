@@ -63,6 +63,7 @@ pub fn insert_subscription(
     new: &NewSubscription<'_>,
     now: Millis,
 ) -> Result<()> {
+    wake_dormant_feed(tx, new.feed_id, now)?;
     let rev = tx.bump(&new.user_id.to_string())?.get();
     tx.conn().execute(
         "INSERT INTO subscriptions (id, user_id, feed_id, title, folder, created_at, rev)
@@ -76,6 +77,21 @@ pub fn insert_subscription(
             now,
             rev
         ],
+    )?;
+    Ok(())
+}
+
+/// A feed nobody followed has not been polled for a while, and one that went away is marked
+/// never to be polled. A new follower makes either due at once. A feed polled in this same
+/// moment, as when the follower caused the first fetch, is left alone.
+fn wake_dormant_feed(tx: &mut WriteTx<'_>, feed_id: i64, now: Millis) -> Result<()> {
+    tx.conn().execute(
+        "UPDATE feeds SET next_poll_at = ?2, failures = 0, last_error = NULL
+         WHERE id = ?1 AND (next_poll_at = ?3
+            OR (COALESCE(last_polled_at, 0) < ?2
+                AND NOT EXISTS (SELECT 1 FROM subscriptions s
+                                WHERE s.feed_id = ?1 AND s.deleted_at IS NULL)))",
+        params![feed_id, now, super::feeds::NEVER],
     )?;
     Ok(())
 }
@@ -150,7 +166,7 @@ pub fn delete_subscription(
             .collect::<std::result::Result<_, _>>()?
     };
     for document in untouched {
-        delete_document_in(tx, &user, &document, now)?;
+        delete_document_in(tx, &user, &document, now, true)?;
     }
     let rev = tx.bump(&user)?.get();
     tx.conn().execute(

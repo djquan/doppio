@@ -802,6 +802,13 @@
               "null"
             ]
           },
+          "note_was": {
+            "description": "The note this edit started from. If it changed meanwhile, both texts are kept.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "tags": {
             "items": {
               "type": "string"
@@ -2170,7 +2177,7 @@
             "bearer": []
           }
         ],
-        "summary": "Each of note, color and tags has its own last-writer-wins clock.",
+        "summary": "Each of note, color and tags has its own last-writer-wins clock. A note sent with `note_was` is\nmerged instead: if it changed meanwhile, both texts are kept.",
         "tags": [
           "highlights"
         ]

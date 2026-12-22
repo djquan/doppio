@@ -292,6 +292,15 @@ fn run_parser(
 }
 
 pub fn parse(bytes: &[u8], feed_url: &Url) -> Result<Feed, FeedError> {
+    read(bytes, feed_url, true)
+}
+
+/// The feed without the bodies of its entries, which are not looked at.
+pub fn parse_headlines(bytes: &[u8], feed_url: &Url) -> Result<Feed, FeedError> {
+    read(bytes, feed_url, false)
+}
+
+fn read(bytes: &[u8], feed_url: &Url, bodies: bool) -> Result<Feed, FeedError> {
     if looks_like_html(bytes) {
         return Err(FeedError::IsHtml);
     }
@@ -308,7 +317,7 @@ pub fn parse(bytes: &[u8], feed_url: &Url) -> Result<Feed, FeedError> {
         }
     });
     match parsed {
-        Ok(feed) => Ok(convert(feed, feed_url)),
+        Ok(feed) => Ok(convert(feed, feed_url, bodies)),
         Err(_) if bytes.windows(5).any(|w| w.eq_ignore_ascii_case(b"<html")) => {
             Err(FeedError::IsHtml)
         }
@@ -316,7 +325,7 @@ pub fn parse(bytes: &[u8], feed_url: &Url) -> Result<Feed, FeedError> {
     }
 }
 
-fn convert(feed: model::Feed, feed_url: &Url) -> Feed {
+fn convert(feed: model::Feed, feed_url: &Url, bodies: bool) -> Feed {
     let site_url = page_link(&feed.links, feed_url);
     let title = feed
         .title
@@ -343,6 +352,7 @@ fn convert(feed: model::Feed, feed_url: &Url) -> Feed {
             published_at,
             feed_url,
             feed_author.as_deref(),
+            bodies,
         ) else {
             continue;
         };
@@ -362,6 +372,7 @@ fn convert_entry(
     published_at: Option<i64>,
     feed_url: &Url,
     feed_author: Option<&str>,
+    bodies: bool,
 ) -> Option<Entry> {
     let base = entry
         .base
@@ -390,6 +401,7 @@ fn convert_entry(
         return None;
     };
 
+    let html = if bodies { html } else { String::new() };
     let title = if !raw_title.is_empty() {
         cap_chars(&raw_title, MAX_TITLE_CHARS)
     } else {

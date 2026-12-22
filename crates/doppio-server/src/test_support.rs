@@ -15,6 +15,7 @@ use crate::app::Server;
 use crate::clock::Clock;
 use crate::config::Config;
 use crate::now_ms;
+use crate::parser::Parser;
 use crate::store::{
     NewContent, NewDocument, NewFeedEntry, NewHighlight, NewSubscription, Store, insert_content,
     insert_document, insert_feed_entry, insert_subscription, put_highlight, upsert_feed,
@@ -22,6 +23,16 @@ use crate::store::{
 use crate::work::Runtime;
 
 pub const PASSWORD: &str = "correct horse battery";
+
+/// Tests and examples are built somewhere below the directory that holds the program itself.
+fn built_binary() -> PathBuf {
+    let this = std::env::current_exe().expect("the path of this program");
+    this.ancestors()
+        .skip(1)
+        .map(|dir| dir.join("doppio"))
+        .find(|program| program.is_file())
+        .expect("doppio is built")
+}
 
 pub struct TestServer {
     pub server: Option<Server>,
@@ -59,6 +70,7 @@ impl TestServer {
         let mut runtime = Runtime {
             clock: clock.clone(),
             background: false,
+            parser: Parser::new(built_binary()),
             ..Runtime::production()
         };
         tweak(&mut config, &mut runtime);

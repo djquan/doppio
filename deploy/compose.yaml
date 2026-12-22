@@ -1,0 +1,21 @@
+# Doppio on a home server, reached over HTTPS through Tailscale Serve:
+#   tailscale serve --bg --https=8447 http://127.0.0.1:7380
+#
+# The image has no registry. Build it, then `docker save | gzip | ssh <server> docker load`.
+# Before the first start: install -d -o 99 -g 100 -m 700 /mnt/cache/appdata/doppio
+services:
+  doppio:
+    image: doppio:latest
+    container_name: doppio
+    user: "99:100"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m
+    environment:
+      TZ: America/Los_Angeles
+    ports:
+      - "127.0.0.1:7380:7380"
+    volumes:
+      - /mnt/cache/appdata/doppio:/data

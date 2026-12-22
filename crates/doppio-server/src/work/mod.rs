@@ -25,6 +25,7 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::extract::{Extractor, SignedImages};
 use crate::fetch::{AddressPolicy, FetchLimits, Fetcher};
+use crate::parser::Parser;
 use crate::store::{self, Store};
 
 const DAY_MS: Millis = 24 * 60 * 60 * 1000;
@@ -77,6 +78,7 @@ pub struct Runtime {
     /// Overrides what `DOPPIO_ALLOW_PRIVATE_NETWORK` would choose.
     pub policy: Option<AddressPolicy>,
     pub tuning: Tuning,
+    pub parser: Parser,
     /// Run the loop that finds due work. Tests turn it off and call `settle`.
     pub background: bool,
 }
@@ -88,6 +90,7 @@ impl Runtime {
             limits: FetchLimits::default(),
             policy: None,
             tuning: Tuning::default(),
+            parser: Parser::this_program(),
             background: true,
         }
     }
@@ -161,7 +164,7 @@ impl Work {
         let fetcher = Fetcher::new(policy, runtime.limits)
             .map_err(|_| Error::internal("the fetcher could not start"))?;
         let key = store.write(store::image_key).await?;
-        let extractor = Extractor::new(SignedImages::new(key));
+        let extractor = Extractor::new(SignedImages::new(key), runtime.parser);
         let tuning = runtime.tuning;
         let limiter = Limiter::new(tuning.concurrency, tuning.per_host);
         let interactive = Limiter::new(tuning.concurrency, tuning.per_host * 2);
@@ -420,14 +423,21 @@ impl Work {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        if let Some(handle) = looping {
-            let _ = handle.await;
-        }
-        if tokio::time::timeout(self.0.tuning.shutdown_grace, self.join_all())
+        let abort_loop = looping.as_ref().map(tokio::task::JoinHandle::abort_handle);
+        let drained = async {
+            if let Some(handle) = looping {
+                let _ = handle.await;
+            }
+            self.join_all().await;
+        };
+        if tokio::time::timeout(self.0.tuning.shutdown_grace, drained)
             .await
             .is_err()
         {
             tracing::warn!("background work was still running at shutdown");
+            if let Some(handle) = abort_loop {
+                handle.abort();
+            }
             self.0.tasks.lock().await.abort_all();
         }
     }

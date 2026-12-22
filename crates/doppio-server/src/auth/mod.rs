@@ -24,6 +24,8 @@ use crate::store::{self, TokenHash, UserRow};
 pub const SESSION_LIFETIME_MS: i64 = 90 * DAY_MS;
 pub const INVITE_LIFETIME_MS: i64 = 7 * DAY_MS;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+/// The longest a browser keeps a cookie. The server ends an unused session long before.
+const COOKIE_MAX_AGE_S: i64 = 400 * DAY_MS / 1000;
 const TOKEN_TOUCH_EVERY_MS: i64 = 10 * 60 * 1000;
 pub const ATTEMPT_WINDOW: Duration = Duration::from_secs(15 * 60);
 
@@ -214,7 +216,7 @@ pub fn is_https(headers: &HeaderMap) -> bool {
 /// The `Set-Cookie` that starts, or with `None` ends, a session.
 pub fn session_cookie_header(secret: Option<&str>, secure: bool) -> Result<HeaderValue> {
     let (value, max_age) = match secret {
-        Some(secret) => (secret, SESSION_LIFETIME_MS / 1000),
+        Some(secret) => (secret, COOKIE_MAX_AGE_S),
         None => ("", 0),
     };
     let secure = if secure { "; Secure" } else { "" };

@@ -241,6 +241,66 @@ async fn note_color_and_tags_each_have_their_own_last_writer_wins_clock() {
 }
 
 #[tokio::test]
+async fn notes_written_apart_on_two_devices_are_both_kept_whatever_their_clocks_say() {
+    let w = world().await;
+    let path = format!("/highlights/{}", Uuid::now_v7());
+    let mut body = create(&w, "fox", None);
+    body["note"] = json!("start");
+    w.alice.put(&path, &body).await;
+    let t = now_ms();
+    let laptop = json!({"note": "from the laptop", "note_was": "start", "at": t});
+    w.alice.patch(&path, &laptop).await;
+
+    let phone = json!({"note": "from the phone", "note_was": "start", "at": t - 60_000});
+    let first = w.alice.patch(&path, &phone).await;
+    assert_eq!(first.json["note"], "from the laptop\n\nfrom the phone");
+    let cursor = w.alice.get("/sync").await.json["cursor"].as_i64().unwrap();
+    let again = w.alice.patch(&path, &phone).await;
+    assert_eq!(again.json, first.json, "the phone lost the first answer");
+    assert_eq!(
+        w.alice.get(&format!("/sync?cursor={cursor}")).await.json["changes"],
+        json!([])
+    );
+
+    let next = json!({"note": "phone, longer", "note_was": "from the phone", "at": t - 50_000});
+    let next = w.alice.patch(&path, &next).await;
+    assert_eq!(next.json["note"], "from the laptop\n\nphone, longer");
+    let changes = w.alice.get(&format!("/sync?cursor={cursor}")).await.json["changes"].clone();
+    assert_eq!(
+        changes,
+        json!([{"type": "highlight", "highlight": next.json}]),
+        "the laptop hears of it"
+    );
+}
+
+#[tokio::test]
+async fn a_merged_note_may_be_longer_than_one_edit_and_can_be_stored_again_whole() {
+    let w = world().await;
+    let path = format!("/highlights/{}", Uuid::now_v7());
+    let (laptop, phone) = ("l".repeat(20_000), "p".repeat(20_000));
+    let mut body = create(&w, "fox", None);
+    body["note"] = json!(laptop);
+    w.alice.put(&path, &body).await;
+    let edit = json!({"note": phone, "note_was": "", "at": now_ms()});
+    let merged = w.alice.patch(&path, &edit).await;
+    assert_eq!(merged.json["note"], format!("{laptop}\n\n{phone}"));
+
+    body["note"] = merged.json["note"].clone();
+    let copy = w
+        .alice
+        .put(&format!("/highlights/{}", Uuid::now_v7()), &body)
+        .await;
+    assert_eq!(copy.status, StatusCode::CREATED);
+    assert_eq!(copy.json["note"], merged.json["note"]);
+
+    let too_long = json!({"note": "x".repeat(20_001), "note_was": "", "at": now_ms()});
+    assert_eq!(
+        w.alice.patch(&path, &too_long).await.status,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
 async fn replaying_a_highlight_patch_or_delete_changes_nothing() {
     let w = world().await;
     let id = Uuid::now_v7();
@@ -266,6 +326,33 @@ async fn replaying_a_highlight_patch_or_delete_changes_nothing() {
         w.alice.patch(&path, &body).await.status,
         StatusCode::NOT_FOUND
     );
+}
+
+#[tokio::test]
+async fn the_words_of_a_deleted_highlight_are_gone_from_the_library() {
+    let w = world().await;
+    let path = format!("/highlights/{}", Uuid::now_v7());
+    let mut body = create(&w, "quick brown fox", None);
+    body["note"] = json!("private thought");
+    body["tags"] = json!(["secret"]);
+    w.alice.put(&path, &body).await;
+    w.alice.delete(&path).await;
+
+    let left: (String, String, String) = w
+        .server
+        .store()
+        .read(|conn| {
+            Ok(
+                conn.query_row("SELECT quote, note, tags FROM highlights", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?,
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(left, (String::new(), String::new(), "[]".into()));
+    let hits = w.alice.get("/search?q=thought").await;
+    assert_eq!(hits.json["hits"], json!([]), "{}", hits.json);
 }
 
 #[tokio::test]

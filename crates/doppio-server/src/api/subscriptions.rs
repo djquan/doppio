@@ -157,6 +157,7 @@ async fn subscribe(
                             etag: fetched.etag,
                             last_modified: fetched.last_modified,
                             entries: fetched.entries,
+                            new_followers: Vec::new(),
                             next_poll_at: fetched.next_poll_at,
                             moved_to: None,
                         },

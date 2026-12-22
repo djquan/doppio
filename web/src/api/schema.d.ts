@@ -134,7 +134,10 @@ export interface paths {
         delete: operations["deleteHighlight"];
         options?: never;
         head?: never;
-        /** Each of note, color and tags has its own last-writer-wins clock. */
+        /**
+         * Each of note, color and tags has its own last-writer-wins clock. A note sent with `note_was` is
+         *     merged instead: if it changed meanwhile, both texts are kept.
+         */
         patch: operations["patchHighlight"];
         trace?: never;
     };
@@ -666,6 +669,8 @@ export interface components {
             at: number;
             color?: components["schemas"]["HighlightColor"] | null;
             note?: string | null;
+            /** @description The note this edit started from. If it changed meanwhile, both texts are kept. */
+            note_was?: string | null;
             tags?: string[] | null;
         };
         /** @description Absent fields stay as they are. An empty string clears one. */

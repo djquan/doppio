@@ -13,6 +13,7 @@ pub async fn check(config: &Config) -> bool {
     }
     let Ok(client) = reqwest::Client::builder()
         .timeout(Duration::from_secs(3))
+        .no_proxy()
         .build()
     else {
         return false;

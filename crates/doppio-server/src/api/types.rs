@@ -311,6 +311,8 @@ pub struct CreateHighlightRequest {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct PatchHighlightRequest {
     pub note: Option<String>,
+    /// The note this edit started from. If it changed meanwhile, both texts are kept.
+    pub note_was: Option<String>,
     pub color: Option<HighlightColor>,
     pub tags: Option<Vec<String>>,
     /// When the person acted. A highlight edited later than this keeps its values.

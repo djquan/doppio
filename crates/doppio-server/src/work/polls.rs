@@ -6,6 +6,7 @@ use url::Url;
 
 use super::{DAY_MS, Work};
 use crate::api::types::Millis;
+use crate::extract::NotAFeed;
 use crate::fetch::{Conditional, FetchError, Kind, host_of, normalize_url};
 use crate::store::{self, DueFeed, PollResult};
 
@@ -163,13 +164,23 @@ impl Work {
             },
             200..=299 => {
                 let next_poll_at = self.next_after_success(now, fetched.max_age, fetched.retry_after);
+                let id = feed.id;
+                let stored = match self
+                    .0
+                    .store
+                    .read(move |conn| store::poll_basis(conn, id))
+                    .await
+                {
+                    Ok(stored) => stored,
+                    Err(_) => return self.failed(feed, "Doppio could not read its own database.", None, now),
+                };
                 let parsed = match self
                     .extractor()
-                    .parse_feed(fetched.body, fetched.url.clone())
+                    .feed(&fetched.body, &fetched.url, stored.fingerprints)
                     .await
                 {
                     Ok(parsed) => parsed,
-                    Err(doppio_ingest::feed::FeedError::IsHtml) => {
+                    Err(NotAFeed::WebPage) => {
                         return self.failed(
                             feed,
                             "This address is a web page, not a feed. Remove it and add the feed's own address.",
@@ -177,7 +188,7 @@ impl Work {
                             now,
                         );
                     }
-                    Err(doppio_ingest::feed::FeedError::Malformed(_)) => {
+                    Err(NotAFeed::Unreadable) => {
                         return self.failed(
                             feed,
                             "The address answers, but what it sends is not a feed Doppio can read.",
@@ -186,27 +197,18 @@ impl Work {
                         );
                     }
                 };
-                let id = feed.id;
-                let known = match self
-                    .0
-                    .store
-                    .read(move |conn| store::entry_fingerprints(conn, id))
-                    .await
-                {
-                    Ok(known) => known,
-                    Err(_) => return self.failed(feed, "Doppio could not read its own database.", None, now),
-                };
-                let Some((title, site_url, entries)) =
-                    self.extractor().prepare_entries(parsed, known).await
-                else {
-                    return self.failed(feed, "The feed could not be processed.", None, now);
+                let (etag, last_modified) = if parsed.complete {
+                    (fetched.etag, fetched.last_modified)
+                } else {
+                    (None, None)
                 };
                 PollResult::Fetched {
-                    title,
-                    site_url,
-                    etag: fetched.etag,
-                    last_modified: fetched.last_modified,
-                    entries,
+                    title: parsed.title,
+                    site_url: parsed.site_url,
+                    etag,
+                    last_modified,
+                    entries: parsed.entries,
+                    new_followers: stored.new_followers,
                     next_poll_at,
                     moved_to,
                 }

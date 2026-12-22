@@ -169,11 +169,12 @@ pub fn put_highlight(
         }
     };
 
-    let anchor = match &new.anchor {
-        Some(given) => text_of(tx.conn(), content_id)?
-            .and_then(|text| anchoring::resolve(&text, content_id, &new.quote, given)),
-        None => None,
-    };
+    let given = new
+        .anchor
+        .unwrap_or_else(|| somewhere_in(content_id, String::new(), String::new()));
+    let anchor = text_of(tx.conn(), content_id)?
+        .and_then(|text| anchoring::resolve(&text, content_id, &new.quote, &given));
+    let around = anchor.as_ref().unwrap_or(&given);
 
     let rev = tx.bump(&user)?.get();
     tx.conn().execute(
@@ -196,8 +197,8 @@ pub fn put_highlight(
             anchor.as_ref().map(|a| a.content_id),
             anchor.as_ref().map(|a| a.start),
             anchor.as_ref().map(|a| a.end),
-            anchor.as_ref().map(|a| a.prefix.as_str()),
-            anchor.as_ref().map(|a| a.suffix.as_str()),
+            around.prefix,
+            around.suffix,
             new.position,
             new.at,
             rev,
@@ -205,6 +206,17 @@ pub fn put_highlight(
     )?;
     let highlight = get_highlight(tx.conn(), user_id, new.id)?.ok_or_else(Error::not_found)?;
     Ok((highlight, true))
+}
+
+/// Where to look for a quote when only the words around it are known, if that.
+fn somewhere_in(content_id: i64, prefix: String, suffix: String) -> Anchor {
+    Anchor {
+        content_id,
+        start: 0,
+        end: 0,
+        prefix,
+        suffix,
+    }
 }
 
 /// Anchors the document's unanchored highlights to a new body where their quote is in it.
@@ -215,23 +227,20 @@ pub(super) fn place_highlights(
     content_id: i64,
     text: &str,
 ) -> Result<()> {
-    let loose: Vec<(String, String)> = {
+    let loose: Vec<(String, String, Anchor)> = {
         let mut stmt = tx.conn().prepare(
-            "SELECT id, quote FROM highlights
+            "SELECT id, quote, COALESCE(anchor_prefix, ''), COALESCE(anchor_suffix, '')
+             FROM highlights
              WHERE document_id = ?1 AND deleted_at IS NULL AND content_id IS NULL",
         )?;
-        stmt.query_map([document], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<std::result::Result<_, _>>()?
+        stmt.query_map([document], |row| {
+            let around = somewhere_in(content_id, row.get(2)?, row.get(3)?);
+            Ok((row.get(0)?, row.get(1)?, around))
+        })?
+        .collect::<std::result::Result<_, _>>()?
     };
-    let anywhere = Anchor {
-        content_id,
-        start: 0,
-        end: 0,
-        prefix: String::new(),
-        suffix: String::new(),
-    };
-    for (id, quote) in loose {
-        let Some(anchor) = anchoring::resolve(text, content_id, &quote, &anywhere) else {
+    for (id, quote, around) in loose {
+        let Some(anchor) = anchoring::resolve(text, content_id, &quote, &around) else {
             continue;
         };
         let rev = tx.bump(user)?.get();
@@ -255,9 +264,36 @@ pub(super) fn place_highlights(
 #[derive(Debug, Clone)]
 pub struct HighlightChange {
     pub note: Option<String>,
+    /// The note the edit started from. With it the note is merged, not decided by the clock.
+    pub note_was: Option<String>,
     pub color: Option<HighlightColor>,
     pub tags: Option<Vec<String>>,
     pub at: Millis,
+}
+
+/// The note to keep when `new`, typed over `was`, arrives and `stored` is here. Texts written
+/// apart are both kept, the stored one first. `mergeNote` in the web app follows the same rule.
+fn merge_note(stored: &str, was: &str, new: &str) -> String {
+    const GAP: &str = "\n\n";
+    let before = |ending: &str| stored.strip_suffix(ending)?.strip_suffix(GAP);
+    let join = |first: &str, second: &str| {
+        let gap = if first.is_empty() || second.is_empty() {
+            ""
+        } else {
+            GAP
+        };
+        format!("{first}{gap}{second}")
+    };
+    if stored == was {
+        return new.to_owned();
+    }
+    if !new.is_empty() && (stored == new || before(new).is_some()) {
+        return stored.to_owned();
+    }
+    match before(was) {
+        Some(theirs) if !was.is_empty() => join(theirs, new),
+        _ => join(stored, new),
+    }
 }
 
 /// Applies `change` to one of the user's highlights, each field by its own clock.
@@ -289,7 +325,18 @@ pub fn change_highlight(
         .ok_or_else(Error::not_found)?;
     let at = change.at;
     let mut changed = false;
-    changed |= last_writer_wins(&mut note, &mut note_at, change.note, at);
+    changed |= match (change.note, change.note_was) {
+        (Some(new), Some(was)) => {
+            let merged = merge_note(&note, &was, &new);
+            let differs = merged != note;
+            if differs {
+                note = merged;
+                note_at = note_at.max(at);
+            }
+            differs
+        }
+        (new, _) => last_writer_wins(&mut note, &mut note_at, new, at),
+    };
     changed |= last_writer_wins(&mut color, &mut color_at, change.color, at);
     changed |= last_writer_wins(&mut tags, &mut tags_at, change.tags, at);
     if changed {
@@ -337,9 +384,81 @@ pub(super) fn delete_highlight_in(
 ) -> Result<()> {
     let rev = tx.bump(user)?.get();
     tx.conn().execute(
-        "UPDATE highlights SET deleted_at = ?2, rev = ?3, content_id = NULL, anchor_start = NULL,
-            anchor_end = NULL, anchor_prefix = NULL, anchor_suffix = NULL WHERE id = ?1",
+        "UPDATE highlights SET deleted_at = ?2, rev = ?3, quote = '', note = '', tags = '[]',
+            content_id = NULL, anchor_start = NULL, anchor_end = NULL, anchor_prefix = NULL,
+            anchor_suffix = NULL WHERE id = ?1",
         params![id, now, rev],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge_note;
+
+    /// The same cases are in web/src/lib/notes.test.ts.
+    #[test]
+    fn a_note_edit_replaces_what_it_started_from_and_nothing_else() {
+        let cases = [
+            ("nothing changed meanwhile", "a", "a", "b", "b"),
+            ("the note is cleared", "a", "a", "", ""),
+            ("both wrote the same", "b", "a", "b", "b"),
+            ("written apart", "theirs", "", "mine", "theirs\n\nmine"),
+            (
+                "the same request again",
+                "theirs\n\nmine",
+                "",
+                "mine",
+                "theirs\n\nmine",
+            ),
+            (
+                "the next edit of a merged note",
+                "theirs\n\nmine",
+                "mine",
+                "more",
+                "theirs\n\nmore",
+            ),
+            (
+                "my part of a merged note is cleared",
+                "theirs\n\nmine",
+                "mine",
+                "",
+                "theirs",
+            ),
+            (
+                "clearing loses to a text written apart",
+                "theirs",
+                "old",
+                "",
+                "theirs",
+            ),
+            (
+                "a text wins over clearing it elsewhere",
+                "",
+                "old",
+                "mine",
+                "mine",
+            ),
+            (
+                "the end of a word is not my part",
+                "undermine",
+                "mine",
+                "more",
+                "undermine\n\nmore",
+            ),
+        ];
+        for (name, stored, was, new, kept) in cases {
+            assert_eq!(merge_note(stored, was, new), kept, "{name}");
+            assert_eq!(merge_note(kept, was, new), kept, "{name}, sent twice");
+        }
+    }
+
+    #[test]
+    fn a_merged_note_is_never_cut() {
+        let (theirs, mine) = ("t".repeat(20_000), "m".repeat(20_000));
+        assert_eq!(
+            merge_note(&theirs, "", &mine),
+            format!("{theirs}\n\n{mine}")
+        );
+    }
 }

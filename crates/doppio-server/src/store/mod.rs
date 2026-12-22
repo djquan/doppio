@@ -36,14 +36,7 @@ pub use sync::*;
 pub use text::{Keyset, Page};
 pub use tx::WriteTx;
 
-const MIGRATIONS: &[&str] = &[
-    include_str!("../../migrations/0001_initial.sql"),
-    include_str!("../../migrations/0002_rev_guard.sql"),
-    include_str!("../../migrations/0003_lookups.sql"),
-    include_str!("../../migrations/0004_released.sql"),
-    include_str!("../../migrations/0005_own_pages.sql"),
-    include_str!("../../migrations/0006_revision_gaps.sql"),
-];
+const MIGRATIONS: &[&str] = &[include_str!("../../migrations/0001_initial.sql")];
 
 const READERS: usize = 4;
 
@@ -73,6 +66,7 @@ impl Store {
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = FULL;
              PRAGMA foreign_keys = ON;
+             PRAGMA temp_store = MEMORY;
              PRAGMA busy_timeout = 5000;",
         )?;
         migrate(&mut writer)?;
@@ -207,6 +201,26 @@ pub fn explain(conn: &Connection, sql: &str, params: impl rusqlite::Params) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn no_connection_needs_a_place_for_temporary_files() {
+        let dir = std::env::temp_dir().join(format!("doppio-store-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).expect("a temp dir");
+        let store = Store::open(&dir.join("doppio.db")).expect("a store");
+        let setting = |conn: &Connection| -> Result<i64> {
+            Ok(conn.query_row("PRAGMA temp_store", [], |row| row.get(0))?)
+        };
+        let memory = 2;
+        assert_eq!(store.read(setting).await.expect("a read"), memory);
+        let writer = store.write(move |tx| setting(tx.conn())).await;
+        assert_eq!(
+            writer.expect("a write"),
+            memory,
+            "the container's root is read-only"
+        );
+        drop(store);
+        std::fs::remove_dir_all(&dir).expect("the temp dir removed");
+    }
 
     #[tokio::test]
     async fn reads_keep_working_after_more_of_them_panicked_than_there_are_readers() {

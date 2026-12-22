@@ -56,7 +56,11 @@ fn the_binary_serves_prints_the_setup_token_answers_health_and_exits_cleanly_on_
             .contains("dps_")
     );
 
-    let up = doppio(&dir, port).arg("health").status().unwrap();
+    let up = doppio(&dir, port)
+        .arg("health")
+        .env("http_proxy", "http://127.0.0.1:1")
+        .status()
+        .unwrap();
     assert_eq!(
         up.code(),
         Some(0),

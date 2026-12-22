@@ -401,9 +401,13 @@ pub(super) fn restore_document(
     let copy: Option<String> = tx
         .conn()
         .query_row(
-            "SELECT id FROM documents WHERE user_id = ?1 AND deleted_at IS NULL
-               AND ((feed_entry_id = ?2 AND released = 0) OR url = ?3)
-             ORDER BY created_at, id LIMIT 1",
+            "SELECT id FROM (
+                SELECT id, created_at FROM documents
+                WHERE user_id = ?1 AND feed_entry_id = ?2 AND released = 0 AND deleted_at IS NULL
+                UNION
+                SELECT id, created_at FROM documents
+                WHERE user_id = ?1 AND url = ?3 AND deleted_at IS NULL
+             ) ORDER BY created_at, id LIMIT 1",
             params![user, entry, url],
             |row| row.get(0),
         )
@@ -429,11 +433,25 @@ pub(super) fn restore_document(
         }
         (None, None) => ContentState::None,
     };
+    // The person may have deleted a later copy. That one keeps the entry, so the feed does not
+    // bring it back, and this one goes on without.
+    let entry_is_held: bool = tx.conn().query_row(
+        "SELECT EXISTS (SELECT 1 FROM documents
+                        WHERE user_id = ?1 AND feed_entry_id = ?2 AND released = 0 AND id <> ?3)",
+        params![user, entry, id_text],
+        |row| row.get(0),
+    )?;
     let rev = tx.bump(&user)?.get();
     tx.conn().execute(
         "UPDATE documents SET deleted_at = NULL, released = 0, own_body = 0, content_id = ?2,
-            content_state = ?3, rev = ?4 WHERE id = ?1",
-        params![id_text, body.unwrap_or(empty), state.as_str(), rev],
+            content_state = ?3, rev = ?4, feed_entry_id = ?5 WHERE id = ?1",
+        params![
+            id_text,
+            body.unwrap_or(empty),
+            state.as_str(),
+            rev,
+            entry.filter(|_| !entry_is_held)
+        ],
     )?;
     Ok(id)
 }

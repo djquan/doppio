@@ -15,6 +15,7 @@ use super::validate;
 use crate::app::AppState;
 use crate::auth::Auth;
 use crate::error::{Error, Result};
+use crate::extract::PageAnswer;
 use crate::fetch::normalize_url;
 use crate::store::{self, DocumentChange, DocumentFilter};
 
@@ -125,9 +126,11 @@ async fn save_document(
     let body = match request.html {
         Some(html) if wants_body && !html.trim().is_empty() => {
             let extractor = app.work.extractor();
-            let page = match extractor.page(html.clone(), url.clone()).await {
-                Some(page) => Some(page),
-                None => extractor.fragment(html, Some(url.clone())).await,
+            let page = match extractor.page(&html, url.clone()).await {
+                PageAnswer::Article(page) => Some(page),
+                PageAnswer::NoArticle | PageAnswer::NoAnswer => {
+                    extractor.fragment(&html, Some(url.clone())).await
+                }
             };
             Some(
                 page.filter(|page| !page.text.trim().is_empty())

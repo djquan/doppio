@@ -14,6 +14,10 @@ use crate::auth::Auth;
 use crate::error::{Error, Result};
 use crate::store::{self, HighlightChange, HighlightFilter, NewHighlight};
 
+/// One edit of a note is bounded, but merging adds edits up. A device that makes a highlight again
+/// sends the whole note it has.
+const MAX_WHOLE_NOTE_CHARS: usize = 10 * validate::MAX_NOTE_CHARS;
+
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_highlights))
@@ -78,7 +82,7 @@ async fn put_highlight(
     }
     validate::text_at_most("the quote", &request.quote, validate::MAX_QUOTE_CHARS)?;
     let note = request.note.unwrap_or_default();
-    validate::text_at_most("the note", &note, validate::MAX_NOTE_CHARS)?;
+    validate::text_at_most("the note", &note, MAX_WHOLE_NOTE_CHARS)?;
     let new = NewHighlight {
         id,
         document_id: request.document_id,
@@ -106,7 +110,8 @@ async fn put_highlight(
     Ok((status, Json(highlight)))
 }
 
-/// Each of note, color and tags has its own last-writer-wins clock.
+/// Each of note, color and tags has its own last-writer-wins clock. A note sent with `note_was` is
+/// merged instead: if it changed meanwhile, both texts are kept.
 #[utoipa::path(
     patch, path = "/highlights/{id}", operation_id = "patchHighlight", tag = "highlights",
     security(("cookie" = []), ("bearer" = [])),
@@ -125,6 +130,7 @@ async fn patch_highlight(
     }
     let change = HighlightChange {
         note: request.note,
+        note_was: request.note_was,
         color: request.color,
         tags: request.tags.map(validate::tags).transpose()?,
         at: validate::clamp_at(request.at),

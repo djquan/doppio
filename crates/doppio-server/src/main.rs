@@ -1,6 +1,7 @@
 use std::process::ExitCode;
 
 use doppio_server::config::Config;
+use doppio_server::{extract, parser};
 
 fn main() -> ExitCode {
     let command = std::env::args().nth(1);
@@ -11,6 +12,10 @@ fn main() -> ExitCode {
         }
         Some("serve") => run(serve),
         Some("health") => run(health),
+        Some(parser::COMMAND) => match extract::answer_one() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        },
         _ => {
             eprintln!("usage: doppio <serve|health|openapi>");
             ExitCode::from(2)

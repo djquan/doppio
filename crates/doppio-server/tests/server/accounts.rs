@@ -77,7 +77,7 @@ async fn setup_with_the_wrong_token_is_refused_and_the_right_token_works_once() 
 }
 
 #[tokio::test]
-async fn a_session_cookie_is_http_only_same_site_lax_and_lasts_90_days() {
+async fn a_session_cookie_is_http_only_same_site_lax_and_outlasts_the_session() {
     let server = TestServer::start().await;
     server.admin("alice").await;
     let response = login(&server, "alice", PASSWORD).await;
@@ -85,7 +85,7 @@ async fn a_session_cookie_is_http_only_same_site_lax_and_lasts_90_days() {
     let cookie = cookie(&response);
     assert!(cookie.contains("HttpOnly"));
     assert!(cookie.contains("SameSite=Lax"));
-    assert!(cookie.contains("Max-Age=7776000"));
+    assert!(cookie.contains("Max-Age=34560000"));
     assert!(!cookie.contains("Secure"));
 }
 

@@ -1,6 +1,7 @@
 //! Pages still to fetch, and what a fetch does to the documents that wait for it.
 
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::contents::{NewContent, insert_content, text_len};
@@ -93,7 +94,7 @@ pub fn request_refetch(
 }
 
 /// A readable page, as the extractor made it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PageBody {
     pub title: Option<String>,
     pub author: Option<String>,

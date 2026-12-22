@@ -6,6 +6,7 @@ use url::Url;
 
 use super::Work;
 use crate::api::types::Millis;
+use crate::extract::PageAnswer;
 use crate::fetch::{Conditional, Kind, decode_text, host_of};
 use crate::store::{self, PageJob, PageOutcome};
 
@@ -78,9 +79,10 @@ impl Work {
             return self.retry_or_fail(job, None, false, now);
         }
         let html = decode_text(&fetched.body, fetched.content_type.as_deref());
-        match self.extractor().page(html, fetched.url.clone()).await {
-            Some(body) => PageOutcome::Fetched(body),
-            None => self.retry_or_fail(job, None, false, now),
+        match self.extractor().page(&html, fetched.url.clone()).await {
+            PageAnswer::Article(body) => PageOutcome::Fetched(body),
+            PageAnswer::NoArticle => self.retry_or_fail(job, None, false, now),
+            PageAnswer::NoAnswer => self.retry_or_fail(job, None, true, now),
         }
     }
 

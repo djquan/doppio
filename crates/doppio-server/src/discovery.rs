@@ -1,10 +1,12 @@
 //! Finding the feed behind an address, and following a feed that is new to the server.
 
-use doppio_ingest::feed::{self, FeedError};
+use std::collections::HashMap;
+
 use url::Url;
 
 use crate::api::types::{FeedCandidate, Millis};
 use crate::error::{Error, Result};
+use crate::extract::NotAFeed;
 use crate::fetch::{Conditional, FetchError, Kind, decode_text, host_of, normalize_url};
 use crate::store::PreparedEntry;
 use crate::work::{Work, describe, describe_status};
@@ -29,7 +31,8 @@ pub fn fetch_error(err: FetchError) -> Error {
 
 /// What an address is: a feed, or something else.
 enum Probe {
-    Feed(Url, feed::Feed),
+    /// Its address and title.
+    Feed(Url, Option<String>),
     Page(Url, String),
 }
 
@@ -45,11 +48,11 @@ async fn probe(work: &Work, url: &Url) -> Result<Probe> {
     let text = decode_text(&fetched.body, fetched.content_type.as_deref());
     match work
         .extractor()
-        .parse_feed(fetched.body, final_url.clone())
+        .feed_title(&fetched.body, final_url.clone())
         .await
     {
-        Ok(parsed) => Ok(Probe::Feed(final_url, parsed)),
-        Err(FeedError::IsHtml | FeedError::Malformed(_)) => Ok(Probe::Page(final_url, text)),
+        Ok(title) => Ok(Probe::Feed(final_url, title)),
+        Err(NotAFeed::WebPage | NotAFeed::Unreadable) => Ok(Probe::Page(final_url, text)),
     }
 }
 
@@ -66,13 +69,14 @@ fn candidate(url: &Url, title: Option<&str>) -> FeedCandidate {
 /// announces, else the ones at a few common paths.
 pub async fn discover(work: &Work, url: Url) -> Result<Vec<FeedCandidate>> {
     let (page_url, html) = match probe(work, &url).await? {
-        Probe::Feed(final_url, parsed) => {
-            return Ok(vec![candidate(&final_url, parsed.title.as_deref())]);
+        Probe::Feed(final_url, title) => {
+            return Ok(vec![candidate(&final_url, title.as_deref())]);
         }
         Probe::Page(final_url, html) => (final_url, html),
     };
     let mut found: Vec<FeedCandidate> = Vec::new();
-    for link in feed::discover(&html, &page_url) {
+    let links = work.extractor().feed_links(&html, page_url.clone()).await;
+    for link in links {
         let candidate = candidate(&link.url, link.title.as_deref());
         if !found
             .iter()
@@ -91,7 +95,7 @@ pub async fn discover(work: &Work, url: Url) -> Result<Vec<FeedCandidate>> {
         .filter_map(|path| origin.join(path).ok());
     let probes = futures_util::future::join_all(guesses.map(|guess| async move {
         match probe(work, &guess).await {
-            Ok(Probe::Feed(url, parsed)) => Some(candidate(&url, parsed.title.as_deref())),
+            Ok(Probe::Feed(url, title)) => Some(candidate(&url, title.as_deref())),
             _ => None,
         }
     }))
@@ -133,33 +137,33 @@ pub async fn fetch_new_feed(work: &Work, url: &Url) -> Result<NewFeed> {
         .unwrap_or_else(|| url.clone());
     let parsed = match work
         .extractor()
-        .parse_feed(fetched.body, fetched.url.clone())
+        .feed(&fetched.body, &fetched.url, HashMap::new())
         .await
     {
         Ok(parsed) => parsed,
-        Err(FeedError::IsHtml) => {
+        Err(NotAFeed::WebPage) => {
             return Err(Error::invalid(
                 "That address is a web page, not a feed. Look up its feed first.",
             ));
         }
-        Err(FeedError::Malformed(_)) => {
+        Err(NotAFeed::Unreadable) => {
             return Err(Error::invalid(
                 "That address answers, but what it sends is not a feed Doppio can read.",
             ));
         }
     };
-    let (title, site_url, entries) = work
-        .extractor()
-        .prepare_entries(parsed, std::collections::HashMap::new())
-        .await
-        .ok_or_else(|| Error::internal("the feed could not be processed"))?;
+    let (etag, last_modified) = if parsed.complete {
+        (fetched.etag, fetched.last_modified)
+    } else {
+        (None, None)
+    };
     Ok(NewFeed {
         url: final_url.to_string(),
-        title,
-        site_url,
-        etag: fetched.etag,
-        last_modified: fetched.last_modified,
-        entries,
+        title: parsed.title,
+        site_url: parsed.site_url,
+        etag,
+        last_modified,
+        entries: parsed.entries,
         next_poll_at: work.next_poll_after(fetched.max_age, fetched.retry_after),
     })
 }

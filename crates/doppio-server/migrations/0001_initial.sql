@@ -111,6 +111,13 @@ CREATE UNIQUE INDEX subscriptions_live ON subscriptions (user_id, feed_id) WHERE
 CREATE INDEX subscriptions_by_feed ON subscriptions (feed_id) WHERE deleted_at IS NULL;
 CREATE UNIQUE INDEX subscriptions_sync ON subscriptions (user_id, rev);
 
+-- Someone who followed since the feed was last read, and how many of its older entries they are
+-- still owed. The next successful poll settles that and removes the row.
+CREATE TABLE new_followers (
+    subscription_id TEXT PRIMARY KEY REFERENCES subscriptions (id) ON DELETE CASCADE,
+    room            INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+
 CREATE TABLE documents (
     id              TEXT PRIMARY KEY,
     user_id         TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
@@ -140,7 +147,13 @@ CREATE TABLE documents (
     -- When it reached this person: the publish date for a feed entry, the save time otherwise.
     sort_at         INTEGER NOT NULL,
     created_at      INTEGER NOT NULL,
+    -- 1 when the person sent the page themselves, so nothing fetched for the feed replaces it.
+    own_body        INTEGER NOT NULL DEFAULT 0 CHECK (own_body IN (0, 1)),
     deleted_at      INTEGER,
+    -- 1 on a tombstone made by unfollowing. Following the feed again may then make the document
+    -- anew, which it may not when the person deleted it themselves. The tombstone keeps its entry
+    -- and address, so a highlight that arrives late can bring the document back.
+    released        INTEGER NOT NULL DEFAULT 0 CHECK (released IN (0, 1)),
     rev             INTEGER NOT NULL
 ) STRICT;
 CREATE UNIQUE INDEX documents_sync ON documents (user_id, rev);
@@ -148,10 +161,13 @@ CREATE INDEX documents_list ON documents (user_id, location, sort_at DESC, id DE
 CREATE INDEX documents_all ON documents (user_id, sort_at DESC, id DESC) WHERE deleted_at IS NULL;
 CREATE INDEX documents_by_subscription ON documents (subscription_id, sort_at DESC, id DESC) WHERE deleted_at IS NULL;
 CREATE INDEX documents_by_content ON documents (content_id);
-CREATE UNIQUE INDEX documents_entry ON documents (user_id, feed_entry_id) WHERE feed_entry_id IS NOT NULL;
+CREATE UNIQUE INDEX documents_entry ON documents (user_id, feed_entry_id)
+    WHERE feed_entry_id IS NOT NULL AND released = 0;
+CREATE INDEX documents_by_entry ON documents (feed_entry_id) WHERE feed_entry_id IS NOT NULL;
 -- Deleted rows count, so an import does not bring back what someone removed.
 CREATE UNIQUE INDEX documents_external ON documents (user_id, source, external_id) WHERE external_id IS NOT NULL;
-CREATE INDEX documents_by_url ON documents (user_id, url) WHERE deleted_at IS NULL;
+-- Deleted rows count, so a deleted feed entry is not made again.
+CREATE INDEX documents_by_url ON documents (user_id, url) WHERE url IS NOT NULL;
 
 CREATE TABLE highlights (
     seq            INTEGER PRIMARY KEY,
@@ -167,6 +183,7 @@ CREATE TABLE highlights (
     content_id     INTEGER REFERENCES contents (id),
     anchor_start   INTEGER,
     anchor_end     INTEGER,
+    -- The text around the quote. Kept without a position too, to place the highlight when a body arrives.
     anchor_prefix  TEXT,
     anchor_suffix  TEXT,
     -- Position in a source without a body, such as a Kindle location. Orders highlights in a book.
@@ -207,7 +224,9 @@ END;
 
 -- One row per page still to fetch, for exactly one of a saved document or a shared feed entry.
 CREATE TABLE page_fetches (
-    id              INTEGER PRIMARY KEY,
+    -- Never used twice. A fetch that ends after its row is gone finds nothing, where it could
+    -- have found the next page's row.
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
     document_id     TEXT UNIQUE REFERENCES documents (id) ON DELETE CASCADE,
     feed_entry_id   INTEGER UNIQUE REFERENCES feed_entries (id) ON DELETE CASCADE,
     url             TEXT NOT NULL,
@@ -216,3 +235,49 @@ CREATE TABLE page_fetches (
     CHECK ((document_id IS NULL) <> (feed_entry_id IS NULL))
 ) STRICT;
 CREATE INDEX page_fetches_due ON page_fetches (next_attempt_at);
+
+-- Revisions a user's counter skipped when the server started. A device with a cursor inside a
+-- gap got it from a later state of the library than this one, which means that an older
+-- backup was restored, and it has to load everything again.
+CREATE TABLE revision_gaps (
+    user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    after   INTEGER NOT NULL,
+    until   INTEGER NOT NULL CHECK (until > after),
+    PRIMARY KEY (user_id, after)
+) STRICT, WITHOUT ROWID;
+
+-- A synced row can only be written with the revision its user's counter has just reached.
+-- The store hands that revision out in the same transaction, so a write that skips the
+-- store's helper aborts here instead of never reaching a phone.
+
+CREATE TRIGGER documents_rev_insert BEFORE INSERT ON documents
+WHEN new.rev IS NOT (SELECT rev FROM users WHERE id = new.user_id) BEGIN
+    SELECT RAISE(ABORT, 'rev must be the user''s current revision');
+END;
+-- Removing a feed entry clears feed_entry_id on its tombstones. No device sees that column, so
+-- that change alone needs no revision. Without the exception, retention could never finish.
+CREATE TRIGGER documents_rev_update BEFORE UPDATE ON documents
+WHEN (new.rev IS NOT (SELECT rev FROM users WHERE id = new.user_id) OR new.rev = old.rev)
+    AND NOT (new.rev = old.rev AND old.deleted_at IS NOT NULL AND new.deleted_at IS old.deleted_at
+             AND old.feed_entry_id IS NOT NULL AND new.feed_entry_id IS NULL)
+BEGIN
+    SELECT RAISE(ABORT, 'rev must be the user''s current revision');
+END;
+
+CREATE TRIGGER highlights_rev_insert BEFORE INSERT ON highlights
+WHEN new.rev IS NOT (SELECT rev FROM users WHERE id = new.user_id) BEGIN
+    SELECT RAISE(ABORT, 'rev must be the user''s current revision');
+END;
+CREATE TRIGGER highlights_rev_update BEFORE UPDATE ON highlights
+WHEN new.rev IS NOT (SELECT rev FROM users WHERE id = new.user_id) OR new.rev = old.rev BEGIN
+    SELECT RAISE(ABORT, 'rev must be the user''s current revision');
+END;
+
+CREATE TRIGGER subscriptions_rev_insert BEFORE INSERT ON subscriptions
+WHEN new.rev IS NOT (SELECT rev FROM users WHERE id = new.user_id) BEGIN
+    SELECT RAISE(ABORT, 'rev must be the user''s current revision');
+END;
+CREATE TRIGGER subscriptions_rev_update BEFORE UPDATE ON subscriptions
+WHEN new.rev IS NOT (SELECT rev FROM users WHERE id = new.user_id) OR new.rev = old.rev BEGIN
+    SELECT RAISE(ABORT, 'rev must be the user''s current revision');
+END;

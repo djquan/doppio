@@ -1,5 +1,5 @@
-//! Everything fetched is untrusted. This turns it into sanitized bodies, on threads of their
-//! own so hostile input cannot hold up the runtime or the database.
+//! Everything fetched is untrusted. This turns it into sanitized bodies, a few at a time, each
+//! in a process of its own.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -7,17 +7,20 @@ use std::sync::Arc;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use doppio_ingest::article::{self, ImageRewriter};
-use doppio_ingest::feed::{self, Feed, FeedError};
+use doppio_ingest::feed::{self, FeedError};
 use hmac::{Hmac, KeyInit, Mac};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 use url::Url;
 
 use crate::api::PREFIX;
 use crate::fetch::normalize_url;
+use crate::parser::{self, Parser};
 use crate::store::{PageBody, PreparedEntry};
 
-/// Concurrent extractions. One takes up to about 7 seconds of one core on a hostile 5 MB page.
+/// Concurrent extractions. Each may use a core and the memory a parser is allowed.
 const EXTRACTORS: usize = 2;
 /// A feed body shorter than this is a teaser.
 const TEASER_CHARS: usize = 500;
@@ -94,16 +97,120 @@ fn encode_segment(text: &str) -> String {
     out
 }
 
+/// Why an address does not work as a feed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NotAFeed {
+    WebPage,
+    Unreadable,
+}
+
+impl From<FeedError> for NotAFeed {
+    fn from(err: FeedError) -> Self {
+        match err {
+            FeedError::IsHtml => Self::WebPage,
+            FeedError::Malformed(_) => Self::Unreadable,
+        }
+    }
+}
+
+/// What became of a page.
+pub enum PageAnswer {
+    Article(PageBody),
+    NoArticle,
+    /// The parser was stopped or could not start. That can be the page's fault or a busy machine's.
+    NoAnswer,
+}
+
+/// A feed with the entries that are new or changed.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PreparedFeed {
+    /// The bodies were read too. If not, the feed must be asked for again in full, so its
+    /// validators must not be stored.
+    pub complete: bool,
+    pub title: Option<String>,
+    pub site_url: Option<String>,
+    pub entries: Vec<PreparedEntry>,
+}
+
+/// A feed that a page announces.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct FeedLink {
+    pub url: Url,
+    pub title: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+enum Job {
+    Page {
+        url: Url,
+    },
+    Fragment {
+        base: Option<Url>,
+    },
+    Feed {
+        url: Url,
+        /// The fingerprints of the entries that are stored. An unchanged entry costs nothing.
+        known: HashMap<String, Vec<u8>>,
+        bodies: bool,
+    },
+    FeedTitle {
+        url: Url,
+    },
+    FeedLinks {
+        url: Url,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+struct Order {
+    image_key: [u8; 32],
+    job: Job,
+}
+
+/// What the parser process does.
+pub fn answer_one() -> std::io::Result<()> {
+    parser::answer_one(|order: Order, input| {
+        let images = SignedImages::new(order.image_key);
+        let html = || String::from_utf8_lossy(input);
+        match order.job {
+            Job::Page { url } => serde_json::to_vec(&page(&html(), &url, &images)),
+            Job::Fragment { base } => {
+                serde_json::to_vec(&fragment(&html(), base.as_ref(), &images))
+            }
+            Job::Feed { url, known, bodies } => {
+                serde_json::to_vec(&prepare_feed(input, &url, &known, bodies, &images))
+            }
+            Job::FeedTitle { url } => serde_json::to_vec(
+                &feed::parse_headlines(input, &url)
+                    .map(|feed| feed.title)
+                    .map_err(NotAFeed::from),
+            ),
+            Job::FeedLinks { url } => {
+                let links: Vec<FeedLink> = feed::discover(&html(), &url)
+                    .into_iter()
+                    .map(|link| FeedLink {
+                        url: link.url,
+                        title: link.title,
+                    })
+                    .collect();
+                serde_json::to_vec(&links)
+            }
+        }
+    })
+}
+
 #[derive(Clone)]
 pub struct Extractor {
     gate: Arc<Semaphore>,
+    parser: Parser,
     images: SignedImages,
 }
 
 impl Extractor {
-    pub fn new(images: SignedImages) -> Self {
+    pub fn new(images: SignedImages, parser: Parser) -> Self {
         Self {
             gate: Arc::new(Semaphore::new(EXTRACTORS)),
+            parser,
             images,
         }
     }
@@ -112,96 +219,128 @@ impl Extractor {
         &self.images
     }
 
-    /// Runs `work` on a blocking thread once one of the few permits is free. `None` if the
-    /// work panicked.
-    async fn blocking<T: Send + 'static>(
-        &self,
-        work: impl FnOnce(&SignedImages) -> T + Send + 'static,
-    ) -> Option<T> {
-        let permit = Arc::clone(&self.gate).acquire_owned().await.ok()?;
-        let images = self.images.clone();
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            work(&images)
-        })
-        .await
-        .ok()
+    async fn run<T: DeserializeOwned>(&self, job: Job, input: &[u8]) -> Option<T> {
+        let _permit = self.gate.acquire().await.ok()?;
+        let order = Order {
+            image_key: *self.images.key,
+            job,
+        };
+        self.parser.run(&order, input).await
     }
 
-    /// The article in a whole page, or `None` when there is none.
-    pub async fn page(&self, html: String, url: Url) -> Option<PageBody> {
-        self.blocking(move |images| {
-            let article = article::extract(&html, &url, images)?;
-            Some(PageBody {
-                title: article.title,
-                author: article.author,
-                site_name: article.site_name,
-                image_url: article.image.as_ref().map(|image| images.rewrite(image)),
-                published_at: article.published_at,
-                excerpt: article.excerpt,
-                html: article.body.html,
-                text: article.body.text,
-                word_count: to_i64(article.body.word_count),
-            })
-        })
-        .await
-        .flatten()
+    /// The article in a whole page.
+    pub async fn page(&self, html: &str, url: Url) -> PageAnswer {
+        match self.run(Job::Page { url }, html.as_bytes()).await {
+            Some(Some(body)) => PageAnswer::Article(body),
+            Some(None) => PageAnswer::NoArticle,
+            None => PageAnswer::NoAnswer,
+        }
     }
 
     /// A body that is already just the readable part, such as what a client sends or a stub.
-    pub async fn fragment(&self, html: String, base: Option<Url>) -> Option<PageBody> {
-        self.blocking(move |images| {
-            let body = article::sanitize(&html, base.as_ref(), images);
-            Some(PageBody {
-                title: None,
-                author: None,
-                site_name: None,
-                image_url: None,
-                published_at: None,
-                excerpt: article::excerpt_of(&body),
-                html: body.html,
-                text: body.text,
-                word_count: to_i64(body.word_count),
-            })
-        })
-        .await
-        .flatten()
+    pub async fn fragment(&self, html: &str, base: Option<Url>) -> Option<PageBody> {
+        self.run(Job::Fragment { base }, html.as_bytes()).await
     }
 
-    pub async fn parse_feed(&self, bytes: Vec<u8>, url: Url) -> Result<Feed, FeedError> {
-        self.blocking(move |_| feed::parse(&bytes, &url))
-            .await
-            .unwrap_or_else(|| {
-                Err(FeedError::Malformed(
-                    "the feed could not be processed".into(),
-                ))
-            })
-    }
-
-    /// Sanitizes the entries that are new or changed, and leaves the rest out: an entry whose
-    /// fingerprint is already stored costs nothing.
-    pub async fn prepare_entries(
+    /// The feed, with its entries that are not in `known`. If the parser gives no answer, only
+    /// entries that have no stored body come, without one, and the pages they link to are
+    /// fetched instead.
+    pub async fn feed(
         &self,
-        feed: Feed,
+        bytes: &[u8],
+        url: &Url,
         known: HashMap<String, Vec<u8>>,
-    ) -> Option<(Option<String>, Option<String>, Vec<PreparedEntry>)> {
-        self.blocking(move |images| {
-            let mut prepared = Vec::new();
-            for entry in &feed.entries {
-                let fingerprint = fingerprint(entry);
-                if known.get(&entry.guid) == Some(&fingerprint) {
-                    continue;
-                }
-                prepared.push(prepare_entry(entry, fingerprint, images));
-            }
-            (
-                feed.title.clone(),
-                feed.site_url.as_ref().map(Url::to_string),
-                prepared,
-            )
-        })
-        .await
+    ) -> Result<PreparedFeed, NotAFeed> {
+        let job = |bodies, known| Job::Feed {
+            url: url.clone(),
+            known,
+            bodies,
+        };
+        if let Some(answer) = self.run(job(true, known.clone()), bytes).await {
+            return answer;
+        }
+        self.run(job(false, known), bytes)
+            .await
+            .unwrap_or(Err(NotAFeed::Unreadable))
     }
+
+    /// The title of the feed, if this is one.
+    pub async fn feed_title(&self, bytes: &[u8], url: Url) -> Result<Option<String>, NotAFeed> {
+        self.run(Job::FeedTitle { url }, bytes)
+            .await
+            .unwrap_or(Err(NotAFeed::Unreadable))
+    }
+
+    /// The feeds a page announces.
+    pub async fn feed_links(&self, html: &str, url: Url) -> Vec<FeedLink> {
+        self.run(Job::FeedLinks { url }, html.as_bytes())
+            .await
+            .unwrap_or_default()
+    }
+}
+
+fn page(html: &str, url: &Url, images: &SignedImages) -> Option<PageBody> {
+    let article = article::extract(html, url, images)?;
+    Some(PageBody {
+        title: article.title,
+        author: article.author,
+        site_name: article.site_name,
+        image_url: article.image.as_ref().map(|image| images.rewrite(image)),
+        published_at: article.published_at,
+        excerpt: article.excerpt,
+        html: article.body.html,
+        text: article.body.text,
+        word_count: to_i64(article.body.word_count),
+    })
+}
+
+fn fragment(html: &str, base: Option<&Url>, images: &SignedImages) -> PageBody {
+    let body = article::sanitize(html, base, images);
+    PageBody {
+        title: None,
+        author: None,
+        site_name: None,
+        image_url: None,
+        published_at: None,
+        excerpt: article::excerpt_of(&body),
+        html: body.html,
+        text: body.text,
+        word_count: to_i64(body.word_count),
+    }
+}
+
+fn prepare_feed(
+    bytes: &[u8],
+    url: &Url,
+    known: &HashMap<String, Vec<u8>>,
+    bodies: bool,
+    images: &SignedImages,
+) -> Result<PreparedFeed, NotAFeed> {
+    let feed = if bodies {
+        feed::parse(bytes, url)?
+    } else {
+        feed::parse_headlines(bytes, url)?
+    };
+    let entries = feed
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            let fingerprint = fingerprint(entry);
+            let stored = known.get(&entry.guid);
+            let wanted = if bodies {
+                stored != Some(&fingerprint)
+            } else {
+                stored.is_none_or(Vec::is_empty)
+            };
+            wanted.then(|| prepare_entry(entry, fingerprint, images))
+        })
+        .collect();
+    Ok(PreparedFeed {
+        complete: bodies,
+        title: feed.title,
+        site_url: feed.site_url.map(String::from),
+        entries,
+    })
 }
 
 fn to_i64(count: usize) -> i64 {

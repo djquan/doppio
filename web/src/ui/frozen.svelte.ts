@@ -26,6 +26,8 @@ export function frozenOrder(ids: () => { ids: string[]; ready: boolean }, key: (
     if (!adopted && ready) {
       order = now;
       adopted = true;
+    } else if (adopted && order.length === 0 && now.length > 0) {
+      order = now;
     }
   });
 

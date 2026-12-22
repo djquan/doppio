@@ -47,4 +47,7 @@
   li { display: inline-flex; align-items: center; gap: 0.1rem; background: var(--enamel-soft); border-radius: 1rem; padding: 0 0.15rem 0 0.7rem; font-size: 0.88rem; min-height: 1.9rem; }
   li button { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 50%; color: var(--steel); }
   li button:hover { color: var(--ink); background: var(--rule); }
+  .input { min-height: 2rem; padding: 0.2rem 0; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; background: transparent; font-size: 0.9rem; max-width: 14rem; }
+  .input:focus { border-bottom-color: var(--ink); outline: none; }
+  .input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 </style>

@@ -84,7 +84,7 @@
 </div>
 
 <style>
-  .filters { display: flex; gap: 0.4rem; padding: 0 1.1rem 0.6rem; overflow-x: auto; scrollbar-width: none; }
+  .filters { display: flex; gap: 0.4rem; padding: 0.3rem 1.1rem 1.2rem; overflow-x: auto; scrollbar-width: none; }
   .filters a { flex: none; text-decoration: none; padding: 0 0.85rem; min-height: 2.25rem; display: inline-flex; align-items: center; border-radius: 1.2rem; border: 1px solid var(--rule); font-size: 0.9rem; }
   .filters a[aria-current='true'] { background: var(--enamel); color: var(--on-enamel); border-color: var(--enamel); font-weight: 600; }
   .wrap { max-width: 46rem; padding: 0 1.1rem; }

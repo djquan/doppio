@@ -1,0 +1,105 @@
+import { mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { test, type Page } from '@playwright/test';
+import { startFixture, type Fixture } from '../support/fixture.ts';
+
+const out = resolve(import.meta.dirname, '../../screenshots-review');
+mkdirSync(out, { recursive: true });
+
+let fx: Fixture;
+test.beforeAll(async () => void (fx = await startFixture()));
+test.afterAll(async () => fx.stop());
+
+const sizes = [
+  { name: '1280', width: 1280, height: 860, touch: false },
+  { name: '390', width: 390, height: 844, touch: true },
+] as const;
+
+async function settle(page: Page) {
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(500);
+}
+
+async function selectText(page: Page, quote: string) {
+  await page.evaluate((q) => {
+    const body = document.querySelector('.body')!;
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const i = n.textContent!.indexOf(q);
+      if (i >= 0) {
+        const r = document.createRange();
+        r.setStart(n, i);
+        r.setEnd(n, i + q.length);
+        const s = getSelection()!;
+        s.removeAllRanges();
+        s.addRange(r);
+        return;
+      }
+    }
+    throw new Error('no text ' + q);
+  }, quote);
+}
+
+for (const scheme of ['light', 'dark'] as const) {
+  for (const size of sizes) {
+    test(`review ${scheme} ${size.name}`, async ({ browser }) => {
+      const ctx = await browser.newContext({
+        viewport: { width: size.width, height: size.height },
+        colorScheme: scheme,
+        hasTouch: size.touch,
+        isMobile: size.touch,
+        deviceScaleFactor: size.touch ? 2 : 1,
+      });
+      const page = await ctx.newPage();
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+      const shot = async (name: string) => {
+        await settle(page);
+        await page.screenshot({ path: `${out}/${name}-${scheme}-${size.name}.png` });
+      };
+
+      await page.goto(fx.url);
+      await page.getByRole('heading', { name: 'Sign in' }).waitFor();
+      await shot('login');
+      await page.getByLabel('Username').fill('dan');
+      await page.getByLabel('Password').fill('correct horse battery staple');
+      await page.getByRole('button', { name: 'Sign in' }).click();
+      await page.getByRole('heading', { name: 'Inbox' }).waitFor();
+      await page.getByText('The case for slow software').waitFor();
+      await shot('list');
+
+      await page.goto(`${fx.url}/#/feed`);
+      await page.getByText('Slow Reader Weekly').first().waitFor();
+      await shot('feed');
+
+      await page.goto(`${fx.url}/#/highlights`);
+      await page.getByText('Name of the app.').waitFor();
+      await shot('highlights');
+
+      await page.goto(`${fx.url}/#/settings/feeds`);
+      await page.getByRole('heading', { name: 'Your feeds' }).waitFor();
+      await shot('settings-feeds');
+
+      await page.goto(`${fx.url}/#/read/${fx.library.ids.margins}`);
+      await page.locator('mark[data-hid]').first().waitFor();
+      await shot('reader');
+      if (size.touch) {
+        await page.getByRole('button', { name: /Highlights/ }).click();
+        await page.waitForTimeout(400);
+        await shot('reader-sheet');
+      } else {
+        await page.evaluate(() => scrollTo(0, 560));
+        await settle(page);
+        await shot('reader-margin');
+        await selectText(page, 'The margin shows where');
+        await page.evaluate(() => getSelection()!.getRangeAt(0).startContainer.parentElement!.scrollIntoView({ block: 'center' }));
+        await page.waitForTimeout(500);
+        await shot('reader-selection');
+      }
+
+      if (errors.length) throw new Error(errors.join('\n'));
+      await ctx.close();
+    });
+  }
+}

@@ -128,10 +128,10 @@
 
 <style>
   .folder { max-width: 64rem; margin-bottom: 1.2rem; }
-  .fh { display: flex; align-items: baseline; gap: 0.7rem; padding: 0.9rem 1.1rem 0.2rem; }
+  .fh { display: flex; align-items: baseline; gap: 0.7rem; padding: 0.6rem 1.1rem 0; }
   .fh h2 { font-size: 0.95rem; font-weight: 700; color: var(--steel); }
   .group { margin-bottom: 0.6rem; }
-  .gh { display: flex; align-items: center; gap: 0.7rem; padding: 0.5rem 0.5rem 0.2rem 1.1rem; border-bottom: 2px solid var(--ink); }
+  .gh { display: flex; align-items: center; gap: 0.7rem; padding: 0 0.5rem 0.1rem 1.1rem; border-bottom: 2px solid var(--ink); }
   .gh h3 { font-size: 1.05rem; font-weight: 700; letter-spacing: -0.005em; }
   .gh h3 a { text-decoration: none; }
   .gh h3 a:hover { text-decoration: underline; }

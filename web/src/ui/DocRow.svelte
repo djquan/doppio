@@ -57,7 +57,7 @@
   .row.focused { background: var(--enamel-soft); box-shadow: inset 3px 0 0 var(--enamel); }
   .open { grid-area: open; text-decoration: none; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 450; line-height: 1.3; }
   .open::after { content: ''; position: absolute; inset: 0; }
-  .unseen .open { font-weight: 650; }
+  .unseen .title { font-weight: 650; }
   .excerpt { display: none; }
   .meta { grid-area: meta; display: flex; gap: 0.9rem; font-size: 0.82rem; color: var(--steel); min-width: 0; }
   .site { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -67,20 +67,27 @@
   .act:hover { background: var(--rule); color: var(--ink); }
   .progress { position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; }
   .progress i { display: block; height: 100%; background: var(--enamel); opacity: 0.6; }
-  .gone { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'msg undo'; color: var(--steel); padding-block: 0.3rem; }
+  .row.gone { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'msg undo'; color: var(--steel); padding-block: 0.3rem; }
   .gone .msg { grid-area: msg; font-size: 0.92rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .gone .t { color: var(--ink); }
 
   @media (min-width: 900px) {
-    .row { grid-template-columns: minmax(0, 1fr) 12rem 3.5rem 5.5rem; grid-template-areas: 'open meta when acts'; padding-block: 0.15rem; min-height: 2.75rem; }
+    .row { grid-template-columns: minmax(0, 1fr) 12rem 3.5rem 5.5rem; grid-template-areas: 'open meta when acts'; padding: 0.15rem 1.1rem; min-height: 2.75rem; }
     .open { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-    .excerpt { display: inline; color: var(--steel); font-weight: 400; margin-left: 0.8rem; }
+    .excerpt { display: inline; color: var(--steel); margin-left: 0.8rem; }
     .meta { display: contents; }
     .site { grid-area: meta; }
     .when { grid-area: when; text-align: right; }
     .state { display: none; }
-    .acts { opacity: 0; transition: opacity 0.12s; justify-content: end; }
-    .row:hover .acts, .row:focus-within .acts, .row.focused .acts { opacity: 1; }
+    .acts { justify-content: end; }
     .row.unseen::before { top: 50%; margin-top: -0.2rem; }
+  }
+  /* With a mouse, the actions wait behind the date and take its place. */
+  @media (min-width: 900px) and (hover: hover) {
+    .row { grid-template-columns: minmax(0, 1fr) 12rem 5.5rem; grid-template-areas: 'open meta end'; }
+    .when, .acts { grid-area: end; transition: opacity 0.12s; }
+    .acts { opacity: 0; }
+    .row:is(:hover, :focus-within, .focused) .acts { opacity: 1; }
+    .row:is(:hover, :focus-within, .focused) .when { opacity: 0; }
   }
 </style>

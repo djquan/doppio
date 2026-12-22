@@ -1,5 +1,7 @@
 import { startOrigin, type Origin } from './support/origin.ts';
-import { expect, setupThroughTheUi, test } from './support/test.ts';
+import { uuidv7 } from '../src/lib/uuid.ts';
+import { authed, setupAdmin } from './support/api.ts';
+import { bodiesStored, expect, installApp, setupThroughTheUi, signInThroughTheUi, test } from './support/test.ts';
 
 let origin: Origin;
 test.beforeAll(async () => void (origin = await startOrigin()));
@@ -43,4 +45,28 @@ test('find a feed from a site address, follow it, and read its item', async ({ p
   await page.getByRole('button', { name: 'Follow' }).click();
   await page.goto(`${doppio.url}/#/feed`);
   await expect(page.getByText('Origin article')).toBeVisible();
+});
+
+test('the installed app opens after the server stops', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await installApp(page);
+  await expect(page.getByText('Nothing in your inbox')).toBeVisible();
+  await doppio.stop();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await expect(page.getByText('Nothing in your inbox')).toBeVisible();
+});
+
+test('an article seeded through the API is read from the offline copy after the server stops', async ({ page, doppio }) => {
+  test.fixme(true, WAITING_FOR);
+  const dan = await setupAdmin(doppio.url, doppio.setupToken);
+  await authed(doppio.url, dan).put(`/documents/${uuidv7()}`, { url: `${origin.url}/post`, at: Date.now() });
+  await signInThroughTheUi(page, doppio, 'dan');
+  await expect(page.getByRole('link', { name: /Origin article/ })).toBeVisible();
+  await installApp(page);
+  await expect.poll(() => bodiesStored(page)).toBe(1);
+  await doppio.stop();
+  await page.reload();
+  await page.getByRole('link', { name: /Origin article/ }).click();
+  await expect(page.getByText('The quick brown fox')).toBeVisible();
 });

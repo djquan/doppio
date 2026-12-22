@@ -1,4 +1,4 @@
-import { expect, installApp, signInThroughTheUi, test } from './support/test.ts';
+import { bodiesStored, expect, installApp, signInThroughTheUi, test } from './support/test.ts';
 
 const FIRST = 'The case for slow software that works offline';
 
@@ -16,16 +16,7 @@ test('the library opens at once while the server accepts connections and never a
 });
 
 test('an article opens from the offline copy after the server stops', async ({ page, fx }) => {
-  await expect.poll(() => page.evaluate(async () => {
-    const db = (await indexedDB.databases()).find((d) => d.name!.startsWith('doppio-'))!;
-    return new Promise<number>((ok) => {
-      const open = indexedDB.open(db.name!);
-      open.onsuccess = () => {
-        const n = open.result.transaction('content').objectStore('content').count();
-        n.onsuccess = () => (open.result.close(), ok(n.result));
-      };
-    });
-  })).toBeGreaterThan(4);
+  await expect.poll(() => bodiesStored(page)).toBeGreaterThan(4);
   await fx.down();
   await page.reload();
   await page.getByRole('link', { name: FIRST }).click();
@@ -33,10 +24,24 @@ test('an article opens from the offline copy after the server stops', async ({ p
   await fx.up();
 });
 
-test('a session that ended shows the library with the sign in form over it', async ({ page, context, fx }) => {
+test('a session that ended shows the library with the sign in form over it', async ({ page, context }) => {
   await context.clearCookies();
   await page.reload();
   await expect(page.getByRole('link', { name: FIRST })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Your session ended' })).toBeVisible();
-  expect(fx.library.sim.documents.size).toBeGreaterThan(0);
+});
+
+test('the reader follows a page saved offline to the copy that was already there', async ({ page, fx }) => {
+  await fx.down();
+  await page.locator('.save').first().click();
+  await page.getByPlaceholder('https://').fill('https://notes.example.com/marginalia');
+  await page.getByRole('button', { name: 'Save to inbox' }).click();
+  await page.getByRole('button', { name: /new item/ }).click();
+  await page.getByRole('link', { name: 'https://notes.example.com/marginalia' }).click();
+  await expect(page.getByTestId('body-notice')).toContainText('This page has not been fetched yet.');
+  await fx.up();
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(page.getByRole('heading', { name: /^Marginalia, or why/ })).toBeVisible();
+  await expect(page.locator('.body')).toContainText('It is fuller.');
+  expect(page.url()).toContain(fx.library.ids.margins);
 });

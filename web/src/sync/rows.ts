@@ -7,10 +7,6 @@ export interface Rows {
   subscriptions: Map<string, Subscription>;
 }
 
-export function emptyRows(): Rows {
-  return { documents: new Map(), highlights: new Map(), subscriptions: new Map() };
-}
-
 export type Key =
   | { kind: 'document'; id: string }
   | { kind: 'highlight'; id: string }

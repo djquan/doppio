@@ -44,6 +44,15 @@ piece of interface. Both are bundled through Fontsource, so nothing loads from a
 - A list never reshuffles under the reader. New items wait behind "N new items. Show". Items
   moved away stay as a row with an Undo.
 - Moving, archiving and marking read always say what happened and offer Undo.
+- Undo restores everything the action changed, so an unread article that was moved is unread again.
+- With a mouse, a row's actions wait behind its date and take its place on hover and on focus.
+- Someone who was here before sees their library at once. The network is asked afterwards.
+- The reader says why a body is missing or partial: still being fetched, failed, or not on this
+  device. Only a failed fetch offers "Try again". The messages are in `src/reader/notice.ts`.
+- A shared link opens a filled in save and never saves by itself. It stays in the address until
+  the dialog closes, so it survives a sign in.
+- All tabs share one session. When someone else signs in, every tab follows, and nothing is sent
+  or stored for the wrong person. See `src/app/identity.ts`.
 - Empty states say what to do next.
 - Motion is limited to short fades and the sheet. `prefers-reduced-motion` removes it.
 - Focus is always visible. Every keyboard shortcut is in one table (`src/app/keys.ts`) that

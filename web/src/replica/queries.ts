@@ -75,5 +75,3 @@ export async function allDocumentTags(db: Db): Promise<string[]> {
   for (const d of await db.getAll('documents')) for (const t of d.tags) tags.add(t);
   return [...tags].sort((a, b) => a.localeCompare(b));
 }
-
-export const outboxSize = (db: Db): Promise<number> => db.count('outbox');

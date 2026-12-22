@@ -45,3 +45,17 @@ export async function installApp(page: Page) {
   await page.reload();
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
 }
+
+/** How many article bodies this device holds. */
+export async function bodiesStored(page: Page): Promise<number> {
+  return page.evaluate(async () => {
+    const { name } = (await indexedDB.databases()).find((d) => d.name!.startsWith('doppio-'))!;
+    return new Promise<number>((ok) => {
+      const open = indexedDB.open(name!);
+      open.onsuccess = () => {
+        const n = open.result.transaction('content').objectStore('content').count();
+        n.onsuccess = () => (open.result.close(), ok(n.result));
+      };
+    });
+  });
+}

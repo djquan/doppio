@@ -51,6 +51,7 @@
   let saving: Promise<boolean> = Promise.resolve(true);
   /** One save after the other, so each starts from the text the one before it stored. */
   function saveNote(): Promise<boolean> {
+    if (!deleted && tooLong('note', note)) return Promise.resolve(false);
     saving = saving.then(async () => {
       if (deleted || note === from) return true;
       const typed = note;
@@ -93,7 +94,7 @@
       document.removeEventListener('visibilitychange', hidden);
       removeEventListener('pagehide', leaving);
       void saveNote().then((ok) => {
-        if (!ok) sayNotSaved(note, failed);
+        if (!ok) sayNotSaved(note, problem);
         else if (keptBoth) toast(KEPT_BOTH);
       });
     };

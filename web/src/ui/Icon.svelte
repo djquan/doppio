@@ -1,0 +1,32 @@
+<script lang="ts">
+  export type IconName =
+    | 'inbox' | 'later' | 'archive' | 'feed' | 'highlights' | 'search' | 'settings'
+    | 'plus' | 'check' | 'more' | 'close' | 'back' | 'note' | 'copy' | 'trash' | 'up' | 'open' | 'tag';
+
+  let { name, size = 22 }: { name: IconName; size?: number } = $props();
+
+  const paths: Record<IconName, string> = {
+    inbox: 'M3.5 13.5 6.2 5.5h11.6l2.7 8M3.5 13.5V19h17v-5.5M3.5 13.5h5l1 2.2h5l1-2.2h5',
+    later: 'M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17ZM12 7.5V12l3 2',
+    archive: 'M3.5 5h17v4h-17ZM5 9v10h14V9M9.5 13h5',
+    feed: 'M5 5.5a13.5 13.5 0 0 1 13.5 13.5M5 11a8 8 0 0 1 8 8M6 18.2h.01',
+    highlights: 'm14.5 4.5 5 5-8 8H6.5v-5ZM6.5 20.5h11',
+    search: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13ZM15.5 15.5l5 5',
+    settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5',
+    plus: 'M12 5v14M5 12h14',
+    check: 'm5 12.5 4.5 4.5L19 7.5',
+    more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
+    close: 'm6 6 12 12M18 6 6 18',
+    back: 'm14.5 5-7 7 7 7',
+    note: 'M5 4.5h14v11H12l-4 4v-4H5ZM8.5 9h7M8.5 12h4',
+    copy: 'M8.5 8.5h11v11h-11ZM15.5 8.5v-4h-11v11h4',
+    trash: 'M5 7h14M9.5 7V4.5h5V7M7 7l.8 12.5h8.4L17 7M10.5 10.5v6M13.5 10.5v6',
+    up: 'm6 14.5 6-6 6 6',
+    open: 'M13.5 4.5h6v6M19.5 4.5l-8 8M17 14v5.5H4.5V7H10',
+    tag: 'M4.5 12.2V4.5h7.7l7.3 7.3-7.7 7.7ZM8.5 8.5h.01',
+  };
+</script>
+
+<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+  <path d={paths[name]} />
+</svg>

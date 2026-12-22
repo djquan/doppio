@@ -90,6 +90,7 @@ export async function startFixture(): Promise<Fixture> {
         return send(res, 202, changeDocument(who.library, id!, { content_state: 'pending' }));
       }
       const init: RequestInit = { method: req.method, headers: { 'content-type': 'application/json' }, body: raw.length ? new Uint8Array(raw) : undefined };
+      sim.now = Date.now();
       const out = await sim.fetch(new Request(`http://x${url.pathname}${url.search}`, init));
       res.writeHead(out.status, { 'content-type': out.headers.get('content-type') ?? 'application/json' });
       res.end(Buffer.from(await out.arrayBuffer()));

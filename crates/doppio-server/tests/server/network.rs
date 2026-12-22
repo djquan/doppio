@@ -1288,3 +1288,60 @@ async fn a_feed_that_was_gone_is_polled_again_when_someone_follows_its_address()
         Value::Null
     );
 }
+
+#[tokio::test]
+async fn a_teaser_that_changes_at_every_poll_does_not_replace_a_fetched_page_or_fetch_it_again() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set("/post", Route::html(article_page("Scores", "fullpageword")));
+    let link = origin.url("/post");
+    let teaser = |score: u32| {
+        rss(
+            "Scores",
+            &[Item { guid: "g", title: "Scores", link: &link, html: &format!("<p>Short note. {score} points</p>"), date: &date(1) }],
+        )
+    };
+    origin.set("/feed", Route::feed(teaser(1)));
+    subscribe(&alice, &origin.url("/feed")).await;
+    server.settle().await;
+    let doc = documents(&alice, "?location=feed").await.remove(0);
+    let id = doc["id"].as_str().unwrap().to_owned();
+    assert_eq!(doc["content_state"], "ready");
+    assert_eq!(origin.hit_count("/post"), 1);
+
+    for score in 2..6 {
+        origin.set("/feed", Route::feed(teaser(score)));
+        server.advance(HOUR);
+        server.settle().await;
+    }
+    let after = alice.get(&format!("/documents/{id}")).await.json;
+    assert_eq!(after["content_state"], "ready");
+    assert_eq!(origin.hit_count("/post"), 1, "the page was not fetched again");
+    let body = alice.get(&format!("/documents/{id}/content")).await.json["html"].as_str().unwrap().to_owned();
+    assert!(body.contains("fullpageword"), "the fetched body stayed");
+}
+
+#[tokio::test]
+async fn only_the_entries_that_get_a_document_cause_a_page_fetch() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    let list = entries(200, "old");
+    let dates: Vec<String> = (0..200).map(date).collect();
+    let items: Vec<Item<'_>> = list
+        .iter()
+        .zip(&dates)
+        .map(|((guid, title, _), date)| Item { guid, title, link: "", html: "<p>tiny</p>", date })
+        .collect();
+    let links: Vec<String> = (0..200).map(|n| origin.url(&format!("/p{n}"))).collect();
+    let items: Vec<Item<'_>> = items.into_iter().zip(&links).map(|(item, link)| Item { link, ..item }).collect();
+    for n in 0..200 {
+        origin.set(&format!("/p{n}"), Route::html(article_page("Page", "pagebody")));
+    }
+    origin.set("/feed", Route::feed(rss("Big", &items)));
+    subscribe(&alice, &origin.url("/feed")).await;
+    server.settle().await;
+    let fetched: usize = (0..200).map(|n| origin.hit_count(&format!("/p{n}"))).sum();
+    assert_eq!(fetched, 50, "one fetch per entry that got a document");
+}

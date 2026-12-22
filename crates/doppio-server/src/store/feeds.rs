@@ -491,6 +491,21 @@ fn ingest_entries(
                 fresh.push((entry_id, content_id, entry));
             }
             Some(old) if old.fingerprint != entry.fingerprint => {
+                if keeps_fetched_page(tx.conn(), old.entry_id, entry)? {
+                    tx.conn().execute(
+                        "UPDATE feed_entries SET fingerprint = ?2, title = ?3, author = ?4,
+                            image_url = ?5, published_at = ?6 WHERE id = ?1",
+                        params![
+                            old.entry_id,
+                            entry.fingerprint,
+                            entry.title,
+                            entry.author,
+                            entry.image_url,
+                            entry.published_at
+                        ],
+                    )?;
+                    continue;
+                }
                 let content_id = insert_content(tx, &new_content(entry), now)?;
                 tx.conn().execute(
                     "UPDATE feed_entries SET fingerprint = ?2, url = ?3, title = ?4, author = ?5,
@@ -518,16 +533,32 @@ fn ingest_entries(
         order.sort_by_key(|&i| std::cmp::Reverse(fresh[i].2.published_at.unwrap_or(now)));
         order.truncate(NEW_SUBSCRIBER_ENTRIES);
     }
-    for &(entry_id, _, entry) in &fresh {
-        queue_if_teaser(tx, entry_id, entry, now)?;
-    }
     for i in order {
         let (entry_id, content_id, entry) = fresh[i];
+        queue_if_teaser(tx, entry_id, entry, now)?;
         for &(sub, user) in &subscribers {
             insert_entry_document(tx, user, sub, entry_id, content_id, entry, now)?;
         }
     }
     Ok(())
+}
+
+/// A teaser that changed under the same address, such as one that shows a score, must not
+/// replace a page that was fetched: the stored body has more text than the teaser can.
+fn keeps_fetched_page(conn: &Connection, entry_id: i64, entry: &PreparedEntry) -> Result<bool> {
+    if !entry.teaser {
+        return Ok(false);
+    }
+    let (url, content_id): (Option<String>, i64) = conn.query_row(
+        "SELECT url, content_id FROM feed_entries WHERE id = ?1",
+        [entry_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if url != entry.url {
+        return Ok(false);
+    }
+    let stored = super::contents::text_len(conn, content_id)?;
+    Ok(stored > entry.text.chars().count())
 }
 
 fn queue_if_teaser(

@@ -176,7 +176,9 @@ impl Resolve for GuardedResolver {
         Box::pin(async move {
             let found = tokio::net::lookup_host((name.as_str(), 0))
                 .await
-                .map_err(|_| Box::new(Refusal::NameNotFound) as Box<dyn std::error::Error + Send + Sync>)?;
+                .map_err(|_| {
+                    Box::new(Refusal::NameNotFound) as Box<dyn std::error::Error + Send + Sync>
+                })?;
             let addrs: Vec<SocketAddr> = found.collect();
             if addrs.is_empty() {
                 return Err(Box::new(Refusal::NameNotFound) as _);

@@ -1,4 +1,3 @@
-use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 use doppio_server::fetch::{AddressPolicy, Conditional, FetchError, FetchLimits, Fetcher, Kind};
@@ -20,7 +19,11 @@ fn quick(policy: AddressPolicy, timeout_ms: u64) -> Fetcher {
 
 async fn get(fetcher: &Fetcher, url: &str) -> Result<doppio_server::fetch::Fetched, FetchError> {
     fetcher
-        .get(&Url::parse(url).unwrap(), Kind::Page, Conditional::default())
+        .get(
+            &Url::parse(url).unwrap(),
+            Kind::Page,
+            Conditional::default(),
+        )
         .await
 }
 
@@ -99,7 +102,11 @@ async fn a_redirect_to_a_private_address_is_refused_even_when_the_first_hop_was_
         let outcome = get(&fetcher, &origin.url("/hop")).await;
         assert_eq!(outcome.unwrap_err(), FetchError::Blocked, "{target}");
     }
-    assert_eq!(origin.hit_count("/ok"), 1, "only the allowed fetch reached /ok");
+    assert_eq!(
+        origin.hit_count("/ok"),
+        1,
+        "only the allowed fetch reached /ok"
+    );
 }
 
 #[tokio::test]
@@ -112,7 +119,11 @@ async fn only_http_and_https_without_a_username_or_password_are_fetched() {
         ("http://user:pw@127.0.0.1:9/", FetchError::Credentials),
         ("http://user@127.0.0.1:9/", FetchError::Credentials),
     ] {
-        assert_eq!(get(&fetcher, address).await.unwrap_err(), expected, "{address}");
+        assert_eq!(
+            get(&fetcher, address).await.unwrap_err(),
+            expected,
+            "{address}"
+        );
     }
     let origin = Origin::start().await;
     origin.set("/to-ftp", Route::redirect(302, "ftp://example.test/x"));
@@ -133,7 +144,10 @@ async fn the_private_network_switch_lifts_only_the_address_check() {
     origin.set("/page", Route::html("reachable"));
     origin.set("/big", Route::html(vec![b'x'; 6 * 1024 * 1024]));
     let open = fetcher(AddressPolicy::AllowPrivate);
-    assert_eq!(get(&open, &origin.url("/page")).await.unwrap().body, b"reachable");
+    assert_eq!(
+        get(&open, &origin.url("/page")).await.unwrap().body,
+        b"reachable"
+    );
     assert_eq!(
         get(&open, &origin.url("/big")).await.unwrap_err(),
         FetchError::TooLarge,
@@ -150,7 +164,10 @@ async fn up_to_five_redirects_are_followed_and_a_sixth_or_a_loop_is_not() {
     let origin = Origin::start().await;
     let fetcher = fetcher(AddressPolicy::AllowPrivate);
     for n in 0..5 {
-        origin.set(&format!("/r{n}"), Route::redirect(302, &format!("/r{}", n + 1)));
+        origin.set(
+            &format!("/r{n}"),
+            Route::redirect(302, &format!("/r{}", n + 1)),
+        );
     }
     origin.set("/r5", Route::html("arrived"));
     let reached = get(&fetcher, &origin.url("/r0")).await.unwrap();
@@ -188,17 +205,38 @@ async fn only_a_chain_of_permanent_redirects_says_where_the_page_moved() {
     assert_eq!(moved.moved_to.unwrap().path(), "/new");
 
     origin.set("/temp", Route::redirect(302, "/new"));
-    assert!(get(&fetcher, &origin.url("/temp")).await.unwrap().moved_to.is_none());
+    assert!(
+        get(&fetcher, &origin.url("/temp"))
+            .await
+            .unwrap()
+            .moved_to
+            .is_none()
+    );
     origin.set("/mixed", Route::redirect(301, "/temp"));
-    assert!(get(&fetcher, &origin.url("/mixed")).await.unwrap().moved_to.is_none());
-    assert!(get(&fetcher, &origin.url("/new")).await.unwrap().moved_to.is_none());
+    assert!(
+        get(&fetcher, &origin.url("/mixed"))
+            .await
+            .unwrap()
+            .moved_to
+            .is_none()
+    );
+    assert!(
+        get(&fetcher, &origin.url("/new"))
+            .await
+            .unwrap()
+            .moved_to
+            .is_none()
+    );
 }
 
 #[tokio::test]
 async fn conditional_headers_are_sent_to_the_first_host_and_not_forwarded_to_another() {
     let origin = Origin::start().await;
     let fetcher = fetcher(AddressPolicy::AllowPrivate);
-    origin.set("/start", Route::redirect(302, &origin.localhost_url("/other")));
+    origin.set(
+        "/start",
+        Route::redirect(302, &origin.localhost_url("/other")),
+    );
     origin.set("/other", Route::html("elsewhere"));
     let url = Url::parse(&origin.url("/start")).unwrap();
     let conditional = Conditional {
@@ -219,15 +257,27 @@ async fn a_body_over_the_cap_is_refused_whether_it_is_plain_or_a_compressed_bomb
     let origin = Origin::start().await;
     let fetcher = fetcher(AddressPolicy::AllowPrivate);
     origin.set("/ok", Route::html(vec![b'a'; 4 * 1024 * 1024]));
-    assert_eq!(get(&fetcher, &origin.url("/ok")).await.unwrap().body.len(), 4 * 1024 * 1024);
+    assert_eq!(
+        get(&fetcher, &origin.url("/ok")).await.unwrap().body.len(),
+        4 * 1024 * 1024
+    );
     origin.set("/huge", Route::html(vec![b'a'; 6 * 1024 * 1024]));
-    assert_eq!(get(&fetcher, &origin.url("/huge")).await.unwrap_err(), FetchError::TooLarge);
+    assert_eq!(
+        get(&fetcher, &origin.url("/huge")).await.unwrap_err(),
+        FetchError::TooLarge
+    );
     origin.set("/bomb", Route::html(vec![0u8; 200 * 1024 * 1024]).gzip());
     let started = Instant::now();
-    assert_eq!(get(&fetcher, &origin.url("/bomb")).await.unwrap_err(), FetchError::TooLarge);
+    assert_eq!(
+        get(&fetcher, &origin.url("/bomb")).await.unwrap_err(),
+        FetchError::TooLarge
+    );
     assert!(started.elapsed() < Duration::from_secs(10));
     origin.set("/gzip", Route::html("small and compressed").gzip());
-    assert_eq!(get(&fetcher, &origin.url("/gzip")).await.unwrap().body, b"small and compressed");
+    assert_eq!(
+        get(&fetcher, &origin.url("/gzip")).await.unwrap().body,
+        b"small and compressed"
+    );
 }
 
 #[tokio::test]
@@ -284,10 +334,14 @@ async fn a_refused_connection_and_an_unknown_name_are_told_apart_and_both_may_be
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = closed.local_addr().unwrap().port();
     drop(closed);
-    let refused = get(&fetcher, &format!("http://127.0.0.1:{port}/")).await.unwrap_err();
+    let refused = get(&fetcher, &format!("http://127.0.0.1:{port}/"))
+        .await
+        .unwrap_err();
     assert_eq!(refused, FetchError::Connect);
     assert!(refused.is_transient());
-    let unknown = get(&fetcher, "http://no-such-host.invalid/").await.unwrap_err();
+    let unknown = get(&fetcher, "http://no-such-host.invalid/")
+        .await
+        .unwrap_err();
     assert_eq!(unknown, FetchError::NameNotFound);
     assert!(unknown.is_transient());
     assert!(!FetchError::Blocked.is_transient());
@@ -297,16 +351,25 @@ async fn a_refused_connection_and_an_unknown_name_are_told_apart_and_both_may_be
 async fn requests_look_like_a_browser_and_carry_no_cookies_between_them() {
     let origin = Origin::start().await;
     let fetcher = fetcher(AddressPolicy::AllowPrivate);
-    origin.set("/", Route::html("hi").header("set-cookie", "session=abc; Path=/"));
+    origin.set(
+        "/",
+        Route::html("hi").header("set-cookie", "session=abc; Path=/"),
+    );
     get(&fetcher, &origin.url("/")).await.unwrap();
     get(&fetcher, &origin.url("/")).await.unwrap();
     let hits = origin.hits("/");
     let headers = &hits[1].headers;
-    assert!(headers["user-agent"].starts_with("Mozilla/5.0"), "{headers:?}");
+    assert!(
+        headers["user-agent"].starts_with("Mozilla/5.0"),
+        "{headers:?}"
+    );
     assert!(headers["accept"].contains("text/html"));
     assert!(headers.contains_key("accept-language"));
     assert!(headers["accept-encoding"].contains("gzip"));
-    assert!(!headers.contains_key("cookie"), "no cookie jar: {headers:?}");
+    assert!(
+        !headers.contains_key("cookie"),
+        "no cookie jar: {headers:?}"
+    );
 }
 
 #[tokio::test]
@@ -317,9 +380,15 @@ async fn a_status_other_than_success_comes_back_with_the_headers_that_say_when_t
     let busy = get(&fetcher, &origin.url("/busy")).await.unwrap();
     assert_eq!(busy.status, 429);
     assert_eq!(busy.retry_after, Some(Duration::from_secs(120)));
-    origin.set("/cached", Route::html("x").header("cache-control", "public, max-age=7200"));
+    origin.set(
+        "/cached",
+        Route::html("x").header("cache-control", "public, max-age=7200"),
+    );
     let cached = get(&fetcher, &origin.url("/cached")).await.unwrap();
     assert_eq!(cached.max_age, Some(Duration::from_secs(7200)));
     origin.set("/gone", Route::status(410));
-    assert_eq!(get(&fetcher, &origin.url("/gone")).await.unwrap().status, 410);
+    assert_eq!(
+        get(&fetcher, &origin.url("/gone")).await.unwrap().status,
+        410
+    );
 }

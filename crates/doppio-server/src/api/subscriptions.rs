@@ -55,7 +55,9 @@ fn address_of(text: &str) -> Result<url::Url> {
         format!("https://{text}")
     };
     normalize_url(&given).ok_or_else(|| {
-        Error::invalid("the address must be a web address (http or https) without a username or password")
+        Error::invalid(
+            "the address must be a web address (http or https) without a username or password",
+        )
     })
 }
 
@@ -98,7 +100,9 @@ async fn subscribe(
 ) -> Result<(StatusCode, Json<Subscription>)> {
     validate::client_id(id)?;
     let feed_url = normalize_url(&request.feed_url).ok_or_else(|| {
-        Error::invalid("the feed address must be a web address (http or https) without a username or password")
+        Error::invalid(
+            "the feed address must be a web address (http or https) without a username or password",
+        )
     })?;
     let title = request.title.map(|title| title.trim().to_owned());
     let folder = request.folder.map(|folder| folder.trim().to_owned());
@@ -161,7 +165,15 @@ async fn subscribe(
     let (subscription, created) = app
         .store
         .write(move |tx| {
-            store::follow_feed(tx, user, id, feed_id, title.as_deref(), folder.as_deref(), now)
+            store::follow_feed(
+                tx,
+                user,
+                id,
+                feed_id,
+                title.as_deref(),
+                folder.as_deref(),
+                now,
+            )
         })
         .await?;
     app.work.wake();
@@ -242,9 +254,7 @@ async fn refresh_subscription(
     let (user, now) = (auth.user.id, app.work.clock().now());
     let subscription = app
         .store
-        .write(move |tx| {
-            store::request_refresh(tx, user, id, now)?.ok_or_else(Error::not_found)
-        })
+        .write(move |tx| store::request_refresh(tx, user, id, now)?.ok_or_else(Error::not_found))
         .await?;
     app.work.wake();
     Ok((StatusCode::ACCEPTED, Json(subscription)))

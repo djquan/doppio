@@ -6,6 +6,7 @@ mod fetch;
 mod fixtures;
 mod highlights;
 mod isolation;
+mod network;
 mod openapi;
 mod origin;
 mod plans;

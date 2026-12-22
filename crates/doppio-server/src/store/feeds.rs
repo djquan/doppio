@@ -35,7 +35,9 @@ pub fn upsert_feed(
 
 pub fn feed_id_by_url(conn: &Connection, url: &str) -> Result<Option<i64>> {
     Ok(conn
-        .query_row("SELECT id FROM feeds WHERE url = ?1", [url], |row| row.get(0))
+        .query_row("SELECT id FROM feeds WHERE url = ?1", [url], |row| {
+            row.get(0)
+        })
         .optional()?)
 }
 
@@ -257,7 +259,15 @@ pub fn apply_poll(
                 "UPDATE feeds SET title = COALESCE(?2, title), site_url = COALESCE(?3, site_url),
                     etag = ?4, last_modified = ?5, next_poll_at = ?6, last_polled_at = ?7,
                     failures = 0, last_error = NULL WHERE id = ?1",
-                params![feed_id, title, site_url, etag, last_modified, next_poll_at, now],
+                params![
+                    feed_id,
+                    title,
+                    site_url,
+                    etag,
+                    last_modified,
+                    next_poll_at,
+                    now
+                ],
             )?;
         }
         PollResult::NotModified {
@@ -318,12 +328,7 @@ enum Relocated {
 
 /// A feed moved for good. Its address is updated, or, if the new address is a feed we already
 /// know, its subscribers move there.
-fn relocate_feed(
-    tx: &mut WriteTx<'_>,
-    old: i64,
-    new_url: &str,
-    now: Millis,
-) -> Result<Relocated> {
+fn relocate_feed(tx: &mut WriteTx<'_>, old: i64, new_url: &str, now: Millis) -> Result<Relocated> {
     let Some(target) = feed_id_by_url(tx.conn(), new_url)? else {
         tx.conn().execute(
             "UPDATE feeds SET url = ?2 WHERE id = ?1",
@@ -434,12 +439,7 @@ fn insert_entry(
     Ok(tx.conn().last_insert_rowid())
 }
 
-fn queue_entry_page(
-    tx: &mut WriteTx<'_>,
-    entry_id: i64,
-    url: &str,
-    now: Millis,
-) -> Result<()> {
+fn queue_entry_page(tx: &mut WriteTx<'_>, entry_id: i64, url: &str, now: Millis) -> Result<()> {
     tx.conn().execute(
         "INSERT INTO page_fetches (feed_entry_id, url, next_attempt_at) VALUES (?1, ?2, ?3)
          ON CONFLICT (feed_entry_id) DO UPDATE SET url = excluded.url, attempts = 0,

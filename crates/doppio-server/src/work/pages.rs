@@ -20,7 +20,9 @@ fn is_readable_type(content_type: Option<&str>) -> bool {
 impl Work {
     pub(super) async fn fetch_page(&self, job: PageJob) {
         let now = self.clock().now();
-        let host = Url::parse(&job.url).map(|url| host_of(&url)).unwrap_or_default();
+        let host = Url::parse(&job.url)
+            .map(|url| host_of(&url))
+            .unwrap_or_default();
         let outcome = match Url::parse(&job.url) {
             Ok(url) => match self.0.limiter.acquire(&host).await {
                 None => return,
@@ -53,14 +55,20 @@ impl Work {
     }
 
     async fn page_outcome(&self, job: &PageJob, url: &Url, now: Millis) -> PageOutcome {
-        let fetched = match self.fetcher().get(url, Kind::Page, Conditional::default()).await {
+        let fetched = match self
+            .fetcher()
+            .get(url, Kind::Page, Conditional::default())
+            .await
+        {
             Ok(fetched) => fetched,
             Err(err) => return self.retry_or_fail(job, None, err.is_transient(), now).await,
         };
         match fetched.status {
             200..=299 => {}
             408 | 425 | 429 | 500..=599 => {
-                return self.retry_or_fail(job, fetched.retry_after, true, now).await;
+                return self
+                    .retry_or_fail(job, fetched.retry_after, true, now)
+                    .await;
             }
             _ => return self.retry_or_fail(job, None, false, now).await,
         }
@@ -85,7 +93,11 @@ impl Work {
     ) -> PageOutcome {
         let attempts = job.attempts + 1;
         let delays = &self.tuning().page_retries;
-        if transient && let Some(delay) = usize::try_from(attempts - 1).ok().and_then(|i| delays.get(i)) {
+        if transient
+            && let Some(delay) = usize::try_from(attempts - 1)
+                .ok()
+                .and_then(|i| delays.get(i))
+        {
             let delay = wait.map_or(*delay, |wait| wait.max(*delay));
             return PageOutcome::Retry {
                 attempts,

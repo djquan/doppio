@@ -73,7 +73,11 @@ impl SignedImages {
 impl ImageRewriter for SignedImages {
     fn rewrite(&self, image: &Url) -> String {
         let address = image.as_str();
-        format!("{PREFIX}/images/{}/{}", self.sign(address), encode_segment(address))
+        format!(
+            "{PREFIX}/images/{}/{}",
+            self.sign(address),
+            encode_segment(address)
+        )
     }
 }
 
@@ -167,7 +171,11 @@ impl Extractor {
     pub async fn parse_feed(&self, bytes: Vec<u8>, url: Url) -> Result<Feed, FeedError> {
         self.blocking(move |_| feed::parse(&bytes, &url))
             .await
-            .unwrap_or_else(|| Err(FeedError::Malformed("the feed could not be processed".into())))
+            .unwrap_or_else(|| {
+                Err(FeedError::Malformed(
+                    "the feed could not be processed".into(),
+                ))
+            })
     }
 
     /// Sanitizes the entries that are new or changed, and leaves the rest out: an entry whose
@@ -217,7 +225,11 @@ fn fingerprint(entry: &feed::Entry) -> Vec<u8> {
     hash.finalize().to_vec()
 }
 
-fn prepare_entry(entry: &feed::Entry, fingerprint: Vec<u8>, images: &SignedImages) -> PreparedEntry {
+fn prepare_entry(
+    entry: &feed::Entry,
+    fingerprint: Vec<u8>,
+    images: &SignedImages,
+) -> PreparedEntry {
     let body = article::sanitize(&entry.html, entry.url.as_ref(), images);
     let url = entry
         .url
@@ -256,7 +268,8 @@ pub fn is_teaser(text: &str) -> bool {
             .collect()
     };
     let tail = tail.to_lowercase();
-    let tail = tail.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, ']' | ')' | '>' | '\u{bb}'));
+    let tail = tail
+        .trim_end_matches(|c: char| c.is_whitespace() || matches!(c, ']' | ')' | '>' | '\u{bb}'));
     tail.ends_with('\u{2026}')
         || tail.ends_with("...")
         || tail.ends_with("[\u{2026}")
@@ -288,7 +301,9 @@ mod tests {
         assert!(is_teaser(&format!("{long} and then it went on...")));
         assert!(is_teaser(&format!("{long} Continue reading \u{bb}")));
         assert!(is_teaser(&format!("{long} [Read more]")));
-        assert!(!is_teaser(&format!("{long} I like to read more books.\n{long}")));
+        assert!(!is_teaser(&format!(
+            "{long} I like to read more books.\n{long}"
+        )));
     }
 
     #[test]
@@ -307,7 +322,9 @@ mod tests {
         let images = SignedImages::new([3; 32]);
         let url = Url::parse("https://a.test/dir/i.png?w=1&h=2").expect("a url");
         let path = images.rewrite(&url);
-        let tail = path.strip_prefix("/api/v1/images/").expect("under the images route");
+        let tail = path
+            .strip_prefix("/api/v1/images/")
+            .expect("under the images route");
         assert_eq!(tail.matches('/').count(), 1, "{path}");
     }
 }

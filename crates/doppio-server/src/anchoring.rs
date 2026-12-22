@@ -49,8 +49,14 @@ mod tests {
     #[test]
     fn offsets_count_utf16_units_not_bytes_or_chars() {
         let text = "a\u{1f600}b cat";
-        assert_eq!(resolve(text, 1, "cat", &anchor(1, 5, 8)).map(|a| a.start), Some(5));
-        assert_eq!(resolve(text, 1, "\u{1f600}", &anchor(1, 1, 3)).map(|a| a.end), Some(3));
+        assert_eq!(
+            resolve(text, 1, "cat", &anchor(1, 5, 8)).map(|a| a.start),
+            Some(5)
+        );
+        assert_eq!(
+            resolve(text, 1, "\u{1f600}", &anchor(1, 1, 3)).map(|a| a.end),
+            Some(3)
+        );
     }
 
     #[test]

@@ -116,7 +116,11 @@ impl ImageCache {
             }));
         }
         let shared = {
-            let mut pending = self.0.pending.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut pending = self
+                .0
+                .pending
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             match pending.get(&key) {
                 Some(shared) => shared.clone(),
                 None => {
@@ -174,7 +178,10 @@ impl ImageCache {
         let size = fetched.body.len() as u64;
         let (path, tmp) = (
             self.path(key),
-            self.0.dir.join("tmp").join(uuid::Uuid::now_v7().to_string()),
+            self.0
+                .dir
+                .join("tmp")
+                .join(uuid::Uuid::now_v7().to_string()),
         );
         let bytes = fetched.body;
         let kept = {

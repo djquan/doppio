@@ -38,10 +38,15 @@ async fn get_image(
     if !app.work.extractor().images().verify(&address, &signature) {
         return Err(Error::not_found());
     }
-    let image = app.work.images().get(&address).await.map_err(|err| match err {
-        ImageError::Unavailable => Error::not_found(),
-        ImageError::Upstream => Error::upstream("The site that has this image did not answer."),
-    })?;
+    let image = app
+        .work
+        .images()
+        .get(&address)
+        .await
+        .map_err(|err| match err {
+            ImageError::Unavailable => Error::not_found(),
+            ImageError::Upstream => Error::upstream("The site that has this image did not answer."),
+        })?;
     Ok((
         [
             (CONTENT_TYPE, HeaderValue::from_static(image.content_type)),

@@ -132,9 +132,7 @@ impl Drop for Origin {
 impl Origin {
     pub async fn start() -> Self {
         let state = Arc::new(Hits::default());
-        let app = Router::new()
-            .fallback(serve)
-            .with_state(Arc::clone(&state));
+        let app = Router::new().fallback(serve).with_state(Arc::clone(&state));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let task = tokio::spawn(async move {
@@ -241,8 +239,7 @@ async fn serve(Shared(state): Shared<Arc<Hits>>, request: Request) -> Response {
         builder = builder.header(name, HeaderValue::from_str(value).unwrap());
     }
     if route.gzip {
-        let mut encoder =
-            flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         encoder.write_all(&body).unwrap();
         body = encoder.finish().unwrap();
         builder = builder.header("content-encoding", "gzip");
@@ -257,7 +254,10 @@ async fn serve(Shared(state): Shared<Arc<Hits>>, request: Request) -> Response {
                     0 => Some((Ok(axum::body::Bytes::from(sent)), 1)),
                     1 => {
                         tokio::time::sleep(Duration::from_millis(150)).await;
-                        Some((Err(std::io::Error::other("the origin broke the connection")), 2))
+                        Some((
+                            Err(std::io::Error::other("the origin broke the connection")),
+                            2,
+                        ))
                     }
                     _ => None,
                 }
@@ -273,7 +273,10 @@ async fn serve(Shared(state): Shared<Arc<Hits>>, request: Request) -> Response {
         let stream = futures_util::stream::unfold(pieces.into_iter(), move |mut rest| async move {
             let piece = rest.next()?;
             tokio::time::sleep(pause).await;
-            Some((Ok::<_, std::io::Error>(axum::body::Bytes::from(piece)), rest))
+            Some((
+                Ok::<_, std::io::Error>(axum::body::Bytes::from(piece)),
+                rest,
+            ))
         });
         return builder.body(Body::from_stream(stream)).unwrap();
     }

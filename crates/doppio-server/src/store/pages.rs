@@ -76,7 +76,12 @@ pub fn request_refetch(
         .ok_or_else(Error::not_found)?
         .ok_or_else(|| Error::invalid("this document has no page to fetch"))?;
     queue_document_page(tx, id, &url, now)?;
-    set_state(tx, &user_id.to_string(), &id.to_string(), ContentState::Pending)?;
+    set_state(
+        tx,
+        &user_id.to_string(),
+        &id.to_string(),
+        ContentState::Pending,
+    )?;
     tx.conn()
         .query_row(
             &format!("SELECT {DOCUMENT_COLUMNS} FROM documents d WHERE d.id = ?1"),
@@ -104,7 +109,9 @@ pub struct PageBody {
 pub enum PageOutcome {
     Fetched(PageBody),
     /// The page is not worth trying again. `fallback` is a body for a document that has none.
-    Failed { fallback: Option<PageBody> },
+    Failed {
+        fallback: Option<PageBody>,
+    },
     Retry {
         attempts: i64,
         next_attempt_at: Millis,
@@ -225,11 +232,8 @@ fn apply_to_document(
     match outcome {
         PageOutcome::Fetched(body) if !highlighted => {
             let new_title = placeholder.then_some(body.title.as_deref()).flatten();
-            let content = insert_content(
-                tx,
-                &new_content(new_title.unwrap_or(&title), &body),
-                now,
-            )?;
+            let content =
+                insert_content(tx, &new_content(new_title.unwrap_or(&title), &body), now)?;
             replace_body(tx, &user, &id_text, content, &body, new_title)?;
         }
         PageOutcome::Fetched(_) => set_state(tx, &user, &id_text, ContentState::Ready)?,

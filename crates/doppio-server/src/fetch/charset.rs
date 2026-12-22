@@ -88,11 +88,17 @@ mod tests {
         assert_eq!(decode_text("caf\u{e9}".as_bytes(), None), "caf\u{e9}");
         let mut bom = vec![0xef, 0xbb, 0xbf];
         bom.extend_from_slice("caf\u{e9}".as_bytes());
-        assert_eq!(decode_text(&bom, Some("text/html; charset=latin1")), "caf\u{e9}");
+        assert_eq!(
+            decode_text(&bom, Some("text/html; charset=latin1")),
+            "caf\u{e9}"
+        );
     }
 
     #[test]
     fn an_unknown_label_falls_through() {
-        assert_eq!(decode_text(b"abc", Some("text/html; charset=nonsense")), "abc");
+        assert_eq!(
+            decode_text(b"abc", Some("text/html; charset=nonsense")),
+            "abc"
+        );
     }
 }

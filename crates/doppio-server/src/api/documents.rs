@@ -89,11 +89,15 @@ async fn save_document(
 ) -> Result<(StatusCode, Json<Document>)> {
     validate::client_id(id)?;
     let url = normalize_url(&request.url).ok_or_else(|| {
-        Error::invalid("the address must be a web address (http or https) without a username or password")
+        Error::invalid(
+            "the address must be a web address (http or https) without a username or password",
+        )
     })?;
     let location = request.location.unwrap_or(Location::Inbox);
     if location == Location::Feed {
-        return Err(Error::invalid("a saved page goes to inbox, later or archive"));
+        return Err(Error::invalid(
+            "a saved page goes to inbox, later or archive",
+        ));
     }
     let title = request.title.map(|title| title.trim().to_owned());
     if let Some(title) = &title {

@@ -5,18 +5,24 @@ use url::Url;
 
 use crate::api::types::{FeedCandidate, Millis};
 use crate::error::{Error, Result};
-use crate::store::PreparedEntry;
 use crate::fetch::{Conditional, FetchError, Kind, decode_text, host_of, normalize_url};
+use crate::store::PreparedEntry;
 use crate::work::{Work, describe, describe_status};
 
-const COMMON_PATHS: &[&str] = &["/feed", "/rss", "/atom.xml", "/index.xml", "/feed.xml", "/rss.xml"];
+const COMMON_PATHS: &[&str] = &[
+    "/feed",
+    "/rss",
+    "/atom.xml",
+    "/index.xml",
+    "/feed.xml",
+    "/rss.xml",
+];
 
 pub fn fetch_error(err: FetchError) -> Error {
     match err {
-        FetchError::Blocked
-        | FetchError::Scheme
-        | FetchError::BadUrl
-        | FetchError::Credentials => Error::invalid(describe(err)),
+        FetchError::Blocked | FetchError::Scheme | FetchError::BadUrl | FetchError::Credentials => {
+            Error::invalid(describe(err))
+        }
         _ => Error::upstream(describe(err)),
     }
 }
@@ -68,7 +74,10 @@ pub async fn discover(work: &Work, url: Url) -> Result<Vec<FeedCandidate>> {
     let mut found: Vec<FeedCandidate> = Vec::new();
     for link in feed::discover(&html, &page_url) {
         let candidate = candidate(&link.url, link.title.as_deref());
-        if !found.iter().any(|known| known.feed_url == candidate.feed_url) {
+        if !found
+            .iter()
+            .any(|known| known.feed_url == candidate.feed_url)
+        {
             found.push(candidate);
         }
     }
@@ -77,7 +86,9 @@ pub async fn discover(work: &Work, url: Url) -> Result<Vec<FeedCandidate>> {
     }
     let mut origin = page_url.clone();
     origin.set_query(None);
-    let guesses = COMMON_PATHS.iter().filter_map(|path| origin.join(path).ok());
+    let guesses = COMMON_PATHS
+        .iter()
+        .filter_map(|path| origin.join(path).ok());
     let probes = futures_util::future::join_all(guesses.map(|guess| async move {
         match probe(work, &guess).await {
             Ok(Probe::Feed(url, parsed)) => Some(candidate(&url, parsed.title.as_deref())),
@@ -86,7 +97,10 @@ pub async fn discover(work: &Work, url: Url) -> Result<Vec<FeedCandidate>> {
     }))
     .await;
     for candidate in probes.into_iter().flatten() {
-        if !found.iter().any(|known| known.feed_url == candidate.feed_url) {
+        if !found
+            .iter()
+            .any(|known| known.feed_url == candidate.feed_url)
+        {
             found.push(candidate);
         }
     }

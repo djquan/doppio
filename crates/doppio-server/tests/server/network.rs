@@ -1,0 +1,721 @@
+//! The reader against real origins: saving pages, following feeds, polling.
+
+use std::time::Duration;
+
+use doppio_server::test_support::{Account, TestServer};
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::fixtures::{Item, article_page, date, rss};
+use crate::origin::{Origin, Route};
+
+const HOUR: i64 = 3_600_000;
+
+fn entries(count: u32, prefix: &str) -> Vec<(String, String, String)> {
+    (0..count)
+        .map(|n| {
+            (
+                format!("{prefix}-{n}"),
+                format!("{prefix} title {n}"),
+                format!("https://site.test/{prefix}/{n}"),
+            )
+        })
+        .collect()
+}
+
+fn feed_xml(title: &str, prefix: &str, count: u32, body: &str) -> String {
+    let list = entries(count, prefix);
+    let dates: Vec<String> = (0..count).map(date).collect();
+    let items: Vec<Item<'_>> = list
+        .iter()
+        .zip(&dates)
+        .map(|((guid, title, link), date)| Item {
+            guid,
+            title,
+            link,
+            html: body,
+            date,
+        })
+        .collect();
+    rss(title, &items)
+}
+
+async fn subscribe(account: &Account, url: &str) -> (StatusCode, Value) {
+    let reply = account
+        .put(
+            &format!("/subscriptions/{}", Uuid::now_v7()),
+            &json!({"feed_url": url}),
+        )
+        .await;
+    (reply.status, reply.json)
+}
+
+async fn documents(account: &Account, query: &str) -> Vec<Value> {
+    account.get(&format!("/documents{query}")).await.json["documents"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn long_body() -> String {
+    format!("<p>{}</p>", crate::fixtures::words("entry", 120))
+}
+
+#[tokio::test]
+async fn saving_with_html_extracts_at_once_and_without_it_answers_pending_then_fills_in() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set("/a", Route::html(article_page("The Real Title", "kettles")));
+    let url = origin.url("/a");
+
+    let id = Uuid::now_v7();
+    let pending = alice
+        .put(&format!("/documents/{id}"), &json!({"url": url, "at": 1}))
+        .await;
+    assert_eq!(pending.status, StatusCode::CREATED);
+    assert_eq!(pending.json["content_state"], "pending");
+    assert_eq!(
+        pending.json["title"], url,
+        "the url stands in for the title"
+    );
+    assert_eq!(pending.json["location"], "inbox");
+    assert_eq!(
+        origin.hit_count("/a"),
+        0,
+        "the answer did not wait for the fetch"
+    );
+
+    server.settle().await;
+    let ready = alice.get(&format!("/documents/{id}")).await.json;
+    assert_eq!(ready["content_state"], "ready");
+    assert_eq!(ready["title"], "The Real Title");
+    let body = alice.get(&format!("/documents/{id}/content")).await.json;
+    assert!(body["html"].as_str().unwrap().contains("kettles"));
+
+    let given = Uuid::now_v7();
+    let direct = alice
+        .put(
+            &format!("/documents/{given}"),
+            &json!({"url": "https://nowhere.invalid/x", "html": article_page("Sent Whole", "teapots"), "at": 1}),
+        )
+        .await;
+    assert_eq!(direct.status, StatusCode::CREATED);
+    assert_eq!(direct.json["content_state"], "ready");
+    assert_eq!(direct.json["title"], "Sent Whole");
+}
+
+#[tokio::test]
+async fn saving_the_same_url_twice_returns_the_first_document_and_fetches_once() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set("/a", Route::html(article_page("Once", "kettles")));
+    let first = Uuid::now_v7();
+    let url = origin.url("/a");
+    let created = alice
+        .put(
+            &format!("/documents/{first}"),
+            &json!({"url": url, "at": 1}),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let again = alice
+        .put(
+            &format!("/documents/{}", Uuid::now_v7()),
+            &json!({"url": format!("{url}#section?utm_source=feed"), "location": "later", "at": 2}),
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::OK);
+    assert_eq!(again.json["id"], first.to_string());
+    assert_eq!(
+        again.json["location"], "inbox",
+        "a saved page keeps where it is"
+    );
+    let same_id = alice
+        .put(
+            &format!("/documents/{first}"),
+            &json!({"url": url, "at": 1}),
+        )
+        .await;
+    assert_eq!(same_id.status, StatusCode::OK);
+    server.settle().await;
+    assert_eq!(origin.hit_count("/a"), 1);
+    assert_eq!(documents(&alice, "").await.len(), 1);
+}
+
+#[tokio::test]
+async fn urls_that_differ_only_by_fragment_tracking_or_host_case_are_one_document() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let html = article_page("Same", "kettles");
+    let put = |url: String| {
+        let alice = alice.clone();
+        let html = html.clone();
+        async move {
+            alice
+                .put(
+                    &format!("/documents/{}", Uuid::now_v7()),
+                    &json!({"url": url, "html": html, "at": 1}),
+                )
+                .await
+        }
+    };
+    let first = put("https://Example.TEST/post?id=7&utm_medium=x#top".into()).await;
+    assert_eq!(first.status, StatusCode::CREATED);
+    assert_eq!(first.json["url"], "https://example.test/post?id=7");
+    for variant in [
+        "https://example.test/post?id=7",
+        "https://EXAMPLE.test/post?utm_source=a&id=7&fbclid=zz",
+        "https://example.test/post?id=7#x",
+    ] {
+        let again = put(variant.into()).await;
+        assert_eq!(again.status, StatusCode::OK, "{variant}");
+        assert_eq!(again.json["id"], first.json["id"], "{variant}");
+    }
+    let different = put("https://example.test/post?id=8".into()).await;
+    assert_eq!(different.status, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn saving_rejects_addresses_that_are_not_web_pages_and_the_feed_location() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    for url in [
+        "ftp://x.test/a",
+        "javascript:alert(1)",
+        "https://u:p@x.test/",
+        "not a url",
+        "",
+    ] {
+        let reply = alice
+            .put(
+                &format!("/documents/{}", Uuid::now_v7()),
+                &json!({"url": url, "html": "<p>x</p>", "at": 1}),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{url:?}");
+    }
+    let reply = alice
+        .put(
+            &format!("/documents/{}", Uuid::now_v7()),
+            &json!({"url": "https://x.test/", "html": "<p>x</p>", "location": "feed", "at": 1}),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_saved_page_that_cannot_be_fetched_keeps_the_url_and_ends_failed_after_three_retries() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set("/down", Route::status(503));
+    let id = Uuid::now_v7();
+    alice
+        .put(
+            &format!("/documents/{id}"),
+            &json!({"url": origin.url("/down"), "at": 1}),
+        )
+        .await;
+    let state =
+        || async { alice.get(&format!("/documents/{id}")).await.json["content_state"].clone() };
+    server.settle().await;
+    assert_eq!(state().await, "pending");
+    assert_eq!(origin.hit_count("/down"), 1);
+    for (wait_hours, hits) in [(2, 2), (4, 3), (9, 4)] {
+        server.advance(wait_hours * HOUR);
+        server.settle().await;
+        assert_eq!(origin.hit_count("/down"), hits);
+    }
+    assert_eq!(state().await, "failed");
+    server.advance(100 * HOUR);
+    server.settle().await;
+    assert_eq!(origin.hit_count("/down"), 4, "no more tries once failed");
+
+    origin.set("/down", Route::html(article_page("Back", "kettles")));
+    let queued = alice
+        .post(&format!("/documents/{id}/refetch"), &json!({}))
+        .await;
+    assert_eq!(queued.status, StatusCode::ACCEPTED);
+    server.settle().await;
+    assert_eq!(state().await, "ready");
+}
+
+#[tokio::test]
+async fn a_new_follower_gets_the_newest_fifty_entries_and_a_second_follower_costs_no_fetch() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    let bob = server.member(&alice, "bob").await;
+    origin.set(
+        "/feed",
+        Route::feed(feed_xml("Kettle Weekly", "k", 60, &long_body())),
+    );
+
+    let (status, subscription) = subscribe(&alice, &origin.url("/feed")).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(subscription["title"], "Kettle Weekly");
+    assert_eq!(origin.hit_count("/feed"), 1);
+    let mine = documents(&alice, "?location=feed&limit=200").await;
+    assert_eq!(mine.len(), 50);
+    assert!(
+        mine.iter()
+            .all(|doc| doc["content_state"] == "ready" && doc["seen"] == false)
+    );
+
+    let (status, other) = subscribe(&bob, &origin.url("/feed")).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_ne!(other["id"], subscription["id"]);
+    assert_eq!(origin.hit_count("/feed"), 1, "a known feed costs no fetch");
+    assert_eq!(documents(&bob, "?location=feed&limit=200").await.len(), 50);
+
+    alice
+        .post("/documents/seen", &json!({"ids": [mine[0]["id"]], "at": 5}))
+        .await;
+    let bobs = documents(&bob, "?location=feed&limit=200").await;
+    assert!(
+        bobs.iter().all(|doc| doc["seen"] == false),
+        "state is per person"
+    );
+}
+
+#[tokio::test]
+async fn following_a_feed_already_followed_returns_the_existing_subscription_with_its_own_id() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set("/feed", Route::feed(feed_xml("Once", "o", 3, &long_body())));
+    let (first_status, first) = subscribe(&alice, &origin.url("/feed")).await;
+    assert_eq!(first_status, StatusCode::CREATED);
+    let (status, second) = subscribe(&alice, &format!("{}#again", origin.url("/feed"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(second["id"], first["id"]);
+    assert_eq!(
+        alice
+            .get("/subscriptions")
+            .await
+            .json
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn subscribing_to_something_that_is_not_a_feed_says_so_in_plain_words() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set("/page", Route::html(article_page("Not a feed", "kettles")));
+    origin.set("/broken", Route::feed("<rss><channel><title>x"));
+    origin.set("/down", Route::status(500));
+    let (status, body) = subscribe(&alice, &origin.url("/page")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("web page")
+    );
+    assert_eq!(
+        subscribe(&alice, &origin.url("/broken")).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        subscribe(&alice, &origin.url("/down")).await.0,
+        StatusCode::BAD_GATEWAY
+    );
+    assert_eq!(
+        subscribe(&alice, "ftp://x.test/feed").await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(alice.get("/subscriptions").await.json, json!([]));
+}
+
+#[tokio::test]
+async fn discovery_takes_a_feed_url_then_announced_links_then_common_paths() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set(
+        "/feed.xml",
+        Route::feed(feed_xml("Direct", "d", 2, &long_body())),
+    );
+    let discover = |path: &str| {
+        let url = origin.url(path);
+        let alice = alice.clone();
+        async move {
+            alice
+                .post("/subscriptions/discover", &json!({"url": url, "at": 1}))
+                .await
+        }
+    };
+    let direct = discover("/feed.xml").await;
+    assert_eq!(direct.json[0]["feed_url"], origin.url("/feed.xml"));
+    assert_eq!(direct.json[0]["title"], "Direct");
+
+    origin.set(
+        "/blog",
+        Route::html(format!(
+            "<html><head><link rel=\"alternate\" type=\"application/rss+xml\" title=\"Posts\" href=\"{}\"></head><body>hi</body></html>",
+            "/feed.xml"
+        )),
+    );
+    let announced = discover("/blog").await;
+    assert_eq!(
+        announced.json,
+        json!([{"feed_url": origin.url("/feed.xml"), "title": "Posts"}])
+    );
+
+    origin.set("/plain", Route::html("<html><body>no links</body></html>"));
+    origin.set(
+        "/atom.xml",
+        Route::feed(feed_xml("Guessed", "g", 2, &long_body())),
+    );
+    let guessed = discover("/plain").await;
+    assert_eq!(
+        guessed.json.as_array().unwrap().len(),
+        2,
+        "{}",
+        guessed.json
+    );
+    assert!(
+        guessed
+            .json
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["title"] == "Guessed")
+    );
+
+    origin.set("/empty", Route::html("<html><body>nothing</body></html>"));
+    let nothing = alice
+        .post(
+            "/subscriptions/discover",
+            &json!({"url": origin.url("/nope")}),
+        )
+        .await;
+    assert_eq!(nothing.status, StatusCode::BAD_GATEWAY);
+}
+
+#[tokio::test]
+async fn polling_is_conditional_and_an_unchanged_feed_writes_nothing() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set(
+        "/feed",
+        Route::feed(feed_xml("Cond", "c", 5, &long_body())).etag("\"v1\""),
+    );
+    subscribe(&alice, &origin.url("/feed")).await;
+    let cursor = alice.get("/sync").await.json["cursor"].as_i64().unwrap();
+
+    server.advance(HOUR);
+    server.settle().await;
+    let hits = origin.hits("/feed");
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[1].headers.get("if-none-match").unwrap(), "\"v1\"");
+    assert_eq!(
+        alice.get(&format!("/sync?cursor={cursor}")).await.json["changes"],
+        json!([])
+    );
+
+    origin.set("/feed", Route::feed(feed_xml("Cond", "c", 5, &long_body())));
+    server.advance(HOUR);
+    server.settle().await;
+    assert_eq!(origin.hit_count("/feed"), 3);
+    assert_eq!(
+        alice.get(&format!("/sync?cursor={cursor}")).await.json["changes"],
+        json!([]),
+        "the same entries again, without a validator, change nothing"
+    );
+}
+
+#[tokio::test]
+async fn a_changed_entry_gets_new_content_stays_seen_and_keeps_its_highlight_body() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    let first = format!("<p>{} original words</p>", crate::fixtures::words("a", 100));
+    origin.set("/feed", Route::feed(feed_xml("Edits", "e", 2, &first)));
+    subscribe(&alice, &origin.url("/feed")).await;
+    let docs = documents(&alice, "?location=feed").await;
+    let (plain, marked) = (
+        docs[0]["id"].as_str().unwrap().to_owned(),
+        docs[1]["id"].as_str().unwrap().to_owned(),
+    );
+    alice
+        .post("/documents/seen", &json!({"ids": [plain], "at": 7}))
+        .await;
+    let highlight = Uuid::now_v7();
+    let put = alice
+        .put(
+            &format!("/highlights/{highlight}"),
+            &json!({
+                "document_id": marked, "quote": "original words", "color": "yellow", "at": 9
+            }),
+        )
+        .await;
+    assert!(put.status.is_success(), "{:?}", put.json);
+
+    let second = format!(
+        "<p>{} rewritten words</p>",
+        crate::fixtures::words("a", 100)
+    );
+    origin.set("/feed", Route::feed(feed_xml("Edits", "e", 2, &second)));
+    server.advance(HOUR);
+    server.settle().await;
+
+    let plain_doc = alice.get(&format!("/documents/{plain}")).await.json;
+    assert_eq!(plain_doc["seen"], true, "an edit does not make it unseen");
+    let plain_body = alice.get(&format!("/documents/{plain}/content")).await.json;
+    assert!(plain_body["html"].as_str().unwrap().contains("rewritten"));
+    let marked_body = alice
+        .get(&format!("/documents/{marked}/content"))
+        .await
+        .json;
+    assert!(
+        marked_body["html"].as_str().unwrap().contains("original"),
+        "highlighted body is kept"
+    );
+}
+
+#[tokio::test]
+async fn a_failing_feed_backs_off_shows_a_problem_after_three_failures_and_recovers() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set(
+        "/feed",
+        Route::feed(feed_xml("Flaky", "f", 2, &long_body())),
+    );
+    subscribe(&alice, &origin.url("/feed")).await;
+    let problem = || async { alice.get("/subscriptions").await.json[0]["problem"].clone() };
+    origin.set("/feed", Route::status(500));
+    let mut waits = Vec::new();
+    for _ in 0..3 {
+        let before = origin.hit_count("/feed");
+        server.advance(HOUR);
+        server.settle().await;
+        let mut waited = 1;
+        while origin.hit_count("/feed") == before {
+            server.advance(HOUR);
+            server.settle().await;
+            waited += 1;
+            assert!(waited < 100);
+        }
+        waits.push(waited);
+        if waits.len() < 3 {
+            assert_eq!(
+                problem().await,
+                Value::Null,
+                "one or two failures stay quiet"
+            );
+        }
+    }
+    assert!(waits[2] >= waits[0], "waits grow: {waits:?}");
+    let shown = problem().await;
+    assert!(
+        shown.as_str().unwrap().contains("500") || shown.as_str().unwrap().contains("trouble"),
+        "{shown}"
+    );
+
+    origin.set(
+        "/feed",
+        Route::feed(feed_xml("Flaky", "f", 2, &long_body())),
+    );
+    server.advance(30 * 24 * HOUR);
+    server.settle().await;
+    assert_eq!(problem().await, Value::Null);
+}
+
+#[tokio::test]
+async fn retry_after_and_max_age_set_the_next_poll_and_a_410_stops_polling() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set(
+        "/feed",
+        Route::feed(feed_xml("Polite", "p", 2, &long_body())),
+    );
+    subscribe(&alice, &origin.url("/feed")).await;
+
+    origin.set("/feed", Route::status(429).header("retry-after", "7200"));
+    server.advance(HOUR);
+    server.settle().await;
+    assert_eq!(origin.hit_count("/feed"), 2);
+    server.advance(HOUR);
+    server.settle().await;
+    assert_eq!(origin.hit_count("/feed"), 2, "Retry-After said two hours");
+    server.advance(2 * HOUR);
+    server.settle().await;
+    assert_eq!(origin.hit_count("/feed"), 3);
+
+    origin.set(
+        "/feed",
+        Route::feed(feed_xml("Polite", "p", 2, &long_body()))
+            .header("cache-control", "max-age=21600"),
+    );
+    server.advance(5 * HOUR);
+    server.settle().await;
+    assert_eq!(origin.hit_count("/feed"), 4);
+    server.advance(5 * HOUR);
+    server.settle().await;
+    assert_eq!(origin.hit_count("/feed"), 4, "max-age said six hours");
+
+    origin.set("/feed", Route::status(410));
+    server.advance(7 * HOUR);
+    server.settle().await;
+    let count = origin.hit_count("/feed");
+    server.advance(400 * HOUR);
+    server.settle().await;
+    assert_eq!(
+        origin.hit_count("/feed"),
+        count,
+        "gone feeds are not polled again"
+    );
+    assert!(alice.get("/subscriptions").await.json[0]["problem"].is_string());
+}
+
+#[tokio::test]
+async fn a_permanent_redirect_moves_the_stored_feed_url_and_a_temporary_one_does_not() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set("/old", Route::feed(feed_xml("Mover", "m", 2, &long_body())));
+    subscribe(&alice, &origin.url("/old")).await;
+    origin.set("/new", Route::feed(feed_xml("Mover", "m", 2, &long_body())));
+    origin.set("/old", Route::redirect(302, "/new"));
+    server.advance(HOUR);
+    server.settle().await;
+    assert_eq!(
+        alice.get("/subscriptions").await.json[0]["feed_url"],
+        origin.url("/old")
+    );
+    origin.set("/old", Route::redirect(301, "/new"));
+    server.advance(HOUR);
+    server.settle().await;
+    assert_eq!(
+        alice.get("/subscriptions").await.json[0]["feed_url"],
+        origin.url("/new")
+    );
+    assert_eq!(
+        documents(&alice, "?location=feed").await.len(),
+        2,
+        "no duplicate entries"
+    );
+}
+
+#[tokio::test]
+async fn a_feed_with_no_followers_is_not_polled_and_a_deleted_entry_does_not_come_back() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set("/feed", Route::feed(feed_xml("Gone", "g", 3, &long_body())));
+    let (_, sub) = subscribe(&alice, &origin.url("/feed")).await;
+    let docs = documents(&alice, "?location=feed").await;
+    let victim = docs[0]["id"].as_str().unwrap();
+    alice.delete(&format!("/documents/{victim}")).await;
+    server.advance(HOUR);
+    server.settle().await;
+    assert_eq!(
+        documents(&alice, "?location=feed").await.len(),
+        2,
+        "the deleted entry stays deleted"
+    );
+
+    alice
+        .delete(&format!("/subscriptions/{}", sub["id"].as_str().unwrap()))
+        .await;
+    let hits = origin.hit_count("/feed");
+    server.advance(48 * HOUR);
+    server.settle().await;
+    assert_eq!(origin.hit_count("/feed"), hits);
+}
+
+#[tokio::test]
+async fn opml_in_follows_hundreds_without_waiting_and_polls_catch_up_a_few_at_a_time() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    let mut outlines = String::new();
+    for n in 0..300 {
+        origin.set(
+            &format!("/f{n}"),
+            Route::feed(feed_xml(
+                &format!("Feed {n}"),
+                &format!("x{n}"),
+                1,
+                &long_body(),
+            ))
+            .delay(Duration::from_millis(5)),
+        );
+        outlines += &format!(
+            "<outline type=\"rss\" text=\"Feed {n}\" xmlUrl=\"{}\"/>",
+            origin.url(&format!("/f{n}"))
+        );
+    }
+    outlines += "<outline type=\"rss\" text=\"Bad\" xmlUrl=\"ftp://x.test/f\"/>";
+    let opml =
+        format!("<?xml version=\"1.0\"?><opml version=\"2.0\"><body>{outlines}</body></opml>");
+    let started = std::time::Instant::now();
+    let reply = alice
+        .send(
+            alice
+                .request(reqwest::Method::POST, "/opml")
+                .header("content-type", "text/x-opml")
+                .body(opml.clone()),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json);
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(reply.json["added"], 300);
+    assert_eq!(reply.json["rejected"].as_array().unwrap().len(), 1);
+    assert_eq!(origin.all_hits(), 0, "import fetched nothing");
+    assert_eq!(
+        alice
+            .get("/subscriptions")
+            .await
+            .json
+            .as_array()
+            .unwrap()
+            .len(),
+        300
+    );
+
+    server.settle().await;
+    assert_eq!(origin.all_hits(), 300);
+    assert_eq!(
+        documents(&alice, "?location=feed&limit=200").await.len(),
+        200
+    );
+    let sub = alice.get("/subscriptions").await.json[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        documents(&alice, &format!("?subscription_id={sub}"))
+            .await
+            .len(),
+        1
+    );
+
+    let again = alice
+        .send(
+            alice
+                .request(reqwest::Method::POST, "/opml")
+                .header("content-type", "text/x-opml")
+                .body(opml),
+        )
+        .await;
+    assert_eq!(again.json["added"], 0);
+    assert_eq!(again.json["already_followed"], 300);
+
+    let out = alice
+        .send(alice.request(reqwest::Method::GET, "/opml"))
+        .await;
+    assert_eq!(out.status, StatusCode::OK);
+}

@@ -16,8 +16,8 @@ use tokio::sync::Notify;
 use tokio::task::{JoinHandle, JoinSet};
 
 pub use images::{Image, ImageCache, ImageError};
-pub use polls::{describe, describe_status};
 use limiter::Limiter;
+pub use polls::{describe, describe_status};
 
 use crate::api::types::Millis;
 use crate::clock::Clock;
@@ -177,7 +177,11 @@ impl Work {
         }));
         if runtime.background {
             let handle = tokio::spawn(work.clone().run_loop());
-            *work.0.looping.lock().unwrap_or_else(PoisonError::into_inner) = Some(handle);
+            *work
+                .0
+                .looping
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(handle);
         }
         Ok(work)
     }

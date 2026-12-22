@@ -124,7 +124,8 @@ async fn offsets_that_miss_the_quote_are_corrected_by_searching_for_it() {
 #[tokio::test]
 async fn a_quote_that_is_nowhere_in_the_body_is_stored_unanchored_not_refused() {
     let w = world().await;
-    let anchor = json!({"content_id": w.content_id, "start": 0, "end": 5, "prefix": "", "suffix": ""});
+    let anchor =
+        json!({"content_id": w.content_id, "start": 0, "end": 5, "prefix": "", "suffix": ""});
     let reply = w
         .alice
         .put(

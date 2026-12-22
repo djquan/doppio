@@ -75,9 +75,18 @@ mod tests {
     #[test]
     fn what_may_select_another_page_is_kept() {
         assert_eq!(clean("https://a.test/Post/"), "https://a.test/Post/");
-        assert_eq!(clean("https://a.test/p?b=2&a=1"), "https://a.test/p?b=2&a=1");
-        assert_eq!(clean("https://a.test/p?ref=home"), "https://a.test/p?ref=home");
-        assert_eq!(clean("https://a.test/p?q=a%20b"), "https://a.test/p?q=a%20b");
+        assert_eq!(
+            clean("https://a.test/p?b=2&a=1"),
+            "https://a.test/p?b=2&a=1"
+        );
+        assert_eq!(
+            clean("https://a.test/p?ref=home"),
+            "https://a.test/p?ref=home"
+        );
+        assert_eq!(
+            clean("https://a.test/p?q=a%20b"),
+            "https://a.test/p?q=a%20b"
+        );
     }
 
     #[test]

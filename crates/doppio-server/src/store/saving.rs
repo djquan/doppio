@@ -171,7 +171,8 @@ pub fn follow_feed(
         )
         .optional()?;
     if let Some(same) = same_feed {
-        let same = Uuid::parse_str(&same).map_err(|_| Error::internal("a stored id is not a uuid"))?;
+        let same =
+            Uuid::parse_str(&same).map_err(|_| Error::internal("a stored id is not a uuid"))?;
         let found = get_subscription(tx.conn(), user, same)?.ok_or_else(Error::not_found)?;
         return Ok((found, false));
     }

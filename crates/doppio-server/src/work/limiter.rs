@@ -23,7 +23,10 @@ impl Limiter {
 
     /// Waits for a place against `host`, then for one overall, so a busy host cannot hold
     /// overall places while it waits.
-    pub async fn acquire(&self, host: &str) -> Option<(OwnedSemaphorePermit, OwnedSemaphorePermit)> {
+    pub async fn acquire(
+        &self,
+        host: &str,
+    ) -> Option<(OwnedSemaphorePermit, OwnedSemaphorePermit)> {
         let semaphore = {
             let mut hosts = self.hosts.lock().unwrap_or_else(PoisonError::into_inner);
             if hosts.len() > PRUNE_ABOVE {

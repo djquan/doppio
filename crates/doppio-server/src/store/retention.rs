@@ -27,8 +27,10 @@ pub fn expire_feed_documents(tx: &mut WriteTx<'_>, cutoff: Millis, now: Millis) 
                                WHERE h.document_id = d.id AND h.deleted_at IS NULL)
              LIMIT ?2",
         )?;
-        stmt.query_map(params![cutoff, batch()], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<std::result::Result<_, _>>()?
+        stmt.query_map(params![cutoff, batch()], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .collect::<std::result::Result<_, _>>()?
     };
     for (id, user) in &due {
         delete_document_in(tx, user, id, now)?;

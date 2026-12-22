@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use url::Url;
 
-use super::{Work, DAY_MS};
+use super::{DAY_MS, Work};
 use crate::api::types::Millis;
 use crate::fetch::{Conditional, FetchError, Kind, host_of, normalize_url};
 use crate::store::{self, DueFeed, PollResult};
@@ -62,7 +62,12 @@ impl Work {
     }
 
     /// The next poll after a good answer: the normal interval, or longer if the site said so.
-    fn next_after_success(&self, now: Millis, max_age: Option<Duration>, wait: Option<Duration>) -> Millis {
+    fn next_after_success(
+        &self,
+        now: Millis,
+        max_age: Option<Duration>,
+        wait: Option<Duration>,
+    ) -> Millis {
         let tuning = self.tuning();
         let mut interval = Self::ms(tuning.poll_interval);
         for asked in [max_age, wait].into_iter().flatten() {
@@ -73,7 +78,13 @@ impl Work {
 
     /// The next poll after a failure: backoff that doubles with each one, up to a day, shortened
     /// by up to a quarter at random so feeds that failed together do not return together.
-    fn failed(&self, feed: &DueFeed, message: &str, wait: Option<Duration>, now: Millis) -> PollResult {
+    fn failed(
+        &self,
+        feed: &DueFeed,
+        message: &str,
+        wait: Option<Duration>,
+        now: Millis,
+    ) -> PollResult {
         let tuning = self.tuning();
         let cap = Self::ms(tuning.max_interval);
         let exponent = u32::try_from(feed.failures.clamp(0, 20)).unwrap_or(20);

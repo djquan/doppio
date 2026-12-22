@@ -163,7 +163,6 @@ impl Work {
                 moved_to,
             },
             200..=299 => {
-                let next_poll_at = self.next_after_success(now, fetched.max_age, fetched.retry_after);
                 let id = feed.id;
                 let stored = match self
                     .0
@@ -197,9 +196,14 @@ impl Work {
                         );
                     }
                 };
+                let mut next_poll_at =
+                    self.next_after_success(now, fetched.max_age, fetched.retry_after);
                 let (etag, last_modified) = if parsed.complete {
                     (fetched.etag, fetched.last_modified)
                 } else {
+                    tracing::warn!(host = host_of(url), "a feed was read without its bodies");
+                    let rest = self.tuning().poll_interval * 4;
+                    next_poll_at = next_poll_at.max(self.next_after_success(now, None, Some(rest)));
                     (None, None)
                 };
                 PollResult::Fetched {

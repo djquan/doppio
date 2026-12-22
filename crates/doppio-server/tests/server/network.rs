@@ -1767,6 +1767,92 @@ async fn a_feed_that_moves_brings_its_newest_article_to_people_already_at_the_ne
 }
 
 #[tokio::test]
+async fn a_feed_that_moves_back_to_its_old_address_is_still_polled() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    let bob = server.member(&alice, "bob").await;
+    let five = feed_xml("Mover", "m", 5, &long_body());
+    let served = || Route::feed(five.clone()).etag("\"v1\"");
+    origin.set("/feed", served());
+    origin.set("/rss", served());
+    subscribe(&alice, &origin.url("/feed")).await;
+    subscribe(&bob, &origin.url("/rss")).await;
+    let settle_for_a_while = || async {
+        for _ in 0..3 {
+            server.advance(2 * HOUR);
+            server.settle().await;
+        }
+    };
+    origin.set("/feed", Route::redirect(301, "/rss"));
+    settle_for_a_while().await;
+    origin.set("/feed", served());
+    origin.set("/rss", Route::redirect(301, "/feed"));
+    settle_for_a_while().await;
+
+    origin.set(
+        "/feed",
+        Route::feed(with_news(&five, "news")).etag("\"v2\""),
+    );
+    settle_for_a_while().await;
+    for account in [&alice, &bob] {
+        assert_eq!(documents(account, "?location=feed").await.len(), 6);
+    }
+}
+
+#[tokio::test]
+async fn two_feeds_that_move_to_each_other_are_not_polled_without_a_pause() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    for path in ["/a", "/b"] {
+        origin.set(path, Route::feed(feed_xml("Loop", "l", 3, &long_body())));
+        subscribe(&alice, &origin.url(path)).await;
+    }
+    for (path, other) in [("/a", "/b"), ("/b", "/a")] {
+        let there = format!("{other}?utm_source=x");
+        origin.set(&there, Route::feed(feed_xml("Loop", "l", 3, &long_body())));
+        origin.set(path, Route::redirect(301, &there));
+    }
+    server.advance(2 * HOUR);
+    tokio::time::timeout(Duration::from_secs(20), server.settle())
+        .await
+        .expect("the work ends");
+    assert!(origin.all_hits() < 12, "{} requests", origin.all_hits());
+}
+
+#[tokio::test]
+async fn following_an_address_that_moved_to_a_known_feed_never_empties_its_articles() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    let bob = server.member(&alice, "bob").await;
+    let (body, heavy) = (long_body(), markup_that_takes_all_memory());
+    let item = |guid, html| Item {
+        guid,
+        title: guid,
+        link: "",
+        html,
+        date: "Mon, 07 Dec 2026 10:00:00 GMT",
+    };
+    origin.set("/new", Route::feed(rss("Moved", &[item("first", &body)])));
+    subscribe(&bob, &origin.url("/new")).await;
+    let id = documents(&bob, "?location=feed").await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let before = body_of(&bob, &id).await;
+
+    let feed = rss("Moved", &[item("second", &heavy), item("first", &body)]);
+    origin.set("/new", Route::feed(feed));
+    origin.set("/old", Route::redirect(301, "/new"));
+    let (status, reply) = subscribe(&alice, &origin.url("/old")).await;
+    assert_eq!(status, StatusCode::CREATED, "{reply:?}");
+    server.settle().await;
+    assert_eq!(body_of(&bob, &id).await, before);
+}
+
+#[tokio::test]
 async fn a_late_highlight_brings_back_its_article_after_a_newer_copy_was_deleted() {
     let server = TestServer::start().await;
     let origin = Origin::start().await;

@@ -95,12 +95,15 @@ async function activate(user: User): Promise<void> {
   app.engine = engine;
   app.mutations = createMutations(replica, () => engine.kick());
   app.signedOut = false;
+  let syncedAt: number | null = null;
   unsubscribeStatus = engine.status.subscribe((s) => {
     app.status = s;
     if (s.phase === 'signed-out' && !app.signedOut) void offerSetup();
-    // A new attempt proves nothing until it succeeds, and the form would lose what was typed.
+    // A new attempt proves nothing until it has read something, and the form would lose what was
+    // typed. Without a connection nobody can sign in, and the library is here to read.
     if (s.phase === 'signed-out') app.signedOut = true;
-    else if (s.phase === 'idle') app.signedOut = false;
+    else if (s.phase === 'offline' || s.lastSyncedAt !== syncedAt) app.signedOut = false;
+    syncedAt = s.lastSyncedAt;
   });
   stopTriggers = installTriggers(engine);
   app.phase = 'ready';

@@ -56,3 +56,33 @@ test('the form for an ended session keeps what was typed while the app tries aga
   await expect(name).toHaveValue('da');
   await expect(name).toBeFocused();
 });
+
+test('an ended session does not stand in the way of reading offline', async ({ page, fx }) => {
+  await signInThroughTheUi(page, fx, 'dan');
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await page.context().clearCookies();
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  const form = page.getByRole('heading', { name: 'Your session ended' });
+  await expect(form).toBeVisible();
+  await page.context().setOffline(true);
+  await page.evaluate(() => dispatchEvent(new Event('focus')));
+  await expect(form).toHaveCount(0);
+  await page.context().setOffline(false);
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(form).toBeVisible();
+});
+
+test('signing in elsewhere closes the form even while a change cannot be stored', async ({ page, fx }) => {
+  await signInThroughTheUi(page, fx, 'dan');
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await page.route('**/api/v1/documents/*', (route) => (route.request().method() === 'PATCH' ? route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'boom' } } }) : route.continue()));
+  await page.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Archive' }) }).first().getByRole('button', { name: 'Archive' }).click();
+  const session = await page.context().cookies();
+  await page.context().clearCookies();
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  const form = page.getByRole('heading', { name: 'Your session ended' });
+  await expect(form).toBeVisible();
+  await page.context().addCookies(session);
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(form).toHaveCount(0);
+});

@@ -201,12 +201,14 @@ async fn serve(Shared(state): Shared<Arc<Hits>>, request: Request) -> Response {
             path: path.clone(),
             headers: headers.clone(),
         });
-    let route = state
-        .routes
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&path)
-        .cloned();
+    let route = {
+        let routes = state.routes.lock().unwrap_or_else(PoisonError::into_inner);
+        let with_query = request.uri().path_and_query().map(|full| full.as_str());
+        with_query
+            .and_then(|full| routes.get(full))
+            .or_else(|| routes.get(&path))
+            .cloned()
+    };
     let Some(route) = route else {
         return Response::builder()
             .status(StatusCode::NOT_FOUND)

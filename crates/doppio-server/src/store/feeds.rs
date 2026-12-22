@@ -260,7 +260,12 @@ pub fn apply_poll(
         match relocate_feed(tx, feed_id, &new_url, now)? {
             Relocated::InPlace => {}
             Relocated::Merged(target) => {
-                if matches!(result, PollResult::NotModified { .. }) {
+                if let PollResult::NotModified { next_poll_at, .. } = result {
+                    // It may have been put to rest when it was the one that moved.
+                    tx.conn().execute(
+                        "UPDATE feeds SET next_poll_at = MIN(next_poll_at, ?2) WHERE id = ?1",
+                        params![target, next_poll_at],
+                    )?;
                     return Ok(());
                 }
                 feed_id = target;
@@ -301,9 +306,11 @@ pub fn apply_poll(
             let read_for = if merged { Vec::new() } else { read_for };
             settle_new_followers(tx, &read_for)?;
             if !new_followers(tx.conn(), feed_id)?.is_empty() {
+                // Two feeds that keep moving to each other must not be read without a pause.
+                let next_poll_at = if merged { next_poll_at } else { now };
                 tx.conn().execute(
                     "UPDATE feeds SET etag = NULL, last_modified = NULL, next_poll_at = ?2 WHERE id = ?1",
-                    params![feed_id, now],
+                    params![feed_id, next_poll_at],
                 )?;
             }
         }
@@ -785,7 +792,8 @@ fn refresh_metadata(tx: &mut WriteTx<'_>, entry_id: i64, entry: &PreparedEntry) 
 /// A teaser that changed under the same address, such as one that shows a score, must not
 /// replace a page that was fetched: the stored body has more text than the teaser can.
 fn keeps_fetched_page(conn: &Connection, entry_id: i64, entry: &PreparedEntry) -> Result<bool> {
-    if !entry.teaser {
+    // An entry without any text is one whose body the parser could not read.
+    if !entry.teaser && !entry.text.is_empty() {
         return Ok(false);
     }
     let (url, content_id): (Option<String>, i64) = conn.query_row(

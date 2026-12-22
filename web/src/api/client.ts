@@ -52,7 +52,8 @@ export function withTimeout(fetchImpl: typeof fetch, patience: Patience = PATIEN
         onGone(() => fail(gone.signal.reason));
         fetchImpl(req, { signal: gone.signal }).then(ok, fail);
       });
-      if (!res.body) {
+      // Chrome gives a 204 a body, but refuses to build one with a body.
+      if (!res.body || [204, 205, 304].includes(res.status)) {
         settled();
         return res;
       }

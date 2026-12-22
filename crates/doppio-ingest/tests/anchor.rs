@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)]
+
 use doppio_ingest::anchor::{Span, context, locate, slice};
 
 fn span(start: usize, end: usize) -> Span {
@@ -226,7 +228,11 @@ fn a_five_megabyte_text_with_a_one_letter_quote_is_located_quickly() {
     let text = "a".repeat(5_000_000);
     let started = std::time::Instant::now();
     assert!(locate(&text, "a", "aaa", "").is_some());
-    assert!(started.elapsed().as_secs() < 5, "took {:?}", started.elapsed());
+    assert!(
+        started.elapsed().as_secs() < 5,
+        "took {:?}",
+        started.elapsed()
+    );
 }
 
 #[test]
@@ -234,5 +240,9 @@ fn a_five_megabyte_text_without_the_quote_is_searched_quickly() {
     let text = "ab ".repeat(1_700_000);
     let started = std::time::Instant::now();
     assert_eq!(locate(&text, "needle  in\u{2019}s", "", ""), None);
-    assert!(started.elapsed().as_secs() < 5, "took {:?}", started.elapsed());
+    assert!(
+        started.elapsed().as_secs() < 5,
+        "took {:?}",
+        started.elapsed()
+    );
 }

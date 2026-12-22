@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<rss version="0.91">
+  <channel>
+    <title>Old School Notes</title>
+    <link>http://oldschool.test/</link>
+    <description>Plain old RSS</description>
+    <language>en-us</language>
+    <item>
+      <title>First note</title>
+      <link>http://oldschool.test/notes/1</link>
+      <description>The first note, with &lt;b&gt;bold&lt;/b&gt; text.</description>
+    </item>
+    <item>
+      <title>Second note</title>
+      <link>/notes/2</link>
+      <description>The second note.</description>
+    </item>
+  </channel>
+</rss>

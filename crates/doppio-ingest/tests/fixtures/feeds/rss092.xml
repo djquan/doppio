@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<rss version="0.92">
+  <channel>
+    <title>Nineteen Ninety-Two</title>
+    <link>http://ninetytwo.test/</link>
+    <description>Still plain</description>
+    <item>
+      <title>Cloud note</title>
+      <link>http://ninetytwo.test/a</link>
+      <description>Only a summary here.</description>
+      <pubDate>Mon, 06 Sep 2010 16:20:00 +0000</pubDate>
+    </item>
+  </channel>
+</rss>

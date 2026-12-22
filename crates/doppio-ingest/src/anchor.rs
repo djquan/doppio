@@ -54,16 +54,27 @@ pub fn locate(text: &str, quote: &str, prefix: &str, suffix: &str) -> Option<Spa
 
 fn span_of_bytes(text: &str, start: usize, end: usize) -> Span {
     let s = units_in(&text[..start]);
-    Span { start: s, end: s + units_in(&text[start..end]) }
+    Span {
+        start: s,
+        end: s + units_in(&text[start..end]),
+    }
 }
 
 /// How many chars before `start` agree with the end of `prefix`, plus how many after `end` agree
 /// with the start of `suffix`.
 fn score(text: &str, start: usize, end: usize, prefix: &str, suffix: &str) -> usize {
     let before = text[..start].chars().rev();
-    let behind = before.zip(prefix.chars().rev()).take(SCORE_CHARS).take_while(|(a, b)| a == b).count();
+    let behind = before
+        .zip(prefix.chars().rev())
+        .take(SCORE_CHARS)
+        .take_while(|(a, b)| a == b)
+        .count();
     let after = text[end..].chars();
-    let ahead = after.zip(suffix.chars()).take(SCORE_CHARS).take_while(|(a, b)| a == b).count();
+    let ahead = after
+        .zip(suffix.chars())
+        .take(SCORE_CHARS)
+        .take_while(|(a, b)| a == b)
+        .count();
     behind + ahead
 }
 
@@ -72,7 +83,9 @@ fn best_match(hay: &str, needle: &str, prefix: &str, suffix: &str) -> Option<(us
     let mut best: Option<(usize, usize, usize)> = None;
     let mut from = 0;
     for _ in 0..MAX_CANDIDATES {
-        let Some(found) = hay[from..].find(needle) else { break };
+        let Some(found) = hay[from..].find(needle) else {
+            break;
+        };
         let start = from + found;
         let end = start + needle.len();
         let s = score(hay, start, end, prefix, suffix);
@@ -133,16 +146,35 @@ fn locate_normalized(text: &str, quote: &str, prefix: &str, suffix: &str) -> Opt
         return None;
     }
     let hay = normalize(text);
-    let (start, end) = best_match(&hay.text, needle, &normalize(prefix).text, &normalize(suffix).text)?;
-    let first = hay.chars.binary_search_by_key(&(start as u32), |c| c.0).ok()?;
-    let last = hay.chars.partition_point(|c| (c.0 as usize) < end).checked_sub(1)?;
-    Some(span_of_bytes(text, hay.chars[first].1 as usize, hay.chars[last].2 as usize))
+    let (start, end) = best_match(
+        &hay.text,
+        needle,
+        &normalize(prefix).text,
+        &normalize(suffix).text,
+    )?;
+    let first = hay
+        .chars
+        .binary_search_by_key(&(start as u32), |c| c.0)
+        .ok()?;
+    let last = hay
+        .chars
+        .partition_point(|c| (c.0 as usize) < end)
+        .checked_sub(1)?;
+    Some(span_of_bytes(
+        text,
+        hay.chars[first].1 as usize,
+        hay.chars[last].2 as usize,
+    ))
 }
 
 /// Up to 32 code units on each side of `span`, never splitting a surrogate pair.
 pub fn context(text: &str, span: Span) -> (String, String) {
-    let Some(start) = byte_of_unit(text, span.start) else { return Default::default() };
-    let end = byte_of_unit(text, span.end).unwrap_or(text.len()).max(start);
+    let Some(start) = byte_of_unit(text, span.start) else {
+        return Default::default();
+    };
+    let end = byte_of_unit(text, span.end)
+        .unwrap_or(text.len())
+        .max(start);
 
     let mut units = 0;
     let mut prefix_start = start;
@@ -163,5 +195,8 @@ pub fn context(text: &str, span: Span) -> (String, String) {
         }
         suffix_end = end + byte + ch.len_utf8();
     }
-    (text[prefix_start..start].to_string(), text[end..suffix_end].to_string())
+    (
+        text[prefix_start..start].to_string(),
+        text[end..suffix_end].to_string(),
+    )
 }

@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)]
+
 use doppio_ingest::opml::{Outline, parse, write};
 
 fn outline(feed: &str, title: Option<&str>, site: Option<&str>, folder: Option<&str>) -> Outline {
@@ -19,7 +21,12 @@ fn a_flat_list_of_feeds_is_read_in_order() {
     assert_eq!(
         parse(xml).unwrap(),
         vec![
-            outline("https://one.test/feed", Some("One"), Some("https://one.test/"), None),
+            outline(
+                "https://one.test/feed",
+                Some("One"),
+                Some("https://one.test/"),
+                None
+            ),
             outline("https://two.test/feed", Some("Two"), None, None),
         ]
     );
@@ -91,9 +98,12 @@ fn attribute_names_are_case_insensitive() {
 
 #[test]
 fn entities_in_attributes_are_decoded() {
-    let xml = r#"<opml><body><outline text="Tom &amp; Jerry &#8212; &quot;fun&quot; &#x1F600;" xmlUrl="https://a.test/f?a=1&amp;b=2"/></body></opml>"#;
+    let xml = r#"<opml><body><outline text="Tom &amp; Jerry &#8230; &quot;fun&quot; &#x1F600;" xmlUrl="https://a.test/f?a=1&amp;b=2"/></body></opml>"#;
     let got = parse(xml).unwrap();
-    assert_eq!(got[0].title.as_deref(), Some("Tom & Jerry \u{2014} \"fun\" \u{1F600}"));
+    assert_eq!(
+        got[0].title.as_deref(),
+        Some("Tom & Jerry \u{2026} \"fun\" \u{1F600}")
+    );
     assert_eq!(got[0].feed_url, "https://a.test/f?a=1&b=2");
 }
 
@@ -196,10 +206,25 @@ fn a_utf8_byte_order_mark_is_tolerated() {
 #[test]
 fn writing_then_parsing_gives_the_same_outlines() {
     let list = vec![
-        outline("https://a.test/f", Some("A & B <ok>"), Some("https://a.test/"), None),
-        outline("https://b.test/f?x=1&y=\"2\"", Some("B"), None, Some("Tech \u{1F600}")),
+        outline(
+            "https://a.test/f",
+            Some("A & B <ok>"),
+            Some("https://a.test/"),
+            None,
+        ),
+        outline(
+            "https://b.test/f?x=1&y=\"2\"",
+            Some("B"),
+            None,
+            Some("Tech \u{1F600}"),
+        ),
         outline("https://c.test/f", Some("C"), None, Some("Tech \u{1F600}")),
-        outline("https://d.test/f", Some("D"), Some("https://d.test/"), Some("News")),
+        outline(
+            "https://d.test/f",
+            Some("D"),
+            Some("https://d.test/"),
+            Some("News"),
+        ),
     ];
     let xml = write("My feeds", &list);
     assert_eq!(parse(&xml).unwrap(), list);
@@ -213,14 +238,33 @@ fn writing_a_feed_without_a_title_round_trips_as_none() {
 
 #[test]
 fn written_opml_escapes_markup_in_titles() {
-    let xml = write("<script>", &[outline("https://a.test/f", Some("\"><script>alert(1)</script>"), None, None)]);
+    let xml = write(
+        "<script>",
+        &[outline(
+            "https://a.test/f",
+            Some("\"><script>alert(1)</script>"),
+            None,
+            None,
+        )],
+    );
     assert!(!xml.contains("<script>"), "{xml}");
 }
 
 #[test]
 fn control_characters_never_reach_the_written_file() {
-    let xml = write("t\u{0}", &[outline("https://a.test/f", Some("a\u{1}b\u{b}c"), None, None)]);
-    assert!(!xml.chars().any(|c| c < ' ' && !matches!(c, '\n' | '\t' | '\r')));
+    let xml = write(
+        "t\u{0}",
+        &[outline(
+            "https://a.test/f",
+            Some("a\u{1}b\u{b}c"),
+            None,
+            None,
+        )],
+    );
+    assert!(
+        !xml.chars()
+            .any(|c| c < ' ' && !matches!(c, '\n' | '\t' | '\r'))
+    );
     assert_eq!(parse(&xml).unwrap()[0].title.as_deref(), Some("abc"));
 }
 
@@ -233,7 +277,14 @@ fn an_empty_list_writes_a_valid_empty_file() {
 #[test]
 fn a_thousand_feeds_round_trip() {
     let list: Vec<Outline> = (0..1000)
-        .map(|i| outline(&format!("https://h{i}.test/f"), Some(&format!("Feed {i}")), None, (i % 2 == 0).then_some("Even")))
+        .map(|i| {
+            outline(
+                &format!("https://h{i}.test/f"),
+                Some(&format!("Feed {i}")),
+                None,
+                (i % 2 == 0).then_some("Even"),
+            )
+        })
         .collect();
     let back = parse(&write("big", &list)).unwrap();
     assert_eq!(back.len(), 1000);

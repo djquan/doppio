@@ -71,7 +71,12 @@ fn unescape(raw: &str) -> String {
 }
 
 fn read_attrs(start: &BytesStart<'_>) -> Attrs {
-    let mut attrs = Attrs { xml_url: None, html_url: None, title: None, text: None };
+    let mut attrs = Attrs {
+        xml_url: None,
+        html_url: None,
+        title: None,
+        text: None,
+    };
     for attr in start.attributes().with_checks(false).flatten() {
         let name = attr.key.as_ref().to_ascii_lowercase();
         let slot = match name.as_str() {
@@ -116,7 +121,12 @@ pub fn parse(xml: &str) -> Result<Vec<Outline>, OpmlError> {
                 match attrs.xml_url {
                     Some(feed_url) => {
                         let folder = open.iter().rev().find_map(Clone::clone);
-                        out.push(Outline { feed_url, site_url: attrs.html_url, title, folder });
+                        out.push(Outline {
+                            feed_url,
+                            site_url: attrs.html_url,
+                            title,
+                            folder,
+                        });
                         if is_start {
                             open.push(None);
                         }
@@ -170,8 +180,12 @@ fn write_feed(out: &mut String, indent: &str, o: &Outline) {
 
 /// Feeds without a folder come first. Each folder follows, in the order its first feed appeared.
 pub fn write(title: &str, outlines: &[Outline]) -> String {
-    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\">\n");
-    out.push_str(&format!("  <head>\n    <title>{}</title>\n  </head>\n  <body>\n", escape(title)));
+    let mut out =
+        String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\">\n");
+    out.push_str(&format!(
+        "  <head>\n    <title>{}</title>\n  </head>\n  <body>\n",
+        escape(title)
+    ));
     for o in outlines.iter().filter(|o| o.folder.is_none()) {
         write_feed(&mut out, "    ", o);
     }
@@ -183,8 +197,13 @@ pub fn write(title: &str, outlines: &[Outline]) -> String {
     }
     for name in folders {
         let name_attr = escape(name);
-        out.push_str(&format!("    <outline text=\"{name_attr}\" title=\"{name_attr}\">\n"));
-        for o in outlines.iter().filter(|o| o.folder.as_deref() == Some(name)) {
+        out.push_str(&format!(
+            "    <outline text=\"{name_attr}\" title=\"{name_attr}\">\n"
+        ));
+        for o in outlines
+            .iter()
+            .filter(|o| o.folder.as_deref() == Some(name))
+        {
             write_feed(&mut out, "      ", o);
         }
         out.push_str("    </outline>\n");

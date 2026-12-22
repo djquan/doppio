@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"
+     xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:media="http://search.yahoo.com/mrss/">
+  <channel>
+    <title>Two Point Oh &amp; Friends</title>
+    <link>https://two.test/</link>
+    <description>A typical feed</description>
+    <item>
+      <title>Full body wins</title>
+      <link>https://two.test/posts/full</link>
+      <guid isPermaLink="false">two-full-1</guid>
+      <pubDate>Tue, 02 Mar 2021 10:00:00 GMT</pubDate>
+      <dc:creator>Una Two</dc:creator>
+      <description>Just the teaser.</description>
+      <content:encoded><![CDATA[<p>The whole <b>story</b>, with an <img src="/img/pic.jpg" width="640"> inside.</p>]]></content:encoded>
+    </item>
+    <item>
+      <title>Teaser only</title>
+      <link>https://two.test/posts/teaser</link>
+      <guid>two-teaser-2</guid>
+      <pubDate>Wed, 03 Mar 2021 10:00:00 GMT</pubDate>
+      <description>&lt;p&gt;A summary with &lt;i&gt;markup&lt;/i&gt;.&lt;/p&gt;</description>
+      <media:thumbnail url="https://two.test/thumbs/t.png"/>
+    </item>
+    <item>
+      <title>Permalink guid</title>
+      <guid isPermaLink="true">https://two.test/posts/permalink</guid>
+      <pubDate>Thu, 04 Mar 2021 10:00:00 GMT</pubDate>
+      <description>No link element at all.</description>
+    </item>
+  </channel>
+</rss>

@@ -1,0 +1,24 @@
+{
+  "version": "https://jsonfeed.org/version/1.1",
+  "title": "Json Feed Example",
+  "home_page_url": "https://json.test/",
+  "feed_url": "https://json.test/feed.json",
+  "authors": [{ "name": "Jay Son" }],
+  "items": [
+    {
+      "id": "json-1",
+      "url": "https://json.test/posts/1",
+      "title": "First json post",
+      "content_html": "<p>Hello <b>json</b></p>",
+      "content_text": "Hello json",
+      "date_published": "2023-01-02T03:04:05Z",
+      "image": "https://json.test/img/1.png"
+    },
+    {
+      "id": "json-2",
+      "url": "https://json.test/posts/2",
+      "content_text": "Only text here\n\nSecond paragraph",
+      "date_published": "2023-01-03T03:04:05Z"
+    }
+  ]
+}

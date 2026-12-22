@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Bad links</title><link>javascript:alert(1)</link><description>d</description>
+<item><title>JS link</title><link>javascript:alert(1)</link><guid>g1</guid><description>x</description></item>
+<item><title>Data link</title><link>data:text/html,hi</link><guid>g2</guid><description>x</description></item>
+<item><title>Good link</title><link>https://ok.test/a</link><guid>g3</guid><description>x</description></item>
+<item><title>Relative link</title><link>../up/there</link><guid>g4</guid><description>x</description></item>
+</channel></rss>

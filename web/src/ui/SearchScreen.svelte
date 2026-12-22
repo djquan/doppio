@@ -95,6 +95,12 @@
 
 <style>
   .bar { padding: 0.4rem 1.1rem 0.8rem; max-width: 46rem; }
+  .input::-webkit-search-cancel-button {
+    appearance: none; width: 1.25rem; height: 1.25rem; margin-left: 0.5rem; cursor: pointer;
+    background:
+      linear-gradient(45deg, transparent 47%, var(--steel) 47% 53%, transparent 53%) center / 0.9rem 0.9rem no-repeat,
+      linear-gradient(-45deg, transparent 47%, var(--steel) 47% 53%, transparent 53%) center / 0.9rem 0.9rem no-repeat;
+  }
   .offline { margin: 0 1.1rem 0.8rem; max-width: 46rem; font-size: 0.9rem; border-left: 3px solid var(--ink); padding-left: 0.6rem; }
   .hits { max-width: 46rem; }
   .hit { position: relative; display: grid; gap: 0.15rem; padding: 0.7rem 1.1rem; border-bottom: 1px solid var(--rule); text-decoration: none; }

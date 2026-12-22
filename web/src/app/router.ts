@@ -12,8 +12,7 @@ export type Route =
   | { name: 'read'; id: string; highlight?: string }
   | { name: 'highlights'; tag?: string }
   | { name: 'search'; q: string }
-  | { name: 'settings'; tab: SettingsTab }
-  | { name: 'save'; url: string; title?: string };
+  | { name: 'settings'; tab: SettingsTab };
 
 const PLACES: Place[] = ['inbox', 'later', 'archive'];
 const TABS: SettingsTab[] = ['feeds', 'account', 'reading'];
@@ -43,8 +42,6 @@ export function parseRoute(hash: string): Route {
       return { name: 'search', q: q.get('q') ?? '' };
     case 'settings':
       return { name: 'settings', tab: TABS.includes(b as SettingsTab) ? (b as SettingsTab) : 'feeds' };
-    case 'save':
-      return { name: 'save', url: q.get('url') ?? '', title: q.get('title') ?? undefined };
   }
   return { name: 'list', place: 'inbox' };
 }
@@ -70,8 +67,6 @@ export function hrefFor(route: Route): string {
       return route.q ? `#/search?q=${enc(route.q)}` : '#/search';
     case 'settings':
       return `#/settings/${route.tab}`;
-    case 'save':
-      return `#/save?url=${enc(route.url)}${route.title ? `&title=${enc(route.title)}` : ''}`;
   }
 }
 
@@ -97,13 +92,4 @@ export function startRouter(): () => void {
   addEventListener('hashchange', on);
   on();
   return () => removeEventListener('hashchange', on);
-}
-
-/** Share targets hand a page to `/?url=...&text=...`. Turn that into a save route. */
-export function shareToRoute(search: string): Route | null {
-  const q = new URLSearchParams(search);
-  const find = (s: string | null) => s?.match(/https?:\/\/[^\s]+/)?.[0];
-  const url = find(q.get('url')) ?? find(q.get('text')) ?? find(q.get('title'));
-  if (!url) return null;
-  return { name: 'save', url, title: q.get('title') && !q.get('title')!.startsWith('http') ? q.get('title')! : undefined };
 }

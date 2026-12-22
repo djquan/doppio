@@ -7,13 +7,14 @@ import './styles/prose.css';
 import { mount } from 'svelte';
 import App from './App.svelte';
 import { initPrefs } from './app/prefs.ts';
-import { go, shareToRoute, startRouter, hrefFor } from './app/router.ts';
+import { openShared } from './app/dialogs.ts';
+import { startRouter } from './app/router.ts';
+import { sharedPage } from './app/share.ts';
 
 initPrefs();
 
-const shared = shareToRoute(location.search);
-if (location.search) history.replaceState(null, '', location.pathname + location.hash);
+const shared = sharedPage(location.search);
+if (shared) openShared(shared);
 startRouter();
-if (shared) go(hrefFor(shared), { replace: true });
 
 mount(App, { target: document.getElementById('app')! });

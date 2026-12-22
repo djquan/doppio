@@ -1,7 +1,7 @@
 <script lang="ts">
   import { fromStore } from 'svelte/store';
   import { go } from '../app/router.ts';
-  import { saveDialog } from '../app/dialogs.ts';
+  import { closeSave, saveDialog } from '../app/dialogs.ts';
   import { app } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
   import type { Location } from '../api/types.ts';
@@ -12,10 +12,13 @@
   let problem = $state('');
   let input = $state<HTMLInputElement>();
 
+  /** The title that came with a shared address, unless the address was changed since. */
+  const title = $derived(url === dlg.current.url ? dlg.current.title : undefined);
+
   $effect(() => {
     if (dlg.current.open && !dialog?.open) {
       url = dlg.current.url;
-      problem = '';
+      problem = dlg.current.shared && !url ? 'There was no web address in what you shared.' : '';
       dialog?.showModal();
       queueMicrotask(() => input?.select());
     }
@@ -38,15 +41,16 @@
       problem = 'Enter a full web address, starting with http:// or https://.';
       return;
     }
-    await app.mutations?.saveUrl(href, { location });
-    saveDialog.set({ open: false, url: '' });
+    await app.mutations?.saveUrl(href, { location, title });
+    closeSave();
     toast(location === 'later' ? 'Saved for later.' : 'Saved to your inbox.', { label: 'Go there', run: () => go(`#/${location}`) });
   }
 </script>
 
-<dialog bind:this={dialog} onclose={() => saveDialog.set({ open: false, url: '' })} aria-labelledby="save-title">
+<dialog bind:this={dialog} onclose={closeSave} aria-labelledby="save-title">
   <form onsubmit={save}>
     <h2 id="save-title">Save a link</h2>
+    {#if title}<p>{title}</p>{/if}
     <label class="field">
       <span>Web address</span>
       <input class="input" type="url" inputmode="url" placeholder="https://" bind:value={url} bind:this={input} autocomplete="off" autocapitalize="off" spellcheck="false" />
@@ -54,7 +58,7 @@
     {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
     <p class="hint">The page is fetched and cleaned up in the background. It shows up in your list straight away.</p>
     <div class="row">
-      <button type="button" class="btn quiet" onclick={() => saveDialog.set({ open: false, url: '' })}>Cancel</button>
+      <button type="button" class="btn quiet" onclick={closeSave}>Cancel</button>
       <button type="button" class="btn" onclick={(e) => save(e, 'later')}>Save for later</button>
       <button type="submit" class="btn primary">Save to inbox</button>
     </div>

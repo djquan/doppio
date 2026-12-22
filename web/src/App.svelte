@@ -11,7 +11,6 @@
   import ListScreen from './ui/ListScreen.svelte';
   import Nav from './ui/Nav.svelte';
   import SaveDialog from './ui/SaveDialog.svelte';
-  import SavePage from './ui/SavePage.svelte';
   import Toasts from './ui/Toasts.svelte';
   import UpdatePrompt from './ui/UpdatePrompt.svelte';
   import { onMount } from 'svelte';
@@ -99,8 +98,6 @@
         {#await Search() then m}<m.default q={current.current.q} />{/await}
       {:else if current.current.name === 'settings'}
         {#await Settings() then m}<m.default tab={current.current.tab} />{/await}
-      {:else if current.current.name === 'save'}
-        <SavePage url={current.current.url} title={current.current.title} />
       {:else}
         <ListScreen place="inbox" />
       {/if}

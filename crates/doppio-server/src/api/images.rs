@@ -4,6 +4,7 @@ use utoipa_axum::routes;
 
 use super::docs::*;
 use crate::app::AppState;
+use crate::auth::Auth;
 use crate::error::{Error, Result};
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -23,6 +24,6 @@ pub fn routes() -> OpenApiRouter<AppState> {
         E401, E404, E500, E502
     )
 )]
-async fn get_image() -> Result<StatusCode> {
+async fn get_image(_auth: Auth) -> Result<StatusCode> {
     Err(Error::not_implemented("getImage"))
 }

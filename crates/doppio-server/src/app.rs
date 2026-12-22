@@ -1,2 +1,175 @@
+use std::net::SocketAddr;
+use std::ops::Deref;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use axum::Router;
+use axum::extract::DefaultBodyLimit;
+use axum::middleware::from_fn;
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use tower_http::compression::CompressionLayer;
+
+use crate::api;
+use crate::auth::{ATTEMPT_WINDOW, Hasher, RateLimiter, hash_secret, random_secret};
+use crate::config::Config;
+use crate::error::{Error, Result};
+use crate::http;
+use crate::store::{self, Store};
+
+pub const BODY_LIMIT: usize = 1024 * 1024;
+
+const LOGIN_FAILURES_PER_USER: usize = 10;
+const LOGIN_FAILURES_PER_ADDRESS: usize = 30;
+const INVITE_FAILURES_PER_ADDRESS: usize = 20;
+
 #[derive(Clone)]
-pub struct AppState {}
+pub struct AppState(Arc<Shared>);
+
+pub struct Shared {
+    pub store: Store,
+    pub config: Config,
+    pub hasher: Hasher,
+    pub login_by_user: RateLimiter,
+    pub login_by_address: RateLimiter,
+    pub invites_by_address: RateLimiter,
+    setup_token: Mutex<Option<[u8; 32]>>,
+}
+
+impl Deref for AppState {
+    type Target = Shared;
+
+    fn deref(&self) -> &Shared {
+        &self.0
+    }
+}
+
+impl AppState {
+    fn new(store: Store, config: Config, setup_token: Option<&str>) -> Result<Self> {
+        Ok(Self(Arc::new(Shared {
+            store,
+            config,
+            hasher: Hasher::new()?,
+            login_by_user: RateLimiter::new(LOGIN_FAILURES_PER_USER, ATTEMPT_WINDOW),
+            login_by_address: RateLimiter::new(LOGIN_FAILURES_PER_ADDRESS, ATTEMPT_WINDOW),
+            invites_by_address: RateLimiter::new(INVITE_FAILURES_PER_ADDRESS, ATTEMPT_WINDOW),
+            setup_token: Mutex::new(setup_token.map(hash_secret)),
+        })))
+    }
+
+    /// True if `given` is the setup token. There is none once setup is done.
+    pub fn setup_token_matches(&self, given: &str) -> bool {
+        let guard = self
+            .setup_token
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.is_some_and(|expected| expected == hash_secret(given))
+    }
+
+    pub fn retire_setup_token(&self) {
+        *self
+            .setup_token
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
+pub fn router(state: AppState) -> Router {
+    let api = api::router().split_for_parts().0;
+    let rest = match &state.config.web_dir {
+        Some(dir) => crate::web::router(dir),
+        None => Router::new().fallback(|| async { Error::not_found() }),
+    };
+    api.fallback_service(rest)
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .layer(from_fn(http::log_requests))
+        .layer(from_fn(http::security_headers))
+        .layer(CompressionLayer::new())
+        .with_state(state)
+}
+
+pub struct Server {
+    pub addr: SocketAddr,
+    pub store: Store,
+    /// Printed to the log on a first run. Tests read it from here.
+    pub setup_token: Option<String>,
+    stop: Option<oneshot::Sender<()>>,
+    task: JoinHandle<std::io::Result<()>>,
+}
+
+impl Server {
+    pub async fn start(config: Config) -> Result<Self> {
+        std::fs::create_dir_all(&config.data_dir)
+            .map_err(|err| Error::internal(format!("cannot create the data directory: {err}")))?;
+        let path = config.database_path();
+        let store = tokio::task::spawn_blocking(move || Store::open(&path))
+            .await
+            .map_err(|_| Error::internal("opening the database panicked"))??;
+
+        let setup_required = store.read(|conn| Ok(store::user_count(conn)? == 0)).await?;
+        let setup_token = setup_required.then(|| random_secret("dps_")).transpose()?;
+        let state = AppState::new(store.clone(), config.clone(), setup_token.as_deref())?;
+
+        let listener = TcpListener::bind(config.listen)
+            .await
+            .map_err(|err| Error::internal(format!("cannot listen on {}: {err}", config.listen)))?;
+        let addr = listener
+            .local_addr()
+            .map_err(|err| Error::internal(err.to_string()))?;
+        let (stop, stopped) = oneshot::channel();
+        let app = router(state).into_make_service_with_connect_info::<SocketAddr>();
+        let task = tokio::spawn(async move {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(async {
+                    let _ = stopped.await;
+                })
+                .await
+        });
+        Ok(Self {
+            addr,
+            store,
+            setup_token,
+            stop: Some(stop),
+            task,
+        })
+    }
+
+    /// Stops accepting, lets requests in flight finish, and returns.
+    pub async fn stop(mut self) -> Result<()> {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        self.task
+            .await
+            .map_err(|_| Error::internal("the server task panicked"))?
+            .map_err(|err| Error::internal(err.to_string()))
+    }
+}
+
+/// Runs until SIGTERM or Ctrl-C.
+pub async fn run(config: Config) -> Result<()> {
+    let server = Server::start(config).await?;
+    tracing::info!(addr = %server.addr, "listening");
+    if let Some(token) = &server.setup_token {
+        tracing::info!("no account exists yet. Open the app and use this setup token: {token}");
+    }
+    shutdown_signal().await;
+    tracing::info!("shutting down");
+    server.stop().await
+}
+
+async fn shutdown_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let term = async {
+        match signal(SignalKind::terminate()) {
+            Ok(mut term) => {
+                term.recv().await;
+            }
+            Err(_) => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        () = term => {}
+        _ = tokio::signal::ctrl_c() => {}
+    }
+}

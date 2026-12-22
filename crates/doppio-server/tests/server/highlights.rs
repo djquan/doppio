@@ -1,0 +1,342 @@
+use doppio_server::api::types::Location;
+use doppio_server::now_ms;
+use doppio_server::test_support::{Account, TestServer, add_kindle_highlight, add_saved_document};
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+struct World {
+    server: TestServer,
+    alice: Account,
+    document: Uuid,
+    content_id: i64,
+}
+
+const TEXT: &str = "Emoji 😀 then the quick brown fox jumps over the lazy dog";
+
+async fn world() -> World {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let (document, content_id) =
+        add_saved_document(&server.store(), alice.id, "Fox", TEXT, Location::Inbox).await;
+    World {
+        server,
+        alice,
+        document,
+        content_id,
+    }
+}
+
+fn utf16_range(text: &str, needle: &str) -> (usize, usize) {
+    let byte = text.find(needle).expect("the needle is in the text");
+    let start: usize = text[..byte].encode_utf16().count();
+    (start, start + needle.encode_utf16().count())
+}
+
+fn create(w: &World, quote: &str, anchor: Option<Value>) -> Value {
+    json!({"document_id": w.document, "quote": quote, "anchor": anchor, "at": now_ms() - 1000})
+}
+
+#[tokio::test]
+async fn a_highlight_is_created_once_and_a_repeat_returns_it_unchanged() {
+    let w = world().await;
+    let id = Uuid::now_v7();
+    let path = format!("/highlights/{id}");
+    let body = create(&w, "quick brown fox", None);
+    let first = w.alice.put(&path, &body).await;
+    assert_eq!(first.status, StatusCode::CREATED);
+    assert_eq!(first.json["color"], "yellow");
+    assert_eq!(first.json["source"], "doppio");
+
+    let cursor = w.alice.get("/sync").await.json["cursor"].as_i64().unwrap();
+    let second = w.alice.put(&path, &body).await;
+    assert_eq!(second.status, StatusCode::OK);
+    assert_eq!(first.json, second.json);
+    let other = w
+        .alice
+        .put(&path, &create(&w, "something else", None))
+        .await;
+    assert_eq!(
+        other.json["quote"], "quick brown fox",
+        "the stored row wins"
+    );
+    assert_eq!(
+        w.alice.get(&format!("/sync?cursor={cursor}")).await.json["changes"],
+        json!([])
+    );
+}
+
+#[tokio::test]
+async fn a_quote_found_at_its_utf16_anchor_is_stored_anchored() {
+    let w = world().await;
+    let (start, end) = utf16_range(TEXT, "quick brown fox");
+    assert_ne!(
+        start,
+        TEXT.find("quick").unwrap(),
+        "the emoji makes bytes and units differ"
+    );
+    let anchor = json!({"content_id": w.content_id, "start": start, "end": end, "prefix": "then the ", "suffix": " jumps"});
+    let reply = w
+        .alice
+        .put(
+            &format!("/highlights/{}", Uuid::now_v7()),
+            &create(&w, "quick brown fox", Some(anchor)),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED);
+    assert_eq!(reply.json["anchor"]["start"], start);
+    assert_eq!(reply.json["anchor"]["end"], end);
+    assert_eq!(reply.json["anchor"]["content_id"], w.content_id);
+    assert_eq!(reply.json["anchor"]["prefix"], "then the ");
+}
+
+#[tokio::test]
+async fn a_quote_that_is_not_at_its_anchor_is_stored_unanchored_not_refused() {
+    let w = world().await;
+    let (start, end) = utf16_range(TEXT, "quick brown fox");
+    let cases = [
+        json!({"content_id": w.content_id, "start": start + 1, "end": end + 1, "prefix": "", "suffix": ""}),
+        json!({"content_id": w.content_id, "start": end, "end": start, "prefix": "", "suffix": ""}),
+        json!({"content_id": w.content_id, "start": 0, "end": 99999, "prefix": "", "suffix": ""}),
+        json!({"content_id": w.content_id, "start": -4, "end": 3, "prefix": "", "suffix": ""}),
+        json!({"content_id": w.content_id + 1000, "start": start, "end": end, "prefix": "", "suffix": ""}),
+    ];
+    for anchor in cases {
+        let reply = w
+            .alice
+            .put(
+                &format!("/highlights/{}", Uuid::now_v7()),
+                &create(&w, "quick brown fox", Some(anchor.clone())),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{anchor}");
+        assert_eq!(reply.json["anchor"], Value::Null, "{anchor}");
+        assert_eq!(reply.json["quote"], "quick brown fox");
+    }
+}
+
+#[tokio::test]
+async fn a_highlight_cannot_probe_another_users_content_through_an_anchor() {
+    let w = world().await;
+    let bob = w.server.member(&w.alice, "bob").await;
+    let (bobs_doc, bobs_content) = add_saved_document(
+        &w.server.store(),
+        bob.id,
+        "Private",
+        "secret words here",
+        Location::Inbox,
+    )
+    .await;
+    let anchor =
+        json!({"content_id": bobs_content, "start": 0, "end": 6, "prefix": "", "suffix": ""});
+    let reply = bob
+        .put(
+            &format!("/highlights/{}", Uuid::now_v7()),
+            &json!({"document_id": bobs_doc, "quote": "secret", "anchor": anchor, "at": 1}),
+        )
+        .await;
+    assert_eq!(reply.json["anchor"]["start"], 0);
+    let mine = w
+        .alice
+        .put(
+            &format!("/highlights/{}", Uuid::now_v7()),
+            &create(&w, "secret", Some(anchor)),
+        )
+        .await;
+    assert_eq!(
+        mine.json["anchor"],
+        Value::Null,
+        "an anchor into content that is not this document's is dropped"
+    );
+}
+
+#[tokio::test]
+async fn highlight_input_is_validated() {
+    let w = world().await;
+    let put = |id: Uuid, body: Value| {
+        let alice = w.alice.clone();
+        async move { alice.put(&format!("/highlights/{id}"), &body).await.status }
+    };
+    assert_eq!(
+        put(Uuid::now_v7(), create(&w, "   ", None)).await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        put(
+            Uuid::from_u128(0x1234_5678_9abc_4def_8123_4567_89ab_cdef),
+            create(&w, "ok", None)
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+        "ids are v7"
+    );
+    assert_eq!(
+        put(Uuid::now_v7(), create(&w, &"x".repeat(20_001), None)).await,
+        StatusCode::BAD_REQUEST
+    );
+    let missing = json!({"document_id": Uuid::now_v7(), "quote": "q", "at": 1});
+    assert_eq!(put(Uuid::now_v7(), missing).await, StatusCode::NOT_FOUND);
+    let mut bad_color = create(&w, "q", None);
+    bad_color["color"] = json!("purple");
+    assert_eq!(
+        put(Uuid::now_v7(), bad_color).await,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn note_color_and_tags_each_have_their_own_last_writer_wins_clock() {
+    let w = world().await;
+    let id = Uuid::now_v7();
+    let path = format!("/highlights/{id}");
+    let t = now_ms() - 20_000;
+    w.alice
+        .put(
+            &path,
+            &json!({"document_id": w.document, "quote": "fox", "at": t - 1000}),
+        )
+        .await;
+
+    let laptop = w
+        .alice
+        .patch(&path, &json!({"color": "blue", "at": t + 3000}))
+        .await;
+    assert_eq!(laptop.json["color"], "blue");
+    let phone = w
+        .alice
+        .patch(
+            &path,
+            &json!({"note": "written offline", "color": "pink", "tags": ["t"], "at": t + 1000}),
+        )
+        .await;
+    assert_eq!(phone.json["color"], "blue", "the later color edit stands");
+    assert_eq!(
+        phone.json["note"], "written offline",
+        "the offline note edit is not lost"
+    );
+    assert_eq!(phone.json["tags"], json!(["t"]));
+}
+
+#[tokio::test]
+async fn replaying_a_highlight_patch_or_delete_changes_nothing() {
+    let w = world().await;
+    let id = Uuid::now_v7();
+    let path = format!("/highlights/{id}");
+    w.alice.put(&path, &create(&w, "fox", None)).await;
+    let body = json!({"note": "n", "color": "green", "at": now_ms() - 100});
+    let first = w.alice.patch(&path, &body).await;
+    let cursor = w.alice.get("/sync").await.json["cursor"].as_i64().unwrap();
+    assert_eq!(w.alice.patch(&path, &body).await.json, first.json);
+    assert_eq!(
+        w.alice.get(&format!("/sync?cursor={cursor}")).await.json["changes"],
+        json!([])
+    );
+
+    assert_eq!(w.alice.delete(&path).await.status, StatusCode::NO_CONTENT);
+    let cursor = w.alice.get("/sync").await.json["cursor"].as_i64().unwrap();
+    assert_eq!(w.alice.delete(&path).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        w.alice.get(&format!("/sync?cursor={cursor}")).await.json["changes"],
+        json!([])
+    );
+    assert_eq!(
+        w.alice.patch(&path, &body).await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn the_list_is_newest_first_filters_by_document_and_tag_and_pages() {
+    let w = world().await;
+    let (other_doc, _) = add_saved_document(
+        &w.server.store(),
+        w.alice.id,
+        "Other",
+        "other text",
+        Location::Inbox,
+    )
+    .await;
+    let mut made = Vec::new();
+    for n in 0..5 {
+        let id = Uuid::now_v7();
+        let doc = if n == 4 { other_doc } else { w.document };
+        let mut body = json!({"document_id": doc, "quote": format!("q{n}"), "at": 1_000 + n});
+        if n == 2 {
+            body["tags"] = json!(["keep"]);
+        }
+        w.alice.put(&format!("/highlights/{id}"), &body).await;
+        made.push(id.to_string());
+    }
+    let page = w.alice.get("/highlights?limit=2").await;
+    let first: Vec<&str> = page.json["highlights"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(first, [made[4].as_str(), made[3].as_str()]);
+    let next = page.json["next"].as_str().unwrap();
+    let rest = w
+        .alice
+        .get(&format!("/highlights?limit=10&before={next}"))
+        .await;
+    assert_eq!(rest.json["highlights"].as_array().unwrap().len(), 3);
+    assert_eq!(rest.json["next"], Value::Null);
+
+    let by_doc = w
+        .alice
+        .get(&format!("/highlights?document_id={other_doc}"))
+        .await;
+    assert_eq!(by_doc.json["highlights"].as_array().unwrap().len(), 1);
+    let by_tag = w.alice.get("/highlights?tag=keep").await;
+    assert_eq!(by_tag.json["highlights"][0]["id"], made[2]);
+}
+
+#[tokio::test]
+async fn a_highlight_id_owned_by_someone_else_is_a_404_that_reveals_nothing() {
+    let w = world().await;
+    let bob = w.server.member(&w.alice, "bob").await;
+    let id = Uuid::now_v7();
+    w.alice
+        .put(&format!("/highlights/{id}"), &create(&w, "mine", None))
+        .await;
+    let (bobs_doc, _) =
+        add_saved_document(&w.server.store(), bob.id, "B", "bob text", Location::Inbox).await;
+    let attempt = bob
+        .put(
+            &format!("/highlights/{id}"),
+            &json!({"document_id": bobs_doc, "quote": "stolen", "at": 1}),
+        )
+        .await;
+    let unknown = bob
+        .put(
+            &format!("/highlights/{}", Uuid::now_v7()),
+            &json!({"document_id": Uuid::now_v7(), "quote": "x", "at": 1}),
+        )
+        .await;
+    assert_eq!(attempt.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        attempt.json, unknown.json,
+        "the same answer as for an id that exists nowhere"
+    );
+    let kept = w.alice.get("/highlights").await;
+    assert_eq!(kept.json["highlights"][0]["quote"], "mine");
+}
+
+#[tokio::test]
+async fn kindle_highlights_keep_their_position_and_source() {
+    let w = world().await;
+    let id = add_kindle_highlight(
+        &w.server.store(),
+        w.alice.id,
+        w.document,
+        "from a book",
+        4242,
+    )
+    .await;
+    let list = w.alice.get("/highlights").await;
+    let found = &list.json["highlights"][0];
+    assert_eq!(found["id"], id.to_string());
+    assert_eq!(found["source"], "kindle");
+    assert_eq!(found["position"], 4242);
+}

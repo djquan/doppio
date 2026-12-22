@@ -1,12 +1,16 @@
 use axum::Json;
+use axum::extract::State;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::docs::*;
 use super::extract::ApiQuery;
 use super::types::*;
+use super::validate;
 use crate::app::AppState;
+use crate::auth::Auth;
 use crate::error::{Error, Result};
+use crate::store;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(get_sync))
@@ -20,6 +24,20 @@ pub fn routes() -> OpenApiRouter<AppState> {
     params(SyncQuery),
     responses((status = 200, body = SyncPage), E400, E401, E410, E500)
 )]
-async fn get_sync(_query: ApiQuery<SyncQuery>) -> Result<Json<SyncPage>> {
-    Err(Error::not_implemented("getSync"))
+async fn get_sync(
+    State(app): State<AppState>,
+    auth: Auth,
+    ApiQuery(query): ApiQuery<SyncQuery>,
+) -> Result<Json<SyncPage>> {
+    let cursor = query.cursor.unwrap_or(0);
+    if cursor < 0 {
+        return Err(Error::invalid("the cursor is not negative"));
+    }
+    let limit = validate::limit(query.limit, 200, 500);
+    let user = auth.user.id;
+    let page = app
+        .store
+        .read(move |conn| store::sync_page(conn, user, cursor, limit))
+        .await?;
+    Ok(Json(page))
 }

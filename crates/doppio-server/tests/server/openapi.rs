@@ -16,8 +16,8 @@ fn openapi_json_at_the_repo_root_is_not_stale() {
 
 #[test]
 fn every_operation_has_an_id_and_the_error_responses_it_can_return() {
-    let doc: serde_json::Value = serde_json::from_str(&doppio_server::api::openapi_json())
-        .expect("the description is JSON");
+    let doc: serde_json::Value =
+        serde_json::from_str(&doppio_server::api::openapi_json()).expect("the description is JSON");
     let paths = doc["paths"].as_object().expect("paths");
     assert!(paths.len() > 20);
     for (path, item) in paths {

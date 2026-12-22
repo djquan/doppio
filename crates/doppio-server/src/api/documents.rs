@@ -1,6 +1,8 @@
 use axum::Json;
-use axum::extract::DefaultBodyLimit;
-use axum::http::StatusCode;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::header::{CACHE_CONTROL, ETAG, IF_NONE_MATCH};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::router::UtoipaMethodRouterExt;
 use utoipa_axum::routes;
@@ -9,8 +11,11 @@ use uuid::Uuid;
 use super::docs::*;
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::types::*;
+use super::validate;
 use crate::app::AppState;
+use crate::auth::Auth;
 use crate::error::{Error, Result};
+use crate::store::{self, DocumentChange, DocumentFilter};
 
 pub const SAVE_BODY_LIMIT: usize = 20 * 1024 * 1024;
 
@@ -31,8 +36,33 @@ pub fn routes() -> OpenApiRouter<AppState> {
     params(DocumentsQuery),
     responses((status = 200, body = DocumentPage), E400, E401, E500)
 )]
-async fn list_documents(_query: ApiQuery<DocumentsQuery>) -> Result<Json<DocumentPage>> {
-    Err(Error::not_implemented("listDocuments"))
+async fn list_documents(
+    State(app): State<AppState>,
+    auth: Auth,
+    ApiQuery(query): ApiQuery<DocumentsQuery>,
+) -> Result<Json<DocumentPage>> {
+    let limit = validate::limit(query.limit, 50, 200);
+    let filter = DocumentFilter {
+        location: query.location,
+        subscription_id: query.subscription_id,
+        source: query.source,
+        tag: query.tag,
+        seen: query.seen,
+        before: query
+            .before
+            .as_deref()
+            .map(validate::decode_cursor)
+            .transpose()?,
+    };
+    let user = auth.user.id;
+    let page = app
+        .store
+        .read(move |conn| store::list_documents(conn, user, &filter, limit))
+        .await?;
+    Ok(Json(DocumentPage {
+        documents: page.items,
+        next: page.next.as_ref().map(validate::encode_cursor),
+    }))
 }
 
 /// Saves a URL. Saving one that is already saved returns the existing document, with its own id.
@@ -49,9 +79,20 @@ async fn list_documents(_query: ApiQuery<DocumentsQuery>) -> Result<Json<Documen
     )
 )]
 async fn save_document(
-    _id: ApiPath<Uuid>,
-    _body: ApiJson<SaveDocumentRequest>,
+    State(app): State<AppState>,
+    auth: Auth,
+    ApiPath(id): ApiPath<Uuid>,
+    ApiJson(_request): ApiJson<SaveDocumentRequest>,
 ) -> Result<(StatusCode, Json<Document>)> {
+    validate::client_id(id)?;
+    let user = auth.user.id;
+    let foreign = app
+        .store
+        .read(move |conn| store::document_is_foreign(conn, user, id))
+        .await?;
+    if foreign {
+        return Err(Error::not_found());
+    }
     Err(Error::not_implemented("saveDocument"))
 }
 
@@ -61,8 +102,17 @@ async fn save_document(
     params(("id" = Uuid, Path, description = "The document id")),
     responses((status = 200, body = Document), E401, E404, E500)
 )]
-async fn get_document(_id: ApiPath<Uuid>) -> Result<Json<Document>> {
-    Err(Error::not_implemented("getDocument"))
+async fn get_document(
+    State(app): State<AppState>,
+    auth: Auth,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<Json<Document>> {
+    let user = auth.user.id;
+    let document = app
+        .store
+        .read(move |conn| store::get_document(conn, user, id))
+        .await?;
+    document.map(Json).ok_or_else(Error::not_found)
 }
 
 /// Each field has its own last-writer-wins clock: a field changed after `at` keeps its value.
@@ -74,10 +124,27 @@ async fn get_document(_id: ApiPath<Uuid>) -> Result<Json<Document>> {
     responses((status = 200, body = Document), E400, E401, E403, E404, E413, E500)
 )]
 async fn patch_document(
-    _id: ApiPath<Uuid>,
-    _body: ApiJson<PatchDocumentRequest>,
+    State(app): State<AppState>,
+    auth: Auth,
+    ApiPath(id): ApiPath<Uuid>,
+    ApiJson(request): ApiJson<PatchDocumentRequest>,
 ) -> Result<Json<Document>> {
-    Err(Error::not_implemented("patchDocument"))
+    if request.progress.is_some_and(|p| !(0.0..=1.0).contains(&p)) {
+        return Err(Error::invalid("progress is from 0 to 1"));
+    }
+    let change = DocumentChange {
+        location: request.location,
+        seen: request.seen,
+        progress: request.progress,
+        tags: request.tags.map(validate::tags).transpose()?,
+        at: validate::clamp_at(request.at),
+    };
+    let user = auth.user.id;
+    let document = app
+        .store
+        .write(move |tx| store::change_document(tx, user, id, change))
+        .await?;
+    Ok(Json(document))
 }
 
 /// Deletes the document and its highlights, which each become a tombstone. Repeating it succeeds.
@@ -87,8 +154,16 @@ async fn patch_document(
     params(("id" = Uuid, Path, description = "The document id")),
     responses((status = 204, description = "Deleted"), E401, E403, E404, E500)
 )]
-async fn delete_document(_id: ApiPath<Uuid>) -> Result<StatusCode> {
-    Err(Error::not_implemented("deleteDocument"))
+async fn delete_document(
+    State(app): State<AppState>,
+    auth: Auth,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<StatusCode> {
+    let (user, now) = (auth.user.id, crate::now_ms());
+    app.store
+        .write(move |tx| store::delete_document(tx, user, id, now))
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Sanitized HTML. The `ETag` is the content id, and `If-None-Match` gets a 304.
@@ -103,8 +178,56 @@ async fn delete_document(_id: ApiPath<Uuid>) -> Result<StatusCode> {
         E401, E404, E500
     )
 )]
-async fn get_document_content(_id: ApiPath<Uuid>) -> Result<Json<DocumentContent>> {
-    Err(Error::not_implemented("getDocumentContent"))
+async fn get_document_content(
+    State(app): State<AppState>,
+    auth: Auth,
+    ApiPath(id): ApiPath<Uuid>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let user = auth.user.id;
+    let revalidating = headers.get(IF_NONE_MATCH).cloned();
+    let found = app
+        .store
+        .read(move |conn| {
+            let Some(content_id) = store::document_content_id(conn, user, id)? else {
+                return Ok(None);
+            };
+            if revalidating
+                .as_ref()
+                .is_some_and(|given| etag_matches(given, content_id))
+            {
+                return Ok(Some((content_id, None)));
+            }
+            Ok(Some((content_id, store::content_html(conn, content_id)?)))
+        })
+        .await?;
+    let (content_id, html) = found.ok_or_else(Error::not_found)?;
+    let etag = HeaderValue::from_str(&format!("\"{content_id}\""))
+        .map_err(|_| Error::internal("bad etag"))?;
+    let revalidate = HeaderValue::from_static("private, no-cache");
+    let Some(html) = html else {
+        return Ok((
+            StatusCode::NOT_MODIFIED,
+            [(ETAG, etag), (CACHE_CONTROL, revalidate)],
+        )
+            .into_response());
+    };
+    let body = DocumentContent {
+        document_id: id,
+        content_id,
+        html,
+    };
+    Ok(([(ETAG, etag), (CACHE_CONTROL, revalidate)], Json(body)).into_response())
+}
+
+fn etag_matches(header: &HeaderValue, content_id: i64) -> bool {
+    let ours = content_id.to_string();
+    header.to_str().is_ok_and(|value| {
+        value.split(',').any(|tag| {
+            let tag = tag.trim().trim_start_matches("W/").trim_matches('"');
+            tag == ours || tag == "*"
+        })
+    })
 }
 
 /// Tries extraction again. Not implemented yet.
@@ -114,7 +237,19 @@ async fn get_document_content(_id: ApiPath<Uuid>) -> Result<Json<DocumentContent
     params(("id" = Uuid, Path, description = "The document id")),
     responses((status = 202, body = Document, description = "Queued"), E401, E403, E404, E500)
 )]
-async fn refetch_document(_id: ApiPath<Uuid>) -> Result<(StatusCode, Json<Document>)> {
+async fn refetch_document(
+    State(app): State<AppState>,
+    auth: Auth,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<(StatusCode, Json<Document>)> {
+    let user = auth.user.id;
+    let owned = app
+        .store
+        .read(move |conn| store::owns_document(conn, user, id))
+        .await?;
+    if !owned {
+        return Err(Error::not_found());
+    }
     Err(Error::not_implemented("refetchDocument"))
 }
 
@@ -125,6 +260,17 @@ async fn refetch_document(_id: ApiPath<Uuid>) -> Result<(StatusCode, Json<Docume
     request_body = MarkSeenRequest,
     responses((status = 204, description = "Marked"), E400, E401, E403, E413, E500)
 )]
-async fn mark_seen(_body: ApiJson<MarkSeenRequest>) -> Result<StatusCode> {
-    Err(Error::not_implemented("markDocumentsSeen"))
+async fn mark_seen(
+    State(app): State<AppState>,
+    auth: Auth,
+    ApiJson(request): ApiJson<MarkSeenRequest>,
+) -> Result<StatusCode> {
+    if request.ids.len() > 1000 {
+        return Err(Error::invalid("at most 1000 ids"));
+    }
+    let (user, at) = (auth.user.id, validate::clamp_at(request.at));
+    app.store
+        .write(move |tx| store::mark_seen(tx, user, &request.ids, at))
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }

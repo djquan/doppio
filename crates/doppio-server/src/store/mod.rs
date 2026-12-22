@@ -11,7 +11,7 @@ mod sync;
 mod text;
 mod tx;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
@@ -45,7 +45,8 @@ pub struct Store {
 struct Inner {
     writer: Mutex<Connection>,
     readers: Mutex<Vec<Connection>>,
-    permits: Semaphore,
+    permits: Arc<Semaphore>,
+    path: PathBuf,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -71,7 +72,8 @@ impl Store {
             inner: Arc::new(Inner {
                 writer: Mutex::new(writer),
                 readers: Mutex::new(readers),
-                permits: Semaphore::new(READERS),
+                permits: Arc::new(Semaphore::new(READERS)),
+                path: path.to_owned(),
             }),
         })
     }
@@ -83,27 +85,24 @@ impl Store {
         F: FnOnce(&Connection) -> Result<T> + Send + 'static,
     {
         let inner = Arc::clone(&self.inner);
-        let permit = inner
-            .permits
-            .acquire()
+        let permit = Arc::clone(&inner.permits)
+            .acquire_owned()
             .await
             .map_err(|_| Error::internal("the store is closed"))?;
-        permit.forget();
-        let result = tokio::task::spawn_blocking(move || {
-            let conn = lock(&inner.readers).pop();
-            let result = match conn {
-                Some(mut conn) => {
-                    let result = read_in_transaction(&mut conn, f);
-                    lock(&inner.readers).push(conn);
-                    result
-                }
-                None => Err(Error::internal("no reader available")),
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let idle = lock(&inner.readers).pop();
+            // A reader is missing only when an earlier read panicked and took it along.
+            let mut conn = match idle {
+                Some(conn) => conn,
+                None => open_reader(&inner.path)?,
             };
-            inner.permits.add_permits(1);
+            let result = read_in_transaction(&mut conn, f);
+            lock(&inner.readers).push(conn);
             result
         })
-        .await;
-        result.map_err(|_| Error::internal("a database task panicked"))?
+        .await
+        .map_err(|_| Error::internal("a database task panicked"))?
     }
 
     /// Runs `f` in the one write transaction. It commits if `f` succeeds and rolls back if not.
@@ -173,4 +172,29 @@ pub fn explain(conn: &Connection, sql: &str, params: impl rusqlite::Params) -> R
     let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
     let rows = stmt.query_map(params, |row| row.get::<_, String>(3))?;
     Ok(rows.collect::<std::result::Result<_, _>>()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn reads_keep_working_after_more_of_them_panicked_than_there_are_readers() {
+        let dir = std::env::temp_dir().join(format!("doppio-store-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).expect("a temp dir");
+        let store = Store::open(&dir.join("doppio.db")).expect("a store");
+        for _ in 0..=READERS {
+            let outcome = store.read::<(), _>(|_| panic!("a bug in a query")).await;
+            assert!(outcome.is_err());
+        }
+        let users = store
+            .read(|conn| {
+                Ok(conn.query_row("SELECT count(*) FROM users", [], |r| r.get::<_, i64>(0))?)
+            })
+            .await
+            .expect("a working read");
+        assert_eq!(users, 0);
+        drop(store);
+        std::fs::remove_dir_all(&dir).expect("the temp dir removed");
+    }
 }

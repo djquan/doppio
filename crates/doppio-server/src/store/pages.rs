@@ -108,10 +108,9 @@ pub struct PageBody {
 #[derive(Debug)]
 pub enum PageOutcome {
     Fetched(PageBody),
-    /// The page is not worth trying again. `fallback` is a body for a document that has none.
-    Failed {
-        fallback: Option<PageBody>,
-    },
+    /// The page is not worth trying again. The body stays as it was, empty if it never had one,
+    /// and the client says so.
+    Failed,
     Retry {
         attempts: i64,
         next_attempt_at: Millis,
@@ -237,16 +236,7 @@ fn apply_to_document(
             replace_body(tx, &user, &id_text, content, &body, new_title)?;
         }
         PageOutcome::Fetched(_) => set_state(tx, &user, &id_text, ContentState::Ready)?,
-        PageOutcome::Failed { fallback } => {
-            if let Some(body) = fallback
-                && !highlighted
-                && text_len(tx.conn(), content_id)? == 0
-            {
-                let content = insert_content(tx, &new_content(&title, &body), now)?;
-                replace_body(tx, &user, &id_text, content, &body, None)?;
-            }
-            set_state(tx, &user, &id_text, ContentState::Failed)?;
-        }
+        PageOutcome::Failed => set_state(tx, &user, &id_text, ContentState::Failed)?,
         PageOutcome::Retry { .. } => {}
     }
     Ok(())
@@ -298,7 +288,7 @@ fn apply_to_entry(
                 }
             }
         }
-        PageOutcome::Failed { .. } => {
+        PageOutcome::Failed => {
             for (doc, user) in docs {
                 set_state(tx, &user, &doc, ContentState::Failed)?;
             }

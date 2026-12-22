@@ -276,18 +276,6 @@ pub fn is_teaser(text: &str) -> bool {
         || READ_MORE.iter().any(|phrase| tail.contains(phrase))
 }
 
-/// What a saved page shows when it could not be fetched and no body was ever sent.
-pub fn unreadable_page_html(url: &Url) -> String {
-    let address = url
-        .as_str()
-        .replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;");
-    format!(
-        "<p>Doppio could not read this page. <a href=\"{address}\">Open the original page</a>.</p>"
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

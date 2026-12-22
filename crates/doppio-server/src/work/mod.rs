@@ -7,7 +7,7 @@ mod pages;
 mod polls;
 mod retention;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -44,6 +44,8 @@ pub struct Tuning {
     /// How often the background loop looks for due work when nothing wakes it.
     pub idle_wait: Duration,
     pub shutdown_grace: Duration,
+    /// How long an item is left alone after its result could not be saved.
+    pub hold: Duration,
 }
 
 impl Default for Tuning {
@@ -58,6 +60,7 @@ impl Default for Tuning {
             per_host: 2,
             idle_wait: Duration::from_secs(5),
             shutdown_grace: Duration::from_secs(25),
+            hold: Duration::from_secs(10 * 60),
         }
     }
 }
@@ -91,8 +94,12 @@ impl Runtime {
 struct Running {
     feeds: HashSet<i64>,
     pages: HashSet<i64>,
+    /// Items whose last attempt could not be recorded, and when to try them again. Kept in
+    /// memory because the database is what failed.
+    held: HashMap<Key, Millis>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Key {
     Feed(i64),
     Page(i64),
@@ -230,6 +237,9 @@ impl Work {
         let mut started = 0;
         let mut tasks = self.0.tasks.lock().await;
         for feed in feeds {
+            if self.is_held(Key::Feed(feed.id), now) {
+                continue;
+            }
             let fresh = self
                 .0
                 .running
@@ -238,15 +248,25 @@ impl Work {
                 .feeds
                 .insert(feed.id);
             if fresh {
-                let (work, release) = (self.clone(), self.release(Key::Feed(feed.id)));
+                let key = Key::Feed(feed.id);
+                let (work, release) = (self.clone(), self.release(key));
                 tasks.spawn(async move {
                     let _release = release;
-                    work.poll_feed(feed).await;
+                    let again = work.clone();
+                    if !matches!(
+                        tokio::spawn(async move { again.poll_feed(feed).await }).await,
+                        Ok(true)
+                    ) {
+                        work.hold(key);
+                    }
                 });
                 started += 1;
             }
         }
         for job in pages {
+            if self.is_held(Key::Page(job.id), now) {
+                continue;
+            }
             let fresh = self
                 .0
                 .running
@@ -255,15 +275,44 @@ impl Work {
                 .pages
                 .insert(job.id);
             if fresh {
-                let (work, release) = (self.clone(), self.release(Key::Page(job.id)));
+                let key = Key::Page(job.id);
+                let (work, release) = (self.clone(), self.release(key));
                 tasks.spawn(async move {
                     let _release = release;
-                    work.fetch_page(job).await;
+                    let again = work.clone();
+                    if !matches!(
+                        tokio::spawn(async move { again.fetch_page(job).await }).await,
+                        Ok(true)
+                    ) {
+                        work.hold(key);
+                    }
                 });
                 started += 1;
             }
         }
         Ok(started)
+    }
+
+    fn hold(&self, key: Key) {
+        let until = self.0.clock.now().saturating_add(Self::ms(self.0.tuning.hold));
+        self.0
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .held
+            .insert(key, until);
+    }
+
+    fn is_held(&self, key: Key, now: Millis) -> bool {
+        let mut running = self.0.running.lock().unwrap_or_else(PoisonError::into_inner);
+        match running.held.get(&key) {
+            Some(&until) if until > now => true,
+            Some(_) => {
+                running.held.remove(&key);
+                false
+            }
+            None => false,
+        }
     }
 
     fn release(&self, key: Key) -> Release {

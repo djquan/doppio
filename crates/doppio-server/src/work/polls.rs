@@ -73,7 +73,7 @@ impl Work {
         for asked in [max_age, wait].into_iter().flatten() {
             interval = interval.max(Self::ms(asked));
         }
-        now + interval.min(Self::ms(tuning.max_interval)).min(DAY_MS)
+        now.saturating_add(interval.min(Self::ms(tuning.max_interval)).min(DAY_MS))
     }
 
     /// The next poll after a failure: backoff that doubles with each one, up to a day, shortened
@@ -95,18 +95,20 @@ impl Work {
         let asked = wait.map_or(0, Self::ms).min(cap);
         PollResult::Failed {
             message: message.to_owned(),
-            next_poll_at: now + jittered.max(asked),
+            next_poll_at: now.saturating_add(jittered.max(asked)),
         }
     }
 
-    pub(super) async fn poll_feed(&self, feed: DueFeed) {
+    /// Polls one feed and records the result. False if it could not be recorded, so the caller
+    /// leaves the feed alone for a while instead of asking again at once.
+    pub(super) async fn poll_feed(&self, feed: DueFeed) -> bool {
         let Ok(url) = Url::parse(&feed.url) else {
-            return;
+            return false;
         };
         let host = host_of(&url);
         let now = self.clock().now();
         let result = match self.0.limiter.acquire(&host).await {
-            None => return,
+            None => return false,
             Some(_places) => {
                 match tokio::time::timeout(
                     self.tuning().poll_timeout,
@@ -133,7 +135,9 @@ impl Work {
             .await
         {
             tracing::error!(host, %err, "saving a feed poll failed");
+            return false;
         }
+        true
     }
 
     async fn fetch_feed(&self, feed: &DueFeed, url: &Url, now: Millis) -> PollResult {

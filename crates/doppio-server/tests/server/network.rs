@@ -230,6 +230,9 @@ async fn a_saved_page_that_cannot_be_fetched_keeps_the_url_and_ends_failed_after
         assert_eq!(origin.hit_count("/down"), hits);
     }
     assert_eq!(state().await, "failed");
+    let body = alice.get(&format!("/documents/{id}/content")).await.json;
+    assert_eq!(body["html"], "", "no made-up text is stored as the body");
+    assert_eq!(alice.get("/search?q=could+not+read+this+page").await.json["hits"], json!([]));
     server.advance(100 * HOUR);
     server.settle().await;
     assert_eq!(origin.hit_count("/down"), 4, "no more tries once failed");
@@ -1344,4 +1347,56 @@ async fn only_the_entries_that_get_a_document_cause_a_page_fetch() {
     server.settle().await;
     let fetched: usize = (0..200).map(|n| origin.hit_count(&format!("/p{n}"))).sum();
     assert_eq!(fetched, 50, "one fetch per entry that got a document");
+}
+
+#[tokio::test]
+async fn when_saving_a_result_fails_the_request_is_not_repeated_over_and_over() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set("/feed", Route::feed(feed_xml("Broken Disk", "b", 2, &long_body())));
+    origin.set("/page", Route::html(article_page("Page", "pagebody")));
+    subscribe(&alice, &origin.url("/feed")).await;
+    alice
+        .put(
+            &format!("/documents/{}", Uuid::now_v7()),
+            &json!({"url": origin.url("/page"), "at": 1}),
+        )
+        .await;
+    server.sql(
+        "CREATE TRIGGER refuse_feeds BEFORE UPDATE ON feeds BEGIN SELECT RAISE(ABORT, 'disk full'); END;
+         CREATE TRIGGER refuse_docs BEFORE UPDATE ON documents BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+    );
+    server.advance(HOUR);
+    tokio::time::timeout(Duration::from_secs(10), server.settle())
+        .await
+        .expect("settling ends even though nothing could be saved");
+    assert_eq!(origin.hit_count("/feed"), 2);
+    assert_eq!(origin.hit_count("/page"), 1);
+
+    server.advance(2 * HOUR);
+    server.sql("DROP TRIGGER refuse_feeds; DROP TRIGGER refuse_docs;");
+    tokio::time::timeout(Duration::from_secs(10), server.settle()).await.expect("settles");
+    assert_eq!(origin.hit_count("/page"), 2, "tried again later, and this time it was saved");
+}
+
+#[tokio::test]
+async fn an_absurd_retry_after_from_a_page_or_a_feed_is_held_to_a_day_and_does_not_overflow() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set("/page", Route::status(503).header("retry-after", "9223372036854775807"));
+    origin.set("/feed", Route::feed(feed_xml("Odd", "o", 1, &long_body())));
+    subscribe(&alice, &origin.url("/feed")).await;
+    alice
+        .put(&format!("/documents/{}", Uuid::now_v7()), &json!({"url": origin.url("/page"), "at": 1}))
+        .await;
+    origin.set("/feed", Route::status(429).header("retry-after", "9223372036854775807"));
+    server.advance(HOUR);
+    server.settle().await;
+    assert_eq!(origin.hit_count("/page"), 1);
+    server.advance(25 * HOUR);
+    server.settle().await;
+    assert_eq!(origin.hit_count("/page"), 2, "a day, not forever");
+    assert_eq!(origin.hit_count("/feed"), 3, "the feed was asked again within a day too");
 }

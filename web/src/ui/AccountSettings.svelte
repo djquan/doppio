@@ -4,6 +4,7 @@
   import type { ApiToken } from '../api/types.ts';
   import { app, logout, pendingCount } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
+  import { PASSWORD_MIN } from '../lib/limits.ts';
   import { ago } from '../lib/format.ts';
 
   let current = $state('');
@@ -104,9 +105,10 @@
   <h2>Password</h2>
   <form class="row" onsubmit={changePassword}>
     <label class="field"><span>Current password</span><input class="input" type="password" bind:value={current} required autocomplete="current-password" /></label>
-    <label class="field"><span>New password</span><input class="input" type="password" bind:value={next} required minlength="8" autocomplete="new-password" /></label>
+    <label class="field"><span>New password</span><input class="input" type="password" bind:value={next} required minlength={PASSWORD_MIN} autocomplete="new-password" /></label>
     <button class="btn" type="submit" disabled={pwBusy}>Change password</button>
   </form>
+  <p class="hint">A new password needs at least {PASSWORD_MIN} characters.</p>
   {#if pwProblem}<p class="problem" role="alert">{pwProblem}</p>{/if}
 </section>
 

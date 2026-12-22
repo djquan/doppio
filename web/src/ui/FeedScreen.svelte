@@ -1,10 +1,9 @@
 <script lang="ts">
   import type { Document, Subscription } from '../api/types.ts';
   import { live } from '../app/live.svelte.ts';
-  import { app } from '../app/session.svelte.ts';
-  import { toast } from '../app/toasts.ts';
   import { plural } from '../lib/format.ts';
   import { allSubscriptions, listByLocation } from '../replica/queries.ts';
+  import { changeAndSay } from './change.ts';
   import DocRow from './DocRow.svelte';
   import ScreenHead from './ScreenHead.svelte';
   import { frozenDocs } from './frozenDocs.svelte.ts';
@@ -58,8 +57,10 @@
   function markRead(docs: Document[]) {
     const ids = docs.filter((d) => d.location === 'feed' && !d.seen).map((d) => d.id);
     if (!ids.length) return;
-    void app.mutations?.setSeen(ids, true);
-    toast(`Marked ${plural(ids.length, 'item')} as read.`, { label: 'Undo', run: () => void app.mutations?.setSeen(ids, false) });
+    void changeAndSay((m) => m.setSeen(ids, true), `Marked ${plural(ids.length, 'item')} as read.`, {
+      label: 'Undo',
+      run: () => void changeAndSay((m) => m.setSeen(ids, false)),
+    });
   }
 
   function expand(id: string) {

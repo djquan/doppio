@@ -1,0 +1,118 @@
+import type { Page } from '@playwright/test';
+import type { Fixture } from './support/fixture.ts';
+import { expect, signInThroughTheUi, test } from './support/test.ts';
+
+const row = (fx: Fixture) => [...fx.library.sim.highlights.values()][0]!;
+const editor = (page: Page) => page.getByRole('dialog', { name: 'Edit highlight' });
+const noteField = (page: Page) => editor(page).getByRole('textbox', { name: 'Note' });
+
+/** Another device writes this note, and this one hears of it. */
+async function changeElsewhere(page: Page, fx: Fixture, note: string) {
+  const h = row(fx);
+  h.value = { ...h.value, note };
+  h.rev = ++fx.library.sim.rev;
+  h.clocks.note = Date.now();
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect.poll(() => storedNote(page, h.value.id)).toBe(note);
+}
+
+const storedNote = (page: Page, id: string) =>
+  page.evaluate(async (id) => {
+    const { name } = (await indexedDB.databases()).find((d) => d.name!.startsWith('doppio-'))!;
+    return new Promise<string>((ok) => {
+      const open = indexedDB.open(name!);
+      open.onsuccess = () => {
+        const h = open.result.transaction('highlights').objectStore('highlights').get(id);
+        h.onsuccess = () => (open.result.close(), ok(h.result?.note));
+      };
+    });
+  }, id);
+
+async function openEditor(page: Page, fx: Fixture, note = 'first thought') {
+  const h = row(fx);
+  h.value = { ...h.value, note };
+  h.rev = ++fx.library.sim.rev;
+  await signInThroughTheUi(page, fx, 'dan');
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await page.goto(`${fx.url}/#/read/${h.value.document_id}`);
+  await page.locator(`mark[data-hid="${h.value.id}"]`).first().click();
+  await expect(noteField(page)).toHaveValue(note);
+}
+
+test('closing the editor without typing keeps a newer note from another device', async ({ page, fx }) => {
+  await openEditor(page, fx);
+  await changeElsewhere(page, fx, 'a longer thought from the laptop');
+  await expect(noteField(page)).toHaveValue('a longer thought from the laptop');
+  await editor(page).getByRole('button', { name: 'Done' }).click();
+  await expect(editor(page)).toHaveCount(0);
+  await page.waitForTimeout(600);
+  expect(row(fx).value.note).toBe('a longer thought from the laptop');
+});
+
+test('a note changed here and on another device keeps both texts and says so', async ({ page, fx }) => {
+  await openEditor(page, fx);
+  await noteField(page).fill('typed on the phone');
+  await changeElsewhere(page, fx, 'typed on the laptop');
+  await expect(noteField(page)).toHaveValue('typed on the phone');
+  await editor(page).getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'also changed on another device. Both texts are kept' })).toBeVisible();
+  await expect.poll(() => row(fx).value.note).toBe('typed on the laptop\n\ntyped on the phone');
+});
+
+test('a half typed note survives a reload', async ({ page, fx }) => {
+  await openEditor(page, fx);
+  await noteField(page).fill('half typed');
+  await page.reload();
+  await expect.poll(() => row(fx).value.note).toBe('half typed');
+});
+
+test('a half typed note survives closing the tab', async ({ page, context, fx }) => {
+  await openEditor(page, fx);
+  await noteField(page).fill('typed and then closed');
+  await page.close({ runBeforeUnload: true });
+  const again = await context.newPage();
+  await again.goto(fx.url);
+  await expect.poll(() => row(fx).value.note).toBe('typed and then closed');
+});
+
+test('a half typed note survives going back', async ({ page, fx }) => {
+  await openEditor(page, fx);
+  await noteField(page).fill('typed and then left');
+  await page.goBack();
+  await expect.poll(() => row(fx).value.note).toBe('typed and then left');
+});
+
+test('a note typed on a highlight that was deleted elsewhere can still be copied', async ({ page, context, fx }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await openEditor(page, fx);
+  await noteField(page).fill('too good to lose');
+  const id = row(fx).value.id;
+  fx.library.sim.highlights.delete(id);
+  fx.library.sim.tombs.push({ rev: ++fx.library.sim.rev, kind: 'highlight', id });
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(editor(page)).toHaveCount(0);
+  await page.getByRole('status').filter({ hasText: 'The note was not saved' }).getByRole('button', { name: 'Copy the note' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('too good to lose');
+});
+
+test('Tab stays inside the editor, and Escape closes it and returns to the highlight', async ({ page, fx }) => {
+  await openEditor(page, fx);
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press('Tab');
+    const outside = await page.evaluate(() => document.activeElement !== document.body && !document.activeElement!.closest('[role=dialog], dialog'));
+    expect(outside, `after ${i + 1} tabs`).toBe(false);
+  }
+  await noteField(page).focus();
+  await page.keyboard.press('Escape');
+  await expect(editor(page)).toHaveCount(0);
+  await expect(page.locator(`mark[data-hid="${row(fx).value.id}"]`).first()).toBeFocused();
+});
+
+test('single key shortcuts do nothing to the article behind the editor', async ({ page, fx }) => {
+  await openEditor(page, fx);
+  await editor(page).getByRole('radio', { checked: true }).focus();
+  await page.keyboard.press('e');
+  await page.waitForTimeout(500);
+  await expect(editor(page)).toBeVisible();
+  expect(fx.library.sim.documents.get(row(fx).value.document_id)!.value.location).not.toBe('archive');
+});

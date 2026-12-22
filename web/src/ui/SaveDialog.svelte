@@ -2,9 +2,10 @@
   import { fromStore } from 'svelte/store';
   import { go } from '../app/router.ts';
   import { closeSave, saveDialog } from '../app/dialogs.ts';
-  import { app } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
   import type { Location } from '../api/types.ts';
+  import { pageAddress } from '../lib/limits.ts';
+  import { change } from './change.ts';
 
   const dlg = fromStore(saveDialog);
   let dialog = $state<HTMLDialogElement>();
@@ -25,30 +26,18 @@
     if (!dlg.current.open && dialog?.open) dialog.close();
   });
 
-  function valid(s: string): string | null {
-    try {
-      const u = new URL(s.trim());
-      return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;
-    } catch {
-      return null;
-    }
-  }
-
   async function save(e: SubmitEvent | Event, location: Location = 'inbox') {
     e.preventDefault();
-    const href = valid(url);
-    if (!href) {
-      problem = 'Enter a full web address, starting with http:// or https://.';
-      return;
-    }
-    await app.mutations?.saveUrl(href, { location, title });
+    const address = pageAddress(url);
+    problem = 'problem' in address ? address.problem : await change((m) => m.saveUrl(address.href, { location, title }));
+    if (problem) return;
     closeSave();
     toast(location === 'later' ? 'Saved for later.' : 'Saved to your inbox.', { label: 'Go there', run: () => go(`#/${location}`) });
   }
 </script>
 
 <dialog bind:this={dialog} onclose={closeSave} aria-labelledby="save-title">
-  <form onsubmit={save}>
+  <form onsubmit={save} novalidate>
     <h2 id="save-title">Save a link</h2>
     {#if title}<p>{title}</p>{/if}
     <label class="field">

@@ -91,7 +91,6 @@ function looseMatch(text: string, quote: string): Span | null {
 export interface Placement extends Span {
   id: string;
   color: HighlightColor;
-  label: string;
 }
 
 /** Split one span across text nodes of the given lengths. Pure, so it can be tested alone. */
@@ -127,7 +126,6 @@ export function paintMarks(container: Element, placements: Placement[]): void {
   for (const p of ordered) {
     const nodes = textNodesOf(container);
     const segs = segmentsFor(nodes.map((n) => n.data.length), p);
-    let first = true;
     for (const seg of segs.reverse()) {
       const node = nodes[seg.node]!;
       const middle = seg.from > 0 ? node.splitText(seg.from) : node;
@@ -137,11 +135,10 @@ export function paintMarks(container: Element, placements: Placement[]): void {
       mark.dataset.hid = p.id;
       mark.dataset.ink = p.color;
       mark.setAttribute('role', 'button');
-      mark.setAttribute('aria-label', p.label);
+      mark.setAttribute('aria-describedby', 'mark-hint');
       mark.tabIndex = -1;
       middle.parentNode!.insertBefore(mark, middle);
       mark.appendChild(middle);
-      if (first) first = false;
     }
     const own = container.querySelectorAll<HTMLElement>(`mark[data-hid="${CSS.escape(p.id)}"]`);
     if (own[0]) own[0].tabIndex = 0;

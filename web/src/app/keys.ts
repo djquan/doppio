@@ -77,6 +77,15 @@ export function keyLabel(keys: string): string[] {
   return keys.split(' ');
 }
 
+const FIELDS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+const PRESSABLE = 'a[href], button, summary, [role="button"]';
+
+/** Does the focused element do something of its own with this key? Then no shortcut may take it. */
+export function ownsKey(target: EventTarget | null, key: string): boolean {
+  if (!(target instanceof Element)) return false;
+  return !!target.closest(FIELDS) || ((key === 'Enter' || key === ' ') && !!target.closest(PRESSABLE));
+}
+
 export interface Matcher {
   /** Returns the binding to run, 'wait' after a prefix key, or null. */
   press(key: string, scopes: Scope[]): Binding | 'wait' | null;

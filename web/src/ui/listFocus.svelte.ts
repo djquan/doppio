@@ -2,8 +2,7 @@ import { onMount } from 'svelte';
 import type { Document, Location } from '../api/types.ts';
 import { offer, recallFocus, rememberFocus } from '../app/keyctx.ts';
 import { go } from '../app/router.ts';
-import { app } from '../app/session.svelte.ts';
-import { toast } from '../app/toasts.ts';
+import { changeAndSay } from './change.ts';
 
 export interface ListFocus {
   readonly focusedId: string | null;
@@ -26,28 +25,35 @@ export function listFocus(screen: Location, navigable: () => Document[], all: ()
     rememberFocus(screen, id);
   }
 
+  /** Real focus follows, so Enter opens the row and a screen reader reads it. */
+  function moveTo(id: string) {
+    focus(id);
+    queueMicrotask(() => {
+      const row = document.querySelector(`[data-id="${CSS.escape(id)}"]`);
+      row?.querySelector<HTMLElement>('a')?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
   function move(delta: 1 | -1) {
     const ids = navigable().map((d) => d.id);
     if (!ids.length) return;
     const i = focusedId ? ids.indexOf(focusedId) : -1;
-    const next = ids[Math.min(ids.length - 1, Math.max(0, i + delta))]!;
-    focus(next);
-    queueMicrotask(() => document.querySelector(`[data-id="${next}"]`)?.scrollIntoView({ block: 'nearest' }));
+    moveTo(ids[Math.min(ids.length - 1, Math.max(0, i + delta))]!);
   }
 
   const before = new Map<string, Pick<Document, 'location' | 'seen'>>();
 
   function relocate(id: string, to: Location) {
     const doc = all().find((d) => d.id === id);
-    if (!doc || !app.mutations) return;
+    if (!doc) return;
     before.set(id, { location: doc.location, seen: doc.seen });
-    void app.mutations.moveDocument(id, to);
-    const said = { archive: 'Archived', later: 'Saved for later', inbox: 'Moved to inbox', feed: 'Moved' }[to];
-    toast(`${said}.`, { label: 'Undo', run: () => undo(id) });
+    const said = { archive: 'Archived.', later: 'Saved for later.', inbox: 'Moved to inbox.', feed: 'Moved.' }[to];
+    void changeAndSay((m) => m.moveDocument(id, to), said, { label: 'Undo', run: () => undo(id) });
   }
 
   function undo(id: string) {
-    void app.mutations?.undoMove(id, before.get(id) ?? { location: screen });
+    void changeAndSay((m) => m.undoMove(id, before.get(id) ?? { location: screen }));
   }
 
   onMount(() =>
@@ -65,11 +71,11 @@ export function listFocus(screen: Location, navigable: () => Document[], all: ()
           if (!doc || doc.location === to) return;
           relocate(focusedId, to);
           const nextId = ids[i + 1] ?? ids[i - 1] ?? null;
-          if (nextId) focus(nextId);
+          if (nextId) moveTo(nextId);
         },
         toggleSeen() {
           const d = all().find((x) => x.id === focusedId);
-          if (d) void app.mutations?.setSeen([d.id], !d.seen);
+          if (d) void changeAndSay((m) => m.setSeen([d.id], !d.seen));
         },
       },
     }),

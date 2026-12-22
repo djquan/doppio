@@ -7,6 +7,7 @@
   import { toast } from '../app/toasts.ts';
   import { host } from '../lib/format.ts';
   import { allSubscriptions } from '../replica/queries.ts';
+  import { change, changeAndSay } from './change.ts';
 
   const subs = live(() => 0, (r) => allSubscriptions(r.db), [] as Subscription[]);
   const folders = $derived([...new Set(subs.value.map((s) => s.folder).filter((f): f is string => !!f))].sort());
@@ -43,22 +44,22 @@
   }
 
   async function follow(c: FeedCandidate) {
-    await app.mutations?.follow(c.feed_url);
-    toast(`Following ${host(c.feed_url)}.`);
+    if (!(await changeAndSay((m) => m.follow(c.feed_url), `Following ${host(c.feed_url)}.`))) return;
     candidates = null;
     address = '';
   }
 
-  const rename = (s: Subscription, title: string) => {
-    if (title.trim() && title !== s.title) void app.mutations?.editSubscription(s.id, { title: title.trim() });
-  };
-  const refile = (s: Subscription, folder: string) => {
-    if (folder.trim() !== (s.folder ?? '')) void app.mutations?.editSubscription(s.id, { folder: folder.trim() });
-  };
-  function unfollow(s: Subscription) {
-    void app.mutations?.unfollow(s.id);
-    confirming = null;
-    toast(`Unfollowed ${s.title}.`);
+  /** Why a name or folder that was typed is not stored, by subscription. */
+  let editProblems = $state<Record<string, string>>({});
+
+  async function edit(s: Subscription, field: HTMLInputElement, key: 'title' | 'folder') {
+    const text = field.value.trim();
+    if (key === 'title' && !text) field.value = s.title;
+    const same = text === (s[key] ?? '') || (key === 'title' && !text);
+    editProblems[s.id] = same ? '' : await change((m) => m.editSubscription(s.id, { [key]: text }));
+  }
+  async function unfollow(s: Subscription) {
+    if (await changeAndSay((m) => m.unfollow(s.id), `Unfollowed ${s.title}.`)) confirming = null;
   }
 
   async function importFile(e: Event) {
@@ -130,9 +131,10 @@
     {#each sorted as s (s.id)}
       <li>
         <div class="grid">
-          <label class="field"><span>Name</span><input class="input" value={s.title} onchange={(e) => rename(s, e.currentTarget.value)} /></label>
-          <label class="field"><span>Folder</span><input class="input" list="folders" value={s.folder ?? ''} placeholder="None" onchange={(e) => refile(s, e.currentTarget.value)} /></label>
+          <label class="field"><span>Name</span><input class="input" value={s.title} onchange={(e) => edit(s, e.currentTarget, 'title')} /></label>
+          <label class="field"><span>Folder</span><input class="input" list="folders" value={s.folder ?? ''} placeholder="None" onchange={(e) => edit(s, e.currentTarget, 'folder')} /></label>
         </div>
+        {#if editProblems[s.id]}<p class="problem" role="alert">{editProblems[s.id]}</p>{/if}
         <p class="hint url">{s.feed_url}</p>
         {#if s.problem}<p class="problem">Problem: {s.problem}</p>{/if}
         <div class="acts">

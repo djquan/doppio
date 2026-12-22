@@ -35,7 +35,7 @@
 <style>
   .bar { z-index: 30; display: flex; align-items: center; gap: 0.35rem; background: var(--ink); color: var(--ground); border-radius: 0.7rem; padding: 0.3rem 0.4rem; box-shadow: 0 10px 28px rgb(0 0 0 / 0.3); }
   .float { position: fixed; animation: pop 0.12s ease-out; }
-  .dock { position: fixed; left: 0.6rem; right: 0.6rem; bottom: calc(var(--safe-b) + 4.4rem); justify-content: space-between; padding: 0.3rem 0.5rem; }
+  .dock { position: fixed; left: calc(0.6rem + var(--safe-l)); right: calc(0.6rem + var(--safe-r)); bottom: calc(var(--safe-b) + 4.4rem); justify-content: space-between; padding: 0.3rem 0.5rem; }
   @keyframes pop { from { transform: translateY(4px); opacity: 0; } }
   .swatch { width: 2.75rem; height: 2.75rem; border-radius: 50%; display: grid; place-items: center; }
   .swatch::after { content: ''; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--ink-solid); box-shadow: 0 0 0 1.5px var(--ground); }

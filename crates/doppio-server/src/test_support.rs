@@ -466,3 +466,206 @@ pub async fn add_kindle_highlight(
         .await
         .expect("seeding a highlight")
 }
+
+/// A small deterministic generator, so a benchmark is the same data every time.
+struct Xorshift(u64);
+
+impl Xorshift {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    /// A value in `0..n`, skewed toward 0 so a few words are common and most are rare.
+    fn skewed(&mut self, n: usize) -> usize {
+        let unit = (self.next() % 1_000_000) as f64 / 1_000_000.0;
+        ((unit * unit * unit) * n as f64) as usize % n
+    }
+}
+
+/// The word at `index` of the benchmark vocabulary. Low indexes are common in the corpus.
+pub fn corpus_word(index: usize) -> String {
+    const SYLLABLES: [&str; 16] = [
+        "ba", "do", "ki", "lu", "me", "no", "pa", "ri", "su", "ta", "ve", "wo", "xa", "yi", "ze",
+        "qua",
+    ];
+    let mut index = index;
+    let mut word = String::new();
+    for _ in 0..3 {
+        word.push_str(SYLLABLES[index % 16]);
+        index /= 16;
+    }
+    word
+}
+
+pub struct Corpus {
+    pub documents: Vec<Uuid>,
+    pub highlights: Vec<Uuid>,
+}
+
+/// One person's library: `documents` articles spread over 40 feeds and the four locations, and
+/// `highlights` on them, made through the store functions the poller and the API use.
+pub async fn seed_corpus(store: &Store, user: Uuid, documents: usize, highlights: usize) -> Corpus {
+    const VOCABULARY: usize = 3000;
+    const WORDS_PER_ARTICLE: usize = 120;
+    const BATCH: usize = 500;
+
+    let mut rng = Xorshift(0x9E37_79B9_7F4A_7C15);
+    let mut feeds = Vec::new();
+    for n in 0..40 {
+        feeds.push(
+            follow_feed(
+                store,
+                user,
+                &format!("https://feed{n}.test/rss"),
+                &format!("Feed {n}"),
+            )
+            .await,
+        );
+    }
+    let feeds = std::sync::Arc::new(feeds);
+
+    let mut made = Corpus {
+        documents: Vec::new(),
+        highlights: Vec::new(),
+    };
+    let mut texts: Vec<(Uuid, String)> = Vec::new();
+    let mut next = 0;
+    while next < documents {
+        let count = BATCH.min(documents - next);
+        let mut batch = Vec::with_capacity(count);
+        for n in next..next + count {
+            let words: Vec<String> = (0..WORDS_PER_ARTICLE)
+                .map(|_| corpus_word(rng.skewed(VOCABULARY)))
+                .collect();
+            let title = words[..5].join(" ");
+            batch.push((n, Uuid::now_v7(), title, words.join(" ")));
+        }
+        let feeds = std::sync::Arc::clone(&feeds);
+        let rows = batch.clone();
+        store
+            .write(move |tx| {
+                let now = now_ms();
+                for (n, id, title, text) in &rows {
+                    let html = format!("<p>{text}</p>");
+                    let content_id = insert_content(
+                        tx,
+                        &NewContent {
+                            title,
+                            html: &html,
+                            text,
+                            word_count: 120,
+                        },
+                        now,
+                    )?;
+                    let feed = &feeds[n % feeds.len()];
+                    let entry_id = insert_feed_entry(
+                        tx,
+                        &NewFeedEntry {
+                            feed_id: feed.feed_id,
+                            guid: &format!("guid-{n}"),
+                            url: None,
+                            title,
+                            excerpt: &text[..text.len().min(200)],
+                            published_at: None,
+                            content_id,
+                        },
+                        now,
+                    )?;
+                    let location = match n % 20 {
+                        0..=15 => Location::Feed,
+                        16 | 17 => Location::Inbox,
+                        18 => Location::Later,
+                        _ => Location::Archive,
+                    };
+                    insert_document(
+                        tx,
+                        &NewDocument {
+                            id: *id,
+                            user_id: user,
+                            kind: DocumentKind::Article,
+                            source: DocumentSource::Feed,
+                            external_id: None,
+                            subscription_id: Some(feed.subscription_id),
+                            feed_entry_id: Some(entry_id),
+                            url: Some("https://example.test/post"),
+                            title,
+                            author: Some("Someone"),
+                            site_name: Some("Example"),
+                            image_url: None,
+                            excerpt: &text[..text.len().min(200)],
+                            word_count: 120,
+                            published_at: None,
+                            content_id,
+                            content_state: ContentState::Ready,
+                            location,
+                            tags: &[],
+                            sort_at: 1_700_000_000_000 + i64::try_from(*n).unwrap_or(0) * 60_000,
+                            clock: 0,
+                        },
+                        now,
+                    )?;
+                }
+                Ok(())
+            })
+            .await
+            .expect("seeding documents");
+        for (_, id, _, text) in batch {
+            made.documents.push(id);
+            if texts.len() < highlights {
+                texts.push((id, text));
+            }
+        }
+        next += count;
+    }
+
+    let mut next = 0;
+    while next < highlights {
+        let count = BATCH.min(highlights - next);
+        let mut rows = Vec::with_capacity(count);
+        for n in next..next + count {
+            let (document, text) = &texts[n % texts.len()];
+            let words: Vec<&str> = text
+                .split(' ')
+                .skip(rng.next() as usize % 100)
+                .take(8)
+                .collect();
+            rows.push((n, Uuid::now_v7(), *document, words.join(" ")));
+        }
+        let ids: Vec<Uuid> = rows.iter().map(|row| row.1).collect();
+        store
+            .write(move |tx| {
+                for (n, id, document, quote) in rows {
+                    put_highlight(
+                        tx,
+                        user,
+                        NewHighlight {
+                            id,
+                            document_id: document,
+                            source: crate::api::types::HighlightSource::Doppio,
+                            external_id: None,
+                            quote,
+                            anchor: None,
+                            position: None,
+                            note: if n % 4 == 0 {
+                                "a thought about this".to_owned()
+                            } else {
+                                String::new()
+                            },
+                            color: crate::api::types::HighlightColor::Yellow,
+                            tags: Vec::new(),
+                            at: 1_700_000_000_000 + i64::try_from(n).unwrap_or(0) * 30_000,
+                        },
+                    )?;
+                }
+                Ok(())
+            })
+            .await
+            .expect("seeding highlights");
+        made.highlights.extend(ids);
+        next += count;
+    }
+    made
+}

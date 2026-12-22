@@ -47,8 +47,10 @@ export interface paths {
         };
         get: operations["getDocument"];
         /**
-         * Saves a URL. Saving one that is already saved returns the existing document, with its own id.
-         *     Not implemented yet.
+         * Saves a URL. With `html` the page is read at once and nothing is fetched. Without it the
+         *     document is `pending` until the page is fetched, and the answer does not wait for that.
+         *     Saving a URL that is already saved returns the existing document, with its own id. If that
+         *     one is still a feed item, it moves to the requested location.
          */
         put: operations["saveDocument"];
         post?: never;
@@ -86,7 +88,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Tries extraction again. Not implemented yet. */
+        /**
+         * Fetches the page again and extracts it. The body stays readable meanwhile, and a document
+         *     with highlights keeps the body they are anchored to.
+         */
         post: operations["refetchDocument"];
         delete?: never;
         options?: never;
@@ -140,7 +145,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** An article image through the proxy. Not implemented yet. */
+        /**
+         * An article image through the proxy. Only addresses this server signed are served, and only
+         *     raster images (JPEG, PNG, GIF, WebP, AVIF), whatever the site says they are.
+         */
         get: operations["getImage"];
         put?: never;
         post?: never;
@@ -224,10 +232,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The subscriptions as OPML. Not implemented yet. */
+        /** The subscriptions as OPML, folders included. */
         get: operations["exportOpml"];
         put?: never;
-        /** Follows every feed in an OPML file. Not implemented yet. */
+        /**
+         * Follows every feed in an OPML file, without waiting for any of them. Each new feed is polled
+         *     soon after, a few at a time. Importing the same file again follows nothing new.
+         */
         post: operations["importOpml"];
         delete?: never;
         options?: never;
@@ -329,7 +340,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Feeds found at a site or feed URL. Not implemented yet. */
+        /**
+         * Feeds found at a site or feed URL: the address itself if it is a feed, else the feeds its
+         *     page announces, else a few common paths such as `/feed` and `/atom.xml`.
+         */
         post: operations["discoverFeeds"];
         delete?: never;
         options?: never;
@@ -346,8 +360,9 @@ export interface paths {
         };
         get?: never;
         /**
-         * Follows a feed. Following one that is already followed returns the existing subscription.
-         *     Not implemented yet.
+         * Follows a feed. Following one that is already followed returns the existing subscription,
+         *     with its own id and a 200. A feed the server already knows costs no fetch, and a new
+         *     follower gets its most recent 50 entries.
          */
         put: operations["subscribe"];
         post?: never;
@@ -370,7 +385,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Polls the feed now. Not implemented yet. */
+        /**
+         * Makes the feed due at once. The poll happens in the background, so the answer does not
+         *     wait for it. Clients see the result through sync.
+         */
         post: operations["refreshSubscription"];
         delete?: never;
         options?: never;
@@ -454,10 +472,11 @@ export interface components {
             suffix: string;
         };
         ApiToken: {
-            created_at: components["schemas"]["i64"];
+            /** Format: int64 */
+            created_at: number;
             /** Format: uuid */
             id: string;
-            last_used_at?: components["schemas"]["i64"] | null;
+            last_used_at?: number | null;
             name: string;
         };
         Change: {
@@ -496,8 +515,8 @@ export interface components {
         ContentState: "pending" | "ready" | "failed" | "none";
         CreateHighlightRequest: {
             anchor?: components["schemas"]["Anchor"] | null;
-            /** @description When the person made it. */
-            at: components["schemas"]["i64"];
+            /** Format: int64 */
+            at: number;
             color?: components["schemas"]["HighlightColor"] | null;
             /** Format: uuid */
             document_id: string;
@@ -536,10 +555,11 @@ export interface components {
              * @description From 0 to 1.
              */
             progress: number;
-            published_at?: components["schemas"]["i64"] | null;
+            published_at?: number | null;
             seen: boolean;
             site_name?: string | null;
-            sort_at: components["schemas"]["i64"];
+            /** Format: int64 */
+            sort_at: number;
             source: components["schemas"]["DocumentSource"];
             /** Format: uuid */
             subscription_id?: string | null;
@@ -566,6 +586,15 @@ export interface components {
         };
         /** @enum {string} */
         DocumentSource: "feed" | "saved" | "kindle";
+        ErrorBody: {
+            error: components["schemas"]["ErrorDetail"];
+        };
+        /** @enum {string} */
+        ErrorCode: "invalid" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "cursor_gone" | "too_large" | "rate_limited" | "upstream" | "internal";
+        ErrorDetail: {
+            code: components["schemas"]["ErrorCode"];
+            message: string;
+        };
         FeedCandidate: {
             feed_url: string;
             title: string;
@@ -575,7 +604,8 @@ export interface components {
             color: components["schemas"]["HighlightColor"];
             /** Format: uuid */
             document_id: string;
-            highlighted_at: components["schemas"]["i64"];
+            /** Format: int64 */
+            highlighted_at: number;
             /** Format: uuid */
             id: string;
             note: string;
@@ -597,7 +627,8 @@ export interface components {
         Invite: {
             /** @description Shown once. */
             code: string;
-            expires_at: components["schemas"]["i64"];
+            /** Format: int64 */
+            expires_at: number;
         };
         /** @enum {string} */
         Location: "feed" | "inbox" | "later" | "archive";
@@ -606,7 +637,8 @@ export interface components {
             username: string;
         };
         MarkSeenRequest: {
-            at: components["schemas"]["i64"];
+            /** Format: int64 */
+            at: number;
             /** @description At most 1000. Unknown ids are ignored. */
             ids: string[];
         };
@@ -620,8 +652,8 @@ export interface components {
         };
         /** @description Absent fields stay as they are. */
         PatchDocumentRequest: {
-            /** @description When the person acted. A field changed later than this keeps its value. */
-            at: components["schemas"]["i64"];
+            /** Format: int64 */
+            at: number;
             location?: components["schemas"]["Location"] | null;
             /** Format: double */
             progress?: number | null;
@@ -630,8 +662,8 @@ export interface components {
         };
         /** @description Absent fields stay as they are. */
         PatchHighlightRequest: {
-            /** @description When the person acted. A highlight edited later than this keeps its values. */
-            at: components["schemas"]["i64"];
+            /** Format: int64 */
+            at: number;
             color?: components["schemas"]["HighlightColor"] | null;
             note?: string | null;
             tags?: string[] | null;
@@ -642,8 +674,8 @@ export interface components {
             title?: string | null;
         };
         SaveDocumentRequest: {
-            /** @description When the person saved it. */
-            at: components["schemas"]["i64"];
+            /** Format: int64 */
+            at: number;
             /** @description The page as the client sees it. The server then does not fetch it. */
             html?: string | null;
             location?: components["schemas"]["Location"] | null;
@@ -686,7 +718,8 @@ export interface components {
             title?: string | null;
         };
         Subscription: {
-            created_at: components["schemas"]["i64"];
+            /** Format: int64 */
+            created_at: number;
             feed_url: string;
             folder?: string | null;
             /** Format: uuid */
@@ -709,16 +742,6 @@ export interface components {
             id: string;
             is_admin: boolean;
             username: string;
-        };
-        /** Format: int64 */
-        i64: number;
-        /** @enum {string} */
-        ErrorCode: "invalid" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "cursor_gone" | "too_large" | "rate_limited" | "upstream" | "internal";
-        ErrorBody: {
-            error: {
-                code: components["schemas"]["ErrorCode"];
-                message: string;
-            };
         };
     };
     responses: never;
@@ -775,7 +798,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -842,7 +865,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -892,7 +915,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -964,6 +987,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description No such row, or it belongs to someone else */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description The body is too large */
             413: {
                 headers: {
@@ -973,7 +1005,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -1030,7 +1062,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -1111,7 +1143,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -1170,7 +1202,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -1202,6 +1234,15 @@ export interface operations {
                     "application/json": components["schemas"]["Document"];
                 };
             };
+            /** @description The body or a parameter is malformed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Not signed in */
             401: {
                 headers: {
@@ -1229,7 +1270,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -1283,7 +1324,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -1373,7 +1414,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -1430,7 +1471,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -1511,7 +1552,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -1563,7 +1604,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -1619,7 +1660,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -1708,7 +1749,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -1746,7 +1787,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -1822,7 +1863,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -1860,7 +1901,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -1930,7 +1971,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -1982,7 +2023,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -2062,7 +2103,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -2100,7 +2141,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -2180,7 +2221,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -2209,7 +2250,7 @@ export interface operations {
                     "application/json": components["schemas"]["Status"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -2247,7 +2288,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -2316,7 +2357,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -2397,6 +2438,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description No such row, or it belongs to someone else */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description The body is too large */
             413: {
                 headers: {
@@ -2406,7 +2456,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -2472,7 +2522,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -2553,7 +2603,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -2612,7 +2662,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -2673,7 +2723,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -2711,7 +2761,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -2780,7 +2830,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -2837,7 +2887,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Server error, or not implemented yet */
+            /** @description Server error */
             500: {
                 headers: {
                     [name: string]: unknown;

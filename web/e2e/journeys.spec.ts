@@ -7,10 +7,7 @@ let origin: Origin;
 test.beforeAll(async () => void (origin = await startOrigin()));
 test.afterAll(async () => origin.stop());
 
-const WAITING_FOR = 'needs the server to fetch pages, which main has not merged yet';
-
 test('save a page, read it offline, highlight it, and the highlight survives a reload', async ({ page, doppio, context }) => {
-  test.fixme(true, WAITING_FOR);
   await setupThroughTheUi(page, doppio);
   await page.getByRole('button', { name: 'Save a link' }).first().click();
   await page.getByPlaceholder('https://').fill(`${origin.url}/post`);
@@ -32,12 +29,12 @@ test('save a page, read it offline, highlight it, and the highlight survives a r
     getSelection()!.addRange(r);
   });
   await page.getByRole('button', { name: /yellow/i }).click();
+  await expect(page.locator('mark[data-hid]')).toHaveText('quick brown fox');
   await page.reload();
   await expect(page.locator('mark[data-hid]')).toHaveText('quick brown fox');
 });
 
 test('find a feed from a site address, follow it, and read its item', async ({ page, doppio }) => {
-  test.fixme(true, WAITING_FOR);
   await setupThroughTheUi(page, doppio);
   await page.goto(`${doppio.url}/#/settings/feeds`);
   await page.getByLabel('Site or feed address').fill(origin.url);
@@ -58,7 +55,6 @@ test('the installed app opens after the server stops', async ({ page, doppio }) 
 });
 
 test('an article seeded through the API is read from the offline copy after the server stops', async ({ page, doppio }) => {
-  test.fixme(true, WAITING_FOR);
   const dan = await setupAdmin(doppio.url, doppio.setupToken);
   await authed(doppio.url, dan).put(`/documents/${uuidv7()}`, { url: `${origin.url}/post`, at: Date.now() });
   await signInThroughTheUi(page, doppio, 'dan');

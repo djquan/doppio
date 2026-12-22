@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Scope } from '../replica/events.ts';
 import { findDocument } from '../replica/queries.ts';
 import { closeReplica, openUserReplica } from '../replica/replica.ts';
@@ -80,6 +80,39 @@ describe('the engine', () => {
     expect(server.documents.get('server-id')!.value.location).toBe('later');
     expect([...server.highlights.values()].map((h) => h.value.document_id)).toEqual(['server-id']);
     expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+  });
+
+  it('shows a saved page once the server has fetched it, without being asked again', async () => {
+    const server = new SimServer();
+    server.fetchesSlowly = true;
+    const c = await connect(server);
+    const id = await c.m.saveUrl('https://a.test/slow');
+    await c.engine.cycle({ force: true });
+    expect((await c.r.db.get('documents', id))!.content_state).toBe('pending');
+    server.external.finishFetch(id);
+    await vi.waitFor(async () => expect((await c.r.db.get('documents', id))!.content_state).toBe('ready'));
+  });
+
+  it('stops asking about a page that is never fetched, and starts again for the next one', async () => {
+    const server = new SimServer();
+    server.fetchesSlowly = true;
+    const c = await connect(server);
+    const pulls = () => server.requests.filter((r) => r === 'GET /sync').length;
+    const settled = async () => {
+      let before = -1;
+      while (before !== pulls()) {
+        before = pulls();
+        await new Promise((ok) => setTimeout(ok, 150));
+      }
+      return before;
+    };
+    await c.m.saveUrl('https://a.test/never');
+    await c.engine.cycle({ force: true });
+    const first = await settled();
+    expect(first).toBe(1 + 6);
+    await c.m.saveUrl('https://a.test/another');
+    await c.engine.cycle({ force: true });
+    expect(await settled()).toBe(first + 1 + 6);
   });
 
   it('pauses on 401 without losing the outbox, and resumes after', async () => {
@@ -302,6 +335,37 @@ describe('a create that finds the row already there', () => {
     expect(server.subscriptions.get('server-sub')!.value.folder).toBe('News');
     expect(c.notices).toEqual([]);
     expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+  });
+
+  it('deleting a save that was never sent leaves the article that was already there alone', async () => {
+    const server = new SimServer();
+    server.external.saveDocument('server-id', 'https://a.test/same');
+    server.external.saveDocument('other', 'https://a.test/other');
+    const c = await connect(server);
+    const tempId = await c.m.saveUrl('https://a.test/same');
+    const highlight = await c.m.createHighlight({ documentId: tempId, quote: 'q', anchor: null, color: 'pink' });
+    await c.m.editHighlight(highlight, { note: 'n' });
+    await c.m.setDocumentTags(tempId, ['x']);
+    await c.m.setSeen([tempId, 'other'], true);
+    await c.m.deleteDocument(tempId);
+    await c.engine.cycle({ force: true });
+    expect(server.documents.get('server-id')?.value).toMatchObject({ seen: false, tags: [] });
+    expect(server.documents.get('other')!.value.seen).toBe(true);
+    expect(server.highlights.size).toBe(0);
+    expect(c.notices).toEqual([]);
+    expect(await c.r.db.count('outbox')).toBe(0);
+    expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+  });
+
+  it('unfollowing a follow that was never sent leaves the feed that was already followed alone', async () => {
+    const server = new SimServer();
+    server.external.follow('server-sub', 'https://f.test/feed');
+    const c = await connect(server);
+    const tempId = await c.m.follow('https://f.test/feed');
+    await c.m.unfollow(tempId);
+    await c.engine.cycle({ force: true });
+    expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+    expect((await c.r.db.getAll('subscriptions')).map((s) => s.id)).toEqual(['server-sub']);
   });
 
   it('keeps showing a queued move and tags while they wait to be sent', async () => {

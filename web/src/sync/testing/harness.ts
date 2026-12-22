@@ -25,6 +25,7 @@ export async function newClient(server: SimServer, now: () => number = () => ser
     notice: (m) => notices.push(m),
     random: () => 0,
     patience: { quiet: 15, visiting: 15 },
+    recheckMs: 1,
   });
   const m = createMutations(r, () => {}, now);
   return {

@@ -27,6 +27,8 @@ export class SimServer {
   fault: (req: { method: string; path: string }) => Fault = () => 'none';
   /** Runs after a request was applied and before its response arrives. */
   inFlight: (req: { method: string; path: string }) => Promise<void> | void = () => {};
+  /** While true, a saved page stays pending until `external.finishFetch`. */
+  fetchesSlowly = false;
   now = 1_000_000;
   requests: string[] = [];
 
@@ -179,7 +181,7 @@ export class SimServer {
       word_count: 100,
       published_at: null,
       content_id: 1,
-      content_state: 'ready',
+      content_state: this.fetchesSlowly ? 'pending' : 'ready',
       location: body.location ?? 'inbox',
       seen: false,
       progress: 0,
@@ -253,6 +255,11 @@ export class SimServer {
     deleteDocument: (id: string) => void this.remove('document', id, this.documents),
     saveDocument: (id: string, url: string) => void this.saveDocument(id, { url, at: this.now }),
     follow: (id: string, feed_url: string) => void this.route('PUT', `/subscriptions/${id}`, new URLSearchParams(), { feed_url }),
+    finishFetch: (id: string) => {
+      const row = this.documents.get(id)!;
+      row.value = { ...row.value, content_state: 'ready' };
+      this.bump(row);
+    },
     highlight: (id: string, document_id: string) =>
       void this.route('PUT', `/highlights/${id}`, new URLSearchParams(), { document_id, quote: id, at: this.now }),
   };

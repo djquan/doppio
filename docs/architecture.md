@@ -61,6 +61,8 @@ Each user has a counter, `users.rev`. A write to a synced row increments it and 
 - A client keeps a replica in IndexedDB and an ordered outbox of plain API requests. It changes the replica and appends to the outbox in one transaction. What it shows is the server's state with the pending requests applied again on top.
 - Saving a URL that is already saved returns the existing document, with its own id and a 200. The client drops its temporary row and rewrites that id in the rest of the outbox. URLs are compared after one normalization: the fragment and tracking parameters (`utm_*`, `fbclid`, `gclid` and similar) are dropped and the host is lowercased. If the existing document is still a feed item, saving moves it to the requested location. If it is pending or failed and has no highlights, and the request carries `html`, the html becomes its body and the queued fetch is dropped.
 - `PUT /subscriptions/{id}` for a feed the person already follows returns the existing subscription, with its own id and a 200. The client drops its temporary row and repoints its outbox, as it does for documents.
+- If the person deleted the temporary row before the create was sent, they took it back. The client drops everything queued for that row, so the delete never reaches the document or subscription that was already there.
+- The web app syncs when it opens, regains focus or changes something, and once a minute. While a page it knows of is `pending`, it also looks again after 1, 2, 4, 8, 16 and 32 seconds.
 - A cursor ahead of the server (after restoring a backup) gets a 410, and the client bootstraps again. Its outbox survives.
 
 ## Background work

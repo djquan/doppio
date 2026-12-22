@@ -140,6 +140,25 @@ export async function applyServer(r: Replica, changes: Change[], opts: ApplyOpti
 }
 
 /**
+ * The temporary row and its highlights, if the person deleted it again before it was sent.
+ * They took back their save or follow, so none of it may reach the row that was already there.
+ */
+function abandonedWith(tempId: string, waiting: Op[]): Set<string> {
+  const deleted = waiting.some((op) => (op.type === 'deleteDocument' || op.type === 'deleteSubscription') && op.id === tempId);
+  if (!deleted) return new Set();
+  const highlights = waiting.flatMap((op) => (op.type === 'putHighlight' && op.body.document_id === tempId ? [op.id] : []));
+  return new Set([tempId, ...highlights]);
+}
+
+/** The request without the parts that name one of these rows, or null if nothing is left. */
+function withoutRows(op: Op, ids: ReadonlySet<string>): Op | null {
+  if (!touchesOf(op).some((k) => ids.has(k.id))) return op;
+  if (op.type !== 'markSeen') return null;
+  const rest = op.body.ids.filter((id) => !ids.has(id));
+  return rest.length ? { ...op, body: { ...op.body, ids: rest } } : null;
+}
+
+/**
  * A save or a follow returned a row that already existed. Replace the temporary row, repoint the
  * queue, and remember the real id for screens and edits that still hold the temporary one.
  */
@@ -150,8 +169,15 @@ export async function adoptExisting(r: Replica, finished: OutboxEntry, tempId: s
   await outbox.delete(finished.seq!);
   await tx.objectStore('meta').put(real.id, replacedBy(tempId));
   const pending: Op[] = [];
-  for (const e of await pendingOps(tx)) {
-    const op = rewriteOp(e.op, tempId, real.id);
+  const waiting = await pendingOps(tx);
+  const abandoned = abandonedWith(tempId, waiting.map((e) => e.op));
+  for (const e of waiting) {
+    const kept = withoutRows(e.op, abandoned);
+    if (!kept) {
+      await outbox.delete(e.seq!);
+      continue;
+    }
+    const op = rewriteOp(kept, tempId, real.id);
     if (op !== e.op) await outbox.put({ ...e, op, rev: e.rev + 1 });
     pending.push(op);
   }

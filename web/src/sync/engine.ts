@@ -24,6 +24,8 @@ export interface EngineDeps {
   now?(): number;
   random?(): number;
   patience?: Patience;
+  /** Milliseconds before the first new look at a page the server is still fetching. */
+  recheckMs?: number;
   /** Runs after a clean pull, still holding the leader lock. */
   afterSync?(api: Api, r: Replica): Promise<void>;
 }
@@ -41,11 +43,13 @@ export interface Engine {
 const CURSOR = 'cursor';
 const REFETCH = 'refetch';
 const PAGE = 500;
+const RECHECKS = 6;
 
 export function createEngine(deps: EngineDeps): Engine {
   const { replica: r } = deps;
   const now = deps.now ?? Date.now;
   const random = deps.random ?? Math.random;
+  const recheckMs = deps.recheckMs ?? 1000;
   const halt = new AbortController();
   const request = withTimeout(deps.fetch, deps.patience, halt.signal);
   const api = createApi(request, deps.base);
@@ -105,6 +109,33 @@ export function createEngine(deps: EngineDeps): Engine {
     retryAt = now() + wait;
     clearTimeout(timer);
     if (!stopped) timer = setTimeout(() => void cycle(), wait);
+  }
+
+  /** Pages the server was still fetching at the last pull, and how often that was checked. */
+  const unfetched = new Set<string>();
+  let rechecks = 0;
+  let recheckTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function noteUnfetched(changes: Change[]) {
+    for (const c of changes) {
+      if (c.type === 'document_deleted') unfetched.delete(c.id);
+      if (c.type !== 'document') continue;
+      if (c.document.content_state !== 'pending') unfetched.delete(c.document.id);
+      else if (!unfetched.has(c.document.id)) {
+        unfetched.add(c.document.id);
+        rechecks = 0;
+      }
+    }
+  }
+
+  /** Most pages arrive within seconds. After about a minute the regular sync is soon enough. */
+  function recheckUnfetched() {
+    clearTimeout(recheckTimer);
+    if (stopped || unfetched.size === 0 || rechecks >= RECHECKS) return;
+    recheckTimer = setTimeout(() => {
+      rechecks += 1;
+      void cycle();
+    }, recheckMs * 2 ** rechecks);
   }
 
   async function highlightsOnServer(documentId: string): Promise<Highlight[] | null> {
@@ -262,6 +293,7 @@ export function createEngine(deps: EngineDeps): Engine {
       }
       const last = !page.has_more;
       await applyServer(r, page.changes, { cursor: boot ? undefined : page.cursor });
+      noteUnfetched(page.changes);
       cursor = page.cursor;
       if (last) {
         if (boot) await sweepMissing(r, boot);
@@ -298,6 +330,7 @@ export function createEngine(deps: EngineDeps): Engine {
     if (pulled !== 'done' || sent !== 'done') return;
     retryAt = 0;
     status.update((s) => ({ ...s, phase: 'idle', lastSyncedAt: now(), ready: true }));
+    recheckUnfetched();
     await deps.afterSync?.(api, r);
   }
 
@@ -356,6 +389,7 @@ export function createEngine(deps: EngineDeps): Engine {
       halt.abort();
       clearTimeout(timer);
       clearTimeout(kickTimer);
+      clearTimeout(recheckTimer);
       unsubscribeBus();
     },
   };

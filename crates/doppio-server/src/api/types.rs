@@ -3,7 +3,7 @@
 //! Times are Unix milliseconds. Ids are UUIDv7 made by whoever creates the row.
 
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 pub type Millis = i64;
@@ -122,10 +122,8 @@ pub enum DocumentKind {
 pub enum DocumentSource {
     Feed,
     Saved,
-    /// Known only through its Readwise highlights.
-    Readwise,
-    /// Imported from Readwise Reader.
-    Reader,
+    /// A Kindle book, known through its highlights.
+    Kindle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -173,6 +171,20 @@ pub struct Document {
     pub progress: f64,
     pub tags: Vec<String>,
     pub sort_at: Millis,
+}
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DocumentsQuery {
+    pub location: Option<Location>,
+    pub subscription_id: Option<Uuid>,
+    pub source: Option<DocumentSource>,
+    pub tag: Option<String>,
+    pub seen: Option<bool>,
+    /// From 1 to 200. Defaults to 50.
+    pub limit: Option<u32>,
+    /// The `next` of the previous page.
+    pub before: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -236,7 +248,7 @@ pub enum HighlightColor {
 #[serde(rename_all = "snake_case")]
 pub enum HighlightSource {
     Doppio,
-    Readwise,
+    Kindle,
 }
 
 /// Offsets are UTF-16 code units into the canonical text of `content_id`.
@@ -263,6 +275,17 @@ pub struct Highlight {
     pub anchor: Option<Anchor>,
     pub position: Option<i64>,
     pub highlighted_at: Millis,
+}
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct HighlightsQuery {
+    pub document_id: Option<Uuid>,
+    pub tag: Option<String>,
+    /// From 1 to 200. Defaults to 50.
+    pub limit: Option<u32>,
+    /// The `next` of the previous page.
+    pub before: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -345,6 +368,15 @@ pub struct OpmlResult {
 
 // Sync
 
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SyncQuery {
+    /// The `cursor` of the previous page. Defaults to 0, a full bootstrap.
+    pub cursor: Option<i64>,
+    /// From 1 to 500. Defaults to 200.
+    pub limit: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Change {
@@ -386,38 +418,17 @@ pub struct SnippetPart {
     pub matched: bool,
 }
 
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SearchQuery {
+    /// Plain words. Every word must match, and the last one matches as a prefix.
+    pub q: String,
+    /// From 1 to 50. Defaults to 20.
+    pub limit: Option<u32>,
+}
+
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SearchResults {
     /// Best match first.
     pub hits: Vec<SearchHit>,
-}
-
-// Imports
-
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct StartReadwiseImportRequest {
-    /// Used for this import only. Never stored.
-    pub token: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ImportState {
-    Running,
-    Done,
-    Failed,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct ReadwiseImport {
-    pub state: ImportState,
-    pub documents_added: i64,
-    pub documents_existing: i64,
-    pub highlights_added: i64,
-    pub highlights_existing: i64,
-    /// How many of the added highlights were found in their article's text.
-    pub highlights_anchored: i64,
-    pub error: Option<String>,
-    pub started_at: Millis,
-    pub finished_at: Option<Millis>,
 }

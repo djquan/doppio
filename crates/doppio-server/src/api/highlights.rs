@@ -1,0 +1,156 @@
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+
+use super::docs::*;
+use super::extract::{ApiJson, ApiPath, ApiQuery};
+use super::types::*;
+use super::validate;
+use crate::app::AppState;
+use crate::auth::Auth;
+use crate::error::{Error, Result};
+use crate::store::{self, HighlightChange, HighlightFilter, NewHighlight};
+
+pub fn routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(list_highlights))
+        .routes(routes!(put_highlight, patch_highlight, delete_highlight))
+}
+
+/// Newest first by `highlighted_at`.
+#[utoipa::path(
+    get, path = "/highlights", operation_id = "listHighlights", tag = "highlights",
+    security(("cookie" = []), ("bearer" = [])),
+    params(HighlightsQuery),
+    responses((status = 200, body = HighlightPage), E400, E401, E500)
+)]
+async fn list_highlights(
+    State(app): State<AppState>,
+    auth: Auth,
+    ApiQuery(query): ApiQuery<HighlightsQuery>,
+) -> Result<Json<HighlightPage>> {
+    let limit = validate::limit(query.limit, 50, 200);
+    let filter = HighlightFilter {
+        document_id: query.document_id,
+        tag: query.tag,
+        before: query
+            .before
+            .as_deref()
+            .map(validate::decode_cursor)
+            .transpose()?,
+    };
+    let user = auth.user.id;
+    let page = app
+        .store
+        .read(move |conn| store::list_highlights(conn, user, &filter, limit))
+        .await?;
+    Ok(Json(HighlightPage {
+        highlights: page.items,
+        next: page.next.as_ref().map(validate::encode_cursor),
+    }))
+}
+
+/// Creates a highlight, once. Repeating it returns the stored row and changes nothing.
+/// A quote that is not at its anchor is stored unanchored, never refused.
+#[utoipa::path(
+    put, path = "/highlights/{id}", operation_id = "putHighlight", tag = "highlights",
+    security(("cookie" = []), ("bearer" = [])),
+    params(("id" = Uuid, Path, description = "A UUIDv7 made by the client")),
+    request_body = CreateHighlightRequest,
+    responses(
+        (status = 201, body = Highlight, description = "Created"),
+        (status = 200, body = Highlight, description = "Already there"),
+        E400, E401, E403, E404, E413, E500
+    )
+)]
+async fn put_highlight(
+    State(app): State<AppState>,
+    auth: Auth,
+    ApiPath(id): ApiPath<Uuid>,
+    ApiJson(request): ApiJson<CreateHighlightRequest>,
+) -> Result<(StatusCode, Json<Highlight>)> {
+    validate::client_id(id)?;
+    if request.quote.trim().is_empty() {
+        return Err(Error::invalid("the quote is empty"));
+    }
+    validate::text_at_most("the quote", &request.quote, validate::MAX_QUOTE_CHARS)?;
+    let note = request.note.unwrap_or_default();
+    validate::text_at_most("the note", &note, validate::MAX_NOTE_CHARS)?;
+    let new = NewHighlight {
+        id,
+        document_id: request.document_id,
+        source: HighlightSource::Doppio,
+        external_id: None,
+        quote: request.quote,
+        anchor: request.anchor,
+        position: None,
+        note,
+        color: request.color.unwrap_or(HighlightColor::Yellow),
+        tags: validate::tags(request.tags.unwrap_or_default())?,
+        at: validate::clamp_at(request.at),
+    };
+    let user = auth.user.id;
+    let (highlight, created) = app
+        .store
+        .write(move |tx| store::put_highlight(tx, user, new))
+        .await?;
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(highlight)))
+}
+
+/// Each of note, color and tags has its own last-writer-wins clock.
+#[utoipa::path(
+    patch, path = "/highlights/{id}", operation_id = "patchHighlight", tag = "highlights",
+    security(("cookie" = []), ("bearer" = [])),
+    params(("id" = Uuid, Path, description = "The highlight id")),
+    request_body = PatchHighlightRequest,
+    responses((status = 200, body = Highlight), E400, E401, E403, E404, E413, E500)
+)]
+async fn patch_highlight(
+    State(app): State<AppState>,
+    auth: Auth,
+    ApiPath(id): ApiPath<Uuid>,
+    ApiJson(request): ApiJson<PatchHighlightRequest>,
+) -> Result<Json<Highlight>> {
+    if let Some(note) = &request.note {
+        validate::text_at_most("the note", note, validate::MAX_NOTE_CHARS)?;
+    }
+    let change = HighlightChange {
+        note: request.note,
+        color: request.color,
+        tags: request.tags.map(validate::tags).transpose()?,
+        at: validate::clamp_at(request.at),
+    };
+    let user = auth.user.id;
+    let highlight = app
+        .store
+        .write(move |tx| store::change_highlight(tx, user, id, change))
+        .await?;
+    Ok(Json(highlight))
+}
+
+/// Repeating it succeeds.
+#[utoipa::path(
+    delete, path = "/highlights/{id}", operation_id = "deleteHighlight", tag = "highlights",
+    security(("cookie" = []), ("bearer" = [])),
+    params(("id" = Uuid, Path, description = "The highlight id")),
+    responses((status = 204, description = "Deleted"), E401, E403, E404, E500)
+)]
+async fn delete_highlight(
+    State(app): State<AppState>,
+    auth: Auth,
+    ApiPath(id): ApiPath<Uuid>,
+) -> Result<StatusCode> {
+    let (user, now) = (auth.user.id, crate::now_ms());
+    app.store
+        .write(move |tx| store::delete_highlight(tx, user, id, now))
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}

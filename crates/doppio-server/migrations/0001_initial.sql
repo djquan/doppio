@@ -51,7 +51,9 @@ CREATE TABLE contents (
 CREATE VIRTUAL TABLE contents_fts USING fts5 (
     title, text,
     content = 'contents', content_rowid = 'id',
-    tokenize = "porter unicode61 remove_diacritics 2"
+    tokenize = "porter unicode61 remove_diacritics 2",
+    -- A prefix query on the last word, as typed so far, reads one list instead of every longer word.
+    prefix = '2 3'
 );
 CREATE TRIGGER contents_fts_insert AFTER INSERT ON contents BEGIN
     INSERT INTO contents_fts (rowid, title, text) VALUES (new.id, new.title, new.text);
@@ -113,7 +115,7 @@ CREATE TABLE documents (
     id              TEXT PRIMARY KEY,
     user_id         TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     kind            TEXT NOT NULL CHECK (kind IN ('article', 'book')),
-    source          TEXT NOT NULL CHECK (source IN ('feed', 'saved', 'readwise', 'reader')),
+    source          TEXT NOT NULL CHECK (source IN ('feed', 'saved', 'kindle')),
     external_id     TEXT,
     subscription_id TEXT REFERENCES subscriptions (id),
     feed_entry_id   INTEGER REFERENCES feed_entries (id) ON DELETE SET NULL,
@@ -156,7 +158,7 @@ CREATE TABLE highlights (
     id             TEXT NOT NULL UNIQUE,
     user_id        TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     document_id    TEXT NOT NULL REFERENCES documents (id),
-    source         TEXT NOT NULL CHECK (source IN ('doppio', 'readwise')),
+    source         TEXT NOT NULL CHECK (source IN ('doppio', 'kindle')),
     external_id    TEXT,
     quote          TEXT NOT NULL,
     note           TEXT NOT NULL,
@@ -170,7 +172,10 @@ CREATE TABLE highlights (
     -- Position in a source without a body, such as a Kindle location. Orders highlights in a book.
     position       INTEGER,
     highlighted_at INTEGER NOT NULL,
-    edited_at      INTEGER NOT NULL,
+    -- Last change of each field group, so an offline edit of one does not lose to a later edit of another.
+    note_at        INTEGER NOT NULL,
+    color_at       INTEGER NOT NULL,
+    tags_at        INTEGER NOT NULL,
     deleted_at     INTEGER,
     rev            INTEGER NOT NULL,
     CHECK ((anchor_start IS NULL) = (anchor_end IS NULL)),
@@ -186,7 +191,8 @@ CREATE UNIQUE INDEX highlights_external ON highlights (user_id, source, external
 CREATE VIRTUAL TABLE highlights_fts USING fts5 (
     quote, note,
     content = 'highlights', content_rowid = 'seq',
-    tokenize = "porter unicode61 remove_diacritics 2"
+    tokenize = "porter unicode61 remove_diacritics 2",
+    prefix = '2 3'
 );
 CREATE TRIGGER highlights_fts_insert AFTER INSERT ON highlights BEGIN
     INSERT INTO highlights_fts (rowid, quote, note) VALUES (new.seq, new.quote, new.note);

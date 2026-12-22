@@ -14,7 +14,7 @@ Doppio is a self-hosted reader and highlight manager: a Rust API on SQLite, and 
 
 - All outbound requests go through the one fetcher in `doppio-server`. It is what keeps a hostile feed off the home network.
 - Everything fetched is untrusted. HTML reaches a client only through `doppio_ingest`'s sanitizer.
-- Never log or store a Readwise token, a password, a session, or an API token.
+- Never log or store a password, a session, or an API token.
 
 ## Rules for code
 

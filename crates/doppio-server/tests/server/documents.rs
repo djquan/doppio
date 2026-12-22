@@ -1,0 +1,574 @@
+use doppio_server::api::types::Location;
+use doppio_server::now_ms;
+use doppio_server::test_support::{
+    Account, FeedDocument, TestServer, add_feed_document, add_saved_document, follow_feed,
+};
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+struct World {
+    server: TestServer,
+    alice: Account,
+}
+
+async fn world() -> World {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    World { server, alice }
+}
+
+async fn seed_feed_docs(w: &World, count: i64, same_time: bool) -> Vec<Uuid> {
+    let feed = follow_feed(
+        &w.server.store(),
+        w.alice.id,
+        "https://example.test/feed",
+        "Example",
+    )
+    .await;
+    let mut ids = Vec::new();
+    for n in 0..count {
+        let (id, _) = add_feed_document(
+            &w.server.store(),
+            FeedDocument {
+                user: w.alice.id,
+                feed: &feed,
+                guid: &format!("guid-{n}"),
+                title: &format!("Post {n}"),
+                text: "the quick brown fox",
+                sort_at: if same_time { 1_000 } else { 1_000 + n },
+            },
+        )
+        .await;
+        ids.push(id);
+    }
+    ids
+}
+
+fn ids(page: &Value) -> Vec<String> {
+    page["documents"]
+        .as_array()
+        .expect("documents")
+        .iter()
+        .map(|d| d["id"].as_str().expect("id").to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_list_is_newest_first_and_pages_return_every_document_once() {
+    let w = world().await;
+    let made = seed_feed_docs(&w, 7, false).await;
+    let mut seen = Vec::new();
+    let mut next: Option<String> = None;
+    loop {
+        let path = match &next {
+            Some(cursor) => format!("/documents?limit=3&before={cursor}"),
+            None => "/documents?limit=3".to_owned(),
+        };
+        let page = w.alice.get(&path).await;
+        assert_eq!(page.status, StatusCode::OK);
+        seen.extend(ids(&page.json));
+        next = page.json["next"].as_str().map(str::to_owned);
+        if next.is_none() {
+            break;
+        }
+    }
+    let expected: Vec<String> = made.iter().rev().map(Uuid::to_string).collect();
+    assert_eq!(seen, expected);
+}
+
+#[tokio::test]
+async fn documents_with_the_same_time_still_page_without_loss_or_repeats() {
+    let w = world().await;
+    let made = seed_feed_docs(&w, 5, true).await;
+    let mut seen = Vec::new();
+    let mut next: Option<String> = None;
+    loop {
+        let path = match &next {
+            Some(cursor) => format!("/documents?limit=2&before={cursor}"),
+            None => "/documents?limit=2".to_owned(),
+        };
+        let page = w.alice.get(&path).await;
+        seen.extend(ids(&page.json));
+        next = page.json["next"].as_str().map(str::to_owned);
+        if next.is_none() {
+            break;
+        }
+    }
+    let mut want: Vec<String> = made.iter().map(Uuid::to_string).collect();
+    want.sort();
+    want.reverse();
+    assert_eq!(seen, want);
+}
+
+#[tokio::test]
+async fn a_cursor_the_server_did_not_make_is_a_400() {
+    let w = world().await;
+    let reply = w.alice.get("/documents?before=garbage").await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert_eq!(reply.error_code(), "invalid");
+    assert_eq!(
+        w.alice.get("/documents?location=nowhere").await.status,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn the_list_filters_by_location_subscription_tag_seen_and_source() {
+    let w = world().await;
+    let feed_ids = seed_feed_docs(&w, 3, false).await;
+    let (saved, _) = add_saved_document(
+        &w.server.store(),
+        w.alice.id,
+        "Saved",
+        "some text here",
+        Location::Inbox,
+    )
+    .await;
+    let patch = |id: Uuid, body: Value| {
+        let alice = w.alice.clone();
+        async move { alice.patch(&format!("/documents/{id}"), &body).await }
+    };
+    patch(
+        feed_ids[0],
+        json!({"seen": true, "tags": ["rust"], "at": now_ms()}),
+    )
+    .await;
+
+    let list = |query: &str| {
+        let path = format!("/documents?{query}");
+        let alice = w.alice.clone();
+        async move { ids(&alice.get(&path).await.json) }
+    };
+    assert_eq!(list("location=inbox").await, [saved.to_string()]);
+    assert_eq!(list("location=feed").await.len(), 3);
+    assert_eq!(list("tag=rust").await, [feed_ids[0].to_string()]);
+    assert_eq!(list("seen=true").await, [feed_ids[0].to_string()]);
+    assert_eq!(list("seen=false").await.len(), 3);
+    assert_eq!(list("source=saved").await, [saved.to_string()]);
+    let subscription = w.alice.get("/subscriptions").await.json[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        list(&format!("subscription_id={subscription}")).await.len(),
+        3
+    );
+    assert_eq!(
+        list(&format!("subscription_id={}", Uuid::now_v7()))
+            .await
+            .len(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn patching_a_document_changes_only_the_fields_sent_and_returns_it() {
+    let w = world().await;
+    let id = seed_feed_docs(&w, 1, false).await[0];
+    let at = now_ms();
+    let reply = w
+        .alice
+        .patch(
+            &format!("/documents/{id}"),
+            &json!({"location": "later", "progress": 0.4, "tags": [" b ", "a", "b", ""], "at": at}),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.json["location"], "later");
+    assert_eq!(reply.json["progress"], 0.4);
+    assert_eq!(reply.json["tags"], json!(["b", "a"]));
+    assert_eq!(reply.json["seen"], false, "an absent field stays");
+}
+
+#[tokio::test]
+async fn a_patch_with_bad_values_is_a_400() {
+    let w = world().await;
+    let id = seed_feed_docs(&w, 1, false).await[0];
+    let path = format!("/documents/{id}");
+    assert_eq!(
+        w.alice
+            .patch(&path, &json!({"progress": 1.5, "at": 1}))
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        w.alice
+            .patch(&path, &json!({"progress": -0.1, "at": 1}))
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        w.alice
+            .patch(&path, &json!({"location": "mars", "at": 1}))
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        w.alice.patch(&path, &json!({"seen": true})).await.status,
+        StatusCode::BAD_REQUEST,
+        "at is required"
+    );
+    let long = "x".repeat(65);
+    assert_eq!(
+        w.alice
+            .patch(&path, &json!({"tags": [long], "at": 1}))
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        w.alice
+            .patch("/documents/not-a-uuid", &json!({"at": 1}))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn an_older_at_loses_for_that_field_but_wins_for_a_field_nobody_touched_later() {
+    let w = world().await;
+    let id = seed_feed_docs(&w, 1, false).await[0];
+    let path = format!("/documents/{id}");
+    let t = now_ms() - 10_000;
+
+    w.alice
+        .patch(&path, &json!({"location": "archive", "at": t + 2000}))
+        .await;
+    let stale = w
+        .alice
+        .patch(
+            &path,
+            &json!({"location": "later", "seen": true, "at": t + 1000}),
+        )
+        .await;
+    assert_eq!(
+        stale.json["location"], "archive",
+        "the later write to location wins"
+    );
+    assert_eq!(
+        stale.json["seen"], true,
+        "nobody wrote seen later, so this older write lands"
+    );
+
+    let fresh = w
+        .alice
+        .patch(&path, &json!({"location": "inbox", "at": t + 3000}))
+        .await;
+    assert_eq!(fresh.json["location"], "inbox");
+}
+
+#[tokio::test]
+async fn tags_progress_and_seen_each_keep_their_own_clock() {
+    let w = world().await;
+    let id = seed_feed_docs(&w, 1, false).await[0];
+    let path = format!("/documents/{id}");
+    let t = now_ms() - 10_000;
+    w.alice
+        .patch(&path, &json!({"tags": ["new"], "at": t + 500}))
+        .await;
+    w.alice
+        .patch(&path, &json!({"progress": 0.9, "at": t + 300}))
+        .await;
+    let doc = w
+        .alice
+        .patch(
+            &path,
+            &json!({"tags": ["old"], "progress": 0.2, "at": t + 200}),
+        )
+        .await;
+    assert_eq!(doc.json["tags"], json!(["new"]));
+    assert_eq!(doc.json["progress"], 0.9);
+}
+
+#[tokio::test]
+async fn an_at_in_the_future_is_clamped_to_now_so_it_cannot_win_forever() {
+    let w = world().await;
+    let id = seed_feed_docs(&w, 1, false).await[0];
+    let path = format!("/documents/{id}");
+    let far_future = now_ms() + 365 * 24 * 3600 * 1000;
+    assert_eq!(
+        w.alice
+            .patch(&path, &json!({"seen": true, "at": far_future}))
+            .await
+            .json["seen"],
+        true
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let later = w
+        .alice
+        .patch(&path, &json!({"seen": false, "at": now_ms()}))
+        .await;
+    assert_eq!(
+        later.json["seen"], false,
+        "an honest later write beats a clamped future one"
+    );
+}
+
+async fn changes_after(alice: &Account, cursor: i64) -> Value {
+    alice.get(&format!("/sync?cursor={cursor}")).await.json
+}
+
+#[tokio::test]
+async fn replaying_a_patch_changes_nothing_and_makes_no_new_revision() {
+    let w = world().await;
+    let id = seed_feed_docs(&w, 1, false).await[0];
+    let path = format!("/documents/{id}");
+    let body = json!({"location": "later", "seen": true, "tags": ["x"], "progress": 0.5, "at": now_ms() - 1000});
+    let first = w.alice.patch(&path, &body).await;
+    let cursor = changes_after(&w.alice, 0).await["cursor"].as_i64().unwrap();
+    let second = w.alice.patch(&path, &body).await;
+    assert_eq!(first.json, second.json);
+    let after = changes_after(&w.alice, cursor).await;
+    assert_eq!(after["changes"], json!([]), "a replay is invisible to sync");
+    assert_eq!(after["cursor"], cursor);
+}
+
+#[tokio::test]
+async fn deleting_a_document_deletes_its_highlights_and_each_gets_a_tombstone() {
+    let w = world().await;
+    let id = seed_feed_docs(&w, 1, false).await[0];
+    let mut highlights = Vec::new();
+    for n in 0..2 {
+        let hid = Uuid::now_v7();
+        let reply = w
+            .alice
+            .put(
+                &format!("/highlights/{hid}"),
+                &json!({"document_id": id, "quote": format!("fox {n}"), "at": now_ms()}),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::CREATED);
+        highlights.push(hid.to_string());
+    }
+    let cursor = changes_after(&w.alice, 0).await["cursor"].as_i64().unwrap();
+
+    assert_eq!(
+        w.alice.delete(&format!("/documents/{id}")).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        w.alice.get(&format!("/documents/{id}")).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        w.alice.get("/highlights").await.json["highlights"],
+        json!([])
+    );
+    assert_eq!(
+        ids(&w.alice.get("/documents").await.json),
+        Vec::<String>::new()
+    );
+
+    let sync = changes_after(&w.alice, cursor).await;
+    let changes = sync["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 3);
+    let deleted_highlights: Vec<&str> = changes
+        .iter()
+        .filter(|c| c["type"] == "highlight_deleted")
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    for h in &highlights {
+        assert!(
+            deleted_highlights.contains(&h.as_str()),
+            "{h} has no tombstone"
+        );
+    }
+    assert!(
+        changes
+            .iter()
+            .any(|c| c["type"] == "document_deleted" && c["id"] == id.to_string())
+    );
+
+    let cursor = sync["cursor"].as_i64().unwrap();
+    assert_eq!(
+        w.alice.delete(&format!("/documents/{id}")).await.status,
+        StatusCode::NO_CONTENT,
+        "repeat"
+    );
+    assert_eq!(changes_after(&w.alice, cursor).await["changes"], json!([]));
+    assert_eq!(
+        w.alice
+            .put(
+                &format!("/highlights/{}", highlights[0]),
+                &json!({"document_id": id, "quote": "fox 0", "at": 1})
+            )
+            .await
+            .status,
+        StatusCode::NOT_FOUND,
+        "a deleted highlight does not come back"
+    );
+}
+
+#[tokio::test]
+async fn marking_documents_seen_works_in_bulk_ignores_unknown_ids_and_repeats_cleanly() {
+    let w = world().await;
+    let made = seed_feed_docs(&w, 3, false).await;
+    let body = json!({"ids": [made[0], made[1], Uuid::now_v7()], "at": now_ms() - 500});
+    assert_eq!(
+        w.alice.post("/documents/seen", &body).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        ids(&w.alice.get("/documents?seen=true").await.json).len(),
+        2
+    );
+    assert_eq!(
+        ids(&w.alice.get("/documents?seen=false").await.json),
+        [made[2].to_string()]
+    );
+
+    let cursor = changes_after(&w.alice, 0).await["cursor"].as_i64().unwrap();
+    assert_eq!(
+        w.alice.post("/documents/seen", &body).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(changes_after(&w.alice, cursor).await["changes"], json!([]));
+
+    let too_many: Vec<Uuid> = (0..1001).map(|_| Uuid::now_v7()).collect();
+    let reply = w
+        .alice
+        .post("/documents/seen", &json!({"ids": too_many, "at": 1}))
+        .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn content_carries_an_etag_and_answers_304_to_a_matching_if_none_match() {
+    let w = world().await;
+    let id = seed_feed_docs(&w, 1, false).await[0];
+    let path = format!("/documents/{id}/content");
+    let first = w.alice.get(&path).await;
+    assert_eq!(first.status, StatusCode::OK);
+    assert_eq!(first.json["document_id"], id.to_string());
+    assert!(
+        first.json["html"]
+            .as_str()
+            .unwrap()
+            .contains("quick brown fox")
+    );
+    let etag = first
+        .headers
+        .get("etag")
+        .expect("an etag")
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(etag, format!("\"{}\"", first.json["content_id"]));
+
+    let revalidated = w
+        .alice
+        .send(
+            w.alice
+                .request(Method::GET, &path)
+                .header("if-none-match", &etag),
+        )
+        .await;
+    assert_eq!(revalidated.status, StatusCode::NOT_MODIFIED);
+    assert!(revalidated.headers.get("etag").is_some());
+    let weak = w
+        .alice
+        .send(
+            w.alice
+                .request(Method::GET, &path)
+                .header("if-none-match", format!("W/{etag}")),
+        )
+        .await;
+    assert_eq!(weak.status, StatusCode::NOT_MODIFIED);
+    let other = w
+        .alice
+        .send(
+            w.alice
+                .request(Method::GET, &path)
+                .header("if-none-match", "\"999999\""),
+        )
+        .await;
+    assert_eq!(other.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_replaced_body_has_a_new_content_id_so_a_stale_etag_gets_the_new_body() {
+    let w = world().await;
+    let id = seed_feed_docs(&w, 1, false).await[0];
+    let path = format!("/documents/{id}/content");
+    let old = w.alice.get(&path).await;
+    let old_etag = old
+        .headers
+        .get("etag")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    w.server.sql(&format!(
+        "INSERT INTO contents (id, title, html, text, word_count, created_at) VALUES (900, 't', '<p>new body</p>', 'new body', 2, 1);
+         UPDATE users SET rev = rev + 1;
+         UPDATE documents SET content_id = 900, rev = (SELECT rev FROM users) WHERE id = '{id}';"
+    ));
+    let reply = w
+        .alice
+        .send(
+            w.alice
+                .request(Method::GET, &path)
+                .header("if-none-match", &old_etag),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.json["content_id"], 900);
+    assert_eq!(reply.headers.get("etag").unwrap(), "\"900\"");
+}
+
+#[tokio::test]
+async fn endpoints_that_belong_to_the_next_piece_say_so_plainly() {
+    let w = world().await;
+    let id = Uuid::now_v7();
+    let reply = w
+        .alice
+        .put(
+            &format!("/documents/{id}"),
+            &json!({"url": "https://example.test/a", "at": 1}),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(reply.error_code(), "internal");
+    assert!(
+        reply.json["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("not implemented yet")
+    );
+    let sub = w
+        .alice
+        .put(
+            &format!("/subscriptions/{}", Uuid::now_v7()),
+            &json!({"feed_url": "https://example.test/f"}),
+        )
+        .await;
+    assert!(
+        sub.json["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("not implemented yet")
+    );
+    for (method, path, body) in [
+        (
+            Method::POST,
+            "/subscriptions/discover",
+            json!({"url": "https://example.test"}),
+        ),
+        (Method::POST, "/opml", json!("<opml/>")),
+    ] {
+        let reply = w
+            .alice
+            .send(w.alice.request(method, path).json(&body))
+            .await;
+        assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
+    }
+    assert_eq!(
+        w.alice.get("/opml").await.status,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+}

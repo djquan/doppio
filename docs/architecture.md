@@ -19,7 +19,7 @@ flowchart LR
         Store[Store, one writer]
     end
     DB[(SQLite, WAL, FTS5)]
-    Net((Feeds, pages, images, Readwise))
+    Net((Feeds, pages, images))
     Web <--> API
     Later <-.-> API
     API --> Store
@@ -31,8 +31,8 @@ flowchart LR
 
 | Part | Owns | Does not own |
 | --- | --- | --- |
-| `crates/doppio-ingest` | Feed parsing, feed discovery, article extraction, sanitizing, the canonical text, anchoring, OPML, Readwise JSON. Pure functions | Any IO |
-| `crates/doppio-server` | The `doppio` binary: HTTP API, auth, store, fetching, polling, imports, the image proxy, serving the built web app | Parsing rules |
+| `crates/doppio-ingest` | Feed parsing, feed discovery, article extraction, sanitizing, the canonical text, anchoring, OPML. Pure functions | Any IO |
+| `crates/doppio-server` | The `doppio` binary: HTTP API, auth, store, fetching, polling, OPML import, the image proxy, serving the built web app | Parsing rules |
 | `web` | The web app: local replica, outbox, sync engine, UI | Any rule the server does not also enforce |
 
 The web app has no private endpoints. Anything it can do, an extension or app can do with an API token.
@@ -57,7 +57,7 @@ Each user has a counter, `users.rev`. A write to a synced row increments it and 
 
 - `GET /sync?cursor=N` returns the rows with `rev > N` in order, deletions as tombstones, and the next cursor. Cursor 0 is a full bootstrap and skips tombstones.
 - Clients make ids (UUIDv7), and creates are `PUT /{collection}/{id}`. Repeating any write gives the same result.
-- A patch carries `at`, the time the person acted. Each field group keeps the time of its last change, and an older `at` loses. A phone that reconnects cannot undo what was done later on a laptop. The server clamps an `at` in the future to now.
+- A patch carries `at`, the time the person acted. Each field group keeps the time of its last change (a document's location, seen, progress and tags; a highlight's note, color and tags), and an older `at` loses. A phone that reconnects cannot undo what was done later on a laptop. The server clamps an `at` in the future to now.
 - A client keeps a replica in IndexedDB and an ordered outbox of plain API requests. It changes the replica and appends to the outbox in one transaction. What it shows is the server's state with the pending requests applied again on top.
 - Saving a URL that is already saved returns the existing document, with its own id. The client drops its temporary row and rewrites that id in the rest of the outbox.
 - A cursor ahead of the server (after restoring a backup) gets a 410, and the client bootstraps again. Its outbox survives.
@@ -112,14 +112,11 @@ All paths are under `/api/v1`. Times are integer milliseconds since the Unix epo
 | `POST /subscriptions/{id}/refresh` | Poll now |
 | `GET /opml`, `POST /opml` | Export, import |
 | `GET /search` | Full text over documents and highlights |
-| `POST /imports/readwise`, `GET /imports/readwise` | Start an import, watch it |
 | `GET /images/{signature}/{url}` | Image proxy |
 
-## Readwise import
+## Search
 
-Two sources, joined. `v3/list` gives saved Reader documents with their HTML (not the `feed` location). `v2/export` gives every highlight, grouped by book. A book from Reader names the Reader document in `external_id`, so its highlights land on that document and are anchored by searching for the quote. Any other book, Kindle included, becomes a `book` or `article` document without a body.
-
-Rows are keyed by `(user_id, source, external_id)`, so running it again adds only what is new and never overwrites an edit made in Doppio. The Readwise token stays in memory for the length of the import and is never stored or logged. Readwise's API does not list feeds, so subscriptions come over as OPML.
+SQLite FTS5 over bodies (title weighted above text) and over highlights, ranked by bm25. Whatever a person types is cut into letters and digits and each word is quoted, so no input is a syntax error. The last word matches as a prefix once it has two characters, which the index answers from prefix lists. Ranking looks at the 5,000 newest matching bodies, so a word that is in most of a large library stays fast and still shows recent articles first.
 
 ## Budgets
 
@@ -134,4 +131,4 @@ Checked by `scripts/bench.sh` against 50,000 documents and 20,000 highlights.
 
 ## Not in the first version
 
-Kindle sync, email newsletters, daily review, PDF and EPUB, and the browser extension. The model already has room for them: Kindle and newsletters are new values of `source`, and the extension uses `PUT /documents/{id}` with `html`.
+Kindle sync, email newsletters, daily review, PDF and EPUB, and the browser extension. The model already has room for them: newsletters are a new value of `source`, and the extension uses `PUT /documents/{id}` with `html`.

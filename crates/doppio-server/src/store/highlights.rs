@@ -1,0 +1,297 @@
+use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
+use uuid::Uuid;
+
+use super::contents::text_of;
+use super::documents::last_writer_wins;
+use super::text::{Binds, Keyset, Page, Text, enum_col, tags_col, tags_json, uuid_col};
+use super::tx::WriteTx;
+use crate::anchoring;
+use crate::api::types::{Anchor, Highlight, HighlightColor, HighlightSource, Millis};
+use crate::error::{Error, Result};
+
+/// The columns `highlight_from_row` reads, in order.
+pub(super) const HIGHLIGHT_COLUMNS: &str = "h.id, h.document_id, h.source, h.quote, h.note, \
+     h.color, h.tags, h.content_id, h.anchor_start, h.anchor_end, h.anchor_prefix, \
+     h.anchor_suffix, h.position, h.highlighted_at";
+
+pub(super) fn highlight_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Highlight> {
+    let content_id: Option<i64> = row.get(7)?;
+    let start: Option<i64> = row.get(8)?;
+    let end: Option<i64> = row.get(9)?;
+    let anchor = match (content_id, start, end) {
+        (Some(content_id), Some(start), Some(end)) => Some(Anchor {
+            content_id,
+            start,
+            end,
+            prefix: row.get::<_, Option<String>>(10)?.unwrap_or_default(),
+            suffix: row.get::<_, Option<String>>(11)?.unwrap_or_default(),
+        }),
+        _ => None,
+    };
+    Ok(Highlight {
+        id: uuid_col(row, 0)?,
+        document_id: uuid_col(row, 1)?,
+        source: enum_col(row, 2)?,
+        quote: row.get(3)?,
+        note: row.get(4)?,
+        color: enum_col(row, 5)?,
+        tags: tags_col(row, 6)?,
+        anchor,
+        position: row.get(12)?,
+        highlighted_at: row.get(13)?,
+    })
+}
+
+pub fn get_highlight(conn: &Connection, user_id: Uuid, id: Uuid) -> Result<Option<Highlight>> {
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT {HIGHLIGHT_COLUMNS} FROM highlights h
+                 WHERE h.id = ?1 AND h.user_id = ?2 AND h.deleted_at IS NULL"
+            ),
+            params![id.to_string(), user_id.to_string()],
+            highlight_from_row,
+        )
+        .optional()?)
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct HighlightFilter {
+    pub document_id: Option<Uuid>,
+    pub tag: Option<String>,
+    pub before: Option<Keyset>,
+}
+
+pub fn list_highlights_query(
+    user_id: Uuid,
+    filter: &HighlightFilter,
+    limit: usize,
+) -> (String, Vec<Value>) {
+    let mut binds = Binds::default();
+    let user = binds.push(user_id.to_string());
+    let mut sql = format!(
+        "SELECT {HIGHLIGHT_COLUMNS} FROM highlights h WHERE h.user_id = {user} AND h.deleted_at IS NULL"
+    );
+    if let Some(id) = filter.document_id {
+        sql += &format!(" AND h.document_id = {}", binds.push(id.to_string()));
+    }
+    if let Some(tag) = &filter.tag {
+        sql += &format!(
+            " AND EXISTS (SELECT 1 FROM json_each(h.tags) WHERE value = {})",
+            binds.push(tag.clone())
+        );
+    }
+    if let Some(before) = &filter.before {
+        let at = binds.push(before.at);
+        let id = binds.push(before.id.clone());
+        sql += &format!(" AND (h.highlighted_at, h.id) < ({at}, {id})");
+    }
+    sql += &format!(
+        " ORDER BY h.highlighted_at DESC, h.id DESC LIMIT {}",
+        binds.push(i64::try_from(limit + 1).unwrap_or(i64::MAX))
+    );
+    (sql, binds.0)
+}
+
+pub fn list_highlights(
+    conn: &Connection,
+    user_id: Uuid,
+    filter: &HighlightFilter,
+    limit: usize,
+) -> Result<Page<Highlight>> {
+    let (sql, binds) = list_highlights_query(user_id, filter, limit);
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let mut items = stmt
+        .query_map(params_from_iter(binds), highlight_from_row)?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let next = if items.len() > limit {
+        items.truncate(limit);
+        items.last().map(|h| Keyset {
+            at: h.highlighted_at,
+            id: h.id.to_string(),
+        })
+    } else {
+        None
+    };
+    Ok(Page { items, next })
+}
+
+pub struct NewHighlight {
+    pub id: Uuid,
+    pub document_id: Uuid,
+    pub source: HighlightSource,
+    pub external_id: Option<String>,
+    pub quote: String,
+    pub anchor: Option<Anchor>,
+    pub position: Option<i64>,
+    pub note: String,
+    pub color: HighlightColor,
+    pub tags: Vec<String>,
+    pub at: Millis,
+}
+
+/// Creates a highlight, or returns the one this id already made. The boolean says which.
+/// An id that is someone else's, or was deleted, is not found.
+pub fn put_highlight(
+    tx: &mut WriteTx<'_>,
+    user_id: Uuid,
+    new: NewHighlight,
+) -> Result<(Highlight, bool)> {
+    let user = user_id.to_string();
+    let existing: Option<(String, Option<Millis>)> = tx
+        .conn()
+        .query_row(
+            "SELECT user_id, deleted_at FROM highlights WHERE id = ?1",
+            [new.id.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    match existing {
+        Some((owner, None)) if owner == user => {
+            let highlight =
+                get_highlight(tx.conn(), user_id, new.id)?.ok_or_else(Error::not_found)?;
+            return Ok((highlight, false));
+        }
+        Some(_) => return Err(Error::not_found()),
+        None => {}
+    }
+
+    let content_id: i64 = tx
+        .conn()
+        .query_row(
+            "SELECT content_id FROM documents WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+            params![new.document_id.to_string(), user],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(Error::not_found)?;
+
+    let anchor = match &new.anchor {
+        Some(anchor) if anchor.content_id == content_id => text_of(tx.conn(), content_id)?
+            .and_then(|text| anchoring::resolve(&text, &new.quote, anchor)),
+        _ => None,
+    };
+
+    let rev = tx.bump(&user)?.get();
+    tx.conn().execute(
+        "INSERT INTO highlights
+           (id, user_id, document_id, source, external_id, quote, note, color, tags, content_id,
+            anchor_start, anchor_end, anchor_prefix, anchor_suffix, position, highlighted_at,
+            note_at, color_at, tags_at, rev)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                 ?16, ?16, ?16, ?17)",
+        params![
+            new.id.to_string(),
+            user,
+            new.document_id.to_string(),
+            new.source.as_str(),
+            new.external_id,
+            new.quote,
+            new.note,
+            new.color.as_str(),
+            tags_json(&new.tags),
+            anchor.as_ref().map(|a| a.content_id),
+            anchor.as_ref().map(|a| a.start),
+            anchor.as_ref().map(|a| a.end),
+            anchor.as_ref().map(|a| a.prefix.as_str()),
+            anchor.as_ref().map(|a| a.suffix.as_str()),
+            new.position,
+            new.at,
+            rev,
+        ],
+    )?;
+    let highlight = get_highlight(tx.conn(), user_id, new.id)?.ok_or_else(Error::not_found)?;
+    Ok((highlight, true))
+}
+
+#[derive(Debug, Clone)]
+pub struct HighlightChange {
+    pub note: Option<String>,
+    pub color: Option<HighlightColor>,
+    pub tags: Option<Vec<String>>,
+    pub at: Millis,
+}
+
+/// Applies `change` to one of the user's highlights, each field by its own clock.
+pub fn change_highlight(
+    tx: &mut WriteTx<'_>,
+    user_id: Uuid,
+    id: Uuid,
+    change: HighlightChange,
+) -> Result<Highlight> {
+    let (user, id_text) = (user_id.to_string(), id.to_string());
+    let (mut note, mut note_at, mut color, mut color_at, mut tags, mut tags_at) = tx
+        .conn()
+        .query_row(
+            "SELECT note, note_at, color, color_at, tags, tags_at FROM highlights
+             WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+            params![id_text, user],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Millis>(1)?,
+                    enum_col::<HighlightColor>(row, 2)?,
+                    row.get::<_, Millis>(3)?,
+                    tags_col(row, 4)?,
+                    row.get::<_, Millis>(5)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or_else(Error::not_found)?;
+    let at = change.at;
+    let mut changed = false;
+    changed |= last_writer_wins(&mut note, &mut note_at, change.note, at);
+    changed |= last_writer_wins(&mut color, &mut color_at, change.color, at);
+    changed |= last_writer_wins(&mut tags, &mut tags_at, change.tags, at);
+    if changed {
+        let rev = tx.bump(&user)?.get();
+        tx.conn().execute(
+            "UPDATE highlights SET note = ?2, note_at = ?3, color = ?4, color_at = ?5,
+                tags = ?6, tags_at = ?7, rev = ?8 WHERE id = ?1",
+            params![
+                id_text,
+                note,
+                note_at,
+                color.as_str(),
+                color_at,
+                tags_json(&tags),
+                tags_at,
+                rev
+            ],
+        )?;
+    }
+    get_highlight(tx.conn(), user_id, id)?.ok_or_else(Error::not_found)
+}
+
+/// Deletes one of the user's highlights as a tombstone. Deleting what is already gone succeeds.
+pub fn delete_highlight(tx: &mut WriteTx<'_>, user_id: Uuid, id: Uuid, now: Millis) -> Result<()> {
+    let deleted_at: Option<Option<Millis>> = tx
+        .conn()
+        .query_row(
+            "SELECT deleted_at FROM highlights WHERE id = ?1 AND user_id = ?2",
+            params![id.to_string(), user_id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match deleted_at {
+        None => Err(Error::not_found()),
+        Some(Some(_)) => Ok(()),
+        Some(None) => delete_highlight_in(tx, &user_id.to_string(), &id.to_string(), now),
+    }
+}
+
+pub(super) fn delete_highlight_in(
+    tx: &mut WriteTx<'_>,
+    user: &str,
+    id: &str,
+    now: Millis,
+) -> Result<()> {
+    let rev = tx.bump(user)?.get();
+    tx.conn().execute(
+        "UPDATE highlights SET deleted_at = ?2, rev = ?3 WHERE id = ?1",
+        params![id, now, rev],
+    )?;
+    Ok(())
+}

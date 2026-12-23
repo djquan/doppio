@@ -116,6 +116,13 @@
   .foot { display: flex; gap: 0.7rem; align-items: center; font-size: 0.82rem; color: var(--steel); flex-wrap: wrap; }
   .tag { text-decoration: none; background: var(--enamel-soft); padding: 0.1rem 0.55rem; border-radius: 1rem; }
   .foot .btn { margin-left: auto; }
+  @media (pointer: coarse) {
+    .filters a { min-height: 2.75rem; border-radius: 1.4rem; }
+    h2 a { display: block; padding-block: 0.6rem; margin-block: -0.6rem; }
+    .quote::after { content: ''; position: absolute; inset: 0; }
+    .tag, .foot .btn { position: relative; }
+    .tag::after { content: ''; position: absolute; inset: -0.7rem -0.3rem; }
+  }
   .empty { padding: 1.5rem 0; max-width: 30rem; color: var(--steel); display: grid; gap: 1rem; }
   .empty a { text-decoration: none; justify-self: start; }
 </style>

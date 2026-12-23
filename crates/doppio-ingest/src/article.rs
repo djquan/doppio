@@ -11,8 +11,8 @@ use url::Url;
 use crate::depth::tame;
 
 const MAX_ELEMENTS: usize = 150_000;
-const MAX_TITLE_CHARS: usize = 500;
-const MAX_AUTHOR_CHARS: usize = 200;
+pub(crate) const MAX_TITLE_CHARS: usize = 500;
+pub(crate) const MAX_AUTHOR_CHARS: usize = 200;
 const EXCERPT_CHARS: usize = 200;
 const MAX_IMAGE_DIMENSION: u32 = 20_000;
 /// A page that extracts to less than this is a login wall or an error page, not an article.
@@ -50,7 +50,7 @@ fn cap_chars(s: &str, max: usize) -> String {
     }
 }
 
-fn non_empty(s: Option<String>, max: usize) -> Option<String> {
+pub(crate) fn non_empty(s: Option<String>, max: usize) -> Option<String> {
     s.map(|s| cap_chars(&s.split_whitespace().collect::<Vec<_>>().join(" "), max))
         .filter(|s| !s.is_empty())
 }
@@ -97,6 +97,15 @@ pub fn sanitize(fragment: &str, base: Option<&Url>, images: &dyn ImageRewriter) 
             html = escape(&Document::fragment(html.as_str()).text());
         }
     }
+    measured(html)
+}
+
+/// HTML that this crate wrote itself, with image addresses that are already the client's.
+pub(crate) fn sanitize_own(html: &str) -> Body {
+    measured(CLEANER.clean(html).to_string())
+}
+
+fn measured(html: String) -> Body {
     let doc = Document::fragment(html.as_str());
     let text = doc.text().to_string();
     let word_count = doc.formatted_text().split_whitespace().count();
@@ -275,7 +284,7 @@ static CLEANER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
     b
 });
 
-fn escape(s: &str) -> String {
+pub(crate) fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
         match ch {
@@ -632,7 +641,7 @@ fn prepare_image(
 }
 
 /// An ISO 8601 date, or date and time, as milliseconds since the Unix epoch. No zone means UTC.
-fn parse_time(s: &str) -> Option<i64> {
+pub(crate) fn parse_time(s: &str) -> Option<i64> {
     let s = s.trim();
     let time = s
         .parse::<Timestamp>()

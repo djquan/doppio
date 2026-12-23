@@ -7,3 +7,4 @@ pub mod article;
 mod depth;
 pub mod feed;
 pub mod opml;
+pub mod pdf;

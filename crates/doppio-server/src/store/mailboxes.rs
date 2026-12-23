@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::contents::{empty_content, insert_content};
 use super::feeds::{
     NEVER, PreparedEntry, bump_subscriptions, entry_is_taken, feed_id_by_url, insert_entry,
-    insert_entry_document, live_subscribers, new_content, stored_entries,
+    insert_entry_document, is_due, live_subscribers, new_content, stored_entries,
 };
 use super::subscriptions::{NewSubscription, get_subscription, insert_subscription};
 use super::text::uuid_col;
@@ -204,8 +204,9 @@ pub fn due_mailboxes(conn: &Connection, now: Millis, limit: usize) -> Result<Vec
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT {CONNECTION_COLUMNS}, uid_validity, last_uid, failures,
                 CASE WHEN stuck_count >= {MAX_STUCK} THEN stuck_uid END FROM mailboxes
-         WHERE connection_id IS NOT NULL AND next_check_at <= ?1
-         ORDER BY next_check_at, id LIMIT ?2"
+         WHERE connection_id IS NOT NULL AND {}
+         ORDER BY next_check_at, id LIMIT ?2",
+        is_due("next_check_at")
     ))?;
     let rows = stmt.query_map(
         params![now, i64::try_from(limit).unwrap_or(i64::MAX)],

@@ -17,6 +17,13 @@ pub(super) const DOCUMENT_COLUMNS: &str = "d.id, d.kind, d.source, d.subscriptio
      d.title, d.author, d.site_name, d.image_url, d.excerpt, d.word_count, d.published_at, \
      d.content_id, d.content_state, d.location, d.seen, d.progress, d.tags, d.sort_at";
 
+/// SQL for a live document `d` that came from a feed and that its person never kept in any way. Only
+/// these may go when the feed or time does.
+pub(super) const UNTOUCHED_IN_FEED: &str = "d.deleted_at IS NULL AND d.location = 'feed'
+    AND d.tags = '[]'
+    AND NOT EXISTS (SELECT 1 FROM highlights h
+                    WHERE h.document_id = d.id AND h.deleted_at IS NULL)";
+
 pub(super) fn document_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Document> {
     Ok(Document {
         id: uuid_col(row, 0)?,
@@ -223,23 +230,22 @@ struct Clocks {
 
 fn clocks(conn: &Connection, user_id: &str, id: &str) -> Result<Option<Clocks>> {
     Ok(conn
-        .query_row(
+        .prepare_cached(
             "SELECT location, location_at, seen, seen_at, progress, progress_at, tags, tags_at
              FROM documents WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
-            params![id, user_id],
-            |row| {
-                Ok(Clocks {
-                    location: enum_col(row, 0)?,
-                    location_at: row.get(1)?,
-                    seen: row.get(2)?,
-                    seen_at: row.get(3)?,
-                    progress: row.get(4)?,
-                    progress_at: row.get(5)?,
-                    tags: tags_col(row, 6)?,
-                    tags_at: row.get(7)?,
-                })
-            },
-        )
+        )?
+        .query_row(params![id, user_id], |row| {
+            Ok(Clocks {
+                location: enum_col(row, 0)?,
+                location_at: row.get(1)?,
+                seen: row.get(2)?,
+                seen_at: row.get(3)?,
+                progress: row.get(4)?,
+                progress_at: row.get(5)?,
+                tags: tags_col(row, 6)?,
+                tags_at: row.get(7)?,
+            })
+        })
         .optional()?)
 }
 
@@ -344,11 +350,13 @@ pub(super) fn add_tags<'a>(
 
 fn write_clocks(tx: &mut WriteTx<'_>, user: &str, id: &str, state: &Clocks) -> Result<()> {
     let rev = tx.bump(user)?.get();
-    tx.conn().execute(
-        "UPDATE documents SET location = ?2, location_at = ?3, seen = ?4, seen_at = ?5,
+    tx.conn()
+        .prepare_cached(
+            "UPDATE documents SET location = ?2, location_at = ?3, seen = ?4, seen_at = ?5,
             progress = ?6, progress_at = ?7, tags = ?8, tags_at = ?9, rev = ?10
          WHERE id = ?1",
-        params![
+        )?
+        .execute(params![
             id,
             state.location.as_str(),
             state.location_at,
@@ -359,8 +367,7 @@ fn write_clocks(tx: &mut WriteTx<'_>, user: &str, id: &str, state: &Clocks) -> R
             tags_json(&state.tags),
             state.tags_at,
             rev
-        ],
-    )?;
+        ])?;
     Ok(())
 }
 

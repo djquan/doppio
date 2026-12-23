@@ -1,7 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
-use super::documents::delete_document_in;
+use super::documents::{UNTOUCHED_IN_FEED, delete_document_in};
 use super::text::uuid_col;
 use super::tx::WriteTx;
 use crate::api::types::{Millis, Subscription, SubscriptionKind};
@@ -168,13 +168,10 @@ pub fn delete_subscription(
         Some(None) => {}
     }
     let untouched: Vec<String> = {
-        let mut stmt = tx.conn().prepare(
+        let mut stmt = tx.conn().prepare(&format!(
             "SELECT d.id FROM documents d
-             WHERE d.user_id = ?1 AND d.subscription_id = ?2 AND d.deleted_at IS NULL
-               AND d.location = 'feed' AND d.tags = '[]'
-               AND NOT EXISTS (SELECT 1 FROM highlights h
-                               WHERE h.document_id = d.id AND h.deleted_at IS NULL)",
-        )?;
+             WHERE d.user_id = ?1 AND d.subscription_id = ?2 AND {UNTOUCHED_IN_FEED}"
+        ))?;
         stmt.query_map(params![user, id_text], |row| row.get(0))?
             .collect::<std::result::Result<_, _>>()?
     };

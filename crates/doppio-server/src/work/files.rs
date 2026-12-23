@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, PoisonError};
 
-use super::{DAY_MS, Image, ImageError, Work};
+use super::{DAY_MS, Image, ImageError, Work, has_passed};
 use crate::api::types::Millis;
 use crate::error::{Error, Result};
 use crate::extract::FileProblem;
@@ -74,7 +74,7 @@ impl Work {
                 .last_file_backup
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            if tried.is_some_and(|at| now - at < BACKUP_EVERY_MS) {
+            if tried.is_some_and(|at| !has_passed(at, BACKUP_EVERY_MS, now)) {
                 return;
             }
             *tried = Some(now);

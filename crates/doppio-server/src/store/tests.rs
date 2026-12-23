@@ -289,6 +289,40 @@ fn a_copy_that_fails_leaves_nothing_on_the_disk() {
     assert_eq!(dir.backup_files(), Vec::<PathBuf>::new());
 }
 
+fn days_ago(days: u64) -> std::time::SystemTime {
+    std::time::SystemTime::now() - std::time::Duration::from_secs(days * 24 * 60 * 60)
+}
+
+#[test]
+fn a_library_whose_copies_never_worked_is_unhealthy_once_it_is_days_old() {
+    let dir = with_library();
+    std::fs::create_dir_all(dir.backups()).expect("the directory");
+    assert!(!backups_are_overdue(&dir.backups(), Some(days_ago(1))));
+    assert!(!backups_are_overdue(&dir.backups(), None), "nobody knows");
+    assert!(backups_are_overdue(&dir.backups(), Some(days_ago(4))));
+}
+
+#[test]
+fn copies_made_while_the_clock_was_ahead_do_not_push_out_or_hide_new_ones() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let dir = with_library();
+    let store = dir.open();
+    let today = 1_798_000_000_000;
+    for day in 300..314 {
+        back_up_daily(store.path(), &dir.backups(), today + day * DAY).expect("a copy");
+    }
+    for ahead in dir.backup_files() {
+        std::fs::File::options()
+            .write(true)
+            .open(ahead)
+            .and_then(|file| file.set_modified(days_ago(10)))
+            .expect("an older copy");
+    }
+    back_up_daily(store.path(), &dir.backups(), today).expect("a copy");
+    assert!(!daily_backup_is_due(&dir.backups(), today), "it stays");
+    assert!(!backups_are_overdue(&dir.backups(), Some(days_ago(400))));
+}
+
 #[test]
 fn daily_copies_are_made_once_a_day_and_the_oldest_go() {
     const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -298,6 +332,7 @@ fn daily_copies_are_made_once_a_day_and_the_oldest_go() {
     let precious = dir.backups().join("before-upgrade-from-1-2026-01-01.db");
     std::fs::write(&precious, "kept").expect("an upgrade copy");
     let start = 1_798_000_000_000;
+    let long_ago = days_ago(4);
     for day in 0..20 {
         let now = start + day * DAY;
         assert!(daily_backup_is_due(&dir.backups(), now));
@@ -309,17 +344,16 @@ fn daily_copies_are_made_once_a_day_and_the_oldest_go() {
     assert!(precious.exists());
     let newest = Connection::open(files.last().expect("a copy")).expect("it opens");
     assert_eq!(count(&newest, "highlights"), 1);
-    assert!(!backups_are_overdue(&dir.backups()));
+    assert!(!backups_are_overdue(&dir.backups(), Some(long_ago)));
     drop(newest);
     for file in files {
-        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(4 * 24 * 60 * 60);
         std::fs::File::options()
             .write(true)
             .open(file)
-            .and_then(|file| file.set_modified(old))
+            .and_then(|file| file.set_modified(long_ago))
             .expect("an older copy");
     }
-    assert!(backups_are_overdue(&dir.backups()));
+    assert!(backups_are_overdue(&dir.backups(), Some(long_ago)));
 }
 
 #[tokio::test]

@@ -3,7 +3,7 @@
 use rusqlite::params;
 
 use super::contents::empty_content;
-use super::documents::delete_document_in;
+use super::documents::{UNTOUCHED_IN_FEED, delete_document_in};
 use super::tx::WriteTx;
 use crate::api::types::Millis;
 use crate::error::Result;
@@ -19,14 +19,10 @@ fn batch() -> i64 {
 /// many were deleted.
 pub fn expire_feed_documents(tx: &mut WriteTx<'_>, cutoff: Millis, now: Millis) -> Result<usize> {
     let due: Vec<(String, String)> = {
-        let mut stmt = tx.conn().prepare(
+        let mut stmt = tx.conn().prepare(&format!(
             "SELECT d.id, d.user_id FROM documents d
-             WHERE d.deleted_at IS NULL AND d.location = 'feed' AND d.tags = '[]'
-               AND d.created_at < ?1
-               AND NOT EXISTS (SELECT 1 FROM highlights h
-                               WHERE h.document_id = d.id AND h.deleted_at IS NULL)
-             LIMIT ?2",
-        )?;
+             WHERE d.created_at < ?1 AND {UNTOUCHED_IN_FEED} LIMIT ?2"
+        ))?;
         stmt.query_map(params![cutoff, batch()], |row| {
             Ok((row.get(0)?, row.get(1)?))
         })?

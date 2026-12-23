@@ -69,6 +69,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// More than there are, so that a loop over many rows compiles each of its statements once.
+const CACHED_STATEMENTS: usize = 128;
+
 impl Store {
     /// Opens the database, creating and migrating it if needed. A copy of it goes to `backups`
     /// before it is migrated.
@@ -86,6 +89,7 @@ impl Store {
         )?;
         migrate(&mut writer, path, backups, migrations)?;
         skip_revisions(&mut writer)?;
+        writer.set_prepared_statement_cache_capacity(CACHED_STATEMENTS);
 
         let readers = (0..READERS)
             .map(|_| open_reader(path))
@@ -172,6 +176,7 @@ fn open_reader(path: &Path) -> Result<Connection> {
          PRAGMA temp_store = MEMORY;
          PRAGMA query_only = ON;",
     )?;
+    conn.set_prepared_statement_cache_capacity(CACHED_STATEMENTS);
     Ok(conn)
 }
 

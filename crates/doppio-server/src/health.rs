@@ -9,8 +9,12 @@ use crate::store::backups_are_overdue;
 /// True if the server this configuration describes answers its status endpoint and still manages
 /// to make backups.
 pub async fn check(config: &Config) -> bool {
-    if backups_are_overdue(&config.backup_dir) {
-        eprintln!("the newest backup is days old; the log says why");
+    let database_made = config
+        .database_path()
+        .metadata()
+        .and_then(|database| database.created());
+    if backups_are_overdue(&config.backup_dir, database_made.ok()) {
+        eprintln!("no backup was made for days; the log says why");
         return false;
     }
     let mut addr: SocketAddr = config.listen;

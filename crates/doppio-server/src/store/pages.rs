@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use super::contents::{NewContent, insert_content, text_len};
 use super::documents::{DOCUMENT_COLUMNS, document_from_row};
-use super::feeds::body_is_highlighted;
+use super::feeds::{body_is_highlighted, is_due};
 use super::files::{FileBody, hash_of, set_file};
 use super::highlights::place_highlights;
 use super::text::Text;
@@ -25,10 +25,11 @@ pub struct PageJob {
 }
 
 pub fn due_page_fetches(conn: &Connection, now: Millis, limit: usize) -> Result<Vec<PageJob>> {
-    let mut stmt = conn.prepare_cached(
+    let mut stmt = conn.prepare_cached(&format!(
         "SELECT id, document_id, feed_entry_id, url, attempts FROM page_fetches
-         WHERE next_attempt_at <= ?1 ORDER BY next_attempt_at, id LIMIT ?2",
-    )?;
+         WHERE {} ORDER BY next_attempt_at, id LIMIT ?2",
+        is_due("next_attempt_at")
+    ))?;
     let rows = stmt.query_map(
         params![now, i64::try_from(limit).unwrap_or(i64::MAX)],
         |row| {

@@ -1944,6 +1944,78 @@ async fn a_feed_that_moves_brings_its_newest_article_to_people_already_at_the_ne
 }
 
 #[tokio::test]
+async fn an_article_that_waits_for_its_page_when_its_feed_moves_gets_the_one_already_there() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    let bob = server.member(&alice, "bob").await;
+    let link = origin.url("/story");
+    let feed = rss(
+        "Teasers",
+        &[Item {
+            guid: "one",
+            title: "One",
+            link: &link,
+            html: "A short start…",
+            date: "Mon, 07 Dec 2026 10:00:00 GMT",
+        }],
+    );
+    origin.set("/new", Route::feed(feed.clone()));
+    origin.set("/old", Route::feed(feed));
+    origin.set("/story", Route::html(article_page("One", "kettles")));
+    subscribe(&bob, &origin.url("/new")).await;
+    server.settle().await;
+    origin.set("/story", Route::status(503));
+    subscribe(&alice, &origin.url("/old")).await;
+    server.settle().await;
+    let hers = &documents(&alice, "").await[0];
+    assert_eq!(hers["content_state"], "pending");
+
+    origin.set("/old", Route::redirect(301, "/new"));
+    server.advance(2 * HOUR);
+    server.settle().await;
+    let (hers, his) = (
+        &documents(&alice, "").await[0],
+        &documents(&bob, "").await[0],
+    );
+    assert_eq!(hers["content_state"], "ready");
+    for shown in ["content_id", "word_count"] {
+        assert_eq!(hers[shown], his[shown], "{shown}");
+    }
+}
+
+#[tokio::test]
+async fn work_goes_on_after_a_clock_that_was_ahead_is_corrected() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    let five = feed_xml("Clock", "c", 5, &long_body());
+    origin.set("/feed", Route::feed(five.clone()));
+    subscribe(&alice, &origin.url("/feed")).await;
+    origin.set("/page", Route::status(503));
+    let page = format!("/documents/{}", Uuid::now_v7());
+    let ahead = 30 * 24 * HOUR;
+    server.advance(ahead);
+    alice
+        .put(&page, &json!({"url": origin.url("/page"), "at": 1}))
+        .await;
+    server.settle().await;
+
+    origin.set("/feed", Route::feed(with_news(&five, "news")));
+    origin.set("/page", Route::html(article_page("Page", "kettles")));
+    server.advance(2 * HOUR - ahead);
+    server.settle().await;
+    assert_eq!(documents(&alice, "?location=feed").await.len(), 6);
+    assert_eq!(alice.get(&page).await.json["content_state"], "ready");
+    let copies = std::fs::read_dir(server.dir.join("backups"))
+        .unwrap()
+        .flatten()
+        .filter(|file| file.file_name().to_string_lossy().starts_with("doppio-"))
+        .count();
+    assert_eq!(copies, 2, "one from before and one with the right date");
+}
+
+#[tokio::test]
 async fn a_feed_that_moves_back_to_its_old_address_is_still_polled() {
     let server = TestServer::start().await;
     let origin = Origin::start().await;

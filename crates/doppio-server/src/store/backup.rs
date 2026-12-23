@@ -49,7 +49,10 @@ pub fn daily_backup_is_due(dir: &Path, now: Millis) -> bool {
 /// Copies the database for today and removes the oldest daily copies.
 pub fn back_up_daily(database: &Path, dir: &Path, now: Millis) -> Result<()> {
     copy_to(database, &daily_path(dir, now)?)?;
-    let kept = dailies(dir);
+    let today = daily_path(dir, now)?;
+    let mut kept = dailies(dir);
+    // A copy with a later date was made while the clock was ahead. It must not push out new ones.
+    kept.retain(|path| *path <= today);
     for old in &kept[..kept.len().saturating_sub(DAILY)] {
         fs::remove_file(old).map_err(|err| io_error("remove an old backup", &err))?;
     }
@@ -71,12 +74,19 @@ pub fn back_up_before_upgrade(database: &Path, dir: &Path, version: usize) -> Re
     Ok(to)
 }
 
-/// True if there are daily copies and the newest is days old, so making them must be failing.
-pub fn backups_are_overdue(dir: &Path) -> bool {
-    dailies(dir)
-        .last()
-        .and_then(|path| path.metadata().ok()?.modified().ok()?.elapsed().ok())
-        .is_some_and(|age| age > OVERDUE)
+/// True if no daily copy was made for days, though there was a database to copy. Making them must be
+/// failing then. Not every file system knows when the database was made.
+pub fn backups_are_overdue(dir: &Path, database_made: Option<SystemTime>) -> bool {
+    let recent = |time: SystemTime| time.elapsed().is_ok_and(|age| age <= OVERDUE);
+    let copies = dailies(dir);
+    if copies.is_empty() {
+        return database_made.is_some_and(|made| !recent(made));
+    }
+    let copied = copies
+        .iter()
+        .filter_map(|copy| copy.metadata().ok()?.modified().ok())
+        .any(recent);
+    !copied && !database_made.is_some_and(recent)
 }
 
 /// Makes the directory and proves that files can be stored in it.

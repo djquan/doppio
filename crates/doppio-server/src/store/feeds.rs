@@ -9,6 +9,7 @@ use uuid::Uuid;
 use super::contents::{NewContent, empty_content, insert_content};
 use super::documents::{NewDocument, insert_document};
 use super::highlights::place_highlights;
+use super::pages::set_state;
 use super::text::Text;
 use super::tx::WriteTx;
 use crate::api::types::{ContentState, DocumentKind, DocumentSource, Location, Millis};
@@ -16,6 +17,14 @@ use crate::error::Result;
 
 /// A feed that is never polled.
 pub const NEVER: Millis = i64::MAX;
+/// Nothing is put off for longer than a day.
+const FARTHEST: Millis = 2 * 24 * 60 * 60 * 1000;
+
+/// SQL for work whose time in `column` has come at `?1`. A time that is too far away was set while
+/// the clock was ahead, and has come too.
+pub(super) fn is_due(column: &str) -> String {
+    format!("({column} <= ?1 OR {column} > ?1 + {FARTHEST} AND {column} <> {NEVER})")
+}
 /// What a new subscriber gets of a feed's history.
 pub const NEW_SUBSCRIBER_ENTRIES: usize = 50;
 
@@ -111,12 +120,13 @@ fn due_feed_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DueFeed> {
 
 /// Feeds whose time has come and that someone follows.
 pub fn due_feeds(conn: &Connection, now: Millis, limit: usize) -> Result<Vec<DueFeed>> {
-    let mut stmt = conn.prepare_cached(
+    let mut stmt = conn.prepare_cached(&format!(
         "SELECT f.id, f.url, f.etag, f.last_modified, f.failures FROM feeds f
-         WHERE f.next_poll_at <= ?1
+         WHERE {}
            AND EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = f.id AND s.deleted_at IS NULL)
          ORDER BY f.next_poll_at, f.id LIMIT ?2",
-    )?;
+        is_due("f.next_poll_at")
+    ))?;
     let rows = stmt.query_map(
         params![now, i64::try_from(limit).unwrap_or(i64::MAX)],
         due_feed_from_row,
@@ -192,7 +202,7 @@ struct FeedView {
     problem: Option<String>,
 }
 
-fn feed_view(conn: &Connection, id: i64) -> Result<Option<(FeedView, i64)>> {
+fn feed_view(conn: &Connection, id: i64) -> Result<Option<FeedView>> {
     Ok(conn
         .query_row(
             "SELECT url, title, site_url, failures, last_error FROM feeds WHERE id = ?1",
@@ -200,15 +210,12 @@ fn feed_view(conn: &Connection, id: i64) -> Result<Option<(FeedView, i64)>> {
             |row| {
                 let failures: i64 = row.get(3)?;
                 let last_error: Option<String> = row.get(4)?;
-                Ok((
-                    FeedView {
-                        url: row.get(0)?,
-                        title: row.get(1)?,
-                        site_url: row.get(2)?,
-                        problem: if failures >= 3 { last_error } else { None },
-                    },
-                    failures,
-                ))
+                Ok(FeedView {
+                    url: row.get(0)?,
+                    title: row.get(1)?,
+                    site_url: row.get(2)?,
+                    problem: if failures >= 3 { last_error } else { None },
+                })
             },
         )
         .optional()?)
@@ -241,7 +248,7 @@ pub fn apply_poll(
     result: PollResult,
     now: Millis,
 ) -> Result<()> {
-    let Some((before, _)) = feed_view(tx.conn(), feed_id)? else {
+    let Some(before) = feed_view(tx.conn(), feed_id)? else {
         return Ok(());
     };
     let mut feed_id = feed_id;
@@ -271,7 +278,7 @@ pub fn apply_poll(
             }
         }
     }
-    let Some((views_before, _)) = feed_view(tx.conn(), feed_id)? else {
+    let Some(view_before) = feed_view(tx.conn(), feed_id)? else {
         return Ok(());
     };
     match result {
@@ -353,8 +360,8 @@ pub fn apply_poll(
             )?;
         }
     }
-    if let Some((after, _)) = feed_view(tx.conn(), feed_id)?
-        && after != views_before
+    if let Some(after) = feed_view(tx.conn(), feed_id)?
+        && after != view_before
     {
         bump_subscriptions(tx, feed_id)?;
     }
@@ -479,6 +486,7 @@ fn move_entries(tx: &mut WriteTx<'_>, old: i64, target: i64, now: Millis) -> Res
             "UPDATE documents SET feed_entry_id = ?2, rev = ?3 WHERE id = ?1",
             params![doc, entry, rev],
         )?;
+        stop_waiting_for_the_old_entry(tx, &user, &doc, entry)?;
     }
     let empty = empty_content(tx, now)?;
     for (sub, user) in live_subscribers(tx.conn(), target)? {
@@ -505,24 +513,70 @@ fn move_entries(tx: &mut WriteTx<'_>, old: i64, target: i64, now: Millis) -> Res
     Ok(())
 }
 
+/// A document that waited for the page of the entry it had would wait forever if nothing fetches
+/// one for the entry it has now. It shows what that one has instead, if that is more.
+fn stop_waiting_for_the_old_entry(
+    tx: &mut WriteTx<'_>,
+    user: &str,
+    doc: &str,
+    entry_id: i64,
+) -> Result<()> {
+    let found: Option<(i64, i64, String, i64)> = tx
+        .conn()
+        .query_row(
+            "SELECT d.content_id, c.id, c.text, c.word_count
+             FROM documents d
+             JOIN feed_entries e ON e.id = ?2
+             JOIN contents c ON c.id = e.content_id
+             WHERE d.id = ?1 AND d.deleted_at IS NULL AND d.content_state = 'pending'
+               AND NOT EXISTS (SELECT 1 FROM page_fetches p
+                               WHERE p.feed_entry_id = e.id OR p.document_id = d.id)",
+            params![doc, entry_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    let Some((shown, stored, text, word_count)) = found else {
+        return Ok(());
+    };
+    set_state(tx, user, doc, ContentState::Ready)?;
+    if text.chars().count() <= super::contents::text_len(tx.conn(), shown)?
+        || body_is_highlighted(tx.conn(), doc)?
+    {
+        return Ok(());
+    }
+    let rev = tx.bump(user)?.get();
+    tx.conn().execute(
+        "UPDATE documents SET content_id = ?2, word_count = ?3, rev = ?4 WHERE id = ?1",
+        params![doc, stored, word_count, rev],
+    )?;
+    place_highlights(tx, user, doc, stored, &text)
+}
+
 struct Known {
     entry_id: i64,
     fingerprint: Vec<u8>,
 }
 
-fn known_entries(conn: &Connection, feed_id: i64) -> Result<HashMap<String, Known>> {
-    let mut stmt =
-        conn.prepare("SELECT guid, id, fingerprint FROM feed_entries WHERE feed_id = ?1")?;
-    let rows = stmt.query_map([feed_id], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            Known {
-                entry_id: row.get(1)?,
-                fingerprint: row.get(2)?,
-            },
-        ))
-    })?;
-    Ok(rows.collect::<std::result::Result<_, _>>()?)
+fn known_entry(conn: &Connection, feed_id: i64, guid: &str) -> Result<Option<Known>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT id, fingerprint FROM feed_entries WHERE feed_id = ?1 AND guid = ?2",
+        )?
+        .query_row(params![feed_id, guid], |row| {
+            Ok(Known {
+                entry_id: row.get(0)?,
+                fingerprint: row.get(1)?,
+            })
+        })
+        .optional()?)
+}
+
+fn has_entries(conn: &Connection, feed_id: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM feed_entries WHERE feed_id = ?1)",
+        [feed_id],
+        |row| row.get(0),
+    )?)
 }
 
 pub(super) fn insert_entry(
@@ -655,8 +709,7 @@ fn ingest_entries(
     entries: &[PreparedEntry],
     now: Millis,
 ) -> Result<()> {
-    let known = known_entries(tx.conn(), feed_id)?;
-    let first_read = known.is_empty();
+    let first_read = !has_entries(tx.conn(), feed_id)?;
     let mut followers = followers(tx.conn(), feed_id)?;
     let mut seen_guids = HashSet::new();
     let mut arrivals: Vec<Arrival<'_>> = Vec::new();
@@ -664,7 +717,7 @@ fn ingest_entries(
         if !seen_guids.insert(entry.guid.as_str()) {
             continue;
         }
-        match known.get(&entry.guid) {
+        match known_entry(tx.conn(), feed_id, &entry.guid)? {
             None => {
                 let content_id = insert_content(tx, &new_content(entry), now)?;
                 let entry_id = insert_entry(tx, feed_id, entry, content_id, now)?;

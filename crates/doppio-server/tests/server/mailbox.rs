@@ -1108,17 +1108,17 @@ async fn showing_a_sender_again_brings_back_every_mail_until_they_are_old() {
     }
     room.next_check().await;
     let unmute = json!({"address": "spans@example.com"});
-    for (days, back) in [(0, 80), (40, 80), (91, 0)] {
+    for (weeks, back) in [(0, 80), (6, 80), (13, 0)] {
         let sender = room.senders().await[0]["id"].as_str().unwrap().to_owned();
         room.alice.delete(&format!("/subscriptions/{sender}")).await;
         assert!(room.documents().await.is_empty());
-        for _ in 0..days {
-            room.server.advance(DAY + MINUTE);
+        for _ in 0..weeks {
+            room.server.advance(7 * DAY + MINUTE);
             room.server.settle().await;
         }
         let shown = room.alice.post("/mailbox/unmute", &unmute).await;
         assert_eq!(shown.status, StatusCode::OK);
-        assert_eq!(room.documents().await.len(), back, "after {days} days");
+        assert_eq!(room.documents().await.len(), back, "after {weeks} weeks");
     }
 }
 

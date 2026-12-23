@@ -119,11 +119,17 @@ impl Runtime {
     }
 }
 
+/// Whether `interval` is over since `last`. It is too if `last` is in the future, because the clock
+/// was ahead then.
+fn has_passed(last: Millis, interval: Millis, now: Millis) -> bool {
+    !(0..interval).contains(&(now - last))
+}
+
 #[derive(Default)]
 struct Running {
     active: HashSet<Key>,
-    /// Items whose last attempt could not be recorded, and when to try them again. Kept in
-    /// memory because the database is what failed.
+    /// Items whose last attempt could not be recorded, and when that was. Kept in memory because
+    /// the database is what failed.
     held: HashMap<Key, Millis>,
 }
 
@@ -340,24 +346,17 @@ impl Work {
     }
 
     fn hold(&self, key: Key) {
-        let until = self
-            .0
-            .clock
-            .now()
-            .saturating_add(Self::ms(self.0.tuning.hold));
-        self.running().held.insert(key, until);
+        let now = self.0.clock.now();
+        self.running().held.insert(key, now);
     }
 
     fn is_held(&self, key: Key, now: Millis) -> bool {
+        let hold = Self::ms(self.0.tuning.hold);
         let mut running = self.running();
-        match running.held.get(&key) {
-            Some(&until) if until > now => true,
-            Some(_) => {
-                running.held.remove(&key);
-                false
-            }
-            None => false,
-        }
+        running
+            .held
+            .retain(|_, since| !has_passed(*since, hold, now));
+        running.held.contains_key(&key)
     }
 
     fn release(&self, key: Key) -> Release {
@@ -440,7 +439,7 @@ impl Work {
             .last_retention
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .is_none_or(|last| now - last >= DAY_MS)
+            .is_none_or(|last| has_passed(last, DAY_MS, now))
     }
 
     /// Stops starting work and lets what is running finish its writes.

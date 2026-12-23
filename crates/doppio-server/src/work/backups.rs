@@ -1,6 +1,6 @@
 use std::sync::PoisonError;
 
-use super::Work;
+use super::{Work, has_passed};
 use crate::api::types::Millis;
 use crate::error::Error;
 use crate::store;
@@ -18,7 +18,8 @@ impl Work {
                 .last_backup
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            if tried.is_some_and(|at| now - at < RETRY_MS) || !store::daily_backup_is_due(&dir, now)
+            if tried.is_some_and(|at| !has_passed(at, RETRY_MS, now))
+                || !store::daily_backup_is_due(&dir, now)
             {
                 return;
             }

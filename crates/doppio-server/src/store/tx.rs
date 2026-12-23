@@ -36,11 +36,10 @@ impl<'a> WriteTx<'a> {
     /// Takes the user's next revision. It lives and dies with this transaction, so a rollback
     /// leaves no gap.
     pub fn bump(&mut self, user_id: &str) -> Result<Rev> {
-        let rev = self.tx.query_row(
-            "UPDATE users SET rev = rev + 1 WHERE id = ?1 RETURNING rev",
-            [user_id],
-            |row| row.get(0),
-        )?;
+        let rev = self
+            .tx
+            .prepare_cached("UPDATE users SET rev = rev + 1 WHERE id = ?1 RETURNING rev")?
+            .query_row([user_id], |row| row.get(0))?;
         Ok(Rev(rev))
     }
 }

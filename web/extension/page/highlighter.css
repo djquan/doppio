@@ -1,5 +1,5 @@
-/* The page is not ours: sizes are in px, because it decides what a rem is. The colors are those of tokens.css. */
-:host {
+/* The page is not ours: sizes are in px, because it decides what a rem is. The colors are those of tokens.css. The frame of the note has this sheet too. */
+:host, :root {
   --ground: #f2f5f4;
   --raise: #ffffff;
   --ink: #0e1f1b;
@@ -13,14 +13,16 @@
   --ink-green-solid: #3f9d54;
   --ink-blue-solid: #2f78bd;
   --ink-pink-solid: #d6457f;
-  /* What is important here wins over all that the page says. */
+}
+/* What is important here wins over all that the page says. */
+:host {
   all: initial !important;
   zoom: var(--unzoom) !important;
   direction: ltr !important;
   color-scheme: light !important;
 }
 @media (prefers-color-scheme: dark) {
-  :host {
+  :host, :root {
     --ground: #1f1815;
     --raise: #30261f;
     --ink: #eef2f0;
@@ -34,8 +36,9 @@
     --ink-green-solid: #5fbf77;
     --ink-blue-solid: #5aa2e6;
     --ink-pink-solid: #ee6a9b;
-    color-scheme: dark !important;
   }
+  :host { color-scheme: dark !important; }
+  :root { color-scheme: dark; }
 }
 @media print { :host { display: none !important; } }
 
@@ -73,9 +76,12 @@ fieldset { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 3px; bo
 .editor .swatch { background: var(--of); box-shadow: inset 0 0 0 1.5px var(--steel); }
 .editor .swatch:checked { box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 3px var(--raise), 0 0 0 5px var(--ink); }
 .editor .swatch:focus-visible { outline-offset: 6px; }
-label { display: grid; gap: 5px; font-size: 14px; font-weight: 560; color: var(--steel); }
-textarea { width: 100%; min-height: 88px; padding: 9px 12px; resize: vertical; font-size: 16px; font-weight: 400; line-height: 1.4; color: var(--ink); background: var(--raise); border: 1px solid var(--rule); border-radius: 8px; }
-textarea:focus-visible { outline-offset: 0; border-color: var(--focus); }
+.note { display: grid; gap: 5px; font-size: 14px; font-weight: 560; color: var(--steel); }
+.note[hidden] { display: none; }
+iframe { width: 100%; height: 92px; border: 0; resize: vertical; overflow: hidden; }
+body { margin: 0; }
+textarea { display: block; width: 100%; height: 100vh; padding: 9px 12px; resize: none; font-family: system-ui, sans-serif; font-size: 16px; font-weight: 400; line-height: 1.4; color: var(--ink); background: var(--raise); border: 1px solid var(--rule); border-radius: 8px; }
+textarea:focus-visible { outline-offset: -2px; border-color: var(--focus); }
 .hint { font-size: 14px; color: var(--steel); }
 .problem { font-size: 14px; border-inline-start: 3px solid var(--ink); padding-inline-start: 10px; }
 .hint:empty, .problem:empty { display: none; }

@@ -73,7 +73,8 @@ export function createUi(pressed: Pressed) {
 
   const quote = h('blockquote', { dir: 'auto' });
   const inks = COLORS.map((c) => h('input', { type: 'radio', name: 'ink', class: 'swatch', 'data-ink': c, 'aria-label': c, title: c }));
-  const area = h('textarea', { dir: 'auto', placeholder: 'Why this matters' });
+  const note = h('div', { class: 'note' });
+  let area: HTMLTextAreaElement | null = null;
   const hint = h('p', { class: 'hint', role: 'status' });
   const problem = h('p', { class: 'problem', role: 'alert' });
   const editor = h(
@@ -81,7 +82,7 @@ export function createUi(pressed: Pressed) {
     { class: 'editor', 'aria-label': 'Edit highlight' },
     quote,
     h('fieldset', { role: 'radiogroup', 'aria-label': 'Color' }, ...inks),
-    h('label', {}, 'Note', area),
+    note,
     problem,
     hint,
     h('div', { class: 'row' }, button({}, 'Open in Doppio', () => editing && pressed.open(editing)), button({}, 'Delete', () => editing && pressed.delete(editing)), button({ class: 'done' }, 'Done', () => editor.close())),
@@ -90,16 +91,39 @@ export function createUi(pressed: Pressed) {
 
   let editing: Mark | null = null;
   inks.forEach((el, i) => el.addEventListener('change', (e) => e.isTrusted && editing && pressed.color(editing, COLORS[i]!)));
-  area.addEventListener('input', () => editing && pressed.type(editing, area.value));
-  area.addEventListener('blur', () => editing && pressed.leave(editing));
+  /** Escape also ends the choice of an input method, and is not for us then. */
+  const escape = (e: KeyboardEvent) => e.key === 'Escape' && !e.isComposing && editor.close();
+  /**
+   * The note has a document of its own. In the one of the page, the page could read and change what is
+   * typed with `execCommand`, `find` and the selection, and see every key. A frame in a closed shadow
+   * root is not in `window.frames`, so the page has no way to it.
+   */
+  function openNote() {
+    const frame = h('iframe', { title: 'Note' });
+    note.replaceChildren('Note', frame);
+    const inner = frame.contentDocument;
+    note.hidden = !inner;
+    if (!inner) return;
+    const own = new (frame.contentWindow as Window & typeof globalThis).CSSStyleSheet();
+    own.replaceSync(css);
+    inner.adoptedStyleSheets = [own];
+    const field = h('textarea', { dir: 'auto', 'aria-label': 'Note', placeholder: 'Why this matters' });
+    field.addEventListener('input', () => editing && pressed.type(editing, field.value));
+    field.addEventListener('blur', () => editing && pressed.leave(editing));
+    field.addEventListener('keydown', escape);
+    inner.body.append(field);
+    area = field;
+  }
   editor.addEventListener('close', () => {
     const mark = editing;
     editing = null;
     beside.delete(editor);
+    area = null;
+    note.replaceChildren();
     if (mark) pressed.closed(mark);
   });
   // The page may keep the browser from closing it.
-  editor.addEventListener('keydown', (e) => e.key === 'Escape' && editor.close());
+  editor.addEventListener('keydown', escape);
   pressOutside(() => editor.close())(editor);
 
   /** What is open, and the words it belongs to. */
@@ -145,9 +169,9 @@ export function createUi(pressed: Pressed) {
   function show(mark: Mark) {
     quote.textContent = mark.quote.length > QUOTE_SHOWN ? `${mark.quote.slice(0, QUOTE_SHOWN)}…` : mark.quote;
     inks.forEach((el, i) => (el.checked = COLORS[i] === mark.color));
-    if (area.value !== mark.note) area.value = mark.note;
+    if (area && area.value !== mark.note) area.value = mark.note;
     problem.textContent = mark.problem ? `Not saved. ${wordsFor(mark.problem)}` : '';
-    hint.textContent = mark.merged ? MERGED : mark.kept && !mark.kept.around ? UNPLACED : '';
+    hint.textContent = mark.merged ? MERGED : mark.kept && !mark.kept.around ? UNPLACED : area ? '' : NO_NOTE;
   }
 
   attach();
@@ -168,9 +192,10 @@ export function createUi(pressed: Pressed) {
       close(bar);
       close(notice);
       editing = mark;
+      openNote();
       show(mark);
       open(editor, mark.range);
-      (start === 'note' ? area : inks.find((el) => el.checked))?.focus();
+      ((start === 'note' && area) || inks.find((el) => el.checked))?.focus();
     },
     /** This highlight changed. */
     refresh: (mark: Mark) => mark === editing && show(mark),
@@ -178,5 +203,6 @@ export function createUi(pressed: Pressed) {
   };
 }
 
+const NO_NOTE = 'This site does not let a note be written here. You can write it in Doppio.';
 export const MERGED = 'This note was also changed elsewhere. Both texts are kept.';
 export const UNPLACED = 'Kept in Doppio, but its copy of this page does not have these words. It lists the highlight without a place.';

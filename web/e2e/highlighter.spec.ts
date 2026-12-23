@@ -56,12 +56,34 @@ PAGES['/arabic'] = html('عربي', `<article dir="rtl" lang="ar"><h1>القهو
 const WORDS = 'the kettle was on the stove and nobody in the house had thought of tea until it began to sing'.split(' ');
 PAGES['/book'] = html('Book', `<article><h1>Book</h1>${Array.from({ length: 2800 }, (_, i) => `<p>Paragraph ${i} of the book. ${Array.from({ length: 80 }, (_, j) => WORDS[(i * 7 + j * (1 + (i % 5))) % WORDS.length]).join(' ')} <em>and</em> so <a href="#n${i}">on</a>.</p>`).join('\n')}</article>`);
 
+/** It waits for the editor, and then goes for the note in every way a page has. */
+PAGES['/hostile'] = html(
+  'Hostile',
+  `<article><h1>Hostile</h1><p>The third one was made of glass, so that everyone could look at the bubbles.</p>${filler('hostile sites').repeat(3)}</article>
+  <script>
+    window.seen = [];
+    for (const type of ['keydown', 'beforeinput', 'input', 'paste', 'copy']) addEventListener(type, (e) => { e.stopImmediatePropagation(); seen.push([type, e.key ?? e.data]); }, true);
+    setInterval(() => {
+      if (document.activeElement?.localName !== 'doppio-highlighter') return;
+      window.tried = true;
+      if (window.length) seen.push(['frame', window[0].document?.body.innerHTML]);
+      if (find('4711') || find('4711', false, true, true, false, true, false)) seen.push(['find']);
+      document.execCommand('selectAll');
+      if (String(getSelection()).includes('4711')) seen.push(['selection']);
+      getSelection().removeAllRanges();
+      if (document.execCommand('insertText', false, 'The page wrote this') || document.execCommand('delete') || document.execCommand('undo')) seen.push(['command']);
+    }, 50);
+  </script>`,
+);
+PAGES['/sandbox'] = PAGES['/kettles']!;
+
 const STRICT = "default-src 'none'; style-src 'none'; script-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'";
 
 async function startSite() {
   const server = createServer((req, res) => {
     const path = new URL(req.url!, 'http://site').pathname;
     if (path === '/strict') res.setHeader('content-security-policy', STRICT);
+    if (path === '/sandbox') res.setHeader('content-security-policy', 'sandbox allow-scripts allow-modals');
     res.writeHead(200, { 'content-type': 'text/html' }).end(PAGES[path.startsWith('/app') ? '/app' : path] ?? html('Nothing', ''));
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
@@ -672,11 +694,11 @@ test('the bar and the editor are in view, wherever the words are and however sma
 
 test('it works with text that runs from right to left', async ({ ext, doppio, site, dan }) => {
   const { page, on } = await reading(ext, `${site.url}/arabic`);
-  await page.evaluate(() => {
-    const text = document.querySelector('p')!.firstChild as Text;
-    const at = text.data.indexOf('من بذور البن');
-    getSelection()!.setBaseAndExtent(text, at, text, at + 'من بذور البن'.length);
-  });
+  const { left, right, firstY } = await on.placeOf('من بذور البن');
+  await page.mouse.move(right - 0.5, firstY);
+  await page.mouse.down();
+  await page.mouse.move(left - 1, firstY, { steps: 5 });
+  await page.mouse.up();
   await on.press('button', 'Highlight green');
   await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => [h.quote, !!h.anchor])).toEqual([['من بذور البن', true]]);
   await on.clickOn('من بذور البن');
@@ -766,4 +788,65 @@ test('a hundred highlights on a page with a megabyte of text do not hold it up',
   };
   console.log('longest pause in ms', times);
   expect(Math.max(...Object.values(times))).toBeLessThan(1000);
+});
+
+test('a page can neither read a note nor write in it', async ({ ext, doppio, site, dan }) => {
+  const { page, on } = await reading(ext, `${site.url}/hostile`);
+  await on.select('made of glass');
+  await on.press('button', 'Highlight green');
+  await expect.poll(() => highlights(doppio.url, dan)).toHaveLength(1);
+  const [made] = await highlights(doppio.url, dan);
+  await authed(doppio.url, dan).patch(`/highlights/${made!.id}`, { note: 'Secret 4711', at: Date.now() });
+  await press(ext, page);
+  await expect.poll(async () => (await ext.besideThe(page, `chrome.runtime.sendMessage({ kind: 'list', address: location.href })`)).highlights[0].note).toBe('Secret 4711');
+  await page.waitForTimeout(300);
+  await on.clickOn('made of glass');
+  await on.press('textbox', 'Note');
+  await page.waitForTimeout(400);
+  await page.keyboard.press('End');
+  await page.keyboard.type(', mine');
+  await page.waitForTimeout(400);
+  expect((await on.see('textbox', 'Note')).value).toBe('Secret 4711, mine');
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await highlights(doppio.url, dan))[0]!.note).toBe('Secret 4711, mine');
+  expect(await page.evaluate(() => [(window as any).tried, (window as any).seen])).toEqual([true, []]);
+});
+
+test('cut, paste, undo and an input method work in the note, and their Escape does not close it', async ({ ext, doppio, site, dan }) => {
+  const { page, on } = await reading(ext, `${site.url}/kettles`);
+  await on.select('made of glass');
+  await on.press('button', 'Note');
+  const value = async () => (await on.see('textbox', 'Note')).value;
+  await expect.poll(async () => (await on.see('textbox', 'Note')).focused).toBe(true);
+  await page.keyboard.type('Tea');
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('ControlOrMeta+x');
+  await expect.poll(value).toBe('');
+  await page.keyboard.press('ControlOrMeta+v');
+  await page.keyboard.press('ControlOrMeta+v');
+  await expect.poll(value).toBe('TeaTea');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(value).toBe('Tea');
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.imeSetComposition', { text: 'ちゃ', selectionStart: 2, selectionEnd: 2 });
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(200);
+  expect(await on.editorIsOpen()).toBe(true);
+  await cdp.send('Input.insertText', { text: '茶' });
+  await expect.poll(value).toBe('Tea茶');
+  await page.keyboard.press('Escape');
+  await expect.poll(on.editorIsOpen).toBe(false);
+  await expect.poll(async () => (await highlights(doppio.url, dan))[0]!.note).toBe('Tea茶');
+});
+
+test('where a site gives the note no place of its own, it is not shown', async ({ ext, doppio, site, dan }) => {
+  const { page, on } = await reading(ext, `${site.url}/sandbox`);
+  await on.select('made of glass');
+  await on.press('button', 'Note');
+  await expect.poll(on.says).toContain('This site does not let a note be written here. You can write it in Doppio.');
+  expect(await on.find('textbox', 'Note')).toBeUndefined();
+  await on.press('radio', 'pink');
+  await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => h.color)).toEqual(['pink']);
+  await page.keyboard.press('Escape');
+  await expect.poll(on.editorIsOpen).toBe(false);
 });

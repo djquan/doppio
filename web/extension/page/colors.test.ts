@@ -12,7 +12,7 @@ const dark = inBlock(tokens, ":root[data-theme='dark']");
 
 it('the highlighter has the colors of the app', () => {
   const css = read('./highlighter.css');
-  const [own, ownDark] = [inBlock(css, ':host'), inBlock(css.slice(css.indexOf('@media')), ':host')];
+  const [own, ownDark] = [inBlock(css, ':host, :root'), inBlock(css.slice(css.indexOf('@media')), ':host, :root')];
   expect(Object.keys(own).length).toBeGreaterThan(10);
   expect(Object.keys(ownDark)).toEqual(Object.keys(own));
   expect(light).toMatchObject(own);

@@ -16,8 +16,11 @@ interface Seen {
 export async function highlighterOn(page: Page) {
   const cdp = await page.context().newCDPSession(page);
   const all = async (): Promise<Seen[]> => {
-    const { nodes } = await cdp.send('Accessibility.getFullAXTree');
-    return nodes
+    // The note is in a frame of its own.
+    const { frameTree } = await cdp.send('Page.getFrameTree');
+    const trees = [frameTree, ...(frameTree.childFrames ?? [])].map(({ frame }) => cdp.send('Accessibility.getFullAXTree', { frameId: frame.id }).catch(() => ({ nodes: [] })));
+    return (await Promise.all(trees))
+      .flatMap(({ nodes }) => nodes)
       .filter((n) => !n.ignored && n.backendDOMNodeId)
       .map((n) => {
         const is = (name: string) => n.properties?.find((p) => p.name === name)?.value.value;

@@ -125,9 +125,15 @@ pub fn excerpt(text: &str) -> String {
     )
 }
 
-/// The first words of a body, with its blocks kept apart where `Body::text` runs them together.
+/// The text of a body, with its blocks kept apart where `Body::text` runs them together.
+pub fn paragraphs(html: &str) -> String {
+    let text = Document::fragment(html).formatted_text();
+    text.trim().to_owned()
+}
+
+/// The first words of a body.
 pub fn excerpt_of(body: &Body) -> String {
-    excerpt(&Document::fragment(body.html.as_str()).formatted_text())
+    excerpt(&paragraphs(&body.html))
 }
 
 // ---- the sanitizer ----

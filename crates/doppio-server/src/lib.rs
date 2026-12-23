@@ -12,6 +12,7 @@ pub mod extract;
 pub mod fetch;
 pub mod health;
 pub mod http;
+mod mcp;
 pub mod parser;
 pub mod store;
 #[cfg(feature = "test-support")]

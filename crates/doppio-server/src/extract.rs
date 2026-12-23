@@ -147,6 +147,7 @@ enum Job {
     Fragment {
         base: Option<Url>,
     },
+    Paragraphs,
     Feed {
         url: Url,
         /// The fingerprints of the entries that are stored. An unchanged entry costs nothing.
@@ -177,6 +178,7 @@ pub fn answer_one() -> std::io::Result<()> {
             Job::Fragment { base } => {
                 serde_json::to_vec(&fragment(&html(), base.as_ref(), &images))
             }
+            Job::Paragraphs => serde_json::to_vec(&article::paragraphs(&html())),
             Job::Feed { url, known, bodies } => {
                 serde_json::to_vec(&prepare_feed(input, &url, &known, bodies, &images))
             }
@@ -240,6 +242,11 @@ impl Extractor {
     /// A body that is already just the readable part, such as what a client sends or a stub.
     pub async fn fragment(&self, html: &str, base: Option<Url>) -> Option<PageBody> {
         self.run(Job::Fragment { base }, html.as_bytes()).await
+    }
+
+    /// The text of a stored body, with its blocks kept apart.
+    pub async fn paragraphs(&self, html: &str) -> Option<String> {
+        self.run(Job::Paragraphs, html.as_bytes()).await
     }
 
     /// The feed, with its entries that are not in `known`. If the parser gives no answer, only

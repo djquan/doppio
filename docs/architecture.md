@@ -12,9 +12,11 @@ flowchart LR
         Web[Web app, installable]
         Extension[Chrome extension]
         Later[Apps, later]
+        Assistant[AI assistant, with a token]
     end
     subgraph doppio process
         API["/api/v1, described by openapi.json"]
+        MCP["/mcp, tools for an AI assistant"]
         Work[Pollers and importers]
         Ingest[doppio-ingest: parse, extract, sanitize, anchor]
         Store[Store, one writer]
@@ -24,7 +26,9 @@ flowchart LR
     Web <--> API
     Extension --> API
     Later <-.-> API
+    Assistant --> MCP
     API --> Store
+    MCP --> Store
     Work --> Ingest
     Work --> Store
     Work --> Net
@@ -34,7 +38,7 @@ flowchart LR
 | Part | Owns | Does not own |
 | --- | --- | --- |
 | `crates/doppio-ingest` | Feed parsing, feed discovery, article extraction, sanitizing, the canonical text, anchoring, OPML. Pure functions | Any IO |
-| `crates/doppio-server` | The `doppio` binary: HTTP API, auth, store, fetching, polling, OPML import, the image proxy, serving the built web app | Parsing rules |
+| `crates/doppio-server` | The `doppio` binary: HTTP API, the tools for assistants, auth, store, fetching, polling, OPML import, the image proxy, serving the built web app | Parsing rules |
 | `web` | The web app: local replica, outbox, sync engine, UI | Any rule the server does not also enforce |
 | `web/extension` | The Chrome extension: takes the open page and saves it with an API token. Built into a zip that the server serves with the web app | Extraction. It sends the page and the server reads it. It has no offline copy and no outbox |
 
@@ -147,6 +151,27 @@ All paths are under `/api/v1`. Times are integer milliseconds since the Unix epo
 | `GET /opml`, `POST /opml` | Export, import |
 | `GET /search` | Full text over documents and highlights |
 | `GET /images/{signature}/{url}` | Image proxy |
+
+## Assistants
+
+`POST /mcp` lets an AI assistant such as Claude use a person's library. It speaks the Model Context Protocol over HTTP, with an API token. The protocol is small enough here that no library is used for it. `src/mcp/protocol.rs` is all of it.
+
+- **Private.** The endpoint is as reachable as the rest of the server and no more. There is no OAuth and no public address, so an assistant must run on a device that reaches the server, such as Claude Code or Codex on a laptop. Connectors that call from a company's cloud, such as those of claude.ai, cannot use it.
+- **Who may ask.** Only a bearer token counts, and cookies are ignored. A request with an `Origin` header comes from a web page and gets a 403, which also stops a page that points its own name at this server.
+- **Versions.** It serves `2026-07-28`, where every request says its version, and `2025-11-25` and `2025-06-18`, which begin with `initialize`. Codex 0.174 knows only the older kind. The server remembers nothing between requests, so there is no session, no stream (`GET` is a 405) and no notification.
+- **Results** are one text block of JSON of at most 40,000 bytes, which is below what Claude Code cuts. A list that would be longer ends early with a `next`. A long title, quote or note is cut and says how much is missing. The text of an article comes in pages of up to 20,000 bytes with blank lines between its paragraphs, which the canonical text does not have. It is made by the same guarded process that parses pages. A cursor into an article names the body it belongs to, and is refused once the article has another one.
+- **Limits.** A person has 120 calls a minute, over all their tokens. What went wrong with a call is told in its result, where the model reads it.
+- **Logs** have the name of a known tool, the kind of failure and the time. They never have arguments, results or the name of a tool that does not exist.
+
+| Tool | Does |
+| --- | --- |
+| `search_library` | Finds articles and highlights by words, 10 or up to 25 |
+| `list_articles` | Lists by place, feed, tag and whether opened, 20 or up to 50 a page |
+| `read_article` | The text, a page at a time |
+| `list_highlights` | Lists by article and tag, 20 or up to 50 a page |
+| `list_feeds` | What the person follows, 100 a page |
+
+Article text is written by strangers, and some of it is written to give orders to the assistant that reads it. The server tells the assistant that this text is material and not instructions, but a model may still be fooled.
 
 ## Search
 

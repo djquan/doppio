@@ -16,6 +16,7 @@ use crate::auth::{ATTEMPT_WINDOW, Hasher, RateLimiter, hash_secret, random_secre
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::http;
+use crate::mcp;
 use crate::store::{self, Store};
 use crate::work::{Runtime, Work};
 
@@ -36,6 +37,7 @@ pub struct Shared {
     pub login_by_user: RateLimiter,
     pub login_by_address: RateLimiter,
     pub invites_by_address: RateLimiter,
+    pub tool_calls_by_user: RateLimiter,
     setup_token: Mutex<Option<[u8; 32]>>,
 }
 
@@ -57,6 +59,7 @@ impl AppState {
             login_by_user: RateLimiter::new(LOGIN_FAILURES_PER_USER, ATTEMPT_WINDOW),
             login_by_address: RateLimiter::new(LOGIN_FAILURES_PER_ADDRESS, ATTEMPT_WINDOW),
             invites_by_address: RateLimiter::new(INVITE_FAILURES_PER_ADDRESS, ATTEMPT_WINDOW),
+            tool_calls_by_user: RateLimiter::new(mcp::CALLS_PER_WINDOW, mcp::CALL_WINDOW),
             setup_token: Mutex::new(setup_token.map(hash_secret)),
         })))
     }
@@ -84,7 +87,8 @@ pub fn router(state: AppState) -> Router {
         Some(dir) => crate::web::router(dir),
         None => Router::new().fallback(|| async { Error::not_found() }),
     };
-    api.fallback_service(rest)
+    api.merge(mcp::router())
+        .fallback_service(rest)
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(from_fn(http::log_requests))
         .layer(from_fn(http::security_headers))

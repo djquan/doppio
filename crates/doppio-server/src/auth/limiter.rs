@@ -6,7 +6,8 @@ use crate::error::{Error, Result};
 
 const MAX_KEYS: usize = 10_000;
 
-/// Counts failures per key inside a sliding window.
+/// Counts attempts per key inside a sliding window. A login takes back the ones that were right,
+/// so what is left are failures.
 pub struct RateLimiter {
     max: usize,
     window: Duration,

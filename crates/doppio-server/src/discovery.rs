@@ -47,11 +47,7 @@ async fn probe(work: &Work, url: &Url) -> Result<Probe> {
     }
     let final_url = fetched.url.clone();
     let text = decode_text(&fetched.body, fetched.content_type.as_deref());
-    match work
-        .extractor()
-        .feed_title(&fetched.body, final_url.clone())
-        .await
-    {
+    match work.extractor().feed_title(&fetched).await {
         Ok(title) => Ok(Probe::Feed(final_url, title)),
         Err(NotAFeed::WebPage | NotAFeed::Unreadable) => Ok(Probe::Page(final_url, text)),
     }
@@ -136,11 +132,7 @@ pub async fn fetch_new_feed(work: &Work, url: &Url) -> Result<NewFeed> {
         .as_ref()
         .and_then(|moved| normalize_url(moved.as_str()))
         .unwrap_or_else(|| url.clone());
-    let parsed = match work
-        .extractor()
-        .feed(&fetched.body, &fetched.url, HashMap::new())
-        .await
-    {
+    let parsed = match work.extractor().feed(&fetched, HashMap::new()).await {
         Ok(parsed) => parsed,
         Err(NotAFeed::WebPage) => {
             return Err(Error::invalid(

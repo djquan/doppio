@@ -8,6 +8,7 @@ use std::sync::Arc;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use doppio_ingest::article::{self, ImageRewriter};
+use doppio_ingest::charset::feed_bytes;
 use doppio_ingest::epub::{self, EpubError};
 use doppio_ingest::feed::{self, FeedError};
 use doppio_ingest::mail;
@@ -20,7 +21,7 @@ use tokio::sync::Semaphore;
 use url::Url;
 
 use crate::api::PREFIX;
-use crate::fetch::page_url;
+use crate::fetch::{Fetched, page_url};
 use crate::files::{FileImage, FileKind, Shown};
 use crate::parser::{self, MARKUP, PICTURE, Parser, WHOLE_FILE};
 use crate::store::{PageBody, PreparedEntry, PreparedMail};
@@ -189,12 +190,14 @@ enum Job {
     Paragraphs,
     Feed {
         url: Url,
+        content_type: Option<String>,
         /// The fingerprints of the entries that are stored. An unchanged entry costs nothing.
         known: HashMap<String, Vec<u8>>,
         bodies: bool,
     },
     FeedTitle {
         url: Url,
+        content_type: Option<String>,
     },
     FeedLinks {
         url: Url,
@@ -238,14 +241,20 @@ pub fn answer_one() -> std::io::Result<()> {
                 serde_json::to_vec(&body)
             }
             Job::Paragraphs => serde_json::to_vec(&article::paragraphs(&html())),
-            Job::Feed { url, known, bodies } => {
-                let feed = prepare_feed(input, &url, &known, bodies, &images);
+            Job::Feed {
+                url,
+                content_type,
+                known,
+                bodies,
+            } => {
+                let input = feed_bytes(input, content_type.as_deref());
+                let feed = prepare_feed(&input, &url, &known, bodies, &images);
                 let entries = feed.iter().flat_map(|feed| &feed.entries);
                 within_bounds(entries.map(|entry| &entry.html))?;
                 serde_json::to_vec(&feed)
             }
-            Job::FeedTitle { url } => serde_json::to_vec(
-                &feed::parse_headlines(input, &url)
+            Job::FeedTitle { url, content_type } => serde_json::to_vec(
+                &feed::parse_headlines(&feed_bytes(input, content_type.as_deref()), &url)
                     .map(|feed| feed.title)
                     .map_err(NotAFeed::from),
             ),
@@ -370,12 +379,13 @@ impl Extractor {
     /// fetched instead.
     pub async fn feed(
         &self,
-        bytes: &[u8],
-        url: &Url,
+        fetched: &Fetched,
         known: HashMap<String, Vec<u8>>,
     ) -> Result<PreparedFeed, NotAFeed> {
+        let bytes = &fetched.body;
         let job = |bodies, known| Job::Feed {
-            url: url.clone(),
+            url: fetched.url.clone(),
+            content_type: fetched.content_type.clone(),
             known,
             bodies,
         };
@@ -388,8 +398,12 @@ impl Extractor {
     }
 
     /// The title of the feed, if this is one.
-    pub async fn feed_title(&self, bytes: &[u8], url: Url) -> Result<Option<String>, NotAFeed> {
-        self.run(Job::FeedTitle { url }, bytes)
+    pub async fn feed_title(&self, fetched: &Fetched) -> Result<Option<String>, NotAFeed> {
+        let job = Job::FeedTitle {
+            url: fetched.url.clone(),
+            content_type: fetched.content_type.clone(),
+        };
+        self.run(job, &fetched.body)
             .await
             .unwrap_or(Err(NotAFeed::Unreadable))
     }

@@ -1267,6 +1267,36 @@ async fn short_links_to_a_long_address_do_not_fill_the_database() {
 }
 
 #[tokio::test]
+async fn a_feed_whose_charset_only_the_header_names_is_read_by_it() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    let feed = |title: &[u8]| {
+        let (start, end) = (
+            &b"<rss version=\"2.0\"><channel><title>Caf\xe9</title><item><guid>g</guid><title>"[..],
+            &b"</title><description>x</description></item></channel></rss>"[..],
+        );
+        let kind = "application/rss+xml; charset=ISO-8859-1";
+        Route::new(200, kind, [start, title, end].concat())
+    };
+    origin.set("/feed", feed(b"cr\xe8me"));
+    let url = origin.url("/feed");
+    let found = alice
+        .post("/subscriptions/discover", &json!({"url": url}))
+        .await;
+    assert_eq!(found.json[0]["title"], "Caf\u{e9}");
+    let (_, followed) = subscribe(&alice, &url).await;
+    assert_eq!(followed["title"], "Caf\u{e9}");
+    let title = async || documents(&alice, "?location=feed").await[0]["title"].clone();
+    assert_eq!(title().await, "cr\u{e8}me");
+
+    origin.set("/feed", feed(b"br\xfbl\xe9e"));
+    server.advance(2 * HOUR);
+    server.settle().await;
+    assert_eq!(title().await, "br\u{fb}l\u{e9}e");
+}
+
+#[tokio::test]
 async fn a_feed_that_is_too_much_for_a_while_loses_no_article_and_is_read_again_in_full() {
     let server = TestServer::start().await;
     let origin = Origin::start().await;

@@ -185,7 +185,7 @@ impl Work {
                 };
                 let parsed = match self
                     .extractor()
-                    .feed(&fetched.body, &fetched.url, stored.fingerprints)
+                    .feed(&fetched, stored.fingerprints)
                     .await
                 {
                     Ok(parsed) => parsed,

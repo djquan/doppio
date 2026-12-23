@@ -1,6 +1,8 @@
-//! Turning the bytes of a page into text.
+//! Turning the bytes of a page or a feed into text.
 
-use encoding_rs::{Encoding, UTF_8};
+use std::borrow::Cow;
+
+use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE};
 
 const SNIFF_BYTES: usize = 4096;
 
@@ -10,10 +12,40 @@ pub fn decode_text(bytes: &[u8], content_type: Option<&str>) -> String {
     let encoding = Encoding::for_bom(bytes)
         .map(|(encoding, _)| encoding)
         .or_else(|| content_type.and_then(charset_of_header))
-        .or_else(|| charset_of_declaration(bytes))
-        .or_else(|| charset_after(b"charset", bytes))
+        .or_else(|| {
+            declaration(bytes)
+                .and_then(|text| charset_after(b"encoding", text))
+                .or_else(|| charset_of_meta(bytes))
+                .map(|says| if is_utf16(says) { UTF_8 } else { says })
+        })
         .unwrap_or(UTF_8);
     encoding.decode(bytes).0.into_owned()
+}
+
+/// A feed as its parser can read it. The parser goes by a byte order mark and the XML declaration.
+/// What is left are feeds that only the `Content-Type` header describes. Many servers send one
+/// that is wrong, so it counts only when the bytes are not UTF-8.
+pub fn feed_bytes<'b>(bytes: &'b [u8], content_type: Option<&str>) -> Cow<'b, [u8]> {
+    if Encoding::for_bom(bytes).is_some() {
+        return bytes.into();
+    }
+    if let Some(text) = declaration(bytes)
+        && let Some(says) = charset_after(b"encoding", text)
+    {
+        let start = if is_utf16(says) { text.len() } else { 0 };
+        return bytes[start..].into();
+    }
+    match content_type.and_then(charset_of_header) {
+        Some(encoding) if std::str::from_utf8(bytes).is_err() => {
+            encoding.decode(bytes).0.into_owned().into_bytes().into()
+        }
+        _ => bytes.into(),
+    }
+}
+
+/// A label that could be read as ASCII is not in UTF-16.
+fn is_utf16(says: &'static Encoding) -> bool {
+    says == UTF_16LE || says == UTF_16BE
 }
 
 fn charset_of_header(content_type: &str) -> Option<&'static Encoding> {
@@ -26,15 +58,32 @@ fn charset_of_header(content_type: &str) -> Option<&'static Encoding> {
     })
 }
 
-fn charset_of_declaration(bytes: &[u8]) -> Option<&'static Encoding> {
-    let rest = bytes.strip_prefix(b"<?xml")?;
-    charset_after(b"encoding", &rest[..find(rest, b"?>")?])
+/// The XML declaration at the start.
+fn declaration(bytes: &[u8]) -> Option<&[u8]> {
+    let head = &bytes[..bytes.len().min(SNIFF_BYTES)];
+    let end = find(head, b"?>").filter(|_| head.starts_with(b"<?xml"))?;
+    Some(&head[..end + 2])
 }
 
-/// What stands after `word` and an equals sign near the top.
-fn charset_after(word: &[u8], bytes: &[u8]) -> Option<&'static Encoding> {
-    let head = &bytes[..bytes.len().min(SNIFF_BYTES)];
-    let lower: Vec<u8> = head.iter().map(u8::to_ascii_lowercase).collect();
+fn charset_of_meta(bytes: &[u8]) -> Option<&'static Encoding> {
+    let head = bytes[..bytes.len().min(SNIFF_BYTES)].to_ascii_lowercase();
+    let mut rest = head.as_slice();
+    while let Some(at) = find(rest, b"<meta") {
+        rest = &rest[at + 5..];
+        let tag = &rest[..find(rest, b">").unwrap_or(rest.len())];
+        if tag.starts_with(b"/") || tag.first().is_some_and(u8::is_ascii_whitespace) {
+            let charset = charset_after(b"charset", tag);
+            if charset.is_some() {
+                return charset;
+            }
+        }
+    }
+    None
+}
+
+/// What stands after `word` and an equals sign.
+fn charset_after(word: &[u8], text: &[u8]) -> Option<&'static Encoding> {
+    let lower = text.to_ascii_lowercase();
     let mut from = 0;
     while let Some(found) = find(&lower[from..], word) {
         let mut at = from + found + word.len();
@@ -96,6 +145,55 @@ mod tests {
         assert!(decode_text(bytes, None).contains("caf\u{e9}"));
         let nothing = "<?xml version='1.0'?><p>encoding=latin1 caf\u{e9}";
         assert!(decode_text(nothing.as_bytes(), None).ends_with("caf\u{e9}"));
+    }
+
+    #[test]
+    fn a_page_whose_ascii_can_be_read_is_not_utf16_whatever_it_says() {
+        for start in [
+            "<?xml version='1.0' encoding='utf-16'?><p>",
+            "<meta charset=utf-16>",
+            "<meta http-equiv=content-type content='text/html; charset=utf-16le'>",
+        ] {
+            let page = format!("{start}caf\u{e9}");
+            assert_eq!(decode_text(page.as_bytes(), None), page);
+        }
+    }
+
+    #[test]
+    fn only_a_meta_tag_names_the_charset_of_a_page() {
+        for start in [
+            "<script src=a.js charset=iso-8859-1></script><meta charset=utf-8>",
+            "<link charset=iso-8859-1><metadata charset=iso-8859-1>",
+        ] {
+            let page = format!("{start}caf\u{e9}");
+            assert_eq!(decode_text(page.as_bytes(), None), page);
+        }
+    }
+
+    #[test]
+    fn a_feed_that_says_nothing_is_read_by_its_header_unless_it_is_utf8() {
+        let latin1 = Some("application/rss+xml; charset=iso-8859-1");
+        assert_eq!(
+            *feed_bytes(b"<rss>caf\xe9", latin1),
+            *"<rss>caf\u{e9}".as_bytes()
+        );
+        for feed in [
+            "<rss>caf\u{e9}".as_bytes(),
+            b"\xef\xbb\xbf<rss>caf\xe9",
+            b"<?xml version='1.0' encoding='windows-1252'?><rss>caf\xe9",
+        ] {
+            assert_eq!(*feed_bytes(feed, latin1), *feed);
+        }
+        assert_eq!(*feed_bytes(b"<rss>caf\xe9", None), *b"<rss>caf\xe9");
+    }
+
+    #[test]
+    fn a_feed_loses_a_declaration_that_cannot_be_true() {
+        let feed = "<?xml version='1.0' encoding='utf-16'?><rss>caf\u{e9}";
+        assert_eq!(
+            *feed_bytes(feed.as_bytes(), None),
+            *"<rss>caf\u{e9}".as_bytes()
+        );
     }
 
     #[test]

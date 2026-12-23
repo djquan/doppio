@@ -352,6 +352,7 @@
     detour = null;
     setBlock(null, 'mouse');
     awaited = onPage = at;
+    line = null;
     asPages = !asPages;
     await tick();
     arrive();
@@ -574,7 +575,7 @@
     const box = focusedBlock?.getBoundingClientRect();
     const page = innerHeight * 0.6;
     if (box && box.height > page && (delta > 0 ? box.bottom > innerHeight : box.top < 0)) return scrollBy(0, delta * page);
-    const next = blocks[focusedBlock ? blocks.indexOf(focusedBlock) + delta : 0];
+    const next = paged ? undefined : blocks[focusedBlock ? blocks.indexOf(focusedBlock) + delta : 0];
     if (!next) return scrollBy(0, delta * page);
     setBlock(next, 'key');
     (next as HTMLElement).tabIndex = -1;

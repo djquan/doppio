@@ -109,6 +109,38 @@ test('changing between text and pages keeps the place, and the choice stays', as
   await expect(pagesButton(page)).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('the pages open at the line the person was at, also when they were open before', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await saveFiles(page, paper());
+  await open(page, PAPER);
+  const words = 'Words are cut as well.';
+  const paragraph = page.locator('.prose p', { hasText: words });
+  for (let time = 0; time < 2; time++) {
+    await paragraph.evaluate((p) => scrollBy(0, p.getBoundingClientRect().top - innerHeight / 3));
+    await page.waitForTimeout(300);
+    await page.keyboard.press('o');
+    await expect(page.getByLabel('Page 1 of 2')).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(Math.abs((await topOf(page, '.line', words))! - page.viewportSize()!.height / 3)).toBeLessThan(20);
+    await page.keyboard.press('o');
+    await expect(paragraph).toBeVisible();
+  }
+});
+
+test('the arrow keys scroll the pages, and do not pick a paragraph that nobody sees', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await saveFiles(page, paper());
+  await open(page, PAPER);
+  await pagesButton(page).click();
+  await expect(page.getByLabel('Page 1 of 2')).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(() => scrolled(page)).toBeGreaterThan(200);
+  await page.keyboard.press('h');
+  await expect(page.getByText('Select some text on the page first.')).toBeVisible();
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(() => scrolled(page)).toBe(0);
+});
+
 test('a scan is shown as pages and says why there is no text', async ({ page, doppio }) => {
   await setupThroughTheUi(page, doppio);
   await saveFiles(page, scan());

@@ -1,5 +1,6 @@
 //! Fetching the page behind a saved address or a teaser.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use percent_encoding::percent_decode_str;
@@ -7,6 +8,7 @@ use url::Url;
 
 use super::{FileFailure, Work};
 use crate::api::types::Millis;
+use crate::error::Error;
 use crate::extract::PageAnswer;
 use crate::fetch::{Conditional, Fetched, Kind, host_of};
 use crate::files::{FileKind, KeptFile, original_at};
@@ -149,22 +151,24 @@ impl Work {
 
     /// The address leads to a PDF or an EPUB.
     async fn fetched_file(&self, job: &PageJob, fetched: &Fetched, now: Millis) -> PageOutcome {
-        let kept = async {
+        let outcome = async {
             let mut incoming = self.files().incoming().await?;
             incoming.write(&fetched.body).await?;
-            self.files().keep(incoming).await
+            let Some(arrived) = incoming.finish().await? else {
+                return Ok(self.retry_or_fail(job, None, false, now));
+            };
+            let (path, file) = (arrived.path().to_owned(), arrived.file.clone());
+            let name = name_in(&fetched.url);
+            let outcome = self.file_outcome(job, path, file, name, now).await;
+            if let PageOutcome::File(_) = outcome {
+                self.files().keep(arrived).await?;
+            }
+            Ok::<_, Error>(outcome)
         };
-        match kept.await {
-            Ok(Some(file)) => {
-                self.file_outcome(job, file, name_in(&fetched.url), now)
-                    .await
-            }
-            Ok(None) => self.retry_or_fail(job, None, false, now),
-            Err(err) => {
-                tracing::error!(%err, "a fetched file could not be stored");
-                self.retry_or_fail(job, None, true, now)
-            }
-        }
+        outcome.await.unwrap_or_else(|err| {
+            tracing::error!(%err, "a fetched file could not be stored");
+            self.retry_or_fail(job, None, true, now)
+        })
     }
 
     /// Reads again the file that a document was read from.
@@ -180,7 +184,8 @@ impl Work {
             .await;
         match found {
             Ok(Some((file, name))) if file.sha256 == wanted && self.files().has(&wanted) => {
-                self.file_outcome(job, file, name, now).await
+                let path = self.files().path(&wanted);
+                self.file_outcome(job, path, file, name, now).await
             }
             Ok(_) => self.retry_or_fail(job, None, false, now),
             Err(_) => self.retry_or_fail(job, None, true, now),
@@ -190,11 +195,12 @@ impl Work {
     async fn file_outcome(
         &self,
         job: &PageJob,
+        path: PathBuf,
         file: KeptFile,
         name: Option<String>,
         now: Millis,
     ) -> PageOutcome {
-        match self.read_file(file, name).await {
+        match self.read_file(path, file, name).await {
             Ok(file) => PageOutcome::File(Box::new(file)),
             Err(FileFailure::Problem(problem)) => {
                 tracing::info!(?problem, "a file could not be read");

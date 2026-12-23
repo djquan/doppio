@@ -23,7 +23,7 @@ use crate::app::AppState;
 use crate::auth::Auth;
 use crate::error::{Error, Result};
 use crate::extract::FileProblem;
-use crate::files::FileImage;
+use crate::files::{Arrived, FileImage};
 use crate::store;
 use crate::work::FileFailure;
 
@@ -84,14 +84,15 @@ async fn save_file(
         return Err(Error::not_found());
     }
 
-    let kept = receive(&app, request.into_body()).await?;
-    let sha256 = kept.sha256.clone();
+    let arrived = receive(&app, request.into_body()).await?;
+    let sha256 = arrived.file.sha256.clone();
     let known = app
         .store
         .read(move |conn| store::document_for_file(conn, user, id, &sha256))
         .await?;
     let now = app.work.clock().now();
     if let Some(known) = known {
+        let kept = app.work.files().keep(arrived).await?;
         let document = app
             .store
             .write(move |tx| {
@@ -103,7 +104,7 @@ async fn save_file(
     }
     let file = app
         .work
-        .read_file(kept, name)
+        .read_file(arrived.path().to_owned(), arrived.file.clone(), name)
         .await
         .map_err(|failure| match failure {
             FileFailure::Problem(FileProblem::Protected) => {
@@ -117,6 +118,7 @@ async fn save_file(
             }
             FileFailure::NoAnswer => Error::invalid("Reading this file took too long."),
         })?;
+    app.work.files().keep(arrived).await?;
     let input = store::FileInput {
         id,
         user,
@@ -136,7 +138,7 @@ async fn save_file(
     Ok((status, Json(document)))
 }
 
-async fn receive(app: &AppState, body: Body) -> Result<crate::files::KeptFile> {
+async fn receive(app: &AppState, body: Body) -> Result<Arrived> {
     let not_a_file = || Error::invalid("Doppio reads PDF and EPUB files. This is neither.");
     let mut incoming = app.work.files().incoming().await?;
     let mut chunks = body.into_data_stream();
@@ -150,11 +152,7 @@ async fn receive(app: &AppState, body: Body) -> Result<crate::files::KeptFile> {
             return Err(not_a_file());
         }
     }
-    app.work
-        .files()
-        .keep(incoming)
-        .await?
-        .ok_or_else(not_a_file)
+    incoming.finish().await?.ok_or_else(not_a_file)
 }
 
 fn too_large() -> Error {

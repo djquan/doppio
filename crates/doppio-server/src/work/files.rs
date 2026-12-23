@@ -1,5 +1,6 @@
 //! Reading stored files, taking pictures out of them, and keeping copies of them.
 
+use std::path::PathBuf;
 use std::sync::{Arc, PoisonError};
 
 use super::{DAY_MS, Image, ImageError, Work, has_passed};
@@ -28,10 +29,10 @@ impl Work {
 
     pub async fn read_file(
         &self,
+        path: PathBuf,
         file: KeptFile,
         name: Option<String>,
     ) -> std::result::Result<FileBody, FileFailure> {
-        let path = self.files().path(&file.sha256);
         let read = self
             .extractor()
             .file(path, file.kind, file.sha256.clone())

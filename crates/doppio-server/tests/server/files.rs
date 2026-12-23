@@ -285,6 +285,10 @@ async fn a_file_that_cannot_be_read_is_refused_in_words_and_leaves_no_document()
     let list = alice.get("/documents").await.json;
     assert!(list["documents"].as_array().unwrap().is_empty());
     assert!(stored(&server.dir.join("files/arriving")).is_empty());
+    assert!(
+        stored(&server.dir.join("files")).is_empty(),
+        "nothing is kept"
+    );
 
     outlast_the_files(&server).await;
     assert_eq!(on_disk(&server), (0, 0), "what was refused goes too");

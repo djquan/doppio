@@ -86,9 +86,18 @@ struct Shelf {
     copied: Mutex<HashSet<String>>,
 }
 
-/// A file on its way in. Dropping it removes what has arrived.
+/// The place of a file that is not on the shelf yet. Dropping it removes the file.
+struct Arriving(PathBuf);
+
+impl Drop for Arriving {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// A file on its way in.
 pub struct Incoming {
-    path: PathBuf,
+    place: Arriving,
     file: tokio::fs::File,
     hash: Sha256,
     size: u64,
@@ -116,11 +125,37 @@ impl Incoming {
         let known = FileKind::of(&self.head).is_some();
         (known || self.head.len() == HEAD).then_some(known)
     }
+
+    /// The whole file, or `None` if it is neither a PDF nor an EPUB.
+    pub async fn finish(mut self) -> Result<Option<Arrived>> {
+        let Some(kind) = FileKind::of(&self.head) else {
+            return Ok(None);
+        };
+        let synced = async {
+            self.file.flush().await?;
+            self.file.sync_all().await
+        };
+        synced.await.map_err(|err| io_error("store a file", &err))?;
+        Ok(Some(Arrived {
+            file: KeptFile {
+                kind,
+                sha256: hex(&self.hash.finalize()),
+                size: i64::try_from(self.size).unwrap_or(i64::MAX),
+            },
+            place: self.place,
+        }))
+    }
 }
 
-impl Drop for Incoming {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+/// A file that is here as a whole and not on the shelf yet, because nobody has read it.
+pub struct Arrived {
+    pub file: KeptFile,
+    place: Arriving,
+}
+
+impl Arrived {
+    pub fn path(&self) -> &Path {
+        &self.place.0
     }
 }
 
@@ -161,7 +196,7 @@ impl FileShelf {
             .await
             .map_err(|err| io_error("store a file", &err))?;
         Ok(Incoming {
-            path,
+            place: Arriving(path),
             file,
             hash: Sha256::new(),
             size: 0,
@@ -169,33 +204,22 @@ impl FileShelf {
         })
     }
 
-    /// Gives the file its name, or `None` if it is neither a PDF nor an EPUB.
-    pub async fn keep(&self, mut incoming: Incoming) -> Result<Option<KeptFile>> {
-        let Some(kind) = FileKind::of(&incoming.head) else {
-            return Ok(None);
-        };
-        let kept = KeptFile {
-            kind,
-            sha256: hex(&incoming.hash.finalize_reset()),
-            size: i64::try_from(incoming.size).unwrap_or(i64::MAX),
-        };
-        let (to, sha256) = (self.path(&kept.sha256), kept.sha256.clone());
+    /// Puts a file on the shelf.
+    pub async fn keep(&self, arrived: Arrived) -> Result<KeptFile> {
         let shelf = Arc::clone(&self.0);
-        let placed = async {
-            incoming.file.flush().await?;
-            incoming.file.sync_all().await?;
-            tokio::task::spawn_blocking(move || {
-                let _placing = shelf.placing.lock().unwrap_or_else(PoisonError::into_inner);
-                // No row refers to it yet, so `sweep` must not count the days before.
-                shelf.set_needed(&sha256)?;
-                fs::rename(&incoming.path, &to)?;
-                fs::File::open(&shelf.dir)?.sync_all()
-            })
+        let placed = tokio::task::spawn_blocking(move || {
+            let _placing = shelf.placing.lock().unwrap_or_else(PoisonError::into_inner);
+            // No row refers to it yet, so `sweep` must not count the days before.
+            shelf.set_needed(&arrived.file.sha256)?;
+            fs::rename(arrived.path(), shelf.dir.join(&arrived.file.sha256))?;
+            fs::File::open(&shelf.dir)?.sync_all()?;
+            Ok(arrived.file)
+        });
+        placed
             .await
-            .map_err(io::Error::other)?
-        };
-        placed.await.map_err(|err| io_error("store a file", &err))?;
-        Ok(Some(kept))
+            .map_err(io::Error::other)
+            .flatten()
+            .map_err(|err| io_error("store a file", &err))
     }
 
     /// Copies the files that have no copy yet to the backups. Returns how many. One that cannot

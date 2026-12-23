@@ -1,35 +1,58 @@
 import type { Document, Highlight, SearchHit, SnippetPart } from '../api/types.ts';
 
+const WORD = '[\\p{L}\\p{N}]';
+const START = `(?<!${WORD})`;
+
+/** Without accents and capitals, as in the server's index. Every character keeps its place. */
+function fold(text: string): string {
+  const plain = (c: string) => {
+    const base = c.normalize('NFD').replace(/\p{M}/gu, '');
+    return base.length === c.length ? base : c;
+  };
+  return text.replace(/[^\0-\x7f]/gu, plain).toLowerCase();
+}
+
 export function terms(q: string): string[] {
-  return q.toLowerCase().split(/\s+/).filter(Boolean);
+  return fold(q.normalize('NFC')).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 }
 
 /** A short run of text around the first match, split so matches can be styled. */
-export function snippet(text: string, ts: string[], radius = 70): SnippetPart[] {
-  const lower = text.toLowerCase();
-  const first = ts.map((t) => lower.indexOf(t)).filter((i) => i >= 0).sort((a, b) => a - b)[0] ?? 0;
-  const from = Math.max(0, first - radius);
-  const to = Math.min(text.length, first + radius * 2);
-  const slice = text.slice(from, to);
-  const parts: SnippetPart[] = [];
-  const re = new RegExp(`(${ts.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') || '$^'})`, 'gi');
-  let last = 0;
-  for (const m of slice.matchAll(re)) {
-    if (m.index! > last) parts.push({ text: slice.slice(last, m.index), matched: false });
-    parts.push({ text: m[0], matched: true });
-    last = m.index! + m[0].length;
+export function snippet(source: string, ts: string[], radius = 70): SnippetPart[] {
+  const text = source.normalize('NFC');
+  const marks = ts.length ? [...fold(text).matchAll(new RegExp(`${START}(?:${ts.join('|')})${WORD}*`, 'gu'))] : [];
+  const first = marks[0]?.index ?? 0;
+  const firstEnd = first + (marks[0]?.[0].length ?? 0);
+  let from = Math.max(0, first - radius);
+  let to = Math.min(text.length, first + radius * 2);
+  // Whole words, if there is a gap to cut at.
+  if (from > 0) from += text.slice(from, first).search(/\s/) + 1;
+  if (to < text.length) {
+    const gap = text.lastIndexOf(' ', to);
+    to = gap > firstEnd ? gap : Math.max(to, firstEnd);
   }
-  if (last < slice.length) parts.push({ text: slice.slice(last), matched: false });
+  const parts: SnippetPart[] = [];
+  let last = from;
+  for (const { index, 0: { length } } of marks) {
+    if (index + length > to) break;
+    if (index > last) parts.push({ text: text.slice(last, index), matched: false });
+    parts.push({ text: text.slice(index, index + length), matched: true });
+    last = index + length;
+  }
+  if (last < to) parts.push({ text: text.slice(last, to), matched: false });
   if (from > 0) parts.unshift({ text: '…', matched: false });
   if (to < text.length) parts.push({ text: '…', matched: false });
   return parts;
 }
 
-/** The offline fallback: every word must appear in a title, excerpt or tag, or in a highlight's quote or note. */
+/** The offline fallback: every word must begin a word in a title, excerpt or tag, or in a highlight's quote or note. */
 export function scanLocal(docs: Document[], highlights: Highlight[], q: string, limit = 40): SearchHit[] {
   const ts = terms(q);
   if (ts.length === 0) return [];
-  const all = (s: string) => ts.every((t) => s.toLowerCase().includes(t));
+  const begins = ts.map((t) => new RegExp(START + t, 'u'));
+  const all = (s: string) => {
+    const text = fold(s.normalize('NFC'));
+    return begins.every((begin) => begin.test(text));
+  };
   const titles = new Map(docs.map((d) => [d.id, d.title]));
   const hits: SearchHit[] = [];
   for (const d of docs) {

@@ -17,6 +17,14 @@ describe('scanLocal', () => {
     expect(hits[1]).toMatchObject({ document_title: 'Tea' });
     expect(scanLocal(docs, hs, 'about tea')).toHaveLength(1);
   });
+  it('finds words by their start, as the server does, and not by what is inside them', () => {
+    expect(scanLocal(docs, hs, 'press')).toHaveLength(1);
+    expect(scanLocal(docs, hs, 'resso')).toEqual([]);
+  });
+  it('does not mind accents or punctuation', () => {
+    const cafe = [doc('3', 'Le Cafe\u0301, d\u2019apr\u00e8s moi')];
+    for (const q of ['cafe', 'CAF\u00c9', "d'apres", 'moi!']) expect(scanLocal(cafe, [], q), q).toHaveLength(1);
+  });
   it('returns nothing for an empty query', () => {
     expect(scanLocal(docs, hs, '  ')).toEqual([]);
   });
@@ -29,5 +37,21 @@ describe('snippet', () => {
     expect(parts.find((p) => p.matched)?.text).toBe('needle');
     expect(parts[0]!.text).toBe('…');
     expect(parts.at(-1)!.text).toBe('…');
+  });
+  it('marks whole words, and not the letters inside others', () => {
+    const parts = snippet('Pulled together, so that the pour is the\u0301 same as theirs', terms('the'));
+    expect(parts.filter((p) => p.matched).map((p) => p.text)).toEqual(['the', 'th\u00e9', 'theirs']);
+  });
+  it('cuts between words', () => {
+    const text = 'several words that go on '.repeat(12) + 'needle ' + 'and many more after it '.repeat(12);
+    const whole = snippet(text, terms('needle')).map((p) => p.text).join('');
+    const inner = whole.replace(/^…|…$/g, '');
+    expect(whole).toMatch(/^….*needle.*…$/);
+    expect(` ${text} `).toContain(` ${inner} `);
+  });
+  it('puts together to the text it came from', () => {
+    const text = 'Short, and all of it is there.';
+    expect(snippet(text, terms('all there')).map((p) => p.text).join('')).toBe(text);
+    expect(snippet(text, terms('absent'))).toEqual([{ text, matched: false }]);
   });
 });

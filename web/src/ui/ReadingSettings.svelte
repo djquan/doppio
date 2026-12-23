@@ -22,17 +22,17 @@
 
 <section>
   <h2>Theme</h2>
-  <Choices label="Theme" options={THEMES} value={prefs.current.theme} onpick={(theme) => setReading({ theme })} />
+  <Choices joined label="Theme" options={THEMES} value={prefs.current.theme} onpick={(theme) => setReading({ theme })} />
 </section>
 
 <section>
   <h2>Text size</h2>
-  <Choices label="Text size" options={SIZES} value={prefs.current.size} onpick={(size) => setReading({ size })} />
+  <Choices joined label="Text size" options={SIZES} value={prefs.current.size} onpick={(size) => setReading({ size })} />
 </section>
 
 <section>
   <h2>Line length</h2>
-  <Choices label="Line length" options={WIDTHS} value={prefs.current.width} onpick={(width) => setReading({ width })} />
+  <Choices joined label="Line length" options={WIDTHS} value={prefs.current.width} onpick={(width) => setReading({ width })} />
 </section>
 
 <section aria-label="Preview">
@@ -56,7 +56,7 @@
     </select>
   </label>
   <p class="hint">Doppio keeps your later list, your inbox and the newest unseen feed items, with their images. Articles with a highlight waiting to be sent are never removed.</p>
-  <p class="hint num">{stored} {stored === 1 ? 'article is' : 'articles are'} stored now.
+  <p class="hint">{stored} {stored === 1 ? 'article is' : 'articles are'} stored now.
     {#if persisted === false}The browser may clear this storage when space runs low. Installing Doppio to your home screen usually prevents that.{/if}
   </p>
 </section>

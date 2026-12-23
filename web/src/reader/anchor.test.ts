@@ -4,11 +4,13 @@ import {
   anchorFor,
   blockOf,
   blockSpan,
+  blocksOf,
   clearMarks,
   layoutMargin,
   paintMarks,
   resolveSpan,
   spanOfRange,
+  spansOf,
   textNodesOf,
 } from './anchor.ts';
 import { mulberry32 } from '../sync/testing/harness.ts';
@@ -205,6 +207,16 @@ describe('the block around a node', () => {
       expect(blockOf(el, from)).toBeNull();
       expect(blockSpan(el, from)).toBeNull();
     }
+  });
+});
+
+describe('the spans of all blocks', () => {
+  it('are the same as those of each block alone', () => {
+    const el = body('before<h2> A <i>title</i></h2> <ul><li>One <b>bold</b> word</li><li> <p>Two </p><p> </p></li></ul>between<blockquote><p>Three</p></blockquote><pre>\n4\n</pre>after');
+    const blocks = blocksOf(el);
+    expect(blocks.length).toBe(5);
+    expect(spansOf(el, blocks)).toEqual(blocks.map((b) => blockSpan(el, b)));
+    expect(spansOf(el, blocks).map((s) => el.textContent!.slice(s.start, s.end))).toEqual(['A title', 'One bold word', 'Two', 'Three', '4']);
   });
 });
 

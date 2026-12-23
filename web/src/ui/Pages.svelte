@@ -143,6 +143,9 @@
 
   /** What keeps its place on the screen when the width changes. */
   export const landmarks = (): Element[] => (root ? sheets() : []);
+  export const tops = (): Map<string, number | null> => new Map(placements.map((p) => [p.id, topOf(p.start)]));
+  /** Paragraphs cannot be told apart here. */
+  export const step = (delta: 1 | -1): void => scrollBy(0, delta * innerHeight * 0.6);
 </script>
 
 <div class="pages" bind:this={root} style:--fit={wide / WIDE}>

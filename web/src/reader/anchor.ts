@@ -181,6 +181,20 @@ export function blocksOf(container: Element): Element[] {
   return Array.from(container.querySelectorAll(BLOCKS)).filter((el) => !el.querySelector(BLOCKS) && (el.textContent ?? '').trim());
 }
 
+/** The spans of blocks from `blocksOf`, in one walk over the text. */
+export function spansOf(container: Element, blocks: Element[]): Span[] {
+  const spans: Span[] = [];
+  let at = 0;
+  for (const node of textNodesOf(container)) {
+    const end = at + node.data.length;
+    if (blocks[spans.length]?.contains(node)) spans.push({ start: at, end });
+    else if (blocks[spans.length - 1]?.contains(node)) spans.at(-1)!.end = end;
+    at = end;
+  }
+  const text = container.textContent ?? '';
+  return spans.map((span) => trimmed(text, span)!);
+}
+
 export interface MarginItem {
   id: string;
   top: number;

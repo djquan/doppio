@@ -1,0 +1,218 @@
+import { onMount, tick, untrack } from 'svelte';
+import type { Document } from '../api/types.ts';
+import type { Span } from './anchor.ts';
+
+/**
+ * What shows the words of an article: its text, or the pages of a PDF. An offset is a position in
+ * the text and means the same in both. A height is a distance from the top of the screen.
+ */
+export interface Surface {
+  topOf(offset: number): number | null;
+  offsetAt(y: number): number | null;
+  spanOf(range: Range): Span | null;
+  /** Have the words at this offset there, before a highlight on them is looked for. */
+  ready(offset: number): Promise<void>;
+  /** The height of the first words of each highlight. */
+  tops(): Map<string, number | null>;
+  /** What keeps its place on the screen when every line moves, from the first to the last. */
+  landmarks(): Element[];
+  /** On to the next paragraph, or back. */
+  step(delta: 1 | -1): void;
+}
+
+interface Reading {
+  /** None while the words are on their way. */
+  surface: () => Surface | undefined;
+  doc: () => Document | undefined;
+  /** How long the text is. */
+  length: () => number;
+  /** Something that is another when every line has moved. */
+  layout: () => string;
+  /** Go to the highlight that the article was opened for, if there is one. */
+  toHighlight: () => Promise<boolean>;
+  save: (progress: number) => void;
+}
+
+/** Below the bar at the top. */
+const TOP = 72;
+/** The line a person is about at, a third down the screen. */
+const eyes = () => innerHeight / 3;
+
+/** The last of these elements that starts above this height, or -1. */
+export function lastAbove(parts: Element[], y: number): number {
+  let [from, to] = [0, parts.length];
+  while (from < to) {
+    const mid = (from + to) >> 1;
+    if (parts[mid]!.getBoundingClientRect().top <= y) from = mid + 1;
+    else to = mid;
+  }
+  return from - 1;
+}
+
+/**
+ * Where a person is in an article. It is noted as they scroll, because when they leave, the page is
+ * gone before their place is saved.
+ */
+export function keepPlace(on: Reading) {
+  /** The noted place, or null at the very top. */
+  let offset: number | null = null;
+  let ended = false;
+  /** The same as something on the screen, to hold on to when every line moves. */
+  let line: { block: Element; part: number; past: number; y: number } | null = null;
+  /** The layout that `line` was noted in. */
+  let laidOut = '';
+  /** Where to go once the other surface is there. */
+  let awaited: number | null = null;
+  /** Where the page was scrolled to by going there. That is not a move, so the place stays what it was. */
+  let landed: number | null = null;
+  let opened = false;
+  let furthest = 0;
+  /** What was saved last. In a book it starts as the place where the book opened. */
+  let saved = -1;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** A person followed a link to a note at the end, and may want to go back to where it was. */
+  let detour = $state.raw<{ link: HTMLElement; top: number; landed: number } | null>(null);
+
+  /**
+   * In a book or a PDF, progress is where a person is in the text, whatever shows it, and also when
+   * they went back. In an article it is the furthest they scrolled.
+   */
+  const byText = () => on.doc()?.kind !== 'article' && on.length() > 0;
+  /** Progress that is worth saving: a fiftieth, or in something long about a minute of reading. */
+  const stepOf = (doc: Document) => Math.min(0.02, 200 / Math.max(1, doc.word_count));
+  const now = () => (ended ? 1 : (offset ?? 0) / on.length());
+  const lowest = () => document.documentElement.scrollHeight - innerHeight;
+  const moved = () => laidOut !== '' && laidOut !== on.layout();
+
+  function note() {
+    const surface = on.surface();
+    // The browser scrolls by itself while every line moves. The place from before is still to be restored.
+    if (!surface || moved()) return;
+    const y = eyes();
+    const parts = scrollY > 0 ? surface.landmarks() : [];
+    const block = parts[lastAbove(parts, y)];
+    const box = block?.getBoundingClientRect();
+    line = block && box ? { block, part: Math.min(1, (y - box.top) / box.height), past: Math.max(0, y - box.bottom), y } : null;
+    if (scrollY === landed) return;
+    landed = null;
+    ended = scrollY >= lowest() - 2;
+    offset = scrollY > 0 ? surface.offsetAt(y) : null;
+  }
+  function here(): number | null {
+    note();
+    return offset;
+  }
+  function show(at: number, y: number) {
+    const top = on.surface()?.topOf(at);
+    if (top != null) scrollBy({ top: top - y, behavior: 'instant' });
+  }
+
+  /** Unfolding a phone, turning it or changing the size of the text moves every line. The noted one stays. */
+  function resized() {
+    const changed = moved();
+    laidOut = on.layout();
+    if (!changed || !line?.block.isConnected) return;
+    const at = line.block.getBoundingClientRect();
+    const by = at.top + at.height * line.part + line.past - Math.min(line.y, eyes());
+    if (Math.abs(by) > 2) scrollBy(0, by);
+  }
+
+  /** Before another surface takes over. */
+  function leave() {
+    const at = on.surface() ? here() : awaited;
+    save();
+    awaited = offset = at;
+    detour = line = landed = null;
+  }
+  function arrive() {
+    if (awaited === null) return;
+    if (byText()) saved = awaited / on.length();
+    show(awaited, eyes());
+    landed = scrollY;
+    awaited = null;
+  }
+  $effect(() => {
+    if (on.surface()) untrack(arrive);
+  });
+
+  async function open() {
+    await tick();
+    const doc = on.doc()!;
+    if (!(await on.toHighlight()) && doc.progress > stepOf(doc)) {
+      if (byText() && doc.progress < 1) show(Math.floor(doc.progress * on.length()), eyes());
+      else if (!byText() && doc.progress < 0.97) scrollTo(0, doc.progress * lowest());
+    }
+    if (!byText()) return;
+    note();
+    saved = now();
+  }
+  $effect(() => {
+    if (opened || !on.doc() || !on.surface()) return;
+    opened = true;
+    void open();
+  });
+
+  function scrolled() {
+    if (!on.surface()) return;
+    note();
+    if (detour && Math.abs(scrollY - detour.landed) > 2 * innerHeight) detour = null;
+    if (lowest() <= 0 || detour) return;
+    furthest = Math.max(furthest, Math.min(1, scrollY / lowest()));
+    clearTimeout(timer);
+    timer = setTimeout(save, 1500);
+  }
+  function save() {
+    const doc = on.doc();
+    if (!doc || !opened || detour || (byText() && furthest === 0)) return;
+    const rounded = Math.round((byText() ? now() : furthest) * 1e5) / 1e5;
+    // Another device may have read on since this one was looked at, so a book counts from `saved`.
+    const [before, done] = byText() ? [saved, 1] : [Math.max(saved, doc.progress), 0.98];
+    if (rounded === before || rounded === doc.progress || (!byText() && rounded < before)) return;
+    if (Math.abs(rounded - before) < stepOf(doc) && rounded < done) return;
+    saved = rounded;
+    on.save(rounded);
+  }
+  onMount(() => {
+    scrollTo(0, 0);
+    const hidden = () => document.visibilityState === 'hidden' && save();
+    document.addEventListener('visibilitychange', hidden);
+    return () => {
+      document.removeEventListener('visibilitychange', hidden);
+      clearTimeout(timer);
+      save();
+    };
+  });
+
+  /** Follow a link inside the article. A link back to where the detour began ends it. */
+  function follow(link: HTMLElement, target: Element) {
+    if (detour && target.contains(detour.link)) return comeBack();
+    save();
+    const from = detour ?? { link, top: link.getBoundingClientRect().top };
+    scrollBy({ top: target.getBoundingClientRect().top - TOP, behavior: 'instant' });
+    detour = { ...from, landed: scrollY };
+  }
+  function comeBack() {
+    if (!detour) return;
+    const { link, top } = detour;
+    scrollBy({ top: link.getBoundingClientRect().top - top, behavior: 'instant' });
+    detour = null;
+    link.focus({ preventScroll: true });
+  }
+  function goTo(at: number) {
+    detour = null;
+    show(at, TOP);
+  }
+
+  return {
+    get detour() {
+      return detour !== null;
+    },
+    here,
+    resized,
+    leave,
+    scrolled,
+    follow,
+    comeBack,
+    goTo,
+  };
+}

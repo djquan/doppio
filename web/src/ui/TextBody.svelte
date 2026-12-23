@@ -1,0 +1,94 @@
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import type { ContentRow } from '../replica/db.ts';
+  import { blockOf, blockSpan, blocksOf, paintMarks, rangeAt, spanOfRange, spansOf, type Placement, type Span } from '../reader/anchor.ts';
+  import { headingsOf, type Heading } from '../reader/contents.ts';
+  import { lastAbove } from '../reader/place.svelte.ts';
+
+  /** The text of an article, with its highlights painted in it. */
+  interface Props {
+    row: ContentRow | undefined;
+    placements: Placement[];
+    hidden: boolean;
+    el?: HTMLElement;
+    onrender: (body: { text: string; headings: Heading[] }) => void;
+  }
+  let { row, placements, hidden, el = $bindable(), onrender }: Props = $props();
+
+  let blocks: Element[] = [];
+  let spans: Span[] = [];
+  let rendered = $state(0);
+  let renderedKey = '';
+  $effect(() => {
+    if (!row || !el) return;
+    const key = `${row.document_id}:${row.content_id}`;
+    if (key === renderedKey) return;
+    renderedKey = key;
+    el.innerHTML = row.html;
+    for (const a of el.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+      if (!a.getAttribute('href')!.startsWith('#')) {
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+      }
+    }
+    blocks = blocksOf(el);
+    spans = spansOf(el, blocks);
+    onrender({ text: el.textContent ?? '', headings: headingsOf(el) });
+    untrack(() => (rendered += 1));
+  });
+  $effect(() => {
+    if (rendered) paintMarks(el!, placements);
+  });
+
+  export function topOf(offset: number): number | null {
+    return rangeAt(el!, offset)?.getBoundingClientRect().top ?? null;
+  }
+  export function offsetAt(y: number): number | null {
+    const i = lastAbove(blocks, y);
+    if (i < 0) return null;
+    const { top, height } = blocks[i]!.getBoundingClientRect();
+    const { start, end } = spans[i]!;
+    return Math.min(end - 1, Math.round(start + (end - start) * Math.min(1, (y - top) / height)));
+  }
+  export const spanOf = (range: Range): Span | null => spanOfRange(el!, range);
+  export const ready = async (): Promise<void> => {};
+  export const tops = (): Map<string, number | null> =>
+    new Map(Array.from(el!.querySelectorAll<HTMLElement>('mark[data-hid][tabindex="0"]'), (m) => [m.dataset.hid!, m.getBoundingClientRect().top]));
+  export const landmarks = (): Element[] => blocks;
+
+  /** The paragraph under the mouse, or the one the arrow keys went to. */
+  let picked: Element | null = null;
+  export function pick(block: Element | null, by: 'mouse' | 'key' = 'mouse') {
+    if (block === picked && by === 'mouse') return;
+    picked?.removeAttribute('data-focused-block');
+    picked = block;
+    block?.setAttribute('data-focused-block', by);
+  }
+  export function pickedPart(): { span: Span; rect: DOMRect } | null {
+    const span = picked && blockSpan(el!, picked);
+    return span ? { span, rect: picked!.getBoundingClientRect() } : null;
+  }
+  /** To the paragraph below or above. One that is higher than the screen is read to its end first. */
+  export function step(delta: 1 | -1) {
+    const box = picked?.getBoundingClientRect();
+    const page = innerHeight * 0.6;
+    if (box && box.height > page && (delta > 0 ? box.bottom > innerHeight : box.top < 0)) return scrollBy(0, delta * page);
+    const next = blocks[picked ? blocks.indexOf(picked) + delta : 0] as HTMLElement | undefined;
+    if (!next) return scrollBy(0, delta * page);
+    pick(next, 'key');
+    next.tabIndex = -1;
+    next.focus({ preventScroll: true });
+    next.scrollIntoView({ block: next.getBoundingClientRect().height > page ? 'start' : 'center', behavior: 'auto' });
+  }
+  function onpointerover(e: PointerEvent) {
+    if (e.pointerType === 'mouse') pick(blockOf(el!, e.target as Node));
+  }
+</script>
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="prose body" {hidden} bind:this={el} {onpointerover}></div>
+
+<style>
+  .body[hidden] { display: none; }
+  .body :global([data-focused-block]:focus) { outline: none; }
+</style>

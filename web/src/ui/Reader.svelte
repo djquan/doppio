@@ -17,8 +17,9 @@
   import { settle } from '../api/client.ts';
   import { ensureContent, ensurePages } from '../sync/content.ts';
   import { noticeFor, type Download } from '../reader/notice.ts';
-  import { anchorFor, blockOf, blockSpan, blocksOf, paintMarks, rangeAt, resolveSpan, spanOfRange, type Placement, type Span } from '../reader/anchor.ts';
-  import { headingAt, headingsOf, type Heading } from '../reader/contents.ts';
+  import { anchorFor, resolveSpan, type Placement, type Span } from '../reader/anchor.ts';
+  import { headingAt, type Heading } from '../reader/contents.ts';
+  import { keepPlace, type Surface } from '../reader/place.svelte.ts';
   import { change, changeAndSay } from './change.ts';
   import { neighbours, type Neighbours, type Queue } from './queue.svelte.ts';
   import { markArticles, moveArticle } from './triage.ts';
@@ -32,6 +33,7 @@
   import ReaderBar from './ReaderBar.svelte';
   import SelectionBar from './SelectionBar.svelte';
   import TagEditor from './TagEditor.svelte';
+  import TextBody from './TextBody.svelte';
 
   interface Props {
     id: string;
@@ -71,6 +73,7 @@
 
   let root = $state<HTMLElement>();
   let bodyEl = $state<HTMLElement>();
+  let wordsEl = $state<HTMLElement>();
   let titleEl = $state<HTMLElement>();
   let marginEl = $state<HTMLElement>();
   let columnEl = $state<HTMLElement>();
@@ -79,7 +82,6 @@
   let narrow = $state(false);
   /** The article has its buttons at the bottom, where a thumb is. */
   const below = $derived(layout.touch || narrow);
-  let rendered = $state(0);
   let download = $state<Download>('loading');
   let offline = $state(false);
   let retrying = $state(false);
@@ -88,7 +90,6 @@
   let articleHeight = $state(0);
   let sel = $state<{ span: Span; rect: DOMRect } | null>(null);
   let editing = $state<{ id: string; rect: DOMRect | null; focusNote: boolean } | null>(null);
-  let focusedBlock = $state<Element | null>(null);
   let origin: Location | null = null;
 
   const d = $derived(doc.value);
@@ -100,6 +101,7 @@
   let asPages = $state(readsAsPages(id));
   let pages = $state.raw<{ of: number; list: FilePage[] } | null>(null);
   let pagesView = $state<Pages>();
+  let textView = $state<TextBody>();
   let noPages = $state<'offline' | 'missing' | null>(null);
   /** Pictures of pages and no words on them. */
   const scan = $derived(d?.kind === 'pdf' && d.content_state === 'ready' && row !== undefined && !row.html.trim());
@@ -197,39 +199,16 @@
     if (titleEl && (active === document.body || active?.closest('[data-pane]'))) titleEl.focus({ preventScroll: true });
   });
 
-  let text = $state.raw('');
+  let rendered = $state.raw<{ text: string; headings: Heading[] } | null>(null);
+  const text = $derived(rendered?.text ?? '');
+  const headings = $derived(rendered?.headings ?? []);
+  /** Where the words of the article are now. */
+  const surface = $derived<Surface | undefined>(rendered ? (paged ? pagesView : textView) : undefined);
   let placements = $state.raw<Placement[]>([]);
-  let headings = $state.raw<Heading[]>([]);
-  let renderedKey = '';
-  let renderedIn: HTMLElement | null = null;
   $effect(() => {
-    const r = row;
-    const el = bodyEl;
-    if (!r || !el) return;
-    const key = `${r.document_id}:${r.content_id}`;
-    if (key === renderedKey && el === renderedIn) return;
-    renderedKey = key;
-    renderedIn = el;
-    el.innerHTML = r.html;
-    for (const a of el.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-      if (!a.getAttribute('href')!.startsWith('#')) {
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-      }
-    }
-    blocks = blocksOf(el);
-    text = el.textContent ?? '';
-    headings = headingsOf(el);
-    untrack(() => (rendered += 1));
-  });
-
-  let painted = '';
-  $effect(() => {
-    void rendered;
-    const el = bodyEl;
     const r = row;
     const list = hls.value;
-    if (!el || !r || rendered === 0) return;
+    if (!r || !rendered) return;
     const found: Placement[] = [];
     const lost = new Set<string>();
     for (const h of list) {
@@ -238,161 +217,57 @@
       else lost.add(h.id);
     }
     // To paint anew takes the focus and the selection away, so only when something moved or changed.
-    const wanted = JSON.stringify([rendered, found]);
-    if (wanted !== painted) {
-      painted = wanted;
-      paintMarks(el, found);
-      placements = found;
-    }
+    if (JSON.stringify(found) !== JSON.stringify(untrack(() => placements))) placements = found;
     unplaced = lost;
     void tick().then(measure);
   });
 
   function measure() {
-    const el = bodyEl;
-    const m = marginEl;
-    if (!el || !m) return;
-    const base = m.getBoundingClientRect().top;
-    articleHeight = (surface() ?? el).getBoundingClientRect().bottom - base;
-    const tops = new Map<string, number | null | undefined>();
-    if (paged) for (const p of placements) tops.set(p.id, pagesView?.topOf(p.start));
-    else for (const m of el.querySelectorAll<HTMLElement>('mark[data-hid][tabindex="0"]')) tops.set(m.dataset.hid!, m.getBoundingClientRect().top);
+    if (!wordsEl || !marginEl) return;
+    const base = marginEl.getBoundingClientRect().top;
+    articleHeight = wordsEl.getBoundingClientRect().bottom - base;
+    const tops = surface?.tops();
     placedTops = hls.value.flatMap((h) => {
-      const top = tops.get(h.id);
+      const top = tops?.get(h.id);
       return top == null ? [] : [{ highlight: h, top: Math.max(0, top - base) }];
     });
   }
 
-  /** The words on the line a person is about at, a third down the screen. */
-  let line: { block: Element; part: number; past: number; y: number } | null = null;
-  let blocks: Element[] = [];
-  function noteLine() {
-    const y = innerHeight / 3;
-    const parts = paged ? (pagesView?.landmarks() ?? []) : blocks;
-    let [from, to] = [0, scrollY > 0 ? parts.length : 0];
-    while (from < to) {
-      const mid = (from + to) >> 1;
-      if (parts[mid]!.getBoundingClientRect().top <= y) from = mid + 1;
-      else to = mid;
-    }
-    const block = parts[from - 1];
-    if (!block) return void (line = null);
-    const { top, bottom, height } = block.getBoundingClientRect();
-    line = { block, part: Math.min(1, (y - top) / height), past: Math.max(0, y - bottom), y };
-  }
-  /** Unfolding a phone, turning it or changing the size of the text moves every line. This one stays. */
-  function keepLine() {
-    if (!line?.block.isConnected) return;
-    const at = line.block.getBoundingClientRect();
-    const y = Math.min(line.y, innerHeight / 3);
-    const by = at.top + at.height * line.part + line.past - y;
-    if (Math.abs(by) > 2) scrollBy(0, by);
-  }
-
-  onMount(() => scrollTo(0, 0));
-  /** The layout that `line` was noted in. */
-  let columnWidth = 0;
-  let textSize = '';
-  const layoutChanged = (column: HTMLElement, body: HTMLElement) => columnWidth > 0 && (columnWidth !== column.clientWidth || textSize !== getComputedStyle(body).fontSize);
+  const place = keepPlace({
+    surface: () => surface,
+    doc: () => d,
+    length: () => text.length,
+    layout: () => (columnEl && bodyEl ? `${columnEl.clientWidth} ${getComputedStyle(bodyEl).fontSize}` : ''),
+    toHighlight: async () => {
+      if (!focusHighlight || !placements.some((p) => p.id === focusHighlight)) return false;
+      await jump(focusHighlight, 'instant');
+      return true;
+    },
+    save: (progress) => {
+      const read = d!.id;
+      void change((m) => m.setProgress(read, progress));
+    },
+  });
   $effect(() => {
     const [reader, column, body] = [root, columnEl, bodyEl];
     if (!reader || !column || !body) return;
     const ro = new ResizeObserver(() => {
-      const changed = layoutChanged(column, body);
-      columnWidth = column.clientWidth;
-      textSize = getComputedStyle(body).fontSize;
       narrow = reader.clientWidth < 520;
       margins = (reader.clientWidth - column.clientWidth) / 2 >= 224;
-      if (changed) keepLine();
+      place.resized();
       measure();
     });
     for (const el of [reader, column, body]) ro.observe(el);
     return () => ro.disconnect();
   });
 
-  /** Where the words of the article are on screen. */
-  const surface = () => (paged ? pagesEl : bodyEl);
-  let pagesEl = $state<HTMLElement>();
-
-  /**
-   * Where a person is, noted as they scroll. When they leave, the page is gone before their place
-   * is saved, so nothing may be measured then.
-   */
-  let ended = false;
-  let onPage: number | null = null;
-  /** A change between text and pages is not a move, so the place stays what it was until the person scrolls. */
-  let arrived: { offset: number; at: number } | null = null;
-  function notePlace() {
-    if (paged && !pagesView) return;
-    // The browser scrolls by itself while every line moves. The place from before is still to be restored.
-    if (columnEl && bodyEl && layoutChanged(columnEl, bodyEl)) return;
-    noteLine();
-    if (scrollY === arrived?.at) return;
-    arrived = null;
-    ended = scrollY >= document.documentElement.scrollHeight - innerHeight - 2;
-    onPage = paged && scrollY > 0 ? (pagesView?.offsetAt(innerHeight / 3) ?? null) : null;
-  }
-  /** The noted place as a position in the text, or null at the very top. */
-  function placeInText(): number | null {
-    if (arrived) return arrived.offset;
-    if (paged) return onPage;
-    const span = line && renderedIn && blockSpan(renderedIn, line.block);
-    return span ? Math.min(span.end - 1, Math.round(span.start + (span.end - span.start) * line!.part)) : null;
-  }
-  function hereInText(): number | null {
-    notePlace();
-    return placeInText();
-  }
-  /** Bring a position in the text to this height on the screen. */
-  function showInText(offset: number, y: number) {
-    const top = paged ? pagesView?.topOf(offset) : bodyEl && rangeAt(bodyEl, offset)?.getBoundingClientRect().top;
-    if (top != null) scrollBy({ top: top - y, behavior: 'instant' });
-  }
-
-  async function togglePages() {
+  function togglePages() {
     if (d?.kind !== 'pdf' || scan) return;
-    const at = paged && !pagesView ? awaited : hereInText();
-    saveProgress();
+    place.leave();
+    textView?.pick(null);
     rememberAsPages(id, !asPages);
-    detour = null;
-    setBlock(null, 'mouse');
-    awaited = onPage = at;
-    arrived = line = null;
     asPages = !asPages;
-    await tick();
-    arrive();
   }
-  /** Where to go once the pages, which may still have to come from the server, are there. */
-  let awaited: number | null = null;
-  function arrive() {
-    if (awaited === null || (paged && !pagesView)) return;
-    if (byText) saved = awaited / text.length;
-    showInText(awaited, innerHeight / 3);
-    arrived = { offset: awaited, at: scrollY };
-    awaited = null;
-    measure();
-  }
-  $effect(() => {
-    if (pagesView) untrack(arrive);
-  });
-
-  // Progress: remember the furthest point, restore it, and jump to a highlight when asked.
-  let restored = false;
-  $effect(() => {
-    void rendered;
-    if (!rendered || restored || !d || (paged && !pagesView)) return;
-    restored = true;
-    void tick().then(async () => {
-      const { progress } = d!;
-      if (focusHighlight && placements.some((p) => p.id === focusHighlight)) await jump(focusHighlight, 'instant');
-      else if (byText && progress > stepOf(d!) && progress < 1) showInText(Math.floor(progress * text.length), innerHeight / 3);
-      else if (!byText && progress > stepOf(d!) && progress < 0.97) scrollTo(0, progress * (document.documentElement.scrollHeight - innerHeight));
-      if (byText) {
-        notePlace();
-        saved = placeNow();
-      }
-    });
-  });
 
   // Beside the highlights, the next one a person picks can be in the same article.
   let sought = untrack(() => focusHighlight);
@@ -402,63 +277,22 @@
     untrack(() => void jump(focusHighlight!));
   });
 
-  /**
-   * In a book or a PDF, progress is where a person is in the text, whatever shows it, and also when
-   * they went back. In an article it is the furthest they scrolled.
-   */
-  const byText = $derived(!!d && d.kind !== 'article' && text.length > 0);
-  /** Progress that is worth saving: a fiftieth, or in something long about a minute of reading. */
-  const stepOf = (doc: Document) => Math.min(0.02, 200 / Math.max(1, doc.word_count));
-  let furthest = 0;
-  /** What was saved last. In a book it starts as the place where the book opened. */
-  let saved = -1;
-  const placeNow = () => (ended ? 1 : (placeInText() ?? 0) / text.length);
-  let saveTimer: ReturnType<typeof setTimeout> | undefined;
-  function onScroll() {
-    if (paged && !pagesView) return;
-    notePlace();
-    const max = document.documentElement.scrollHeight - innerHeight;
-    if (detour && Math.abs(scrollY - detour.landed) > 2 * innerHeight) detour = null;
-    if (max <= 0 || detour) return;
-    const p = Math.min(1, Math.max(0, scrollY / max));
-    if (p > furthest) furthest = p;
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(saveProgress, 1500);
-    const picked = getSelection();
-    if (sel && picked?.rangeCount) sel = { ...sel, rect: picked.getRangeAt(0).getBoundingClientRect() };
-  }
-  function saveProgress() {
-    if (!d || !restored || detour || (byText && furthest === 0)) return;
-    const rounded = Math.round((byText ? placeNow() : furthest) * 1e5) / 1e5;
-    // Another device may have read on since this one was looked at, so a book counts from `saved`.
-    const [before, done] = byText ? [saved, 1] : [Math.max(saved, d.progress), 0.98];
-    if (rounded === before || rounded === d.progress || (!byText && rounded < before)) return;
-    if (Math.abs(rounded - before) < stepOf(d) && rounded < done) return;
-    saved = rounded;
-    const read = d.id;
-    void change((m) => m.setProgress(read, rounded));
-  }
-  onMount(() => {
-    const hidden = () => document.visibilityState === 'hidden' && saveProgress();
-    document.addEventListener('visibilitychange', hidden);
-    return () => {
-      document.removeEventListener('visibilitychange', hidden);
-      clearTimeout(saveTimer);
-      saveProgress();
-    };
-  });
-
   // Selection.
   let selTimer: ReturnType<typeof setTimeout> | undefined;
   function readSelection() {
     const s = getSelection();
-    if (!s || !bodyEl || s.rangeCount === 0 || s.isCollapsed || (paged && !pagesView)) {
+    if (!s || !surface || s.rangeCount === 0 || s.isCollapsed) {
       sel = null;
       return;
     }
     const range = s.getRangeAt(0);
-    const span = paged ? pagesView!.spanOf(range) : spanOfRange(bodyEl, range);
+    const span = surface.spanOf(range);
     sel = span ? { span, rect: range.getBoundingClientRect() } : null;
+  }
+  function onScroll() {
+    place.scrolled();
+    const picked = getSelection();
+    if (sel && picked?.rangeCount) sel = { ...sel, rect: picked.getRangeAt(0).getBoundingClientRect() };
   }
   function onSelectionChange() {
     clearTimeout(selTimer);
@@ -480,11 +314,11 @@
     if (withNote) editing = { id: hid, rect: at, focusNote: true };
   }
 
-  const marksOf = (hid: string) => Array.from(surface()?.querySelectorAll<HTMLElement>(`mark[data-hid="${CSS.escape(hid)}"]`) ?? []);
+  const marksOf = (hid: string) => Array.from(wordsEl?.querySelectorAll<HTMLElement>(`mark[data-hid="${CSS.escape(hid)}"]`) ?? []);
   const markOf = (hid: string): HTMLElement | null => marksOf(hid)[0] ?? null;
   async function markReady(hid: string): Promise<HTMLElement | null> {
     const at = placements.find((p) => p.id === hid)?.start;
-    if (paged && at !== undefined) await pagesView?.ready(at);
+    if (at !== undefined) await surface?.ready(at);
     return markOf(hid);
   }
 
@@ -518,39 +352,18 @@
     flash(hid);
   }
 
-  /** A person followed a link to a note at the end, and may want to go back to where it was. */
-  let detour = $state.raw<{ link: HTMLElement; top: number; landed: number } | null>(null);
-  function comeBack() {
-    if (!detour) return;
-    const { link, top } = detour;
-    scrollBy({ top: link.getBoundingClientRect().top - top, behavior: 'instant' });
-    detour = null;
-    link.focus({ preventScroll: true });
-  }
-
-  /** Below the bar at the top. */
-  const TOP = 72;
   let contents = $state.raw<{ from: DOMRect | null; here: number } | null>(null);
   const openContents = (from: DOMRect | null) => {
-    if (headings.length) contents = { from, here: headingAt(headings, hereInText() ?? 0) };
+    if (headings.length) contents = { from, here: headingAt(headings, place.here() ?? 0) };
   };
-  function goTo(h: Heading) {
-    detour = null;
-    showInText(h.start, TOP);
-  }
 
   function onBodyClick(e: MouseEvent) {
     const t = e.target as Element;
     const link = t.closest('a[href]');
     if (link?.getAttribute('href')?.startsWith('#')) {
       e.preventDefault();
-      const target = bodyEl?.querySelector(`[id="${CSS.escape(link.getAttribute('href')!.slice(1))}"]`);
-      if (!target) return;
-      if (detour && target.contains(detour.link)) return comeBack();
-      saveProgress();
-      const from = detour ?? { link: link as HTMLElement, top: link.getBoundingClientRect().top };
-      scrollBy({ top: target.getBoundingClientRect().top - TOP, behavior: 'instant' });
-      detour = { ...from, landed: scrollY };
+      const target = wordsEl?.querySelector(`[id="${CSS.escape(link.getAttribute('href')!.slice(1))}"]`);
+      if (target) place.follow(link as HTMLElement, target);
       return;
     }
     if (link) return;
@@ -564,50 +377,25 @@
       openEditor(mark.dataset.hid!, mark);
     }
   }
-  function onBodyOver(e: PointerEvent) {
-    if (e.pointerType !== 'mouse' || !bodyEl) return;
-    const block = blockOf(bodyEl, e.target as Node);
-    if (block !== focusedBlock) setBlock(block, 'mouse');
-  }
-
-  function setBlock(el: Element | null, by: 'mouse' | 'key') {
-    focusedBlock?.removeAttribute('data-focused-block');
-    focusedBlock = el;
-    el?.setAttribute('data-focused-block', by);
-  }
-
-  /** To the paragraph below or above. One that is higher than the screen is read to its end first. */
-  function stepBlock(delta: 1 | -1) {
-    const box = focusedBlock?.getBoundingClientRect();
-    const page = innerHeight * 0.6;
-    if (box && box.height > page && (delta > 0 ? box.bottom > innerHeight : box.top < 0)) return scrollBy(0, delta * page);
-    const next = paged ? undefined : blocks[focusedBlock ? blocks.indexOf(focusedBlock) + delta : 0];
-    if (!next) return scrollBy(0, delta * page);
-    setBlock(next, 'key');
-    (next as HTMLElement).tabIndex = -1;
-    (next as HTMLElement).focus({ preventScroll: true });
-    next.scrollIntoView({ block: next.getBoundingClientRect().height > page ? 'start' : 'center', behavior: 'auto' });
-  }
 
   async function highlightHere(withNote: boolean) {
     const color = lastInk();
     if (sel) return createFrom(sel, color, withNote);
-    if (!focusedBlock || !bodyEl || !row) {
+    const picked = textView?.pickedPart();
+    if (!picked || !row) {
       toast(paged ? 'Select some text on the page first.' : 'Select some text first, or press ↓ to pick a paragraph.');
       return;
     }
-    const span = blockSpan(bodyEl, focusedBlock);
-    if (!span) return;
     const same = hls.value.find((h) => {
       const s = resolveSpan(text, h, row.content_id);
-      return s && s.start === span.start && s.end === span.end;
+      return s && s.start === picked.span.start && s.end === picked.span.end;
     });
     if (same && !withNote) {
       await changeAndSay((m) => m.deleteHighlight(same.id), 'Highlight removed.');
       return;
     }
     if (same) return openEditor(same.id);
-    await createFrom({ span, rect: focusedBlock.getBoundingClientRect() }, color, withNote);
+    await createFrom(picked, color, withNote);
   }
 
   /**
@@ -676,11 +464,11 @@
       toggleSeen: () => d && void markArticles([d], !d.seen, queue),
       highlight: () => void highlightHere(false),
       note: () => void highlightHere(true),
-      block: stepBlock,
+      block: (delta) => surface?.step(delta),
       page,
       list: toggleList,
       contents: () => openContents(null),
-      pages: () => void togglePages(),
+      pages: togglePages,
       size: (by) => stepReading('size', by),
       width: (by) => stepReading('width', by),
     }),
@@ -724,7 +512,7 @@
 <svelte:window onscroll={onScroll} />
 <svelte:document onselectionchange={onSelectionChange} onpointerup={onPointerUp} />
 
-<div class={['reader', paged && 'paged', below && tucked && !sel && !detour && 'quiet']} bind:this={root}>
+<div class={['reader', paged && 'paged', below && tucked && !sel && !place.detour && 'quiet']} bind:this={root}>
   <p id="mark-hint" hidden>Highlight. Press Enter to edit.</p>
   <div class="meter" aria-hidden="true"><i style:width="{Math.round(progressNow * 100)}%"></i></div>
   <header class="top">
@@ -800,15 +588,12 @@
         {/if}
 
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div class="prose body" hidden={paged} bind:this={bodyEl} onclick={onBodyClick} onkeydown={onBodyKey} onpointerover={onBodyOver}></div>
-        {#if paged && pages && pages.of === row?.content_id}
-          {#key pages}
-            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-            <div bind:this={pagesEl} onclick={onBodyClick} onkeydown={onBodyKey}>
-              <Pages bind:this={pagesView} pages={pages.list} {text} {placements} onresize={measure} />
-            </div>
-          {/key}
-        {/if}
+        <div bind:this={wordsEl} onclick={onBodyClick} onkeydown={onBodyKey}>
+          <TextBody bind:this={textView} bind:el={bodyEl} {row} placements={paged ? [] : placements} hidden={paged} onrender={(got) => (rendered = got)} />
+          {#if paged && pages && pages.of === row?.content_id}
+            {#key pages}<Pages bind:this={pagesView} pages={pages.list} {text} {placements} onresize={measure} />{/key}
+          {/if}
+        </div>
         <footer class="end">
           {#if d.location !== 'archive'}<button type="button" class="btn" onclick={() => relocate('archive')}><Icon name="archive" size={20} />Archive</button>{/if}
           {#if near?.next}<button type="button" class="btn next" onclick={() => step(1)}><span class="hint">Next</span><span class="t">{near.next.title}</span></button>{/if}
@@ -832,13 +617,13 @@
     {#if sel && !editing}
       <SelectionBar rect={sel.rect} last={lastInk()} onpick={(c) => createFrom(sel!, c)} onnote={() => createFrom(sel!, lastInk(), true)} ondismiss={() => (getSelection()?.removeAllRanges(), (sel = null))} />
     {/if}
-    {#if detour}<button type="button" class="btn back" onclick={comeBack}><Icon name="up" size={20} />Back to where you were</button>{/if}
+    {#if place.detour}<button type="button" class="btn back" onclick={place.comeBack}><Icon name="up" size={20} />Back to where you were</button>{/if}
     {#if d && below}
       <ReaderBar location={d.location} {near} highlights={hls.value.length} onmove={relocate} onstep={step} onsheet={(from) => (sheet = from)} />
     {/if}
   </div>
   {#if sheet}<MarginSheet highlights={hls.value} {unplaced} from={sheet} onjump={(h) => jump(h.id)} onedit={(h) => openEditor(h.id)} onclose={() => (sheet = null)} />{/if}
-  {#if contents}<Contents {headings} here={contents.here} from={contents.from} onpick={goTo} onclose={() => (contents = null)} />{/if}
+  {#if contents}<Contents {headings} here={contents.here} from={contents.from} onpick={(h) => place.goTo(h.start)} onclose={() => (contents = null)} />{/if}
   {#if appearance}<Appearance from={appearance} onclose={() => (appearance = null)} />{/if}
   {#if editingHighlight}
     {#key editingHighlight.id}<HighlightEditor
@@ -891,9 +676,8 @@
   .end { margin-top: 3rem; display: grid; gap: 0.6rem; justify-items: center; }
   .next { display: grid; justify-items: start; justify-content: start; gap: 0.1rem; width: 100%; padding: 0.8rem 1.1rem; text-align: left; }
   .next .t { font-weight: 650; line-height: 1.3; }
-  .margin[hidden], .body[hidden] { display: none; }
+  .margin[hidden] { display: none; }
   .back { display: flex; margin: 0 auto 0.7rem; background: var(--raise); box-shadow: 0 6px 20px rgb(0 0 0 / 0.18); }
-  .body :global([data-focused-block]:focus) { outline: none; }
 
   @media (min-width: 1500px) { .place span { display: inline; } }
 </style>

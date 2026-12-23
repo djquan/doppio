@@ -7,8 +7,9 @@ use url::Url;
 use super::Work;
 use crate::api::types::Millis;
 use crate::extract::PageAnswer;
-use crate::fetch::{Conditional, Kind, decode_text, host_of};
+use crate::fetch::{Conditional, Kind, host_of};
 use crate::store::{self, PageJob, PageOutcome};
+use doppio_ingest::charset::decode_text;
 
 fn is_readable_type(content_type: Option<&str>) -> bool {
     content_type.is_none_or(|kind| {

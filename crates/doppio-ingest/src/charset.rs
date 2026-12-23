@@ -5,12 +5,13 @@ use encoding_rs::{Encoding, UTF_8};
 const SNIFF_BYTES: usize = 4096;
 
 /// The text of a page. The charset comes from a byte order mark, else from the `Content-Type`
-/// header, else from a `<meta>` tag near the top, else it is UTF-8.
+/// header, else from an XML declaration or a `<meta>` tag near the top, else it is UTF-8.
 pub fn decode_text(bytes: &[u8], content_type: Option<&str>) -> String {
     let encoding = Encoding::for_bom(bytes)
         .map(|(encoding, _)| encoding)
         .or_else(|| content_type.and_then(charset_of_header))
-        .or_else(|| charset_of_meta(bytes))
+        .or_else(|| charset_of_declaration(bytes))
+        .or_else(|| charset_after(b"charset", bytes))
         .unwrap_or(UTF_8);
     encoding.decode(bytes).0.into_owned()
 }
@@ -25,12 +26,18 @@ fn charset_of_header(content_type: &str) -> Option<&'static Encoding> {
     })
 }
 
-fn charset_of_meta(bytes: &[u8]) -> Option<&'static Encoding> {
+fn charset_of_declaration(bytes: &[u8]) -> Option<&'static Encoding> {
+    let rest = bytes.strip_prefix(b"<?xml")?;
+    charset_after(b"encoding", &rest[..find(rest, b"?>")?])
+}
+
+/// What stands after `word` and an equals sign near the top.
+fn charset_after(word: &[u8], bytes: &[u8]) -> Option<&'static Encoding> {
     let head = &bytes[..bytes.len().min(SNIFF_BYTES)];
     let lower: Vec<u8> = head.iter().map(u8::to_ascii_lowercase).collect();
     let mut from = 0;
-    while let Some(found) = find(&lower[from..], b"charset") {
-        let mut at = from + found + b"charset".len();
+    while let Some(found) = find(&lower[from..], word) {
+        let mut at = from + found + word.len();
         from = at;
         while lower.get(at).is_some_and(|b| b.is_ascii_whitespace()) {
             at += 1;
@@ -81,6 +88,14 @@ mod tests {
         assert!(decode_text(bytes, Some("text/html")).ends_with("caf\u{e9}"));
         let short = b"<meta charset='shift_jis'>\x93\xfa\x96\x7b";
         assert!(decode_text(short, None).ends_with("\u{65e5}\u{672c}"));
+    }
+
+    #[test]
+    fn an_xml_declaration_names_the_charset() {
+        let bytes = b"<?xml version='1.0' encoding='windows-1252'?><p>caf\xe9 encoding=utf-8";
+        assert!(decode_text(bytes, None).contains("caf\u{e9}"));
+        let nothing = "<?xml version='1.0'?><p>encoding=latin1 caf\u{e9}";
+        assert!(decode_text(nothing.as_bytes(), None).ends_with("caf\u{e9}"));
     }
 
     #[test]

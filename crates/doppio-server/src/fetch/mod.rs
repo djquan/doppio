@@ -5,7 +5,6 @@
 //! time, keeps no cookies, and ignores proxy variables.
 
 mod address;
-mod charset;
 mod normalize;
 
 use std::net::{IpAddr, SocketAddr};
@@ -21,7 +20,6 @@ use reqwest::header::{
 use url::{Host, Url};
 
 pub use address::is_public;
-pub use charset::decode_text;
 pub use normalize::{normalize_url, origin_of, page_url};
 
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \

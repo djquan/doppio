@@ -3,6 +3,8 @@
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::reader::Reader;
 
+use crate::xml::unescape;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outline {
     /// As written in the file. The caller decides whether it is a usable URL.
@@ -27,47 +29,6 @@ struct Attrs {
 fn non_empty(s: String) -> Option<String> {
     let s = s.trim();
     (!s.is_empty()).then(|| s.to_string())
-}
-
-/// Entities are only the five XML ones and numeric references. Nothing is ever fetched or defined
-/// by the document, and an unknown `&` stays as it is, because bare ampersands in URLs are common.
-fn unescape(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
-    while let Some(at) = rest.find('&') {
-        out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        let decoded = rest.find(';').filter(|&semi| semi <= 10).and_then(|semi| {
-            let name = &rest[1..semi];
-            let ch = match name {
-                "amp" => Some('&'),
-                "lt" => Some('<'),
-                "gt" => Some('>'),
-                "quot" => Some('"'),
-                "apos" => Some('\''),
-                _ => name.strip_prefix('#').and_then(|num| {
-                    let code = match num.strip_prefix(['x', 'X']) {
-                        Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-                        None => num.parse().ok()?,
-                    };
-                    char::from_u32(code)
-                }),
-            };
-            ch.map(|c| (c, semi + 1))
-        });
-        match decoded {
-            Some((ch, used)) => {
-                out.push(ch);
-                rest = &rest[used..];
-            }
-            None => {
-                out.push('&');
-                rest = &rest[1..];
-            }
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 fn read_attrs(start: &BytesStart<'_>) -> Attrs {

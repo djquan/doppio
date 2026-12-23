@@ -17,7 +17,7 @@ const MAX_AMPERSANDS: usize = 100_000;
 
 const MATCH_LOOKBACK: usize = 64;
 
-const VOID: &[&str] = &[
+pub(crate) const VOID: &[&str] = &[
     "area", "base", "basefont", "bgsound", "br", "col", "embed", "frame", "hr", "img", "input",
     "keygen", "link", "meta", "param", "source", "track", "wbr",
 ];
@@ -54,7 +54,7 @@ const CLOSES_P: &[&str] = &[
     "ul",
 ];
 
-fn is_one_of(name: &str, list: &[&str]) -> bool {
+pub(crate) fn is_one_of(name: &str, list: &[&str]) -> bool {
     list.iter().any(|n| name.eq_ignore_ascii_case(n))
 }
 
@@ -63,14 +63,14 @@ struct Open<'a> {
     kept: bool,
 }
 
-fn name_end(s: &str, from: usize) -> usize {
+pub(crate) fn name_end(s: &str, from: usize) -> usize {
     s[from..]
         .find(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '>'))
         .map_or(s.len(), |at| from + at)
 }
 
 /// The index just past the `>` that ends the tag starting at `from`, by the tokenizer's attribute rules.
-fn tag_end(s: &str, from: usize) -> usize {
+pub(crate) fn tag_end(s: &str, from: usize) -> usize {
     let b = s.as_bytes();
     let mut i = name_end(s, from);
     while i < b.len() {

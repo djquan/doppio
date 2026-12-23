@@ -7,9 +7,10 @@ use url::Url;
 use crate::api::types::{FeedCandidate, Millis};
 use crate::error::{Error, Result};
 use crate::extract::NotAFeed;
-use crate::fetch::{Conditional, FetchError, Kind, decode_text, host_of, normalize_url};
+use crate::fetch::{Conditional, FetchError, Kind, host_of, normalize_url};
 use crate::store::PreparedEntry;
 use crate::work::{Work, describe, describe_status};
+use doppio_ingest::charset::decode_text;
 
 const COMMON_PATHS: &[&str] = &[
     "/feed",

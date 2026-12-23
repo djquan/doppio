@@ -1,0 +1,432 @@
+package doppio.android
+
+import android.content.Intent
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
+import doppio.android.api.Ink
+import doppio.android.api.Location
+import doppio.android.api.Login
+import doppio.android.api.Req
+import doppio.android.api.WireJson
+import doppio.android.session.Reading
+import doppio.android.sync.Phase
+import doppio.android.text.name
+import doppio.android.ui.Page
+import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+
+private const val COFFEE = "One basket, two spouts: how a double shot is pulled"
+private const val CLOSED = 0
+private const val HALF_OPEN = 1
+private const val OPEN = 2
+private const val SLOW = "The case for slow software that works offline"
+
+/** The whole app on the screen of the device, with a real server. */
+class AppTest {
+    @get:Rule(order = 0) val server = TestServer()
+    @get:Rule(order = 1) val compose = createEmptyComposeRule()
+    private val app get() = server.context.applicationContext as DoppioApp
+    private val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+    private var scenario: ActivityScenario<MainActivity>? = null
+
+    @Before fun fresh() {
+        app.prefs.change { Reading() }
+        size("reset")
+    }
+
+    /** What the screen looked like when a test failed: `adb pull /data/local/tmp/doppio.png`. */
+    private fun fail(why: String, cause: Throwable): Nothing {
+        device.executeShellCommand("screencap -p /data/local/tmp/doppio.png")
+        throw AssertionError(why, cause)
+    }
+
+    @After fun leave() {
+        scenario?.close()
+        size("reset")
+        runBlocking { app.accounts.signOut() }
+    }
+
+    /** A window of this many dp, such as `475x751`. */
+    private fun size(dp: String, font: Float = 1f) {
+        if (dp == "reset") {
+            device.executeShellCommand("wm size reset")
+        } else {
+            val (w, h) = dp.split("x").map { it.toInt() * density / 160 }
+            device.executeShellCommand("wm size ${w}x$h")
+        }
+        device.executeShellCommand("settings put system font_scale $font")
+        device.waitForIdle()
+    }
+
+    private val density get() = server.context.resources.configuration.densityDpi
+
+    private fun start(intent: Intent = Intent(server.context, MainActivity::class.java)) {
+        server.seed()
+        runBlocking {
+            app.accounts.signIn(server.url.toHttpUrl(), Req("POST", "/session", WireJson.encodeToString(Login("dan", PASSWORD)))).data
+            session.mutations.saveUrl("${server.site.url}/long")
+        }
+        scenario = ActivityScenario.launch(intent)
+        see(COFFEE)
+    }
+
+    private val session get() = app.accounts.session.value!!
+
+    private fun until(what: String, met: () -> Boolean) = try {
+        compose.waitUntil(20_000, met)
+    } catch (e: ComposeTimeoutException) {
+        fail("still not true: $what", e)
+    }
+
+    private fun shows(text: String) = compose.onAllNodes(hasText(text) or hasContentDescription(text)).fetchSemanticsNodes().isNotEmpty()
+
+    private fun see(text: String): SemanticsNodeInteraction {
+        until("\"$text\" shows") { shows(text) }
+        return compose.onAllNodes(hasText(text) or hasContentDescription(text)).onFirst()
+    }
+
+    private fun gone(text: String) = until("\"$text\" is gone") { !shows(text) }
+
+    private fun tap(text: String) {
+        val match = (hasText(text) or hasContentDescription(text)) and hasClickAction()
+        until("\"$text\" can be tapped") { compose.onAllNodes(match).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodes(match).onLast().touch()
+    }
+
+    /** A real touch, once the node is in view and stands still. The keyboard may be on its way and cover it. */
+    private fun SemanticsNodeInteraction.touch() {
+        var at: Rect? = null
+        until("it stands still") {
+            if (fetchSemanticsNode().run { generateSequence(parent) { it.parent } }.any { SemanticsActions.ScrollBy in it.config }) performScrollTo()
+            Thread.sleep(200)
+            val node = fetchSemanticsNode()
+            val now = Rect(node.positionOnScreen, node.boundsInWindow.size)
+            (now == at).also { at = now }
+        }
+        device.click(at!!.center.x.toInt(), at!!.center.y.toInt())
+    }
+
+    private fun type(field: String, text: String) {
+        until("there is a field \"$field\"") { compose.onAllNodes(hasSetTextAction() and hasText(field)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasSetTextAction() and hasText(field)).performTextReplacement(text)
+    }
+
+    private fun page(): Page {
+        var found: Page? = null
+        fun look(view: View): Unit = if (view is Page) found = view else (view as? ViewGroup)?.let { for (i in 0 until it.childCount) look(it.getChildAt(i)) } ?: Unit
+        until("an article is open") {
+            found = null
+            scenario!!.onActivity { look(it.window.decorView) }
+            found != null
+        }
+        return found!!
+    }
+
+    private fun reading(title: String): Page {
+        until("\"$title\" is open") { page().string("document.getElementById('title')?.textContent ?? ''") == title }
+        until("its text is there") { page().number("document.getElementById('body').textContent.length") > 0 }
+        return page()
+    }
+
+    /** The words a third down the screen, where the eye is. */
+    private fun Page.eyeLine() = string(
+        """(() => {
+            const at = document.caretRangeFromPoint(innerWidth / 2, innerHeight / 3);
+            const block = at.startContainer.parentElement.closest('p, li, h2, h1');
+            return block.textContent;
+        })()""",
+    )
+
+    private fun Page.select(quote: String) = string(
+        """(() => {
+            const walk = document.createTreeWalker(document.getElementById('body'), NodeFilter.SHOW_TEXT);
+            while (walk.nextNode()) {
+                const at = walk.currentNode.data.indexOf(${WireJson.encodeToString(quote)});
+                if (at < 0) continue;
+                getSelection().setBaseAndExtent(walk.currentNode, at, walk.currentNode, at + ${quote.length});
+                return 'yes';
+            }
+            return 'no';
+        })()""",
+    ).let { assertEquals("yes", it) }
+
+    /** The app only goes on while the test waits by `until`. */
+    private fun onServer(what: String, met: (Library) -> Boolean) = until(what) { met(runBlocking { server.libraryOf(session.token) }) }
+
+    @Test fun signsInThroughTheScreens() {
+        server.seed()
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        type("Server address", "not an address")
+        tap("Continue")
+        see("Enter the address of your Doppio server, such as doppio.example.com.")
+        type("Server address", server.url)
+        tap("Continue")
+        type("Username", "dan")
+        type("Password", "wrong wrong wrong")
+        tap("Sign in")
+        see("That username and password do not match.")
+        type("Password", PASSWORD)
+        tap("Sign in")
+        see(COFFEE)
+    }
+
+    @Test fun readsAndSortsAndTakesItBack() {
+        start()
+        tap(COFFEE)
+        reading(COFFEE)
+        onServer("the article is seen") { (documents) -> documents.values.single { it.title == COFFEE }.seen }
+        tap("Archive")
+        see("Archived.")
+        onServer("it is archived") { (documents) -> documents.values.single { it.title == COFFEE }.location == Location.ARCHIVE }
+        tap("Undo")
+        see("Undone.")
+        onServer("it is back") { (documents) -> documents.values.single { it.title == COFFEE }.location == Location.INBOX }
+    }
+
+    @Test fun goesFromOneArticleToTheNext() {
+        start()
+        tap(COFFEE)
+        reading(COFFEE)
+        tap("Next article")
+        reading(SLOW)
+        tap("Previous article")
+        reading(COFFEE)
+    }
+
+    @Test fun aSwipeSortsARow() {
+        start()
+        see(COFFEE).performTouchInput { swipeLeft() }
+        see("Archived.")
+        see(SLOW).performTouchInput { swipeRight() }
+        see("Saved for later.")
+        onServer("both moved") { (documents) ->
+            documents.values.single { it.title == COFFEE }.location == Location.ARCHIVE && documents.values.single { it.title == SLOW }.location == Location.LATER
+        }
+    }
+
+    @Test fun foldingAndUnfoldingKeepsTheArticleAndTheLine() {
+        assumeTrue("this device folds", "CLOSED" in device.executeShellCommand("cmd device_state print-states"))
+        start()
+        see("A long article").touch()
+        val open = reading("A long article")
+        open.string("scrollTo(0, 9000), 'ok'")
+        Thread.sleep(500)
+        val line = open.eyeLine()
+        try {
+            var folded = false
+            for (state in listOf(CLOSED, HALF_OPEN, OPEN, CLOSED, OPEN)) {
+                val width = open.number("innerWidth")
+                device.executeShellCommand("cmd device_state state $state")
+                device.wakeUp()
+                if (folded != (state == CLOSED)) until("the width is another") {
+                    device.executeShellCommand("wm dismiss-keyguard")
+                    page().number("innerWidth") != width
+                }
+                folded = state == CLOSED
+                Thread.sleep(500)
+                assertTrue("it is the same page in state $state", open === page())
+                assertEquals("the line in state $state", line, open.eyeLine())
+            }
+        } finally {
+            device.executeShellCommand("cmd device_state state reset")
+        }
+    }
+
+    @Test fun changingTheSizeOfTheWindowOrTheTextKeepsTheLine() {
+        start()
+        see("A long article").touch()
+        val open = reading("A long article")
+        open.string("scrollTo(0, 9000), 'ok'")
+        Thread.sleep(500)
+        val line = open.eyeLine()
+        for ((dp, font) in listOf("475x751" to 1f, "751x475" to 1f, "932x704" to 1f, "932x704" to 1.5f, "360x640" to 1f)) {
+            size(dp, font)
+            Thread.sleep(1500)
+            assertTrue("it is the same page at $dp", open === page())
+            assertEquals("the line at $dp and $font", line, open.eyeLine())
+        }
+    }
+
+    @Test fun aNewActivityContinuesAtTheLine() {
+        start()
+        see("A long article").touch()
+        reading("A long article").string("scrollTo(0, 9000), 'ok'")
+        Thread.sleep(500)
+        val line = page().eyeLine()
+        val before = page()
+        scenario!!.recreate()
+        until("there is another page") { page() !== before }
+        reading("A long article")
+        until("it is at the line") { page().eyeLine() == line }
+    }
+
+    @Test fun highlightsWithAColorANoteAndATag() {
+        start()
+        tap(COFFEE)
+        val quote = "a barista can read the whole preparation"
+        reading(COFFEE).select(quote)
+        tap("Highlight blue")
+        onServer("the highlight is there") { (_, highlights) -> highlights.values.any { it.quote == quote && it.color == Ink.BLUE } }
+        until("it is painted") { page().number("document.querySelectorAll('mark[data-ink=blue]').length") > 0 }
+        page().string("[...document.querySelectorAll('mark')].find(m => m.textContent === ${WireJson.encodeToString(quote)}).click(), 'ok'")
+        type("Note", "Look at the streams.")
+        type("Add a tag", "Brew Notes")
+        tap("Add this tag")
+        tap("pink")
+        tap("Done")
+        onServer("the note, the tag and the color are there") { (_, highlights) ->
+            val mine = highlights.values.single { it.quote == quote }
+            mine.note == "Look at the streams." && mine.tags == listOf("brew-notes") && mine.color == Ink.PINK
+        }
+        gone("Done")
+        page().string("[...document.querySelectorAll('mark')].find(m => m.textContent === ${WireJson.encodeToString(quote)}).click(), 'ok'")
+        tap("Delete")
+        see("Highlight deleted.")
+        onServer("it is gone") { (_, highlights) -> highlights.values.none { it.quote == quote } }
+    }
+
+    @Test fun everythingWorksOfflineAndIsSentLater() {
+        start()
+        runBlocking { eventually("the articles are stored") { session.offline.stored() >= 5 } }
+        server.way(Way.REFUSE)
+        see(COFFEE).touch()
+        val quote = "The streams start dark and thick"
+        reading(COFFEE).select(quote)
+        tap("Highlight yellow")
+        until("it is painted") { page().number("[...document.querySelectorAll('mark')].filter(m => m.textContent === ${WireJson.encodeToString(quote)}).length") > 0 }
+        tap("Read later")
+        see("Saved for later.")
+        until("it says that the device is offline") { session.status.value.phase == Phase.OFFLINE }
+        server.way(Way.OPEN)
+        runBlocking { session.sync() }
+        onServer("both changes arrived") { (documents, highlights) ->
+            documents.values.single { it.title == COFFEE }.location == Location.LATER && highlights.values.any { it.quote == quote }
+        }
+    }
+
+    @Test fun followsEditsAndUnfollowsAFeed() {
+        start()
+        onServer("the feed has a name") { (_, _, feeds) -> feeds.values.any { it.name == "The Circuit" } }
+        val feed = runBlocking {
+            server.libraryOf(session.token).third.values.first { it.name == "The Circuit" }
+        }
+        go("Settings")
+        see("Edit The Circuit").touch()
+        type("The Circuit", "Circuits")
+        type("Folder", "Tech")
+        tap("Save")
+        onServer("the name and folder changed") { (_, _, feeds) -> feeds[feed.id]!!.let { it.title == "Circuits" && it.folder == "Tech" } }
+        see("Edit Circuits").touch()
+        tap("Unfollow")
+        tap("Unfollow Circuits")
+        see("Unfollowed Circuits.")
+        onServer("the feed is gone") { (_, _, feeds) -> feed.id !in feeds }
+        type("Site or feed address", feed.siteUrl!!)
+        tap("Find feeds")
+        tap("Follow")
+        onServer("it is followed again") { (_, _, feeds) -> feeds.values.any { it.feedUrl == feed.feedUrl } }
+    }
+
+    /** The place may be on the bar, on the rail or behind "More". */
+    private fun go(place: String) {
+        // The keyboard of the search may slide in just under the tap.
+        repeat(3) { if (!shows(place)) tap("More") }
+        tap(place)
+        gone("Close sheet")
+    }
+
+    @Test fun savesWhatAnotherAppShares() {
+        val share = Intent(server.context, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, "Shared from elsewhere").putExtra(Intent.EXTRA_TEXT, "Read this: ${server.site.url}/home/shared")
+        start(share)
+        see("Shared from elsewhere")
+        tap("Save for later")
+        tap("Go there")
+        see("Later").assertIsDisplayed()
+        onServer("the page is saved") { (documents) -> documents.values.any { it.url == "${server.site.url}/home/shared" && it.location == Location.LATER } }
+    }
+
+    @Test fun searchesOnTheServerAndOnTheDevice() {
+        start()
+        go("Search")
+        type("Articles and highlights", "portafilter")
+        see(COFFEE)
+        server.way(Way.REFUSE)
+        type("portafilter", "slow softw")
+        see("You are offline, so this only looks at titles, excerpts and highlights stored on this device.")
+        see(SLOW).touch()
+        reading(SLOW)
+    }
+
+    /** Folded and unfolded at both likely densities, an ordinary phone, its landscape, and half a screen. */
+    @Test fun everyPlaceFitsEverySize() {
+        start()
+        // Each of them is reached with an article open, which the last one leaves.
+        for ((dp, font) in listOf("475x751" to 1f, "416x657" to 1f, "932x704" to 1f, "816x616" to 1f, "412x915" to 1f, "915x412" to 1f, "360x400" to 1f, "412x915" to 2f, "816x616" to 2f)) {
+            size(dp, font)
+            Thread.sleep(700)
+            if (shows("Back to the list")) tap("Back to the list")
+            for (place in listOf("Inbox", "Feed", "Later", "Highlights", "Archive", "Search", "Settings")) {
+                go(place)
+                compose.waitForIdle()
+                audit("$place at $dp, font $font")
+            }
+            go("Inbox")
+            see(COFFEE).touch()
+            reading(COFFEE)
+            audit("an article at $dp, font $font")
+        }
+    }
+
+    /** What can be tapped has a name for TalkBack and is large enough for a finger. */
+    private fun audit(where: String) {
+        val roots = compose.onAllNodes(isRoot()).fetchSemanticsNodes()
+        val problems = mutableListOf<String>()
+        fun name(node: SemanticsNode) = node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() +
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + listOfNotNull(node.config.getOrNull(SemanticsProperties.EditableText)?.text)
+        fun look(node: SemanticsNode) {
+            if (node.config.getOrNull(SemanticsActions.OnClick) != null) {
+                val names = name(node).filter { it.isNotBlank() }
+                if (names.isEmpty()) problems += "no name: ${node.boundsInRoot}"
+                val least = 40 * node.layoutInfo.density.density
+                if (node.touchBoundsInRoot.run { !isEmpty && (width < least || height < least) } && node.boundsInRoot.run { width == node.size.width.toFloat() && height == node.size.height.toFloat() }) {
+                    problems += "small: $names ${node.touchBoundsInRoot}"
+                }
+            }
+            node.children.forEach(::look)
+        }
+        roots.forEach(::look)
+        assertTrue("$where: ${problems.joinToString("\n")}", problems.isEmpty())
+    }
+}

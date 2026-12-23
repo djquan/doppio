@@ -116,6 +116,9 @@ class AppState(
         if (navigator.open?.id == document) jump = highlight else navigator.read(document, highlight = highlight)
     }
 
+    /** The list on screen, or behind the article that is. */
+    fun shownList() = (navigator.main as? Articles)?.let { session.queues.find(it.visit) }
+
     private fun near(place: Read) = place.visit?.let { session.queues.find(it) }?.let { session.neighbours(it, place.id) }
 
     fun step(by: Int) {

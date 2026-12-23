@@ -317,8 +317,8 @@ private fun BottomBar(app: AppState, doc: Document, near: Neighbours?, highlight
 }
 
 private val PLACES = listOf(
-    Triple(Location.INBOX, Glyph.INBOX, "Inbox"),
-    Triple(Location.LATER, Glyph.LATER, "Later"),
+    Triple(Location.INBOX, Glyph.INBOX, "Move to inbox"),
+    Triple(Location.LATER, Glyph.LATER, "Read later"),
     Triple(Location.ARCHIVE, Glyph.ARCHIVE, "Archive"),
 )
 

@@ -51,6 +51,9 @@ private data class Started(val url: String, val setupToken: String, val site: Si
 
 enum class Way { OPEN, REFUSE, PORTAL, LOSE }
 
+/** Articles, highlights and feeds, by id. */
+typealias Library = Triple<Map<String, Document>, Map<String, Highlight>, Map<String, Subscription>>
+
 /** A real Doppio of its own for each test. `testserver/main.ts` runs it on the computer. */
 class TestServer : ExternalResource() {
     private lateinit var started: Started
@@ -78,6 +81,8 @@ class TestServer : ExternalResource() {
     }
 
     fun way(way: Way) = tell("way", way.name.lowercase())
+    /** Give this server an account called dan, with everything on the test site in its library. */
+    fun seed() = tell("seed")
     fun stop() = tell("stop")
     fun run() = tell("run")
     fun backUp() = tell("backup")
@@ -89,6 +94,15 @@ class TestServer : ExternalResource() {
         tell("sql", "CREATE TRIGGER broken BEFORE UPDATE ON $table WHEN NEW.id = '$id' BEGIN SELECT RAISE(ABORT, 'broken'); END")
 
     fun mendRows() = tell("sql", "DROP TRIGGER broken")
+
+    suspend fun libraryOf(token: String): Library {
+        val changes = Api(url.toHttpUrl(), { Credentials.Token(token) }).sync(0, 500).data.changes.mapNotNull(::readChange)
+        return Triple(
+            changes.filterIsInstance<Change.Doc>().associate { it.document.id to it.document },
+            changes.filterIsInstance<Change.Mark>().associate { it.highlight.id to it.highlight },
+            changes.filterIsInstance<Change.Feed>().associate { it.subscription.id to it.subscription },
+        )
+    }
 
     suspend fun admin(): Person = person(Req("POST", "/setup", WireJson.encodeToString(Setup(setupToken, "dan", PASSWORD))))
 
@@ -123,15 +137,8 @@ class TestServer : ExternalResource() {
             return (op.send(api).data as Change.Doc).document
         }
 
-        /** Everything the server holds for this person, by id. */
-        suspend fun library(): Triple<Map<String, Document>, Map<String, Highlight>, Map<String, Subscription>> {
-            val changes = api.sync(0, 500).data.changes.mapNotNull(::readChange)
-            return Triple(
-                changes.filterIsInstance<Change.Doc>().associate { it.document.id to it.document },
-                changes.filterIsInstance<Change.Mark>().associate { it.highlight.id to it.highlight },
-                changes.filterIsInstance<Change.Feed>().associate { it.subscription.id to it.subscription },
-            )
-        }
+        /** Everything the server holds for this person. */
+        suspend fun library() = libraryOf(secret)
     }
 
     private companion object {
@@ -147,8 +154,7 @@ val <T> Reply<T>.data: T
 
 suspend fun Session.sync() = engine.cycle(force = true).join()
 
-/** The library on this device, in the form of `Person.library`. */
-suspend fun Session.library() = Triple(
+suspend fun Session.library() = Library(
     db.documents().all().associateBy { it.id },
     db.highlights().all().associateBy { it.id },
     db.subscriptions().get(db.subscriptions().ids()).associateBy { it.id },

@@ -138,8 +138,10 @@ private fun SaveForm(app: AppState, sheet: Sheet.Save, onClose: () -> Unit) {
         when (val address = pageAddress(url)) {
             is PageAddress.Bad -> problem = address.problem
             is PageAddress.Good -> scope.launch {
-                problem = session.triage.change { saveUrl(address.url, title, to) }
+                var id = ""
+                problem = session.triage.change { id = saveUrl(address.url, title, to) }
                 if (problem != null) return@launch
+                app.shownList()?.takeIf { it.spec.location == to }?.add(listOf(id))
                 onClose()
                 session.messages.say(
                     if (to == Location.LATER) "Saved for later." else "Saved to your inbox.",

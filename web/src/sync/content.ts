@@ -95,7 +95,7 @@ const imageKey = (url: string) => {
  * does not see the first visit. Anything but an image or Doppio's own error ends the round, and
  * the next sync tries again.
  */
-export async function keepImages(urls: Iterable<string>, deps: ImageDeps): Promise<void> {
+async function keepImages(r: Replica, urls: Iterable<string>, deps: ImageDeps): Promise<void> {
   const { fetchImage, refused = new Set() } = deps;
   const cache = await deps.caches?.open(IMAGE_CACHE);
   if (!cache || !fetchImage) return;
@@ -105,7 +105,11 @@ export async function keepImages(urls: Iterable<string>, deps: ImageDeps): Promi
     for (let url = queue.shift(); url; url = queue.shift()) {
       try {
         const response = await fetchImage(url);
-        if (response.ok && response.headers.get('content-type')?.startsWith('image/')) {
+        const isImage = response.ok && response.headers.get('content-type')?.startsWith('image/');
+        // Storing would wait for the rest of the image, and until then the person may sign out.
+        if (isImage) await response.clone().arrayBuffer();
+        if (!r.open) return;
+        if (isImage) {
           await cache.put(url, response);
           continue;
         }
@@ -161,7 +165,7 @@ export async function ensureContent(r: Replica, api: Api, doc: Document, deps: P
   }
   const got = await store(r, api, doc.id, now);
   if (typeof got === 'string') return have ?? got;
-  void keepImages(got.images, { fetchImage: deps.fetchImage, caches: globalThis.caches });
+  void keepImages(r, got.images, { fetchImage: deps.fetchImage, caches: globalThis.caches });
   return got;
 }
 
@@ -211,6 +215,6 @@ export async function syncContent(r: Replica, api: Api, deps: ContentDeps): Prom
     r.bus.emit(['content']);
     await sweepImages(deps.caches);
   }
-  if (!deps.online || deps.online()) await keepImages([...stored.values()].flatMap((body) => body.images), deps);
+  if (!deps.online || deps.online()) await keepImages(r, [...stored.values()].flatMap((body) => body.images), deps);
   return plan;
 }

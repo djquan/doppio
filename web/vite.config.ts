@@ -50,7 +50,8 @@ export default defineConfig({
         clientsClaim: true,
         runtimeCaching: [
           {
-            urlPattern: ({ url }) => url.pathname.startsWith('/api/v1/images/'),
+            // The page stores what it fetches itself, unless the person has signed out meanwhile.
+            urlPattern: ({ url, request }) => url.pathname.startsWith('/api/v1/images/') && request.destination === 'image',
             handler: 'CacheFirst',
             options: {
               cacheName: 'doppio-images',

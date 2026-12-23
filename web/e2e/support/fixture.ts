@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, join, resolve } from 'node:path';
@@ -36,6 +36,8 @@ export interface Fixture {
   mode: 'ok' | 'hang' | 'proxy';
   /** What article images get: the image, a cut connection, or a page from a proxy. */
   images: 'ok' | 'cut' | 'page';
+  /** An image sends its first bytes and then the rest once this is done, as over a slow connection. */
+  imagesHeld: Promise<void> | null;
   /** Assets that are no longer there, as after an update. */
   gone: RegExp | null;
   /** How often the page itself was loaded. */
@@ -84,8 +86,10 @@ export async function startFixture(): Promise<Fixture> {
         if (fixture.images === 'page') return void res.writeHead(200, { 'content-type': 'text/html' }).end('<h1>Sign in to WiFi</h1>');
         const drawn = /^\/images\/drawn\/(\d+)x(\d+)-(\d+)$/.exec(path);
         if (drawn) return void res.writeHead(200, { 'content-type': 'image/svg+xml' }).end(draw(+drawn[1]!, +drawn[2]!, +drawn[3]!));
-        res.writeHead(200, { 'content-type': 'image/png' });
-        return void createReadStream(join(dist, 'icon-180.png')).pipe(res);
+        const png = readFileSync(join(dist, 'icon-180.png'));
+        res.writeHead(200, { 'content-type': 'image/png' }).write(png.subarray(0, 1000));
+        await fixture.imagesHeld;
+        return void res.end(png.subarray(1000));
       }
       const { sim, contents } = who.library;
       const [, id, verb] = path.match(/^\/documents\/([^/]+)\/(content|refetch)$/) ?? [];
@@ -126,6 +130,7 @@ export async function startFixture(): Promise<Fixture> {
     sams: people.get('sam')!.library,
     mode: 'ok',
     images: 'ok',
+    imagesHeld: null,
     gone: null,
     loads: 0,
     down,

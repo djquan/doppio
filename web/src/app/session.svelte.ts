@@ -85,9 +85,9 @@ async function activate(user: User): Promise<void> {
           fetchImage: patientFetch,
           caches: storage,
           refused,
-          online: () => navigator.onLine && app.replica === r,
+          online: () => navigator.onLine && r.open,
         }).catch((e) => {
-          if (app.replica === r) console.error('prefetch failed', e);
+          if (r.open) console.error('prefetch failed', e);
         });
       const locks = navigator.locks;
       if (!locks) void prefetch();

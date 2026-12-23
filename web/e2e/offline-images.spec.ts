@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
-import type { Library } from './support/library.ts';
+import type { Fixture } from './support/fixture.ts';
+import { changeDocument, type Library } from './support/library.ts';
 import { bodiesStored, expect, installApp, signInThroughTheUi, test } from './support/test.ts';
 
 const FIRST = 'The case for slow software that works offline';
@@ -61,4 +62,72 @@ test('signing out keeps the images of the other person who reads in this browser
   await page.getByRole('button', { name: 'Sign out' }).last().click();
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   await expect.poll(() => images(page)).toEqual(['dans', 'shared']);
+});
+
+test.describe('an image that is still on its way when the person signs out is not kept', () => {
+  /** Holds every image back. Returns how to let them through. */
+  function hold(fx: Fixture): () => Promise<void> {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    fx.imagesHeld = promise;
+    return async () => {
+      resolve();
+      // Long enough for the page and the worker to store what they were waiting for.
+      await new Promise((ok) => setTimeout(ok, 1000));
+    };
+  }
+  const pictureAskedBy = (page: Page) => page.waitForRequest(/images\/sig\/pic$/);
+  async function signOut(page: Page, fx: Fixture) {
+    await page.goto(`${fx.url}/#/settings/account`);
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).last().click();
+    // The server hears of it last, after the library and its images were removed here.
+    await expect.poll(async () => (await page.context().cookies()).filter((c) => c.name === 'doppio_session')).toEqual([]);
+  }
+
+  test('while the app gets ready for being offline', async ({ page, fx }) => {
+    await signInThroughTheUi(page, fx, 'dan');
+    await expect(page.getByRole('link', { name: FIRST })).toBeVisible();
+    await installApp(page);
+    illustrate(fx.library, 'pic');
+    const { ids, contents } = fx.library;
+    contents.get(ids.first)!.content_id = 2;
+    changeDocument(fx.library, ids.first, { content_id: 2 });
+    const letThrough = hold(fx);
+    const asked = pictureAskedBy(page);
+    await syncNow(page);
+    await asked;
+    await signOut(page, fx);
+    await letThrough();
+    expect(await images(page)).toEqual([]);
+  });
+
+  test('in another tab', async ({ page, context, fx }) => {
+    illustrate(fx.library, 'pic');
+    const letThrough = hold(fx);
+    const asked = pictureAskedBy(page);
+    await signInThroughTheUi(page, fx, 'dan');
+    await asked;
+    const other = await context.newPage();
+    await signOut(other, fx);
+    await letThrough();
+    expect(await images(other)).toEqual([]);
+  });
+
+  test.describe('from an article that was just opened', () => {
+    test.use({ serviceWorkers: 'block' });
+
+    test('and is not kept offline by itself', async ({ page, fx }) => {
+      const archived = [...fx.library.sim.documents.values()].find((d) => d.value.location === 'archive')!.value;
+      fx.library.contents.set(archived.id, { content_id: 1, html: '<p>Text.</p><p><img src="/api/v1/images/sig/pic" alt="pic"></p>' });
+      await signInThroughTheUi(page, fx, 'dan');
+      await expect(page.getByRole('link', { name: FIRST })).toBeVisible();
+      const letThrough = hold(fx);
+      const asked = pictureAskedBy(page);
+      await page.goto(`${fx.url}/#/read/${archived.id}`);
+      await asked;
+      await signOut(page, fx);
+      await letThrough();
+      expect(await images(page)).toEqual([]);
+    });
+  });
 });

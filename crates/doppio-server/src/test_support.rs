@@ -2,6 +2,8 @@
 //! only pollers and importers make, written through the same store functions they will use.
 //! Tests and the benchmark share it.
 
+pub mod imap;
+
 use std::path::PathBuf;
 
 use reqwest::{Method, StatusCode};
@@ -25,7 +27,7 @@ use crate::work::Runtime;
 pub const PASSWORD: &str = "correct horse battery";
 
 /// Tests and examples are built somewhere below the directory that holds the program itself.
-fn built_binary() -> PathBuf {
+pub fn built_binary() -> PathBuf {
     let this = std::env::current_exe().expect("the path of this program");
     this.ancestors()
         .skip(1)
@@ -194,6 +196,8 @@ impl TestServer {
     /// Stops the server and returns the path of its database, for a test to copy or replace.
     pub async fn stop(&mut self) -> PathBuf {
         if let Some(server) = self.server.take() {
+            // The next one listens on the same port, so an `Account` goes on working.
+            self.config.listen = server.addr;
             server.stop().await.expect("the server stops");
         }
         self.config.database_path()

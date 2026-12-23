@@ -18,14 +18,14 @@ const MODERN: &str = "2026-07-28";
 const MAX_RESULT_BYTES: usize = 40_000;
 
 /// An assistant of the current generation, which sends everything with every request.
-struct Assistant {
+pub struct Assistant {
     server: String,
     client: reqwest::Client,
     token: String,
 }
 
 impl Assistant {
-    fn of(server: &TestServer, account: &Account) -> Self {
+    pub fn of(server: &TestServer, account: &Account) -> Self {
         Self::with_token(server, &account.token)
     }
 
@@ -77,13 +77,13 @@ impl Assistant {
         (text.to_owned(), result["isError"].as_bool().unwrap())
     }
 
-    async fn call(&self, tool: &str, arguments: Value) -> Value {
+    pub async fn call(&self, tool: &str, arguments: Value) -> Value {
         let (text, failed) = self.outcome(tool, arguments).await;
         assert!(!failed, "{tool}: {text}");
         serde_json::from_str(&text).unwrap()
     }
 
-    async fn refusal(&self, tool: &str, arguments: Value) -> String {
+    pub async fn refusal(&self, tool: &str, arguments: Value) -> String {
         let (text, failed) = self.outcome(tool, arguments).await;
         assert!(failed, "{tool}: {text}");
         text

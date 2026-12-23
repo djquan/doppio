@@ -13,6 +13,7 @@ doppio-ingest = { path = "crates/doppio-ingest" }
 
 ammonia = "4.2"
 argon2 = "0.6"
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
 axum = "0.8"
 base64 = "0.22"
 dom_query = "0.30"
@@ -25,12 +26,15 @@ jiff = { version = "1.1", default-features = false, features = ["std"] }
 mail-parser = { version = "1", features = ["full_encoding"] }
 quick-xml = "0.43"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "brotli", "charset", "http2", "json", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 thiserror = "2"
 tokio = { version = "1.54", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 tower-http = { version = "0.7", features = ["compression-br", "compression-gzip", "fs", "set-header", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

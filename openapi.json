@@ -220,6 +220,45 @@
         ],
         "type": "object"
       },
+      "ConnectMailboxRequest": {
+        "properties": {
+          "folder": {
+            "description": "Defaults to `INBOX`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "host": {
+            "description": "The name of the IMAP server.",
+            "type": "string"
+          },
+          "password": {
+            "description": "The stored one is used if this is absent and the host, port and username have not changed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "port": {
+            "description": "Defaults to 993. The connection always uses TLS.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "username"
+        ],
+        "type": "object"
+      },
       "ContentState": {
         "enum": [
           "pending",
@@ -701,6 +740,81 @@
         ],
         "type": "object"
       },
+      "Mailbox": {
+        "description": "Where the person's newsletters arrive. The password is never part of it.",
+        "properties": {
+          "folder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "host": {
+            "description": "Absent, like the next three, while disconnected.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_checked_at": {
+            "oneOf": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "muted": {
+            "description": "Senders the person stopped showing.",
+            "items": {
+              "$ref": "#/components/schemas/MutedSender"
+            },
+            "type": "array"
+          },
+          "port": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why the last check failed, and what to do about it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/MailboxState"
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "state",
+          "muted"
+        ],
+        "type": "object"
+      },
+      "MailboxState": {
+        "enum": [
+          "disconnected",
+          "checking",
+          "connected",
+          "retrying",
+          "stopped"
+        ],
+        "type": "string"
+      },
       "MarkSeenRequest": {
         "properties": {
           "at": {
@@ -726,6 +840,21 @@
         "required": [
           "ids",
           "at"
+        ],
+        "type": "object"
+      },
+      "MutedSender": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "name"
         ],
         "type": "object"
       },
@@ -1141,6 +1270,17 @@
           "changes",
           "cursor",
           "has_more"
+        ],
+        "type": "object"
+      },
+      "UnmuteRequest": {
+        "properties": {
+          "address": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "address"
         ],
         "type": "object"
       },
@@ -2593,6 +2733,380 @@
         "summary": "Makes an account from an invite code and signs in.",
         "tags": [
           "accounts"
+        ]
+      }
+    },
+    "/api/v1/mailbox": {
+      "delete": {
+        "operationId": "disconnectMailbox",
+        "responses": {
+          "204": {
+            "description": "Disconnected"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not allowed: the action needs the admin, or a cookie request came from another site"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Forgets the account and its password. The senders and the mails that are here stay, and\nconnecting again goes on with them. Repeating it succeeds.",
+        "tags": [
+          "mailbox"
+        ]
+      },
+      "get": {
+        "operationId": "getMailbox",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mailbox"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "The mailbox the caller's newsletters arrive in, and the senders they muted. The answer never\nhas the password.",
+        "tags": [
+          "mailbox"
+        ]
+      },
+      "put": {
+        "operationId": "connectMailbox",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectMailboxRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mailbox"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body or a parameter is malformed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not allowed: the action needs the admin, or a cookie request came from another site"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many attempts"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "A site this request depends on failed"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Signs in to the mailbox and opens the folder, and only if both work stores the connection.\nIt replaces the one there was. The first check then brings the newest 50 mails of the last\n30 days. Doppio only reads: it never changes, marks, moves or deletes a mail.",
+        "tags": [
+          "mailbox"
+        ]
+      }
+    },
+    "/api/v1/mailbox/check": {
+      "post": {
+        "operationId": "checkMailbox",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mailbox"
+                }
+              }
+            },
+            "description": "Queued"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not allowed: the action needs the admin, or a cookie request came from another site"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not connected, or stopped until the person connects again"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Makes the mailbox due at once. The check happens in the background. `last_checked_at` changes\nwhen it is done, and the mails come through sync as they arrive.",
+        "tags": [
+          "mailbox"
+        ]
+      }
+    },
+    "/api/v1/mailbox/unmute": {
+      "post": {
+        "operationId": "unmuteSender",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnmuteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Subscription"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body or a parameter is malformed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not allowed: the action needs the admin, or a cookie request came from another site"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such row, or it belongs to someone else"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Shows a muted sender again, with the mails that are still stored. One that is not muted is\nreturned as it is.",
+        "tags": [
+          "mailbox"
         ]
       }
     },
@@ -4090,6 +4604,9 @@
     },
     {
       "name": "subscriptions"
+    },
+    {
+      "name": "mailbox"
     },
     {
       "name": "search"

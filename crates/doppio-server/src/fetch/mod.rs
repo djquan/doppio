@@ -1,4 +1,5 @@
-//! The one way Doppio talks to the outside network.
+//! The one way Doppio talks to the outside network, except for mail servers. Those are reached
+//! through the same address check (`resolve`).
 //!
 //! A fetch allows only http and https, refuses an address that is not public, connects to the
 //! address it checked, and checks again on every redirect. It caps decompressed size and total
@@ -141,8 +142,9 @@ impl FetchError {
     }
 }
 
-#[derive(Debug)]
-enum Refusal {
+/// Why no connection to a name is made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
     Blocked,
     NameNotFound,
 }
@@ -164,8 +166,24 @@ fn vet(policy: &AddressPolicy, addrs: &[SocketAddr]) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Resolves a name once per connection and refuses it if any answer is not allowed. The
-/// connection then goes to the addresses that were checked.
+/// Where to connect for `host`, a name or an address. The name is resolved once and refused if any
+/// answer is not allowed. The connection must go to what this returns, which is what was checked.
+pub async fn resolve(
+    policy: &AddressPolicy,
+    host: &str,
+    port: u16,
+) -> Result<Vec<SocketAddr>, Refusal> {
+    let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|_| Refusal::NameNotFound)?
+        .collect();
+    if addrs.is_empty() {
+        return Err(Refusal::NameNotFound);
+    }
+    vet(policy, &addrs)?;
+    Ok(addrs)
+}
+
 struct GuardedResolver {
     policy: AddressPolicy,
 }
@@ -174,18 +192,7 @@ impl Resolve for GuardedResolver {
     fn resolve(&self, name: Name) -> Resolving {
         let policy = self.policy.clone();
         Box::pin(async move {
-            let found = tokio::net::lookup_host((name.as_str(), 0))
-                .await
-                .map_err(|_| {
-                    Box::new(Refusal::NameNotFound) as Box<dyn std::error::Error + Send + Sync>
-                })?;
-            let addrs: Vec<SocketAddr> = found.collect();
-            if addrs.is_empty() {
-                return Err(Box::new(Refusal::NameNotFound) as _);
-            }
-            if let Err(refusal) = vet(&policy, &addrs) {
-                return Err(Box::new(refusal) as _);
-            }
+            let addrs = resolve(&policy, name.as_str(), 0).await?;
             Ok(Box::new(addrs.into_iter()) as Addrs)
         })
     }

@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 
 use doppio_server::config::Config;
-use doppio_server::{extract, parser};
+use doppio_server::{extract, logging, parser};
 
 fn main() -> ExitCode {
     let command = std::env::args().nth(1);
@@ -58,11 +58,7 @@ fn run<F: std::future::Future<Output = Result<bool, String>>>(
 }
 
 async fn serve(config: Config) -> Result<bool, String> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-        )
-        .init();
+    logging::start();
     doppio_server::app::run(config)
         .await
         .map(|()| true)

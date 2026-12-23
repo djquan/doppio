@@ -24,6 +24,7 @@ pub const BODY_LIMIT: usize = 1024 * 1024;
 
 const LOGIN_FAILURES_PER_USER: usize = 10;
 const LOGIN_FAILURES_PER_ADDRESS: usize = 30;
+const MAILBOX_REFUSALS_PER_USER: usize = 10;
 const INVITE_FAILURES_PER_ADDRESS: usize = 20;
 
 #[derive(Clone)]
@@ -37,6 +38,8 @@ pub struct Shared {
     pub login_by_user: RateLimiter,
     pub login_by_address: RateLimiter,
     pub invites_by_address: RateLimiter,
+    /// Refused sign-ins to a mail server, so that Doppio cannot be used to guess a password there.
+    pub mailbox_by_user: RateLimiter,
     pub tool_calls_by_user: RateLimiter,
     setup_token: Mutex<Option<[u8; 32]>>,
 }
@@ -59,6 +62,7 @@ impl AppState {
             login_by_user: RateLimiter::new(LOGIN_FAILURES_PER_USER, ATTEMPT_WINDOW),
             login_by_address: RateLimiter::new(LOGIN_FAILURES_PER_ADDRESS, ATTEMPT_WINDOW),
             invites_by_address: RateLimiter::new(INVITE_FAILURES_PER_ADDRESS, ATTEMPT_WINDOW),
+            mailbox_by_user: RateLimiter::new(MAILBOX_REFUSALS_PER_USER, ATTEMPT_WINDOW),
             tool_calls_by_user: RateLimiter::new(mcp::CALLS_PER_WINDOW, mcp::CALL_WINDOW),
             setup_token: Mutex::new(setup_token.map(hash_secret)),
         })))

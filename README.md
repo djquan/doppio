@@ -3,6 +3,7 @@
 A double shot: a feed reader and a highlight manager in one cup. Self-hosted, for one household, fast, and usable offline on a phone.
 
 - Follow RSS, Atom and JSON feeds, and save any web page.
+- Read your newsletters next to your feeds, from a mailbox that receives them.
 - Save the page you are on from Chrome, also when it is behind a login.
 - Highlight and annotate while you read.
 - Everything the web app does goes through a documented API.
@@ -28,10 +29,18 @@ Phones install the app and work offline only over HTTPS, because browsers requir
 | Variable | Default in the image | Meaning |
 | --- | --- | --- |
 | `DOPPIO_LISTEN` | `0.0.0.0:7380` | Address and port |
-| `DOPPIO_DATA_DIR` | `/data` | The database and the image cache |
+| `DOPPIO_DATA_DIR` | `/data` | The database, the image cache and the passwords of mailboxes |
 | `DOPPIO_BACKUP_DIR` | `/data/backups` | Copies of the database |
 | `DOPPIO_FEED_RETENTION_DAYS` | `90` | Days until a feed article is removed, read or not, unless you moved, tagged or highlighted it. `0` keeps everything |
 | `DOPPIO_IMAGE_CACHE_MB` | `2048` | The most disk the image cache uses |
+
+## Newsletters
+
+Settings, Newsletters connects a mailbox. Every mail in the folder you choose becomes an article, and every sender becomes a feed that you can rename, file or stop showing.
+
+Use a mailbox of its own for this, because Doppio shows everything that arrives in the folder. A free second account will do, or a folder that a filter fills. You need an app password, which most providers offer once two-step sign-in is on. Gmail, Fastmail and iCloud work, and so does any provider with IMAP over TLS. Outlook.com, Hotmail and Live do not, because Microsoft no longer lets other programs sign in with a password.
+
+Doppio only reads. It never changes, marks, moves or deletes a mail. It looks every 10 minutes. The images in a mail are loaded through your Doppio when you read it, so a sender can see that a mail was opened, but not by whom or where.
 
 ## Browser extension
 
@@ -63,7 +72,7 @@ What the assistant reads goes to the company that runs its model. Articles are w
 
 ## Back up and restore
 
-Doppio copies its database to `DOPPIO_BACKUP_DIR` once a day (UTC) and keeps the last 14 copies. It makes another before every upgrade of the database, and never deletes those. Each copy is one complete file, `doppio-<date>.db` or `before-upgrade-from-<version>-<date>.db`. It holds password hashes, so keep it private. Doppio does not start if it cannot write to the directory, and the container turns unhealthy when the newest daily copy is more than three days old.
+Doppio copies its database to `DOPPIO_BACKUP_DIR` once a day (UTC) and keeps the last 14 copies. It makes another before every upgrade of the database, and never deletes those. Each copy is one complete file, `doppio-<date>.db` or `before-upgrade-from-<version>-<date>.db`. It holds password hashes, so keep it private. It does not hold the password of a mailbox. Those are in the `mailboxes` directory of the data directory, and after a restore Doppio asks for them again if they are gone. Doppio does not start if it cannot write to the directory, and the container turns unhealthy when the newest daily copy is more than three days old.
 
 Put the directory on another disk, and copy it off the machine as well. The `images` directory is a cache and needs no backup. Do not copy `doppio.db` itself while the server runs, because that can miss recent changes.
 

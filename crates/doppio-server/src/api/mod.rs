@@ -7,6 +7,7 @@ mod accounts;
 pub(crate) mod documents;
 mod highlights;
 mod images;
+mod mailbox;
 mod search;
 pub(crate) mod subscriptions;
 mod sync;
@@ -27,6 +28,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .merge(documents::routes())
         .merge(highlights::routes())
         .merge(subscriptions::routes())
+        .merge(mailbox::routes())
         .merge(search::routes())
         .merge(images::routes());
     OpenApiRouter::with_openapi(docs::ApiDoc::openapi()).nest(PREFIX, routes)

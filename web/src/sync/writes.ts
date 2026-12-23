@@ -265,6 +265,12 @@ export async function applyServer(r: Replica, changes: Change[], opts: ApplyOpti
   if (scopes.size) r.bus.emit([...scopes]);
 }
 
+/** Remember rows that this device may show wrongly, until the server was asked for them. */
+async function askAgainFor(tx: Tx, keys: Key[]): Promise<void> {
+  const asked = ((await tx.objectStore('meta').get(REFETCH)) as Key[] | undefined) ?? [];
+  await tx.objectStore('meta').put([...asked, ...keys], REFETCH);
+}
+
 /**
  * Take a request off the queue once it was answered, along with the row the server answered with.
  * That row counts even after a 200, because the change may have lost to a later one. An entry that
@@ -276,10 +282,7 @@ export async function finishEntry(r: Replica, sent: OutboxEntry, answer: { row?:
     const unedited = current?.rev === sent.rev;
     if (unedited) {
       await tx.objectStore('outbox').delete(sent.seq!);
-      if (answer.refetch?.length) {
-        const queued = ((await tx.objectStore('meta').get(REFETCH)) as Key[] | undefined) ?? [];
-        await tx.objectStore('meta').put([...queued, ...answer.refetch], REFETCH);
-      }
+      if (answer.refetch?.length) await askAgainFor(tx, answer.refetch);
     }
     const scopes = answer.row ? await takeRows(tx, [answer.row]) : new Set<Scope>();
     return { unedited, scopes };
@@ -288,13 +291,14 @@ export async function finishEntry(r: Replica, sent: OutboxEntry, answer: { row?:
   return unedited;
 }
 
+const deletes = (op: Op, id: string): boolean => (op.type === 'deleteDocument' || op.type === 'deleteSubscription') && op.id === id;
+
 /**
  * The temporary row and its highlights, if the person deleted it again before it was sent.
  * They took back their save or follow, so none of it may reach the row that was already there.
  */
 function abandonedWith(tempId: string, waiting: Op[]): Set<string> {
-  const deleted = waiting.some((op) => (op.type === 'deleteDocument' || op.type === 'deleteSubscription') && op.id === tempId);
-  if (!deleted) return new Set();
+  if (!waiting.some((op) => deletes(op, tempId))) return new Set();
   const highlights = waiting.flatMap((op) => (op.type === 'putHighlight' && op.body.document_id === tempId ? [op.id] : []));
   return new Set([tempId, ...highlights]);
 }
@@ -310,7 +314,8 @@ function withoutRows(op: Op, ids: ReadonlySet<string>): Op | null {
 /**
  * A save or a follow returned a row that already existed. Take the request off the queue if it was
  * on it, replace the temporary row, repoint the queue, and remember the real id for screens and
- * edits that still hold the temporary one.
+ * edits that still hold the temporary one. A deletion of that row that was asked for before is off,
+ * because the person wants it again. This device has dropped its highlights, so they are read anew.
  */
 export async function adoptExisting(r: Replica, finished: OutboxEntry | null, tempId: string, existing: Change): Promise<void> {
   const real = keyOf(existing);
@@ -323,6 +328,11 @@ export async function adoptExisting(r: Replica, finished: OutboxEntry | null, te
     const waiting = await pendingOps(tx);
     const abandoned = abandonedWith(tempId, waiting.map((e) => e.op));
     for (const e of waiting) {
+      if (finished && e.seq! < finished.seq! && deletes(e.op, real.id)) {
+        await outbox.delete(e.seq!);
+        await askAgainFor(tx, [real]);
+        continue;
+      }
       const kept = withoutRows(e.op, abandoned);
       if (!kept) {
         await outbox.delete(e.seq!);

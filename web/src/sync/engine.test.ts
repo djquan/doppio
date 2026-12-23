@@ -803,6 +803,27 @@ describe('a change the server keeps failing on', () => {
     expect(server.requests.filter((r) => r.startsWith('PUT')).length).toBe(5);
     expect(await c.r.db.count('outbox')).toBe(30);
   });
+
+  it('keeps an article that was deleted and then saved again, although the save overtook the deletion', async () => {
+    const server = new SimServer();
+    server.external.saveDocument('d1', 'https://a.test/1');
+    server.external.highlight('h1', 'd1');
+    server.external.follow('s1', 'https://f.test/1');
+    const c = await connect(server);
+    await c.engine.cycle({ force: true });
+    await c.m.deleteDocument('d1');
+    await c.m.saveUrl('https://a.test/1');
+    await c.m.unfollow('s1');
+    await c.m.follow('https://f.test/1');
+    server.fault = ({ method }) => (method === 'DELETE' ? 'server-error' : 'none');
+    await c.engine.cycle({ force: true });
+    server.fault = () => 'none';
+    await c.engine.cycle({ force: true });
+    expect([...server.documents.values()].map((d) => d.value.url)).toEqual(['https://a.test/1']);
+    expect([...server.highlights.keys()]).toEqual(['h1']);
+    expect([...server.subscriptions.values()].map((s) => s.value.feed_url)).toEqual(['https://f.test/1']);
+    expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+  });
 });
 
 it('without locks, a tab that finishes an old download late does not skip what the other tab fetched', async () => {

@@ -2,7 +2,10 @@
   import type { SearchHit } from '../api/types.ts';
 
   /** Back from an article, the results are on screen at once. */
-  let last: { user: string; q: string; hits: SearchHit[]; mode: 'online' | 'offline' } | null = null;
+  let last: { user: string; q: string; hits: SearchHit[]; mode: 'online' | 'waiting' | 'offline' } | null = null;
+
+  /** Milliseconds the server has before this device's own results are shown. */
+  const PATIENCE = 1000;
 </script>
 
 <script lang="ts">
@@ -23,7 +26,7 @@
   // svelte-ignore state_referenced_locally
   const known = last?.q === q && last.user === app.user?.id ? last : null;
   let hits = $state.raw<SearchHit[]>(known?.hits ?? []);
-  let mode = $state<'idle' | 'online' | 'offline'>(known?.mode ?? 'idle');
+  let mode = $state<'idle' | 'online' | 'waiting' | 'offline'>(known?.mode ?? 'idle');
   let searching = $state(false);
   let input = $state<HTMLInputElement>();
   let turn = 0;
@@ -45,19 +48,26 @@
       searching = false;
       return;
     }
+    const show = (found: SearchHit[], from: Exclude<typeof mode, 'idle'>) => {
+      hits = found;
+      mode = from;
+      last = { user: app.user!.id, q: query, hits, mode };
+    };
+    const showStored = async (from: 'waiting' | 'offline') => {
+      const { db } = app.replica!;
+      const [docs, highlights] = await Promise.all([db.getAll('documents'), db.getAll('highlights')]);
+      if (mine === turn && searching) show(scanLocal(docs, highlights, query), from);
+    };
     searching = true;
+    const slow = setTimeout(() => {
+      if (mine === turn) void showStored('waiting');
+    }, PATIENCE);
     const res = await settle<{ hits: SearchHit[] }>(app.engine!.api.GET('/api/v1/search', { params: { query: { q: query, limit: 30 } } }));
+    clearTimeout(slow);
     if (mine !== turn) return;
-    if (res.ok) {
-      hits = res.data.hits;
-      mode = 'online';
-    } else {
-      const r = app.replica!;
-      hits = scanLocal(await r.db.getAll('documents'), await r.db.getAll('highlights'), query);
-      mode = 'offline';
-    }
-    last = { user: app.user!.id, q: query, hits, mode };
-    searching = false;
+    if (res.ok) show(res.data.hits, 'online');
+    else await showStored('offline');
+    if (mine === turn) searching = false;
   }
 
   function onInput() {
@@ -79,7 +89,10 @@
   onMount(() => {
     if (!open && (!q || !layout.touch)) input?.focus({ preventScroll: true });
     if (q) void run(q);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      turn += 1;
+    };
   });
 </script>
 
@@ -92,6 +105,8 @@
 
 {#if mode === 'offline'}
   <p class="offline" role="status">You are offline, so this only looks at titles, excerpts and highlights stored on this device.</p>
+{:else if mode === 'waiting'}
+  <p class="offline" role="status">The server has not answered yet. Until it does, this only looks at titles, excerpts and highlights stored on this device.</p>
 {/if}
 
 <ul class="hits" aria-busy={searching}>
@@ -114,9 +129,9 @@
   {/each}
 </ul>
 
-{#if mode !== 'idle' && !searching && hits.length === 0}
+{#if mode !== 'idle' && (!searching || mode === 'waiting') && hits.length === 0}
   <p class="empty">Nothing matches {text}. Try fewer words, or the start of a word.</p>
-{:else if mode === 'idle'}
+{:else if mode === 'idle' && !searching}
   <p class="empty">Type a few words. Every word has to match, and the last one can be a start of a word.</p>
 {/if}
 

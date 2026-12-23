@@ -209,6 +209,8 @@ Article text is written by strangers, and some of it is written to give orders t
 
 SQLite FTS5 over bodies (title weighted above text) and over highlights, ranked by bm25. Whatever a person types is cut into letters and digits and each word is quoted, so no input is a syntax error. The last word matches as a prefix once it has two characters, which the index answers from prefix lists. Ranking looks at the 5,000 newest matching bodies, so a word that is in most of a large library stays fast and still shows recent articles first.
 
+Without an answer the app searches what is on the device: titles, excerpts, tags and highlights, by the start of each word and without accents. It does so when the request fails, and after a second of silence, until the server's answer takes over.
+
 ## Budgets
 
 Checked by `scripts/bench.sh` against 50,000 documents and 20,000 highlights.

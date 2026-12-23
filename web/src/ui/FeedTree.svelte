@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Subscription } from '../api/types.ts';
   import { hrefFor, type Route } from '../app/router.ts';
-  import { byFolder } from '../lib/feeds.ts';
+  import { byFolder, nameOf } from '../lib/feeds.ts';
   import { closedFolders, toggleFolder } from '../app/folders.ts';
   import { app } from '../app/session.svelte.ts';
   import { fromStore } from 'svelte/store';
@@ -21,8 +21,8 @@
 
 {#snippet feed(s: Subscription)}
   <li>
-    <a href={hrefFor({ name: 'feed', sub: s.id })} aria-current={at?.sub === s.id ? 'page' : undefined} onclick={onpick}>
-      <span class="name">{s.title}</span>
+    <a href={hrefFor({ name: 'feed', sub: s.id })} title={s.title} aria-current={at?.sub === s.id ? 'page' : undefined} onclick={onpick}>
+      <span class="name">{nameOf(s)}</span>
       {#if s.problem}<span class="bad" title={s.problem}>Problem</span>{/if}
       {#if unseen[s.id]}<span class="n num" aria-label="{unseen[s.id]} unseen">{unseen[s.id]}</span>{/if}
     </a>

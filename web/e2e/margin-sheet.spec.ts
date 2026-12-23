@@ -5,12 +5,12 @@ test('the sheet of highlights is closed until it is pulled up', async ({ page, f
   await signInThroughTheUi(page, fx, 'dan');
   await page.getByRole('link', { name: 'The case for slow software that works offline' }).click();
   const grip = page.getByRole('button', { name: /highlights$/ });
-  const edit = page.getByRole('button', { name: 'Edit highlight' }).first();
-  await expect(grip).toHaveAttribute('aria-expanded', 'false');
-  await expect(edit).toBeHidden();
+  const sheet = page.getByRole('dialog', { name: 'Highlights' });
+  await expect(grip).toBeVisible();
+  await expect(sheet).toHaveCount(0);
   await grip.click();
-  await expect(edit).toBeVisible();
-  await page.getByRole('button', { name: 'Close' }).click();
-  await expect(edit).toBeHidden();
+  await expect(sheet.getByRole('button', { name: 'Edit highlight' }).first()).toBeVisible();
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await expect(sheet).toHaveCount(0);
   await expect(grip).toBeFocused();
 });

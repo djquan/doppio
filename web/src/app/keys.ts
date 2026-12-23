@@ -18,11 +18,15 @@ export interface KeyActions {
   reader?: {
     back(): void;
     article(delta: 1 | -1): void;
+    page(): void;
     move_to(place: 'archive' | 'later' | 'inbox'): void;
     toggleSeen(): void;
     highlight(): void;
     note(): void;
     block(delta: 1 | -1): void;
+    list(): void;
+    size(delta: 1 | -1): void;
+    width(delta: 1 | -1): void;
   };
 }
 
@@ -57,6 +61,7 @@ export const BINDINGS: Binding[] = [
 
   { keys: 'j', scope: 'reader', label: 'Next article', run: (a) => a.reader?.article(1) },
   { keys: 'k', scope: 'reader', label: 'Previous article', run: (a) => a.reader?.article(-1) },
+  { keys: 'Space', scope: 'reader', label: 'Read on, and open the next article at the end', run: (a) => a.reader?.page() },
   { keys: 'ArrowDown', scope: 'reader', label: 'Next paragraph', held: true, run: (a) => a.reader?.block(1) },
   { keys: 'ArrowUp', scope: 'reader', label: 'Previous paragraph', held: true, run: (a) => a.reader?.block(-1) },
   { keys: 'h', scope: 'reader', label: 'Highlight the selection or the paragraph', run: (a) => a.reader?.highlight() },
@@ -66,6 +71,12 @@ export const BINDINGS: Binding[] = [
   { keys: 'l', scope: 'reader', label: 'Read later', run: (a) => a.reader?.move_to('later') },
   { keys: 'i', scope: 'reader', label: 'Move to inbox', run: (a) => a.reader?.move_to('inbox') },
   { keys: 'm', scope: 'reader', label: 'Mark as seen or unseen', run: (a) => a.reader?.toggleSeen() },
+
+  { keys: '[', scope: 'reader', label: 'Show or hide the list beside the article', run: (a) => a.reader?.list() },
+  { keys: '+', also: '=', scope: 'reader', label: 'Larger text', run: (a) => a.reader?.size(1) },
+  { keys: '-', scope: 'reader', label: 'Smaller text', run: (a) => a.reader?.size(-1) },
+  { keys: '>', scope: 'reader', label: 'Longer lines', run: (a) => a.reader?.width(1) },
+  { keys: '<', scope: 'reader', label: 'Shorter lines', run: (a) => a.reader?.width(-1) },
 
   { keys: 'z', scope: 'everywhere', label: 'Undo, again and again', run: (a) => a.undo() },
   { keys: '/', scope: 'everywhere', label: 'Search', run: (a) => a.focusSearch() },
@@ -101,7 +112,7 @@ export function ownsKey(target: EventTarget | null, key: string): boolean {
 
 /** The key as the table names it. Caps Lock does not make a letter another key, only Shift does. */
 export const keyOf = (e: Pick<KeyboardEvent, 'key' | 'shiftKey'>): string =>
-  /^[a-z]$/i.test(e.key) ? (e.shiftKey ? e.key.toUpperCase() : e.key.toLowerCase()) : e.key;
+  e.key === ' ' ? (e.shiftKey ? 'Shift+Space' : 'Space') : /^[a-z]$/i.test(e.key) ? (e.shiftKey ? e.key.toUpperCase() : e.key.toLowerCase()) : e.key;
 
 export interface Matcher {
   /** Returns the binding to run, 'wait' after a prefix key, or null. */

@@ -9,6 +9,7 @@
   import { tooLong } from '../lib/limits.ts';
   import { change } from './change.ts';
   import { pressOutside } from './outside.ts';
+  import { layout } from '../app/layout.svelte.ts';
   import Icon from './Icon.svelte';
   import { setAside, storeNote } from './noteDraft.ts';
   import TagEditor from './TagEditor.svelte';
@@ -136,12 +137,15 @@
   }
 
   const pos = $derived.by(() => {
-    if (!anchor || innerWidth < 720) return null;
+    if (layout.nav === 'tabs') return null;
     const w = 340;
+    if (!anchor) return { left: (innerWidth - w) / 2, w, top: '12dvh', bottom: 'auto', max: '80dvh' };
     const left = Math.min(Math.max(12, anchor.left + anchor.width / 2 - w / 2), innerWidth - w - 12);
-    const below = anchor.bottom + 10;
-    const top = below + 330 > innerHeight ? Math.max(12, anchor.top - 340) : below;
-    return { left, top, w };
+    // Next to the words and never on them, unless the window is too low for that.
+    const [above, below] = [anchor.top - 22, innerHeight - anchor.bottom - 22];
+    if (below >= 380 || (below >= 300 && below >= above)) return { left, w, top: `${Math.max(12, anchor.bottom + 10)}px`, bottom: 'auto', max: `${below}px` };
+    if (above >= 300) return { left, w, top: 'auto', bottom: `${innerHeight - anchor.top + 10}px`, max: `${above}px` };
+    return { left, w, top: '12px', bottom: 'auto', max: 'calc(100dvh - 24px)' };
   });
 
   function onkeydown(e: KeyboardEvent) {
@@ -153,7 +157,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<dialog bind:this={root} class={['editor', pos ? 'float' : 'sheet']} aria-label="Edit highlight" {onkeydown} {onclose} oncancel={(e) => (e.preventDefault(), close())} {@attach pressOutside(close)} style:left={pos ? `${pos.left}px` : null} style:top={pos ? `${pos.top}px` : null} style:width={pos ? `${pos.w}px` : null} style:max-height={pos ? `calc(100dvh - ${pos.top}px - 12px)` : null}>
+<dialog bind:this={root} class={['editor', pos ? 'float' : 'sheet']} aria-label="Edit highlight" {onkeydown} {onclose} oncancel={(e) => (e.preventDefault(), close())} {@attach pressOutside(close)} style:left={pos ? `${pos.left}px` : null} style:width={pos ? `${pos.w}px` : null} style:top={pos?.top} style:bottom={pos?.bottom} style:max-height={pos?.max}>
   <blockquote>{highlight.quote.length > 160 ? highlight.quote.slice(0, 160) + '…' : highlight.quote}</blockquote>
   <div class="inks" role="radiogroup" aria-label="Color">
     {#each COLORS as c (c)}

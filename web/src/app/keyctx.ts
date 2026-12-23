@@ -1,12 +1,14 @@
 import { store } from '../lib/store.ts';
 import type { KeyActions } from './keys.ts';
 
-/** The screen on show registers what the keyboard can do there. */
-export const screenActions = store<Pick<KeyActions, 'list' | 'reader'>>({});
+type Offered = Pick<KeyActions, 'list' | 'reader'>;
 
-export function offer(actions: Pick<KeyActions, 'list' | 'reader'>): () => void {
-  screenActions.set(actions);
+/** What is on show registers what the keyboard can do there. A list and an article can be on show together. */
+export const screenActions = store<Offered>({});
+
+export function offer<K extends keyof Offered>(who: K, actions: NonNullable<Offered[K]>): () => void {
+  screenActions.set({ ...screenActions.get(), [who]: actions });
   return () => {
-    if (screenActions.get() === actions) screenActions.set({});
+    if (screenActions.get()[who] === actions) screenActions.set({ ...screenActions.get(), [who]: undefined });
   };
 }

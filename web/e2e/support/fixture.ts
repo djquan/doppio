@@ -21,6 +21,12 @@ const body = (req: IncomingMessage) => new Promise<Buffer>((ok) => {
   req.on('end', () => ok(Buffer.concat(parts)));
 });
 
+/** A photo to look at in screenshots: a sky, a sun and some hills. */
+const draw = (w: number, h: number, hue: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 100 100" preserveAspectRatio="none">
+<defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="hsl(${hue} 45% 62%)"/><stop offset="1" stop-color="hsl(${(hue + 40) % 360} 60% 82%)"/></linearGradient></defs>
+<path fill="url(#g)" d="M0 0h100v100H0z"/><ellipse cx="68" cy="34" rx="${(900 / w) * 10}" ry="${(900 / h) * 10}" fill="#fff" opacity=".85"/>
+<path fill="hsl(${hue} 30% 38%)" d="M0 70 22 50l16 14 20-24 24 30 18-12v42H0z"/><path fill="hsl(${hue} 35% 22%)" d="M0 84 30 70l28 12 22-10 20 8v20H0z"/></svg>`;
+
 export interface Fixture {
   url: string;
   /** What dan and sam each have on the server. */
@@ -76,6 +82,8 @@ export async function startFixture(): Promise<Fixture> {
       if (path.startsWith('/images/')) {
         if (fixture.images === 'cut') return void res.destroy();
         if (fixture.images === 'page') return void res.writeHead(200, { 'content-type': 'text/html' }).end('<h1>Sign in to WiFi</h1>');
+        const drawn = /^\/images\/drawn\/(\d+)x(\d+)-(\d+)$/.exec(path);
+        if (drawn) return void res.writeHead(200, { 'content-type': 'image/svg+xml' }).end(draw(+drawn[1]!, +drawn[2]!, +drawn[3]!));
         res.writeHead(200, { 'content-type': 'image/png' });
         return void createReadStream(join(dist, 'icon-180.png')).pipe(res);
       }

@@ -1,12 +1,18 @@
 <script lang="ts">
   import type { Document, Highlight } from '../api/types.ts';
   import { live } from '../app/live.svelte.ts';
+  import { fromStore } from 'svelte/store';
+  import { hrefFor, route } from '../app/router.ts';
   import { toast } from '../app/toasts.ts';
   import { age, host, plural } from '../lib/format.ts';
   import { allHighlights, allTags, findDocuments } from '../replica/queries.ts';
   import ScreenHead from './ScreenHead.svelte';
 
   let { tag }: { tag?: string } = $props();
+
+  /** What is open beside the highlights. */
+  const at = fromStore(route);
+  const open = $derived(at.current.name === 'read' ? hrefFor(at.current) : '');
 
   const all = live(() => 0, (r) => allHighlights(r.db), [] as Highlight[]);
   const tags = live(() => 0, (r) => allTags(r.db), [] as string[]);
@@ -56,8 +62,9 @@
       </header>
       <ul>
         {#each g.items as h (h.id)}
-          <li data-ink={h.color}>
-            <a class="quote" href={`#/read/${g.id}?h=${h.id}`}>{h.quote}</a>
+          {const href = $derived(hrefFor({ name: 'read', id: g.id, highlight: h.id }))}
+          <li data-ink={h.color} class={[href === open && 'open']}>
+            <a class="quote" {href} aria-current={href === open ? 'true' : undefined}>{h.quote}</a>
             {#if h.note}<p class="note">{h.note}</p>{/if}
             <p class="foot">
               <span class="num">{age(h.highlighted_at)}</span>
@@ -87,14 +94,21 @@
   .filters { display: flex; gap: 0.4rem; padding: 0.3rem 1.1rem 1.2rem; overflow-x: auto; scrollbar-width: none; }
   .filters a { flex: none; text-decoration: none; padding: 0 0.85rem; min-height: 2.25rem; display: inline-flex; align-items: center; border-radius: 1.2rem; border: 1px solid var(--rule); font-size: 0.9rem; }
   .filters a[aria-current='true'] { background: var(--enamel); color: var(--on-enamel); border-color: var(--enamel); font-weight: 600; }
-  .wrap { max-width: 46rem; padding: 0.4rem 1.1rem 0; }
+  .wrap { padding: 0.4rem 1.1rem 0; }
   .doc { margin-bottom: 2.2rem; }
   header { padding-bottom: 0.4rem; border-bottom: 2px solid var(--ink); margin-bottom: 0.4rem; }
+  /* With room to spare, the article stands beside what was kept from it. */
+  @container side (min-width: 52rem) {
+    .doc { display: grid; grid-template-columns: clamp(14rem, 24cqi, 22rem) minmax(0, 1fr); column-gap: 2.2rem; border-top: 2px solid var(--ink); }
+    header { position: sticky; top: 5rem; align-self: start; border: 0; padding-top: 0.8rem; }
+    ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(24rem, 100%), 1fr)); column-gap: 2rem; align-items: start; }
+  }
   h2 { font-size: 1.1rem; line-height: 1.3; letter-spacing: -0.005em; }
   h2 a { text-decoration: none; }
   h2 a:hover { text-decoration: underline; }
   .meta { font-size: 0.85rem; color: var(--steel); }
   li { position: relative; padding: 0.7rem 0 0.7rem 1rem; border-bottom: 1px solid var(--rule); display: grid; gap: 0.35rem; }
+  .open { background: var(--enamel-soft); }
   li::before { content: ''; position: absolute; left: 0; top: 0.8rem; bottom: 0.8rem; width: 4px; border-radius: 2px; background: var(--ink-solid); }
   .quote { font-family: var(--font-read); font-size: 1.05rem; line-height: 1.55; text-decoration: none; }
   .quote:hover { text-decoration: underline; text-decoration-color: var(--ink-solid); text-decoration-thickness: 2px; }

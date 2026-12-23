@@ -34,9 +34,9 @@
   .tabs { display: flex; gap: 0.2rem; padding: 0 1.1rem; border-bottom: 1px solid var(--rule); }
   .tabs a { text-decoration: none; padding: 0 0.9rem; min-height: 2.75rem; display: inline-flex; align-items: center; color: var(--steel); font-weight: 560; border-bottom: 3px solid transparent; margin-bottom: -1px; }
   .tabs a[aria-current='page'] { color: var(--ink); border-bottom-color: var(--enamel); }
-  .pane { padding: 1.4rem 1.1rem 2rem; max-width: 44rem; display: grid; gap: 2rem; }
+  .pane { padding: 1.4rem 1.1rem 2rem; columns: 2 30rem; column-gap: 4rem; max-width: 96rem; }
   .pane :global(h2) { font-size: 1.15rem; letter-spacing: -0.005em; }
-  .pane :global(section) { display: grid; gap: 0.9rem; }
+  .pane :global(section) { display: grid; gap: 0.9rem; break-inside: avoid; margin-bottom: 2rem; max-width: 44rem; }
   .pane :global(.row) { display: flex; gap: 0.5rem; align-items: end; flex-wrap: wrap; }
   .pane :global(.row .field) { flex: 1 1 14rem; }
 </style>

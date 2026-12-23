@@ -207,3 +207,24 @@ test('single key shortcuts do nothing to the article behind the editor', async (
   await expect(editor(page)).toBeVisible();
   expect(fx.library.sim.documents.get(row(fx).value.document_id)!.value.location).not.toBe('archive');
 });
+
+test('the editor opens beside the words and does not cover them', async ({ page, fx, isMobile }) => {
+  test.skip(isMobile, 'on a phone it is a sheet');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openEditor(page, fx);
+  const mark = page.locator(`mark[data-hid="${row(fx).value.id}"]`).first();
+  for (const y of [120, 600]) {
+    await editor(page).getByRole('button', { name: 'Done' }).click();
+    await expect(editor(page)).toHaveCount(0);
+    await mark.evaluate((el, to) => {
+      document.querySelector<HTMLElement>('.page')!.style.paddingTop = '700px';
+      scrollBy(0, el.getBoundingClientRect().top - to);
+    }, y);
+    await mark.click();
+    const [words, box] = [(await mark.boundingBox())!, (await editor(page).boundingBox())!];
+    expect(box.y >= words.y + words.height || box.y + box.height <= words.y, `at ${y}`).toBe(true);
+    expect(Math.min(Math.abs(box.y - words.y - words.height), Math.abs(words.y - box.y - box.height))).toBeLessThan(20);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(720);
+  }
+});

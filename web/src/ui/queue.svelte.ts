@@ -79,9 +79,10 @@ export class Queue {
     if (this.focused === from) this.focused = to;
   }
 
-  start(order: string[]): void {
+  /** The article that is open belongs to the list however fresh that is. */
+  start(order: string[], open?: string): void {
     this.order = order;
-    this.opened = new Set();
+    this.opened = new Set(open && order.includes(open) ? [open] : []);
     this.limit = PAGE;
     this.scroll = 0;
   }
@@ -150,7 +151,7 @@ let refresher: (() => void) | null = null;
 /** Read the list on screen again and go to its top. */
 export function refreshList(): void {
   refresher?.();
-  scrollTo(0, 0);
+  (document.querySelector('[data-pane]') ?? window).scrollTo(0, 0);
 }
 
 export interface QueueRows {
@@ -187,7 +188,12 @@ export function queueRows(queue: () => Queue, within: () => ((d: Document) => bo
     const q = queue();
     return (q.order ?? []).map((id) => found.value.byId.get(id)).filter((d): d is Document => !!d && q.shows(d));
   });
-  const refresh = () => queue().start(matching.map((d) => d.id));
+  const refresh = () => {
+    const at = route.get();
+    const open = at.name === 'read' ? at.id : undefined;
+    const all = found.value.members.filter((d) => within()!(d) && (queue().matches(d) || d.id === open));
+    queue().start(all.map((d) => d.id), open);
+  };
 
   $effect(() => {
     if (!ready) return;

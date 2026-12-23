@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect, signInThroughTheUi, test } from './support/test.ts';
 
-test.skip(({ isMobile }) => isMobile, 'the one-line row is for wide screens');
+test.skip(({ isMobile }) => isMobile, 'the wide row is for wide screens');
 
 const box = async (page: Page, selector: string) => (await page.locator(selector).first().boundingBox())!;
 const right = (b: { x: number; width: number }) => b.x + b.width;
@@ -44,11 +44,13 @@ test('the actions take the place of the date on hover and on keyboard focus, and
   await expect(row.locator('.acts')).toHaveCSS('opacity', '1');
 });
 
-test('the ellipsis that cuts a line looks like the excerpt, not like the title', async ({ page, fx }) => {
+test('a title and its excerpt have a line each, cut off and never wrapped', async ({ page, fx }) => {
+  const doc = fx.library.sim.documents.get(fx.library.ids.first)!;
+  doc.value = { ...doc.value, title: 'A headline that goes on and on '.repeat(12), excerpt: 'And so does what is said below it. '.repeat(12) };
   await signInThroughTheUi(page, fx, 'dan');
-  const line = page.locator(`${ROW}.unseen .open`).first();
-  await expect(line).toHaveCSS('text-overflow', 'ellipsis');
-  const look = (el: Element) => [getComputedStyle(el).color, getComputedStyle(el).fontWeight];
-  expect(await line.evaluate(look)).toEqual(await line.locator('.excerpt').evaluate(look));
-  await expect(line.locator('.title')).toHaveCSS('font-weight', '650');
+  const [long, short] = [page.locator(ROW).first(), page.locator(ROW).nth(1)];
+  await expect(long).toContainText('A headline that goes on');
+  expect((await long.boundingBox())!.height).toBe((await short.boundingBox())!.height);
+  await expect(long.locator('.excerpt')).toHaveCSS('text-overflow', 'ellipsis');
+  expect((await long.locator('.excerpt').boundingBox())!.y).toBeGreaterThan((await long.locator('.title').boundingBox())!.y + 15);
 });

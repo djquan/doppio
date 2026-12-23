@@ -25,13 +25,22 @@
   --font-ui: 'Schibsted Grotesk Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-read: 'Literata Variable', Georgia, 'Times New Roman', serif;
 
-  --read-size: 1.125rem;
-  --measure: 38rem;
+  /* Text grows a little with the pane it is in. The column is this many times the size of the text. */
+  --read-scale: 1;
+  --read-size: calc(clamp(1.0625rem, 1rem + 0.45cqi, 1.4375rem) * var(--read-scale));
+  --measure: 38;
+  /* What the navigation takes from the side and from the bottom. Its kind is on the root element. */
+  --nav-w: 0px;
   --nav-h: 3.5rem;
+  --bar-h: 3.5rem;
+  /* What the buttons of an open article take from the bottom. */
+  --dock-h: 0px;
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-l: env(safe-area-inset-left, 0px);
   --safe-r: env(safe-area-inset-right, 0px);
+  /* What a screen keeps free on the left. Beside a rail or a sidebar, those already did. */
+  --edge-l: var(--safe-l);
 }
 
 :root[data-theme='dark'] {
@@ -84,10 +93,12 @@
   }
 }
 
-:root[data-size='s'] { --read-size: 1rem; }
-:root[data-size='m'] { --read-size: 1.125rem; }
-:root[data-size='l'] { --read-size: 1.25rem; }
-:root[data-size='xl'] { --read-size: 1.4rem; }
-:root[data-width='narrow'] { --measure: 32rem; }
-:root[data-width='normal'] { --measure: 38rem; }
-:root[data-width='wide'] { --measure: 46rem; }
+:root[data-size='s'] { --read-scale: 0.9; }
+:root[data-size='l'] { --read-scale: 1.12; }
+:root[data-size='xl'] { --read-scale: 1.28; }
+:root[data-width='narrow'] { --measure: 31; }
+:root[data-width='wide'] { --measure: 48; }
+:root[data-width='full'] { --measure: 1000; }
+:root[data-dock] { --dock-h: var(--bar-h); }
+:root[data-nav='rail'] { --nav-w: calc(4.75rem + var(--safe-l)); --nav-h: 0px; --edge-l: 0px; }
+:root[data-nav='sidebar'] { --nav-w: calc(14.5rem + var(--safe-l)); --nav-h: 0px; --edge-l: 0px; }

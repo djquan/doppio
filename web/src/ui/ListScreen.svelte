@@ -2,7 +2,7 @@
   import { openSave } from '../app/dialogs.ts';
   import { hrefFor, type Place } from '../app/router.ts';
   import { app } from '../app/session.svelte.ts';
-  import { plural } from '../lib/format.ts';
+  import { plural, siteOf } from '../lib/format.ts';
   import DocList from './DocList.svelte';
   import Incoming from './Incoming.svelte';
   import ScreenHead from './ScreenHead.svelte';
@@ -29,7 +29,7 @@
 <Incoming count={found.incoming} />
 
 {#if found.rows.length}
-  <DocList {queue} rows={found.rows} label={titles[place]} />
+  <DocList {queue} rows={found.rows} label={titles[place]} origin={siteOf} />
 {:else if !app.status.ready}
   <p class="empty" role="status">Loading your library.</p>
 {:else if found.ready}

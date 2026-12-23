@@ -20,6 +20,17 @@ async function openFeed(page: Page, fx: Fixture) {
   await expect(rows(page).first()).toBeVisible();
 }
 
+/** The article is closed, and not only hidden behind the list or beside it. */
+async function backInList(page: Page) {
+  await expect(page.locator('.reader')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Feed' })).toBeVisible();
+}
+
+/** A window that has no room for a list beside the article. */
+const onePane = async (page: Page, isMobile: boolean) => {
+  if (!isMobile) await page.setViewportSize({ width: 780, height: 800 });
+};
+
 async function openNextAfterMoving(page: Page, fx: Fixture) {
   await page.goto(`${fx.url}/#/settings/reading`);
   await page.getByRole('radio', { name: 'Open the next article' }).click();
@@ -38,7 +49,7 @@ test('J and K go through the list, and back is one step however far you went', a
   await page.keyboard.press('k');
   await expect(article(page, FEED[3]!)).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole('heading', { name: 'Feed' })).toBeVisible();
+  await backInList(page);
   // Everything was opened, so everything is seen, and still where it was.
   await expect(rows(page)).toHaveCount(5);
   await expect(rows(page).getByText('Unseen.')).toHaveCount(0);
@@ -88,18 +99,20 @@ test('an article opened from a highlight has no neighbours', async ({ page, fx }
   await expect(page.getByRole('button', { name: 'Next article' })).toHaveCount(0);
 });
 
-test('archiving goes back to the list, without the article', async ({ page, fx }) => {
+test('archiving goes back to the list, without the article', async ({ page, fx, isMobile }) => {
+  await onePane(page, isMobile);
   await openFeed(page, fx);
   await rows(page).nth(1).getByRole('link').click();
   await expect(article(page, FEED[1]!)).toBeVisible();
   await page.keyboard.press('e');
-  await expect(page.getByRole('heading', { name: 'Feed' })).toBeVisible();
+  await backInList(page);
   await expect(rows(page)).toHaveCount(4);
   await expect(rows(page).filter({ hasText: FEED[1] })).toHaveCount(0);
   await expect.poll(() => locationOf(fx, FEED[1]!)).toBe('archive');
 });
 
-test('with the setting for it, moving an article opens the next one', async ({ page, fx }) => {
+test('with the setting for it, moving an article opens the next one', async ({ page, fx, isMobile }) => {
+  await onePane(page, isMobile);
   await openFeed(page, fx);
   await openNextAfterMoving(page, fx);
   await page.reload();
@@ -116,7 +129,7 @@ test('with the setting for it, moving an article opens the next one', async ({ p
   await rows(page).last().getByRole('link').click();
   await expect(article(page, FEED[4]!)).toBeVisible();
   await page.keyboard.press('e');
-  await expect(page.getByRole('heading', { name: 'Feed' })).toBeVisible();
+  await backInList(page);
 });
 
 test('back leads to the same place in a long list', async ({ page, fx }) => {
@@ -141,7 +154,8 @@ test('back leads to the same place in a long list', async ({ page, fx }) => {
   await expect(page.getByRole('link', { name: 'Number 91' })).toBeInViewport();
 });
 
-test('archiving from the reader goes on with the article below', async ({ page, fx }) => {
+test('archiving from the reader goes on with the article below', async ({ page, fx, isMobile }) => {
+  await onePane(page, isMobile);
   addFeedItems(fx.library, 'The Long Pour', 60);
   await openFeed(page, fx);
   for (let i = 0; i < 45; i++) await page.keyboard.press('j');
@@ -155,16 +169,17 @@ test('archiving from the reader goes on with the article below', async ({ page, 
   await expect(page.getByRole('link', { name: 'Number 42' })).toBeFocused();
 });
 
-test('archiving twice in a hurry goes back one screen and archives once', async ({ page, fx }) => {
+test('archiving twice in a hurry goes back one screen and archives once', async ({ page, fx, isMobile }) => {
+  await onePane(page, isMobile);
   await openFeed(page, fx);
   await rows(page).first().getByRole('link').click();
   await expect(article(page, FEED[0]!)).toBeVisible();
   await page.evaluate(() => {
     for (let i = 0; i < 3; i++) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', bubbles: true, cancelable: true }));
   });
-  await expect(page.getByRole('heading', { name: 'Feed' })).toBeVisible();
+  await backInList(page);
   await page.waitForTimeout(300);
-  await expect(page.getByRole('heading', { name: 'Feed' })).toBeVisible();
+  await backInList(page);
   await expect(rows(page)).toHaveCount(4);
   await page.keyboard.press('z');
   await expect(rows(page)).toHaveCount(5);
@@ -179,9 +194,9 @@ test('going back wins over a next that was still on its way', async ({ page, fx 
   await page.evaluate(() => {
     for (const key of ['j', 'u']) document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
   });
-  await expect(page.getByRole('heading', { name: 'Feed' })).toBeVisible();
+  await backInList(page);
   await page.waitForTimeout(300);
-  await expect(page.getByRole('heading', { name: 'Feed' })).toBeVisible();
+  await backInList(page);
   await expect(rows(page)).toHaveCount(5);
 });
 
@@ -198,7 +213,7 @@ test('a detour to another list keeps the way back', async ({ page, fx }) => {
   await page.keyboard.press('j');
   await expect(article(page, 'Number 41')).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole('heading', { name: 'Feed' })).toBeVisible();
+  await backInList(page);
   await expect(page.getByRole('link', { name: 'Number 41' })).toBeInViewport();
   await expect(rows(page).filter({ hasText: 'Number 40' })).toHaveCount(1);
 });
@@ -269,7 +284,7 @@ test('the reader works on after the browser refused to go any faster', async ({ 
       await expect(article(page, FEED[1]!)).toBeVisible({ timeout: 500 });
     }).toPass({ intervals: [1100], timeout: 30_000 });
     await page.keyboard.press('u');
-    await expect(page.getByRole('heading', { name: 'Feed' })).toBeVisible();
+    await backInList(page);
   } finally {
     await browser.close();
   }
@@ -388,7 +403,7 @@ test.describe('with a finger', () => {
       await page.touchscreen.tap(over.x + over.width / 2, over.y + over.height / 2);
       await expect(page.getByRole('dialog')).toHaveCount(0);
       await page.waitForTimeout(300);
-      await expect(page.getByRole('heading', { name: 'Feed' })).toBeVisible();
+      await backInList(page);
       await expect(rows(page)).toHaveCount(5);
       await expect(rows(page).getByText('Unseen.')).toHaveCount(5);
     }

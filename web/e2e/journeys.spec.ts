@@ -13,12 +13,12 @@ test('save a page, read it offline, highlight it, and the highlight survives a r
   await page.getByPlaceholder('https://').fill(`${origin.url}/post`);
   await page.getByRole('button', { name: 'Save to inbox' }).click();
   await page.getByRole('link', { name: /Origin article/ }).click();
-  await expect(page.getByText('The quick brown fox')).toBeVisible();
+  await expect(page.locator('.body').getByText('The quick brown fox')).toBeVisible();
   await installApp(page);
 
   await context.setOffline(true);
   await page.reload();
-  await expect(page.getByText('The quick brown fox')).toBeVisible();
+  await expect(page.locator('.body').getByText('The quick brown fox')).toBeVisible();
   await context.setOffline(false);
 
   await page.evaluate(() => {
@@ -67,7 +67,7 @@ test('nested paragraphs of a saved page have space between them', async ({ page,
   await page.getByPlaceholder('https://').fill(`${origin.url}/nested`);
   await page.getByRole('button', { name: 'Save to inbox' }).click();
   await page.getByRole('link', { name: /Nested article/ }).click();
-  const [first, second] = [page.getByText('First paragraph'), page.getByText('Second paragraph')];
+  const [first, second] = [page.locator('.body').getByText('First paragraph'), page.locator('.body').getByText('Second paragraph')];
   await expect(second).toBeVisible();
   expect(await second.evaluate((el) => el.parentElement!.matches('.prose'))).toBe(false);
   const [a, b] = [(await first.boundingBox())!, (await second.boundingBox())!];
@@ -94,5 +94,23 @@ test('an article seeded through the API is read from the offline copy after the 
   await doppio.stop();
   await page.reload();
   await page.getByRole('link', { name: /Origin article/ }).click();
-  await expect(page.getByText('The quick brown fox')).toBeVisible();
+  await expect(page.locator('.body').getByText('The quick brown fox')).toBeVisible();
+});
+
+test('More on a phone opens the other places, and a tap beside it closes it', async ({ page, fx, isMobile }) => {
+  test.skip(!isMobile, 'the tab bar is for phones');
+  await signInThroughTheUi(page, fx, 'dan');
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  const more = page.getByRole('button', { name: 'More', exact: true });
+  const menu = page.getByRole('dialog', { name: 'More places' });
+  await more.click();
+  await expect(menu).toBeVisible();
+  await page.mouse.click(100, 100);
+  await expect(menu).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await more.click();
+  await menu.getByRole('link', { name: 'Archive' }).click();
+  await expect(page.getByRole('heading', { name: 'Archive' })).toBeVisible();
+  await expect(menu).toHaveCount(0);
+  await expect(more).toHaveAttribute('aria-current', 'page');
 });

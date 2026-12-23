@@ -1,13 +1,14 @@
 <script lang="ts">
   import type { HighlightColor } from '../api/types.ts';
   import { COLORS } from '../api/types.ts';
+  import { layout } from '../app/layout.svelte.ts';
   import Icon from './Icon.svelte';
 
   let { rect, last, onpick, onnote, ondismiss }: { rect: DOMRect; last: HighlightColor; onpick: (c: HighlightColor) => void; onnote: () => void; ondismiss: () => void } = $props();
 
-  const floating = $derived(innerWidth >= 720);
+  /** A touch screen has its own menu above the selection, so this one stays out of its way. */
   const style = $derived.by(() => {
-    if (!floating) return null;
+    if (layout.touch || layout.nav === 'tabs') return null;
     const w = 300;
     const left = Math.min(Math.max(8, rect.left + rect.width / 2 - w / 2), innerWidth - w - 8);
     const top = rect.top > 70 ? rect.top - 56 : rect.bottom + 10;
@@ -16,7 +17,7 @@
 </script>
 
 <div
-  class={['bar', floating ? 'float' : 'dock']}
+  class={['bar', style ? 'float' : 'dock']}
   role="toolbar"
   aria-label="Highlight the selection"
   tabindex="-1"
@@ -35,7 +36,7 @@
 <style>
   .bar { z-index: 30; display: flex; align-items: center; gap: 0.35rem; background: var(--ink); color: var(--ground); border-radius: 0.7rem; padding: 0.3rem 0.4rem; box-shadow: 0 10px 28px rgb(0 0 0 / 0.3); }
   .float { position: fixed; animation: pop 0.12s ease-out; }
-  .dock { position: fixed; left: calc(0.6rem + var(--safe-l)); right: calc(0.6rem + var(--safe-r)); bottom: calc(var(--safe-b) + 4.4rem); justify-content: space-between; padding: 0.3rem 0.5rem; }
+  .dock { position: absolute; left: 50%; translate: -50%; width: min(26rem, 100% - 1.2rem); bottom: calc(100% + 0.6rem); justify-content: space-between; padding: 0.3rem 0.5rem; }
   @keyframes pop { from { transform: translateY(4px); opacity: 0; } }
   .swatch { width: 2.75rem; height: 2.75rem; border-radius: 50%; display: grid; place-items: center; }
   .swatch::after { content: ''; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--ink-solid); box-shadow: 0 0 0 1.5px var(--ground); }

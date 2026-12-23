@@ -7,6 +7,8 @@ export function host(url: string | null | undefined): string {
   }
 }
 
+export const siteOf = (d: { site_name?: string | null; url?: string | null }): string => d.site_name || host(d.url);
+
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;

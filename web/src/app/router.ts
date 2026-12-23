@@ -90,23 +90,32 @@ interface Entry {
   depth: number;
   /** The list on this screen, or the one its article was opened from. */
   list?: string;
+  /** The search or the highlights that an article was opened from. */
+  from?: string;
 }
 const entry = () => history.state as Entry | null;
 
 let depth = 0;
+let again = false;
 export const canGoBack = () => depth > 0;
 export const listHere = () => entry()?.list;
 export function setListHere(list: string): void {
-  if (listHere() !== list) history.replaceState({ depth, list } satisfies Entry, '');
+  if (listHere() !== list) history.replaceState({ ...entry(), depth, list } satisfies Entry, '');
 }
+export const cameFrom = () => entry()?.from;
+/** One name per place in the history, and whether the person was there before. */
+export const spot = () => ({ name: `${depth} ${location.hash}`, again });
 
 function arrive(first = false): void {
   const known = entry();
   const to = parseRoute(location.hash);
   // One address per screen, so that a link to the screen on show does not add another entry.
   const href = hrefFor(to);
+  const last = route.get();
+  const from = to.name === 'read' && !first && (last.name === 'search' || last.name === 'highlights') ? hrefFor(last) : undefined;
+  again = !!known;
   depth = known?.depth ?? (first ? 0 : depth + 1);
-  if (!known || location.hash !== href) history.replaceState({ ...known, depth } satisfies Entry, '', href);
+  if (!known || location.hash !== href) history.replaceState({ from, ...known, depth } satisfies Entry, '', href);
   route.set(to);
 }
 

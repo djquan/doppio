@@ -73,7 +73,7 @@ test('an article that was never downloaded says so offline, and loads when the s
   await expect(notice(page).getByRole('button', { name: 'Try again' })).toHaveCount(0);
   await fx.up();
   await page.evaluate(() => dispatchEvent(new Event('online')));
-  await expect(page.getByText('Brevity is a kindness')).toBeVisible();
+  await expect(page.locator('.body').getByText('Brevity is a kindness')).toBeVisible();
   await expect(notice(page)).toHaveCount(0);
 });
 
@@ -82,7 +82,7 @@ test('a page saved while offline says it waits for the server', async ({ page, f
   await expect(page.getByRole('link', { name: SAVED })).toBeVisible();
   await installApp(page);
   await fx.down();
-  await page.getByRole('button', { name: 'Save a link' }).or(page.locator('.save')).first().click();
+  await page.getByRole('button', { name: 'Save a link' }).click();
   await page.getByPlaceholder('https://').fill('https://example.org/on-a-train');
   await page.getByRole('button', { name: 'Save to inbox' }).click();
   await page.getByRole('button', { name: /new item/ }).click();

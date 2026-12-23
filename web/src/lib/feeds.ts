@@ -1,5 +1,14 @@
 import type { Subscription } from '../api/types.ts';
 
+/**
+ * What to call a feed on screen. Sites like to say their name twice, as in "The Verge - Full RSS for
+ * subscribers | The Verge", and once is enough.
+ */
+export function nameOf({ title }: Pick<Subscription, 'title'>): string {
+  const parts = title.split(/\s+[-|:·\u2013\u2014]\s+/);
+  return parts[0] && parts.length > 1 && parts[0] === parts.at(-1) ? parts[0] : title;
+}
+
 export interface FeedFolder {
   /** Null for the feeds without a folder, which come last. */
   name: string | null;
@@ -8,7 +17,7 @@ export interface FeedFolder {
 
 export function byFolder(subs: Subscription[]): FeedFolder[] {
   const folders = new Map<string | null, Subscription[]>();
-  for (const s of [...subs].sort((a, b) => a.title.localeCompare(b.title))) {
+  for (const s of [...subs].sort((a, b) => nameOf(a).localeCompare(nameOf(b)))) {
     const name = s.folder || null;
     folders.set(name, [...(folders.get(name) ?? []), s]);
   }

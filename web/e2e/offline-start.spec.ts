@@ -33,7 +33,7 @@ test('a session that ended shows the library with the sign in form over it', asy
 
 test('the reader follows a page saved offline to the copy that was already there', async ({ page, fx }) => {
   await fx.down();
-  await page.locator('.save').first().click();
+  await page.getByRole('button', { name: 'Save a link' }).click();
   await page.getByPlaceholder('https://').fill('https://notes.example.com/marginalia');
   await page.getByRole('button', { name: 'Save to inbox' }).click();
   await page.getByRole('button', { name: /new item/ }).click();

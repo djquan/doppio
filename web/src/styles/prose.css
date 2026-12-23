@@ -26,7 +26,7 @@
 .prose ul { list-style: disc; padding-left: 1.4em; }
 .prose ol { list-style: decimal; padding-left: 1.5em; }
 .prose li + li { margin-top: 0.35em; }
-.prose table { border-collapse: collapse; display: block; overflow-x: auto; font-family: var(--font-ui); font-size: 0.9em; }
+.prose table { border-collapse: collapse; display: block; overflow-x: auto; font-family: var(--font-ui); font-size: 0.9em; overflow-wrap: normal; }
 .prose th, .prose td { border: 1px solid var(--rule); padding: 0.35em 0.6em; text-align: left; }
 .prose hr { border: 0; border-top: 1px solid var(--rule); }
 
@@ -43,5 +43,6 @@
 .prose mark.hl:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .prose mark.hl[data-flash] { animation: flash 1.2s ease-out; }
 .prose [data-focused-block] { position: relative; }
-.prose [data-focused-block]::before { content: ''; position: absolute; left: -0.9rem; top: 0.25em; bottom: 0.25em; width: 3px; border-radius: 2px; background: var(--enamel); }
+.prose [data-focused-block]::before { content: ''; position: absolute; left: -0.9rem; top: 0.25em; bottom: 0.25em; width: 3px; border-radius: 2px; background: var(--rule); }
+.prose [data-focused-block='key']::before { background: var(--enamel); }
 @keyframes flash { from { box-shadow: 0 0 0 0.35em var(--enamel); } to { box-shadow: 0 0 0 0.35em transparent; } }

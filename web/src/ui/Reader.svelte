@@ -1,22 +1,26 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
+  import { fromStore } from 'svelte/store';
   import type { Document, Highlight, HighlightColor, Location, Subscription } from '../api/types.ts';
+  import { layout } from '../app/layout.svelte.ts';
   import { live } from '../app/live.svelte.ts';
   import { offer } from '../app/keyctx.ts';
-  import { lastInk, reading, rememberInk } from '../app/prefs.ts';
+  import { lastInk, reading, rememberInk, setReading, stepReading } from '../app/prefs.ts';
   import { patientFetch } from '../app/identity.ts';
   import { canGoBack, go, hrefFor } from '../app/router.ts';
   import { app } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
-  import { ago, fullDate, host, readingTime } from '../lib/format.ts';
+  import { nameOf } from '../lib/feeds.ts';
+  import { ago, fullDate, plural, readingTime, siteOf } from '../lib/format.ts';
   import { allDocumentTags, allTags, findDocument, highlightsOf } from '../replica/queries.ts';
   import { settle } from '../api/client.ts';
   import { ensureContent } from '../sync/content.ts';
   import { noticeFor, type Download } from '../reader/notice.ts';
   import { anchorFor, blockAt, blocksOf, paintMarks, resolveSpan, spanOfRange, type Placement, type Span } from '../reader/anchor.ts';
   import { change, changeAndSay } from './change.ts';
-  import { neighbours, queueOf, type Neighbours } from './queue.svelte.ts';
+  import { neighbours, type Neighbours, type Queue } from './queue.svelte.ts';
   import { markArticles, moveArticle } from './triage.ts';
+  import Appearance from './Appearance.svelte';
   import HighlightEditor from './HighlightEditor.svelte';
   import Icon from './Icon.svelte';
   import MarginNotes from './MarginNotes.svelte';
@@ -25,7 +29,17 @@
   import SelectionBar from './SelectionBar.svelte';
   import TagEditor from './TagEditor.svelte';
 
-  let { id, highlight: focusHighlight }: { id: string; highlight?: string } = $props();
+  interface Props {
+    id: string;
+    highlight?: string;
+    /** The list this article was opened from. */
+    queue: Queue | null;
+    /** The address of the screen it was opened from. */
+    from?: string;
+    /** Is that screen on show too? */
+    beside: boolean;
+  }
+  let { id, highlight: focusHighlight, queue, from, beside }: Props = $props();
 
   const doc = live(() => id, (r, i) => findDocument(r.db, i), undefined as Document | undefined);
   const hls = live(() => id, (r, i) => highlightsOf(r.db, i), [] as Highlight[]);
@@ -34,24 +48,24 @@
   const docTags = live(() => 0, (r) => allDocumentTags(r.db), [] as string[]);
   const hlTags = live(() => 0, (r) => allTags(r.db), [] as string[]);
 
-  /** A new article is a new reader, so the list around it is known from the start. */
-  // svelte-ignore state_referenced_locally
-  const queue = queueOf(id);
   // svelte-ignore state_referenced_locally
   queue?.open(id);
   const around = live(() => id, async (r, i) => (queue ? neighbours(r.db, queue, i) : null), null as Neighbours | null);
   const near = $derived(queue ? (around.value ?? {}) : null);
-  let sheetOpen = $state(false);
-  function closeSheet() {
-    sheetOpen = false;
-    root?.querySelector<HTMLElement>('[aria-controls="sheet"]')?.focus();
-  }
+  let sheet = $state.raw<DOMRect | null>(null);
+  let appearance = $state.raw<DOMRect | null>(null);
+  const prefs = fromStore(reading);
 
   let root = $state<HTMLElement>();
   let bodyEl = $state<HTMLElement>();
   let titleEl = $state<HTMLElement>();
   let marginEl = $state<HTMLElement>();
-  let wide = $state(false);
+  let columnEl = $state<HTMLElement>();
+  /** The space beside the text can hold the highlights. The text itself never makes room for them. */
+  let margins = $state(false);
+  let narrow = $state(false);
+  /** The article has its buttons at the bottom, where a thumb is. */
+  const below = $derived(layout.touch || narrow);
   let rendered = $state(0);
   let download = $state<Download>('loading');
   let offline = $state(false);
@@ -138,19 +152,23 @@
     if (!d.seen) void change((m) => m.setSeen([opened], true));
   });
 
-  // The screen before took the focus with it. A screen reader goes on from the title.
+  // The screen before took the focus with it, or the list beside it still has it. Keys that scroll
+  // and screen readers go on from the title.
   $effect(() => {
-    if (titleEl && document.activeElement === document.body) titleEl.focus({ preventScroll: true });
+    const active = document.activeElement;
+    if (titleEl && (active === document.body || active?.closest('[data-pane]'))) titleEl.focus({ preventScroll: true });
   });
 
   let renderedKey = '';
+  let renderedIn: HTMLElement | null = null;
   $effect(() => {
     const r = row;
     const el = bodyEl;
     if (!r || !el) return;
     const key = `${r.document_id}:${r.content_id}`;
-    if (key === renderedKey) return;
+    if (key === renderedKey && el === renderedIn) return;
     renderedKey = key;
+    renderedIn = el;
     el.innerHTML = r.html;
     for (const a of el.querySelectorAll<HTMLAnchorElement>('a[href]')) {
       if (!a.getAttribute('href')!.startsWith('#')) {
@@ -158,6 +176,7 @@
         a.rel = 'noopener noreferrer';
       }
     }
+    blocks = blocksOf(el);
     untrack(() => (rendered += 1));
   });
 
@@ -195,17 +214,48 @@
       .filter((x): x is { highlight: Highlight; top: number } => !!x);
   }
 
-  onMount(() => {
-    scrollTo(0, 0);
-    wide = root!.clientWidth >= 880;
-    const ro = new ResizeObserver((entries) => {
-      for (const e of entries) {
-        if (e.target === root) wide = e.contentRect.width >= 880;
-      }
+  /** The words on the line a person is about at, a third down the screen. */
+  let line: { block: Element; part: number; past: number; y: number } | null = null;
+  let blocks: Element[] = [];
+  function noteLine() {
+    const y = innerHeight / 3;
+    let [from, to] = [0, scrollY > 0 ? blocks.length : 0];
+    while (from < to) {
+      const mid = (from + to) >> 1;
+      if (blocks[mid]!.getBoundingClientRect().top <= y) from = mid + 1;
+      else to = mid;
+    }
+    const block = blocks[from - 1];
+    if (!block) return void (line = null);
+    const { top, bottom, height } = block.getBoundingClientRect();
+    line = { block, part: Math.min(1, (y - top) / height), past: Math.max(0, y - bottom), y };
+  }
+  /** Unfolding a phone, turning it or changing the size of the text moves every line. This one stays. */
+  function keepLine() {
+    if (!line?.block.isConnected) return;
+    const at = line.block.getBoundingClientRect();
+    const y = Math.min(line.y, innerHeight / 3);
+    const by = at.top + at.height * line.part + line.past - y;
+    if (Math.abs(by) > 2) scrollBy(0, by);
+  }
+
+  onMount(() => scrollTo(0, 0));
+  let columnWidth = 0;
+  let textSize = '';
+  $effect(() => {
+    const [reader, column, body] = [root, columnEl, bodyEl];
+    if (!reader || !column || !body) return;
+    const ro = new ResizeObserver(() => {
+      const size = getComputedStyle(body).fontSize;
+      const changed = columnWidth > 0 && (columnWidth !== column.clientWidth || textSize !== size);
+      columnWidth = column.clientWidth;
+      textSize = size;
+      narrow = reader.clientWidth < 520;
+      margins = (reader.clientWidth - column.clientWidth) / 2 >= 224;
+      if (changed) keepLine();
       measure();
     });
-    ro.observe(root!);
-    if (bodyEl) ro.observe(bodyEl);
+    for (const el of [reader, column, body]) ro.observe(el);
     return () => ro.disconnect();
   });
 
@@ -227,10 +277,19 @@
     });
   });
 
+  // Beside the highlights, the next one a person picks can be in the same article.
+  let sought = untrack(() => focusHighlight);
+  $effect(() => {
+    if (!focusHighlight || focusHighlight === sought) return;
+    sought = focusHighlight;
+    untrack(() => jump(focusHighlight!));
+  });
+
   let furthest = 0;
   let saved = 0;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   function onScroll() {
+    noteLine();
     const max = document.documentElement.scrollHeight - innerHeight;
     if (max <= 0) return;
     const p = Math.min(1, Math.max(0, scrollY / max));
@@ -277,7 +336,7 @@
     requestAnimationFrame(() => setTimeout(readSelection, 0));
   }
 
-  async function createFrom(span: Span, color: HighlightColor, withNote = false) {
+  async function createFrom({ span, rect: at }: { span: Span; rect: DOMRect }, color: HighlightColor, withNote = false) {
     const el = bodyEl;
     const r = row;
     if (!el || !r) return;
@@ -287,22 +346,20 @@
     rememberInk(color);
     getSelection()?.removeAllRanges();
     sel = null;
-    if (withNote) editing = { id: hid, rect: null, focusNote: true };
+    if (withNote) editing = { id: hid, rect: at, focusNote: true };
   }
 
   const markOf = (hid: string) => bodyEl?.querySelector<HTMLElement>(`mark[data-hid="${CSS.escape(hid)}"]`) ?? null;
-  const markRect = (hid: string): DOMRect | null => markOf(hid)?.getBoundingClientRect() ?? null;
 
-  $effect(() => {
-    const e = editing;
-    if (!e || e.rect || !hls.value.some((h) => h.id === e.id)) return;
-    void tick().then(() => {
-      if (editing && editing.id === e.id && !editing.rect) editing = { ...editing, rect: markRect(e.id) };
-    });
-  });
-
-  function openEditor(hid: string, rect?: DOMRect | null) {
-    editing = { id: hid, rect: rect ?? markRect(hid), focusNote: false };
+  /** Beside what was pressed, or else beside the first words of the highlight, once they are in sight. */
+  function openEditor(hid: string, pressed?: Element) {
+    const near = pressed ?? markOf(hid);
+    let rect = near?.getBoundingClientRect() ?? null;
+    if (rect && (rect.bottom < 60 || rect.top > innerHeight - 60)) {
+      near!.scrollIntoView({ block: 'center', behavior: 'instant' });
+      rect = near!.getBoundingClientRect();
+    }
+    editing = { id: hid, rect, focusNote: false };
   }
 
   /** Marks are painted anew when a highlight changes, so the browser cannot give the focus back to one. */
@@ -318,10 +375,10 @@
       setTimeout(() => delete m.dataset.flash, 1300);
     }
   }
-  function jump(h: Highlight) {
-    const m = bodyEl?.querySelector(`mark[data-hid="${CSS.escape(h.id)}"]`);
+  function jump(hid: string) {
+    const m = bodyEl?.querySelector(`mark[data-hid="${CSS.escape(hid)}"]`);
     m?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-    flash(h.id);
+    flash(hid);
   }
 
   function onBodyClick(e: MouseEvent) {
@@ -335,36 +392,35 @@
     }
     if (link) return;
     const mark = t.closest<HTMLElement>('mark[data-hid]');
-    if (mark && getSelection()?.isCollapsed !== false) openEditor(mark.dataset.hid!);
+    if (mark && getSelection()?.isCollapsed !== false) openEditor(mark.dataset.hid!, mark);
   }
   function onBodyKey(e: KeyboardEvent) {
     const mark = (e.target as Element).closest?.<HTMLElement>('mark[data-hid]');
     if (mark && (e.key === 'Enter' || e.key === ' ')) {
       e.preventDefault();
-      openEditor(mark.dataset.hid!);
+      openEditor(mark.dataset.hid!, mark);
     }
   }
   function onBodyOver(e: PointerEvent) {
     if (e.pointerType !== 'mouse' || !bodyEl) return;
     const block = blockAt(bodyEl, e.target as Node)?.el ?? null;
-    if (block !== focusedBlock) setBlock(block);
+    if (block !== focusedBlock) setBlock(block, 'mouse');
   }
 
-  function setBlock(el: Element | null) {
+  function setBlock(el: Element | null, by: 'mouse' | 'key') {
     focusedBlock?.removeAttribute('data-focused-block');
     focusedBlock = el;
-    el?.setAttribute('data-focused-block', '');
+    el?.setAttribute('data-focused-block', by);
   }
 
   /** To the paragraph below or above. One that is higher than the screen is read to its end first. */
   function stepBlock(delta: 1 | -1) {
-    const blocks = bodyEl ? blocksOf(bodyEl) : [];
     const box = focusedBlock?.getBoundingClientRect();
     const page = innerHeight * 0.6;
     if (box && box.height > page && (delta > 0 ? box.bottom > innerHeight : box.top < 0)) return scrollBy(0, delta * page);
     const next = blocks[focusedBlock ? blocks.indexOf(focusedBlock) + delta : 0];
     if (!next) return scrollBy(0, delta * page);
-    setBlock(next);
+    setBlock(next, 'key');
     (next as HTMLElement).tabIndex = -1;
     (next as HTMLElement).focus({ preventScroll: true });
     next.scrollIntoView({ block: next.getBoundingClientRect().height > page ? 'start' : 'center', behavior: 'auto' });
@@ -372,7 +428,7 @@
 
   async function highlightHere(withNote: boolean) {
     const color = lastInk();
-    if (sel) return createFrom(sel.span, color, withNote);
+    if (sel) return createFrom(sel, color, withNote);
     if (!focusedBlock || !bodyEl || !row) {
       toast('Select some text first, or press ↓ to pick a paragraph.');
       return;
@@ -389,7 +445,7 @@
       return;
     }
     if (same) return openEditor(same.id);
-    await createFrom(block.span, color, withNote);
+    await createFrom({ span: block.span, rect: focusedBlock.getBoundingClientRect() }, color, withNote);
   }
 
   /**
@@ -408,20 +464,33 @@
     retry = setTimeout(() => (left = false), 1000);
     go();
   }
-  const toList = () => (canGoBack() ? history.back() : go(queue?.href ?? `#/${origin ?? 'inbox'}`));
+  const toList = () => (canGoBack() ? history.back() : go(from ?? `#/${origin ?? 'inbox'}`));
   const leave = () => away(toList);
 
   /** Asked anew, because a key can be faster than what is on screen. */
-  const beside = async (): Promise<Neighbours> => (queue ? neighbours(app.replica!.db, queue, id) : {});
+  const fresh = async (): Promise<Neighbours> => (queue ? neighbours(app.replica!.db, queue, id) : {});
   /** Stays one step from the list, however many articles were read on the way. */
   const toArticle = (to: Document) => go(hrefFor({ name: 'read', id: to.id }), { replace: true });
 
   async function step(delta: 1 | -1) {
     if (!queue || left) return;
-    const { next, previous } = await beside();
+    const { next, previous } = await fresh();
     const to = delta > 0 ? next : previous;
     if (to) away(() => toArticle(to));
     else if (!left) toast(delta > 0 ? 'This is the last article in the list.' : 'This is the first article in the list.');
+  }
+
+  /** Two lines stay on screen, to go on from. */
+  function page() {
+    if (scrollY + innerHeight >= document.documentElement.scrollHeight - 2) return void step(1);
+    scrollBy({ top: innerHeight - 130, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
+
+  const hasList = $derived(!!from && layout.split);
+  function toggleList() {
+    if (!hasList) return;
+    setReading({ beside: !prefs.current.beside });
+    void tick().then(() => document.activeElement === document.body && titleEl?.focus({ preventScroll: true }));
   }
 
   let moving = false;
@@ -429,41 +498,58 @@
     const cur = d;
     if (!cur || cur.location === to || moving || left) return;
     moving = true;
-    const { next, previous } = await beside();
+    const { next, previous } = await fresh();
     const moved = await moveArticle(cur, to);
     moving = false;
     if (!moved) return;
     if (queue?.focused === id) queue.focused = (next ?? previous)?.id ?? null;
-    away(() => (next && reading.get().after === 'next' ? toArticle(next) : toList()));
+    away(() => (next && (beside || prefs.current.after === 'next') ? toArticle(next) : toList()));
   }
 
   onMount(() =>
-    offer({
-      reader: {
-        back: leave,
-        article: (delta) => void step(delta),
-        move_to: relocate,
-        toggleSeen: () => d && void markArticles([d], !d.seen, queue),
-        highlight: () => void highlightHere(false),
-        note: () => void highlightHere(true),
-        block: stepBlock,
-      },
+    offer('reader', {
+      back: leave,
+      article: (delta) => void step(delta),
+      move_to: relocate,
+      toggleSeen: () => d && void markArticles([d], !d.seen, queue),
+      highlight: () => void highlightHere(false),
+      note: () => void highlightHere(true),
+      block: stepBlock,
+      page,
+      list: toggleList,
+      size: (by) => stepReading('size', by),
+      width: (by) => stepReading('width', by),
     }),
   );
 
   const editingHighlight = $derived(editing ? hls.value.find((h) => h.id === editing!.id) : undefined);
   const unplacedHighlights = $derived(hls.value.filter((h) => unplaced.has(h.id)));
-  const site = $derived(d ? d.site_name || host(d.url) : '');
+  const site = $derived(d ? siteOf(d) : '');
   const places: { to: Location; label: string; icon: 'inbox' | 'later' | 'archive'; key: string }[] = [
     { to: 'inbox', label: 'Inbox', icon: 'inbox', key: 'I' },
     { to: 'later', label: 'Later', icon: 'later', key: 'L' },
     { to: 'archive', label: 'Archive', icon: 'archive', key: 'E' },
   ];
-  let progressNow = $state(0);
   $effect(() => {
+    document.documentElement.toggleAttribute('data-dock', !!d && below);
+    return () => document.documentElement.removeAttribute('data-dock');
+  });
+  let progressNow = $state(0);
+  /** The title went off the top. */
+  let past = $state(false);
+  /** On a touch screen the bars leave while a person reads on, and come back when they look back. */
+  let tucked = $state(false);
+  $effect(() => {
+    let turn = scrollY;
+    let last = scrollY;
     const on = () => {
       const max = document.documentElement.scrollHeight - innerHeight;
       progressNow = max > 0 ? Math.min(1, scrollY / max) : 0;
+      past = !!titleEl && titleEl.getBoundingClientRect().bottom < 48;
+      if ((scrollY - last) * (last - turn) < 0) turn = last;
+      last = scrollY;
+      if (scrollY < 80 || scrollY > max - 80 || turn - scrollY > 24) tucked = false;
+      else if (scrollY - turn > 40) tucked = true;
     };
     addEventListener('scroll', on, { passive: true });
     on();
@@ -474,17 +560,21 @@
 <svelte:window onscroll={onScroll} />
 <svelte:document onselectionchange={onSelectionChange} onpointerup={onPointerUp} />
 
-<div class={["reader", wide && "wide"]} bind:this={root}>
+<div class={['reader', below && tucked && !sel && 'quiet']} bind:this={root}>
   <p id="mark-hint" hidden>Highlight. Press Enter to edit.</p>
   <div class="meter" aria-hidden="true"><i style:width="{Math.round(progressNow * 100)}%"></i></div>
   <header class="top">
-    <button type="button" class="btn quiet back" onclick={leave} aria-label="Back to the list" title="Back to the list (U)"><Icon name="back" /><span>Back</span></button>
+    <button type="button" class="btn quiet tool" onclick={leave} aria-label={beside ? 'Close the article' : 'Back to the list'} title={`${beside ? 'Close the article' : 'Back to the list'} (U)`}><Icon name={beside ? 'close' : 'back'} /></button>
     {#if d}
-      {#if wide}
-        {#if near}
-          <button type="button" class="btn quiet step" aria-label="Previous article" title="Previous article (K)" disabled={!near.previous} onclick={() => step(-1)}><Icon name="up" /></button>
-          <button type="button" class="btn quiet step" aria-label="Next article" title="Next article (J)" disabled={!near.next} onclick={() => step(1)}><Icon name="down" /></button>
-        {/if}
+      {#if hasList}
+        <button type="button" class="btn quiet tool" aria-label="List beside the article" aria-pressed={beside} title={`${beside ? 'Hide' : 'Show'} the list ([)`} onclick={toggleList}><Icon name="list" /></button>
+      {/if}
+      {#if !below && near}
+        <button type="button" class="btn quiet tool" aria-label="Previous article" title="Previous article (K)" disabled={!near.previous} onclick={() => step(-1)}><Icon name="up" /></button>
+        <button type="button" class="btn quiet tool" aria-label="Next article" title="Next article (J)" disabled={!near.next} onclick={() => step(1)}><Icon name="down" /></button>
+      {/if}
+      <p class={['running', past && 'past']} aria-hidden="true">{d.title}</p>
+      {#if !below}
         <div class="places" role="group" aria-label="Where this article lives">
           {#each places as p (p.to)}
             <button type="button" class="place" aria-label={p.label} aria-pressed={d.location === p.to} onclick={() => relocate(p.to)} title={`${p.label} (${p.key})`}>
@@ -492,9 +582,13 @@
             </button>
           {/each}
         </div>
+        {#if !margins && hls.value.length}
+          <button type="button" class="btn quiet tool" aria-label={plural(hls.value.length, 'highlight')} aria-haspopup="dialog" title="Highlights" onclick={(e) => (sheet = e.currentTarget.getBoundingClientRect())}><Icon name="highlights" /><span class="count num">{hls.value.length}</span></button>
+        {/if}
       {/if}
+      <button type="button" class="btn quiet tool" aria-label="Appearance" aria-haspopup="dialog" title="Text size, line length and theme" onclick={(e) => (appearance = e.currentTarget.getBoundingClientRect())}><Icon name="text" /></button>
       {#if d.url}
-        <a class="btn quiet small original" aria-label="Open original" href={d.url} target="_blank" rel="noopener noreferrer"><Icon name="open" size={18} /><span>Open original</span></a>
+        <a class="btn quiet tool" aria-label="Open original" title="Open original" href={d.url} target="_blank" rel="noopener noreferrer"><Icon name="open" size={20} /></a>
       {/if}
     {/if}
   </header>
@@ -508,17 +602,17 @@
       <p><a class="btn" href="#/inbox">Go to the inbox</a></p>
     </div>
   {:else}
-    <div class="grid">
-      <article class="column">
+    <div class="page"><div class="grid">
+      <article class="column" bind:this={columnEl}>
         <header class="title">
           <h1 bind:this={titleEl} tabindex="-1">{d.title}</h1>
-          <p class="byline">
+          <div class="byline">
             {#if d.author}<span>{d.author}</span>{/if}
-            {#if feed.value}<a href={hrefFor({ name: 'feed', sub: feed.value.id })}>{feed.value.title}</a>{:else if site}<span>{site}</span>{/if}
+            {#if feed.value}<a href={hrefFor({ name: 'feed', sub: feed.value.id })}>{nameOf(feed.value)}</a>{:else if site}<span>{site}</span>{/if}
             {#if d.published_at}<span title={fullDate(d.published_at)}>{ago(d.published_at)}</span>{/if}
             {#if d.word_count}<span>{readingTime(d.word_count)}</span>{/if}
-          </p>
-          <TagEditor tags={d.tags} suggestions={docTags.value} label="Article tags" onchange={(tags) => change((m) => m.setDocumentTags(d.id, tags))} />
+            <TagEditor quiet tags={d.tags} suggestions={docTags.value} label="Article tags" onchange={(tags) => change((m) => m.setDocumentTags(d.id, tags))} />
+          </div>
         </header>
 
         {#if notice}
@@ -542,28 +636,30 @@
         </footer>
       </article>
 
-      <div class="margin" bind:this={marginEl} hidden={!wide}>
-        {#if wide}
+      <div class="margin" bind:this={marginEl} hidden={!margins}>
+        {#if margins}
           <MarginNotes
             placed={placedTops}
             unplaced={unplacedHighlights}
             height={articleHeight}
-            onopen={(h, el) => openEditor(h.id, el.getBoundingClientRect())}
+            onopen={(h, el) => openEditor(h.id, el)}
           />
         {/if}
       </div>
-    </div>
+    </div></div>
+  {/if}
 
-    {#if !wide}
-      <ReaderBar location={d.location} {near} highlights={hls.value.length} {sheetOpen} onmove={relocate} onstep={step} onsheet={() => (sheetOpen = !sheetOpen)} />
-      {#if sheetOpen}<MarginSheet highlights={hls.value} {unplaced} onjump={jump} onedit={(h) => openEditor(h.id, null)} onclose={closeSheet} />{/if}
+  <div class="dock">
+    {#if sel && !editing}
+      <SelectionBar rect={sel.rect} last={lastInk()} onpick={(c) => createFrom(sel!, c)} onnote={() => createFrom(sel!, lastInk(), true)} ondismiss={() => (getSelection()?.removeAllRanges(), (sel = null))} />
     {/if}
-  {/if}
-
-  {#if sel && !editing}
-    <SelectionBar rect={sel.rect} last={lastInk()} onpick={(c) => createFrom(sel!.span, c)} onnote={() => createFrom(sel!.span, lastInk(), true)} ondismiss={() => (getSelection()?.removeAllRanges(), (sel = null))} />
-  {/if}
-  {#if editingHighlight && (editing!.rect || !wide || editing!.focusNote)}
+    {#if d && below}
+      <ReaderBar location={d.location} {near} highlights={hls.value.length} onmove={relocate} onstep={step} onsheet={(from) => (sheet = from)} />
+    {/if}
+  </div>
+  {#if sheet}<MarginSheet highlights={hls.value} {unplaced} from={sheet} onjump={(h) => jump(h.id)} onedit={(h) => openEditor(h.id)} onclose={() => (sheet = null)} />{/if}
+  {#if appearance}<Appearance from={appearance} onclose={() => (appearance = null)} />{/if}
+  {#if editingHighlight}
     {#key editingHighlight.id}<HighlightEditor
       highlight={editingHighlight}
       anchor={editing!.rect}
@@ -575,25 +671,37 @@
 </div>
 
 <style>
-  .reader { min-height: 100dvh; padding-bottom: 6rem; }
-  .meter { position: fixed; z-index: 12; top: 0; left: 0; right: 0; height: 3px; }
+  .reader { min-height: 100dvh; min-width: 0; display: flex; flex-direction: column; }
+  .meter { position: sticky; top: 0; z-index: 12; height: 3px; margin-bottom: -3px; pointer-events: none; }
   .meter i { display: block; height: 100%; background: var(--enamel); transition: width 0.15s linear; }
-  .top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 0.3rem; padding: calc(0.4rem + var(--safe-t)) calc(0.6rem + var(--safe-r)) 0.4rem calc(0.6rem + var(--safe-l)); background: color-mix(in srgb, var(--ground) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--rule); }
-  .back span, .original span { display: none; }
-  .step { padding: 0; width: 2.75rem; }
-  .places { display: flex; margin-left: auto; border: 1px solid var(--rule); border-radius: 0.55rem; overflow: hidden; }
-  .place { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; min-width: 2.75rem; min-height: 2.5rem; padding: 0 0.6rem; color: var(--steel); }
+  .top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 0.1rem; padding: calc(0.3rem + var(--safe-t)) calc(0.4rem + var(--safe-r)) 0.3rem calc(0.4rem + var(--edge-l)); background: var(--ground); border-bottom: 1px solid var(--rule); transition: transform 0.2s ease-out; }
+  .tool { position: relative; flex: none; padding: 0; width: 2.75rem; }
+  .tool[aria-pressed='true'] { color: var(--enamel); }
+  .count { position: absolute; top: 0.25rem; right: 0.15rem; font-size: 0.68rem; line-height: 1.05rem; min-width: 1.05rem; padding: 0 0.25rem; text-align: center; background: var(--enamel-soft); border-radius: 1rem; }
+  .running { flex: 1; min-width: 0; padding: 0 0.6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.92rem; font-weight: 560; color: var(--steel); opacity: 0; transition: opacity 0.15s; }
+  .running.past { opacity: 1; }
+  .places { flex: none; display: flex; border: 1px solid var(--rule); border-radius: 0.55rem; overflow: hidden; margin-right: 0.3rem; }
+  .place { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; min-width: 2.6rem; min-height: 2.4rem; padding: 0 0.6rem; color: var(--steel); font-size: 0.92rem; }
+  .place span { display: none; }
   .place + .place { border-left: 1px solid var(--rule); }
   .place[aria-pressed='true'] { background: var(--enamel); color: var(--on-enamel); }
   .place:not([aria-pressed='true']):hover { background: var(--enamel-soft); color: var(--ink); }
-  .original { margin-left: auto; }
-  .wide .original { margin-left: 0.2rem; }
-  .grid { padding: 1.4rem calc(1.1rem + var(--safe-r)) 0 calc(1.1rem + var(--safe-l)); }
-  .column { max-width: var(--measure); margin-inline: auto; min-width: 0; }
-  .title { display: grid; gap: 0.7rem; margin-bottom: 1.6rem; }
+
+  .dock { position: sticky; bottom: 0; z-index: 11; margin-top: auto; transition: transform 0.2s ease-out; }
+  /* What is placed on the screen inside a moving box would move with it. */
+  .dock:has(> :global(.float)) { transition: none; }
+  .quiet .top:not(:has(:focus-visible)) > * { opacity: 0; }
+  .quiet .top:not(:has(:focus-visible)) { transform: translateY(calc(-100% + var(--safe-t))); }
+  .quiet .dock:not(:has(:focus-visible)) { transform: translateY(100%); }
+
+  .page { container: page / inline-size; padding: 0 var(--safe-r) 0 var(--edge-l); }
+  .grid { --side: clamp(1.1rem, 4cqi, 4rem); display: grid; grid-template-columns: 1fr min(100cqi - 2 * var(--side), var(--measure) * var(--read-size)) 1fr; padding: clamp(1.2rem, 3.5cqi, 2.6rem) 0 4rem; }
+  .column { grid-column: 2; min-width: 0; }
+  .margin { padding: 0 1.2rem 0 1.8rem; }
+  .title { display: grid; gap: 0.8rem; margin-bottom: 1.6rem; }
   h1:focus { outline: none; }
-  h1 { font-family: var(--font-read); font-size: clamp(1.6rem, 5.5vw, 2.25rem); line-height: 1.15; letter-spacing: -0.012em; font-weight: 700; text-wrap: balance; font-variation-settings: 'opsz' 36; }
-  .byline { display: flex; flex-wrap: wrap; gap: 0.15rem 1.1rem; font-size: 0.9rem; color: var(--steel); }
+  h1 { font-family: var(--font-read); font-size: clamp(1.55rem, 1.1rem + 2.6cqi, 2.9rem); line-height: 1.14; letter-spacing: -0.014em; font-weight: 700; text-wrap: balance; font-variation-settings: 'opsz' 36; }
+  .byline { display: flex; flex-wrap: wrap; align-items: center; gap: 0.1rem 1.1rem; font-size: 0.92rem; color: var(--steel); }
   .block { margin-bottom: 1.2rem; padding: 0.7rem 0.9rem; border-left: 3px solid var(--rule); display: grid; gap: 0.5rem; color: var(--steel); }
   .again { display: flex; flex-wrap: wrap; gap: 0.4rem; color: var(--ink); }
   .again a { text-decoration: none; }
@@ -602,12 +710,7 @@
   .next { display: grid; justify-items: start; justify-content: start; gap: 0.1rem; width: 100%; padding: 0.8rem 1.1rem; text-align: left; }
   .next .t { font-weight: 650; line-height: 1.3; }
   .margin[hidden] { display: none; }
-
-  .wide .back span, .wide .original span { display: inline; }
-  .wide .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, var(--measure)) minmax(15rem, 18.5rem) minmax(0, 1fr); column-gap: 2.2rem; padding-inline: calc(1.5rem + var(--safe-l)) calc(1.5rem + var(--safe-r)); }
-  .wide .column { grid-column: 2; margin: 0; max-width: none; }
-  .wide .margin { grid-column: 3; padding-top: 0; }
-  .reader.wide { padding-bottom: 4rem; }
-  .wide .top { padding-inline: calc(1rem + var(--safe-l)) calc(1rem + var(--safe-r)); }
   .body :global([data-focused-block]:focus) { outline: none; }
+
+  @media (min-width: 1500px) { .place span { display: inline; } }
 </style>

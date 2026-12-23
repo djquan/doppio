@@ -77,7 +77,7 @@ test('an old tab reloads itself once when a screen is gone, and does not loop', 
 test('an old tab keeps what is being typed when a screen is gone', async ({ page, fx }) => {
   fx.gone = /Reader-.*\.js/;
   const before = fx.loads;
-  await page.locator('.save').first().click();
+  await page.getByRole('button', { name: 'Save a link' }).click();
   await page.getByPlaceholder('https://').fill('https://example.org/half-typed');
   await page.evaluate((id) => (location.hash = `#/read/${id}`), fx.library.ids.first);
   await expect(page.getByRole('heading', { name: 'This screen did not load' })).toBeAttached();

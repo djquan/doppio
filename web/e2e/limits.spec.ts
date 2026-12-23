@@ -24,7 +24,9 @@ test('a note that is too long says so, stays, and is saved once it fits', async 
 test('a tag that is too long says so and stays in the field', async ({ page, fx }) => {
   await signInThroughTheUi(page, fx, 'dan');
   await page.getByRole('link', { name: 'The case for slow software that works offline' }).click();
+  await page.getByRole('button', { name: 'Add a tag' }).click();
   const tag = page.getByRole('combobox', { name: 'Add a tag' });
+  await expect(tag).toBeFocused();
   await tag.fill('t'.repeat(65));
   await expect(page.getByRole('alert')).toHaveText('A tag can have at most 64 characters. This one has 65.');
   await tag.press('Enter');

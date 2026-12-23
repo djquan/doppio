@@ -7,7 +7,7 @@
   import { toast } from '../app/toasts.ts';
   import { host } from '../lib/format.ts';
   import { allSubscriptions } from '../replica/queries.ts';
-  import { byFolder } from '../lib/feeds.ts';
+  import { byFolder, nameOf } from '../lib/feeds.ts';
   import { changeAndSay } from './change.ts';
   import FeedEditor from './FeedEditor.svelte';
 
@@ -119,8 +119,8 @@
     <ul class="subs">
       {#each f.feeds as s (s.id)}
         <li>
-          <a class="t" href={`#/feed/${s.id}`}><strong>{s.title}</strong><span class="hint">{s.feed_url}</span></a>
-          <button type="button" class="btn quiet small" aria-label="Edit {s.title}" onclick={(e) => (editing = { feed: s, from: e.currentTarget.getBoundingClientRect() })}>Edit</button>
+          <a class="t" href={`#/feed/${s.id}`}><strong>{nameOf(s)}</strong><span class="hint">{s.feed_url}</span></a>
+          <button type="button" class="btn quiet small" aria-label="Edit {nameOf(s)}" onclick={(e) => (editing = { feed: s, from: e.currentTarget.getBoundingClientRect() })}>Edit</button>
           {#if s.problem}<p class="problem">Problem: {s.problem}</p>{/if}
         </li>
       {/each}

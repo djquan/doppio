@@ -6,7 +6,7 @@ A double shot is two streams from one basket. The reader is one spout. What you 
 other. They run side by side and are the same size.
 
 - On a wide screen, a highlight's quote and note sit in the margin, level with the passage.
-- On a phone the same margin is a sheet you pull up from the bottom edge.
+- Without that space the same margin is a sheet, on a phone at the bottom edge.
 - The icon draws the idea: one bowl, two spouts, one stream porcelain and one yellow ink.
 
 ## Color
@@ -31,12 +31,25 @@ piece of interface. Both are bundled through Fontsource, so nothing loads from a
 
 ## Layout
 
-- Phone first, tested at 360 px. A bottom bar holds Inbox, Later, Feed, Highlights and More.
-  Targets are at least 44 px and the bar respects the safe-area insets.
-- From 880 px the bar becomes a side rail. The reader grows a margin column to the right of
-  the text.
-- Lists are dense and typographic: title, excerpt, site and age on one line where there is room,
-  two lines on a phone. No cards, no thumbnails.
+The article fills the space it has, and what is left goes to the list it came from.
+
+| Window | Navigation | List and article |
+| --- | --- | --- |
+| under 640 px wide (phones, a closed foldable) | tabs at the bottom | one at a time |
+| from 640 px (a foldable upright, a phone on its side) | rail | one at a time |
+| from 800 px wide and 480 px high (an open foldable, a tablet, a laptop) | rail, from 1200 px a sidebar | side by side |
+
+- The rules are in `src/app/layout.svelte.ts` and the panes in `src/ui/Panes.svelte`. The list,
+  the search or the highlights stay beside the article they opened, and scroll by themselves.
+- `[` hides the list, and a sidebar then shrinks to a rail.
+- Half folded like a book, the two panes keep off the hinge (`horizontal-viewport-segments`).
+- The text grows a little with its pane, and the column is a number of text sizes wide
+  (`--measure`). A person picks both under "Aa", up to the full width.
+- Folding, turning, resizing and another text size keep the line that was a third down the screen.
+- On a touch screen or in a narrow pane the article's buttons are at the bottom, near the thumb.
+  They leave while reading on and come back when scrolling back. With a mouse they are on top.
+- Targets are at least 44 px on a touch screen, and bars respect the safe-area insets.
+- Lists are dense: title, excerpt, site and age, and the picture of the article if it has one.
 - Unseen items have a small square marker and a heavier title. Seen items are regular weight.
 
 ## Behavior that shapes the look
@@ -68,7 +81,7 @@ arrows on links, em dashes anywhere, and any CSS framework or component library.
 - Highlights use wrapped `mark` elements, not the CSS Custom Highlight API. Marks can take
   focus and clicks, and print. The cost is that painting splits text nodes, so anchors are
   always computed against `textContent` offsets and painting never changes that string.
-- The margin collapses to a sheet below 880 px of reader width, measured on the reader and
-  not the viewport, so a narrow window with the side rail still gets the sheet.
+- Notes sit in the margin only when the space beside the text is at least 224 px wide. Otherwise
+  they are a sheet, so the text never gives up width for them.
 - Content Security Policy is `script-src 'self'; style-src 'self'`, set as a meta tag until
   the server sends the header. Nothing in the app needs `unsafe-inline`.

@@ -24,6 +24,8 @@ describe('key names', () => {
     expect(keyOf({ key: 'M', shiftKey: true })).toBe('M');
     expect(keyOf({ key: '?', shiftKey: true })).toBe('?');
     expect(keyOf({ key: 'ArrowDown', shiftKey: false })).toBe('ArrowDown');
+    expect(keyOf({ key: ' ', shiftKey: false })).toBe('Space');
+    expect(createMatcher().press(keyOf({ key: ' ', shiftKey: true }), ['reader'])).toBeNull();
   });
   it('spells out Shift and draws the arrows', () => {
     expect(keyLabel('M')).toEqual(['Shift+M']);

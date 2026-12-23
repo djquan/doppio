@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import { fromStore } from 'svelte/store';
   import type { Document, Location } from '../api/types.ts';
-  import { offer } from '../app/keyctx.ts';
-  import { go } from '../app/router.ts';
+  import { offer, screenActions } from '../app/keyctx.ts';
+  import { go, hrefFor, route, setListHere } from '../app/router.ts';
   import DocRow from './DocRow.svelte';
   import Icon from './Icon.svelte';
   import Popup from './Popup.svelte';
@@ -13,10 +14,12 @@
     queue: Queue;
     rows: Document[];
     label: string;
-    /** Names of feeds, where a row should say which one it is from. */
+    /** What a row says about where it is from. */
+    origin: (d: Document) => string;
+    /** Names of feeds, when the list has articles of more than one. */
     sources?: ReadonlyMap<string, string>;
   }
-  let { queue, rows, label, sources }: Props = $props();
+  let { queue, rows, label, origin, sources }: Props = $props();
 
   let list = $state<HTMLElement>();
   let end = $state<HTMLElement>();
@@ -26,7 +29,23 @@
   const unseenAbove = $derived(menuAt < 0 ? [] : rows.slice(0, menuAt).filter((d) => !d.seen));
   const unseenBelow = $derived(menuAt < 0 ? [] : rows.slice(menuAt + 1).filter((d) => !d.seen));
 
-  const rowOf = (id: string) => list?.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`);
+  /** The article beside the list. The list scrolls by itself then, and otherwise with the page. */
+  const at = fromStore(route);
+  const open = $derived(at.current.name === 'read' ? at.current.id : null);
+
+  const rowOf = (id: string | null) => (id ? list?.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`) : null);
+  const pane = () => list?.closest<HTMLElement>('[data-pane]');
+
+  /** Below the header, and with the rows around it in sight. `scrollIntoView` would also move the article. */
+  const ABOVE = 150;
+  const BELOW = 110;
+  function reveal(row: HTMLElement | null | undefined) {
+    const box = pane();
+    if (!box || !row) return row?.scrollIntoView({ block: 'nearest' });
+    const { top, bottom } = row.getBoundingClientRect();
+    if (top < ABOVE) box.scrollTop += top - ABOVE;
+    else if (bottom > innerHeight - BELOW) box.scrollTop += bottom - innerHeight + BELOW;
+  }
 
   /** Real focus follows, so Enter opens the row and a screen reader reads it. */
   async function focusOn(id: string) {
@@ -35,7 +54,7 @@
     await tick();
     const row = rowOf(id);
     row?.querySelector('a')?.focus({ preventScroll: true });
-    row?.scrollIntoView({ block: 'nearest' });
+    reveal(row);
   }
 
   function step(delta: 1 | -1) {
@@ -46,6 +65,7 @@
 
   /** The mouse says which row is meant. A link that still had focus would take the Enter key. */
   function point(id: string) {
+    if (open) return;
     queue.focused = id;
     const active = document.activeElement;
     if (active instanceof HTMLElement && active.closest('.row') && !rowOf(id)?.contains(active)) active.blur();
@@ -55,11 +75,18 @@
   async function leaving(doc: Document, act: () => Promise<boolean>) {
     const at = rows.findIndex((d) => d.id === doc.id);
     const after = rows[at + 1] ?? rows[at - 1];
-    const wasHere = queue.focused === doc.id || !!rowOf(doc.id)?.contains(document.activeElement);
+    const within = rowOf(doc.id)?.contains(document.activeElement);
+    // Beside an open article only the keyboard works in the list. A press of the mouse goes back to reading.
+    const wasHere = open ? within && document.activeElement!.matches(':focus-visible') : within || queue.focused === doc.id;
     if ((await act()) && wasHere && after) await focusOn(after.id);
   }
 
-  const move = (doc: Document, to: Location) => (doc.location === to ? undefined : leaving(doc, () => moveArticle(doc, to)));
+  function move(doc: Document, to: Location) {
+    if (doc.location === to) return;
+    // The article itself knows what to open after it.
+    const reader = doc.id === open ? screenActions.get().reader : undefined;
+    return reader && to !== 'feed' ? reader.move_to(to) : leaving(doc, () => moveArticle(doc, to));
+  }
 
   const mark = (docs: Document[], seen: boolean) => markArticles(docs, seen, queue);
   const toggle = (doc: Document) => {
@@ -75,30 +102,46 @@
     if (doc) act(doc);
   };
 
-  onMount(() => {
-    scrollTo(0, queue.scroll);
-    const row = queue.focused ? rowOf(queue.focused) : undefined;
-    row?.scrollIntoView({ block: 'nearest' });
-    if (document.activeElement === document.body) row?.querySelector('a')?.focus({ preventScroll: true });
-    const scrolled = () => (queue.scroll = scrollY);
-    addEventListener('scroll', scrolled, { passive: true });
-    const more = new IntersectionObserver((seen) => seen.some((s) => s.isIntersecting) && queue.reach(queue.limit), { rootMargin: '1200px' });
-    more.observe(end!);
-    const withdraw = offer({
-      list: {
-        move: step,
-        open: () => withFocused((d) => go(`#/read/${d.id}`)),
-        move_to: (to) => withFocused((d) => move(d, to)),
-        toggleSeen: () => withFocused(toggle),
-        allSeen: markAll,
-      },
-    });
-    return () => {
-      removeEventListener('scroll', scrolled);
-      more.disconnect();
-      withdraw();
-    };
+  const show = (doc: Document) => go(hrefFor({ name: 'read', id: doc.id }), { replace: !!open });
+
+  let shown: string | null | undefined;
+  async function follow(now: string | null) {
+    const was = shown;
+    shown = now;
+    queue.reach(rows.findIndex((d) => d.id === (now ?? queue.focused)));
+    if (!now) setListHere(queue.id);
+    if (was === undefined && !now) scrollTo(0, queue.scroll);
+    await tick();
+    const row = rowOf(now ?? queue.focused);
+    // When an article opens or closes, the list stays where it is on screen.
+    if (was === undefined || !was === !now) reveal(row);
+    if (!now && document.activeElement === document.body) row?.querySelector('a')?.focus({ preventScroll: true });
+  }
+  $effect(() => {
+    const now = open;
+    untrack(() => void follow(now));
   });
+
+  $effect(() => {
+    const more = new IntersectionObserver((seen) => seen.some((s) => s.isIntersecting) && queue.reach(queue.limit), { root: open ? pane() : null, rootMargin: '1200px' });
+    more.observe(end!);
+    return () => more.disconnect();
+  });
+
+  onMount(() => {
+    const scrolled = () => void (open || (queue.scroll = scrollY));
+    addEventListener('scroll', scrolled, { passive: true });
+    return () => removeEventListener('scroll', scrolled);
+  });
+  onMount(() =>
+    offer('list', {
+      move: step,
+      open: () => withFocused(show),
+      move_to: (to) => withFocused((d) => move(d, to)),
+      toggleSeen: () => withFocused(toggle),
+      allSeen: markAll,
+    }),
+  );
 
   /** Is there a list of only this article's feed to go to? */
   const elsewhere = (d: Document) => !!d.subscription_id && !!sources?.has(d.subscription_id) && !queue.href.startsWith(`#/feed/${d.subscription_id}`);
@@ -111,17 +154,18 @@
   }
 </script>
 
-<ul class="list" aria-label={label} bind:this={list}>
+<ul class={['list', drawn.some((d) => d.image_url) && 'pictures']} aria-label={label} bind:this={list}>
   {#each drawn as doc (doc.id)}
     <DocRow
       {doc}
-      source={doc.subscription_id ? sources?.get(doc.subscription_id) : undefined}
-      focused={doc.id === queue.focused}
+      origin={origin(doc)}
+      focused={!open && doc.id === queue.focused}
+      current={doc.id === open}
       onmove={(to) => void move(doc, to)}
       onseen={() => void toggle(doc)}
       onmenu={(from) => (menu = { doc, from })}
       onpoint={() => point(doc.id)}
-      onfocus={() => (queue.focused = doc.id)}
+      onfocus={() => void (open || (queue.focused = doc.id))}
     />
   {/each}
 </ul>

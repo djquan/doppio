@@ -1,5 +1,7 @@
 <script lang="ts">
+  import type { Attachment } from 'svelte/attachments';
   import { tooLong } from '../lib/limits.ts';
+  import Icon from './Icon.svelte';
 
   interface Props {
     tags: string[];
@@ -7,8 +9,13 @@
     label: string;
     /** Resolves to why the tags were not stored, or an empty string. */
     onchange: (tags: string[]) => Promise<string>;
+    /** Show a button first, and the field once it is asked for. */
+    quiet?: boolean;
   }
-  let { tags, suggestions = [], label, onchange }: Props = $props();
+  let { tags, suggestions = [], label, onchange, quiet = false }: Props = $props();
+  let asked = $state(false);
+  const field = $derived(!quiet || asked);
+  const focus: Attachment<HTMLElement> = (el) => void (asked && el.focus());
   let draft = $state('');
   let failed = $state('');
   const id = `tags-${Math.random().toString(36).slice(2, 8)}`;
@@ -29,7 +36,7 @@
   }
 </script>
 
-<div class="tags">
+<div class={['tags', quiet && 'quiet']}>
   <ul aria-label={label}>
     {#each tags as t (t)}
       <li>
@@ -40,8 +47,9 @@
       </li>
     {/each}
   </ul>
-  <input
+  {#if field}<input
     class="input"
+    {@attach focus}
     list={id}
     placeholder="Add a tag"
     aria-label="Add a tag"
@@ -54,16 +62,28 @@
       } else if (e.key === 'Backspace' && !draft && tags.length) void store(tags.slice(0, -1));
     }}
     oninput={() => (failed = '')}
-    onblur={commit}
+    onblur={async () => {
+      await commit();
+      if (!draft) asked = false;
+    }}
     autocomplete="off"
     autocapitalize="off"
-  />
+  />{:else}<button type="button" class="add" aria-label="Add a tag" onclick={() => (asked = true)}><Icon name="tag" size={16} />{tags.length ? 'Tag' : 'Add a tag'}</button>{/if}
   <datalist {id}>{#each suggestions.filter((s) => !tags.includes(s)) as s (s)}<option value={s}></option>{/each}</datalist>
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
 </div>
 
 <style>
   .tags { display: grid; gap: 0.4rem; }
+  .quiet { display: flex; flex-wrap: wrap; align-items: center; }
+  .quiet ul:empty { display: none; }
+  .quiet .problem { flex-basis: 100%; }
+  .add { margin-left: -0.5rem; display: inline-flex; align-items: center; gap: 0.35rem; min-height: 1.9rem; padding: 0 0.7rem 0 0.5rem; border-radius: 1rem; font-size: 0.88rem; color: var(--steel); }
+  @media (pointer: coarse) {
+    .add, li button { position: relative; }
+    .add::after, li button::after { content: ''; position: absolute; inset: -0.45rem 0; }
+  }
+  .add:hover { background: var(--enamel-soft); color: var(--ink); }
   ul { display: flex; flex-wrap: wrap; gap: 0.35rem; }
   li { display: inline-flex; align-items: center; gap: 0.1rem; background: var(--enamel-soft); border-radius: 1rem; padding: 0 0.15rem 0 0.7rem; font-size: 0.88rem; min-height: 1.9rem; }
   li button { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 50%; color: var(--steel); }

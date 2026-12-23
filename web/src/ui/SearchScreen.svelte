@@ -1,8 +1,16 @@
+<script lang="ts" module>
+  import type { SearchHit } from '../api/types.ts';
+
+  /** Back from an article, the results are on screen at once. */
+  let last: { user: string; q: string; hits: SearchHit[]; mode: 'online' | 'offline' } | null = null;
+</script>
+
 <script lang="ts">
   import { onMount } from 'svelte';
   import { settle } from '../api/client.ts';
-  import type { SearchHit } from '../api/types.ts';
-  import { go } from '../app/router.ts';
+  import { layout } from '../app/layout.svelte.ts';
+  import { fromStore } from 'svelte/store';
+  import { go, hrefFor, route } from '../app/router.ts';
   import { app } from '../app/session.svelte.ts';
   import { age, host } from '../lib/format.ts';
   import { scanLocal } from '../lib/search.ts';
@@ -12,12 +20,22 @@
 
   // svelte-ignore state_referenced_locally
   let text = $state(q);
-  let hits = $state<SearchHit[]>([]);
-  let mode = $state<'idle' | 'online' | 'offline'>('idle');
+  // svelte-ignore state_referenced_locally
+  const known = last?.q === q && last.user === app.user?.id ? last : null;
+  let hits = $state.raw<SearchHit[]>(known?.hits ?? []);
+  let mode = $state<'idle' | 'online' | 'offline'>(known?.mode ?? 'idle');
   let searching = $state(false);
   let input = $state<HTMLInputElement>();
   let turn = 0;
+  /** The address this screen last went by. Another one is a step in the history. */
+  // svelte-ignore state_referenced_locally
+  let asked = q;
   let timer: ReturnType<typeof setTimeout> | undefined;
+
+  /** What is open beside the results. */
+  const at = fromStore(route);
+  const open = $derived(at.current.name === 'read' ? hrefFor(at.current) : '');
+  const link = (href: string) => ({ href, 'aria-current': href === open ? ('true' as const) : undefined });
 
   async function run(query: string) {
     const mine = ++turn;
@@ -38,19 +56,28 @@
       hits = scanLocal(await r.db.getAll('documents'), await r.db.getAll('highlights'), query);
       mode = 'offline';
     }
+    last = { user: app.user!.id, q: query, hits, mode };
     searching = false;
   }
 
   function onInput() {
     clearTimeout(timer);
     timer = setTimeout(() => {
+      asked = text;
       go(text ? `#/search?q=${encodeURIComponent(text)}` : '#/search', { replace: true });
       void run(text);
     }, 200);
   }
 
+  $effect(() => {
+    if (q === asked) return;
+    clearTimeout(timer);
+    asked = text = q;
+    void run(q);
+  });
+
   onMount(() => {
-    input?.focus();
+    if (!open && (!q || !layout.touch)) input?.focus({ preventScroll: true });
     if (q) void run(q);
     return () => clearTimeout(timer);
   });
@@ -71,13 +98,13 @@
   {#each hits as hit, i (i)}
     <li>
       {#if hit.type === 'document'}
-        <a class="hit" href={`#/read/${hit.document.id}`}>
+        <a class="hit" {...link(hrefFor({ name: 'read', id: hit.document.id }))}>
           <span class="title">{hit.document.title}</span>
           <span class="snip">{#each hit.snippet as p, k (k)}{#if p.matched}<b>{p.text}</b>{:else}{p.text}{/if}{/each}</span>
           <span class="meta">{hit.document.site_name || host(hit.document.url)} <span class="num">{age(hit.document.sort_at)}</span></span>
         </a>
       {:else}
-        <a class="hit mark" data-ink={hit.highlight.color} href={`#/read/${hit.highlight.document_id}?h=${hit.highlight.id}`}>
+        <a class="hit mark" data-ink={hit.highlight.color} {...link(hrefFor({ name: 'read', id: hit.highlight.document_id, highlight: hit.highlight.id }))}>
           <span class="title">{hit.document_title}</span>
           <span class="snip quote">{#each hit.snippet as p, k (k)}{#if p.matched}<b>{p.text}</b>{:else}{p.text}{/if}{/each}</span>
           <span class="meta">Highlight</span>
@@ -102,9 +129,10 @@
       linear-gradient(-45deg, transparent 47%, var(--steel) 47% 53%, transparent 53%) center / 0.9rem 0.9rem no-repeat;
   }
   .offline { margin: 0 1.1rem 0.8rem; max-width: 46rem; font-size: 0.9rem; border-left: 3px solid var(--ink); padding-left: 0.6rem; }
-  .hits { max-width: 46rem; }
+  @container side (min-width: 72rem) { .hits { display: grid; grid-template-columns: 1fr 1fr; column-gap: 1.5rem; } }
   .hit { position: relative; display: grid; gap: 0.15rem; padding: 0.7rem 1.1rem; border-bottom: 1px solid var(--rule); text-decoration: none; }
-  .hit:hover { background: var(--enamel-soft); }
+  .hit:is(:hover, [aria-current]) { background: var(--enamel-soft); }
+  .hit[aria-current] { box-shadow: inset 3px 0 0 var(--enamel); }
   .hit.mark::before { content: ''; position: absolute; left: 0.5rem; top: 0.8rem; bottom: 0.8rem; width: 4px; border-radius: 2px; background: var(--ink-solid); }
   .title { font-weight: 650; line-height: 1.3; }
   .snip { color: var(--steel); font-size: 0.93rem; line-height: 1.45; }

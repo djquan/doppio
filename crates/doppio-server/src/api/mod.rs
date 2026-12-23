@@ -7,6 +7,7 @@ mod accounts;
 pub(crate) mod documents;
 mod highlights;
 mod images;
+mod kindle;
 mod search;
 pub(crate) mod subscriptions;
 mod sync;
@@ -26,6 +27,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .merge(sync::routes())
         .merge(documents::routes())
         .merge(highlights::routes())
+        .merge(kindle::routes())
         .merge(subscriptions::routes())
         .merge(search::routes())
         .merge(images::routes());

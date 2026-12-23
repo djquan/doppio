@@ -90,6 +90,17 @@ Each user has a counter, `users.rev`. A write to a synced row increments it and 
 - A highlight for a document that was deleted meanwhile brings the document back, because it may have been made offline. If the person has the page again under another id, the highlight joins that one. If the body is gone, the page is fetched again and the highlight is placed in it.
 - A cursor this library never handed out gets a 410, and the client bootstraps again. Its outbox survives. That happens after an older backup is restored. To tell such a cursor from its own, the server moves every counter ahead by a random step when it starts, and records the gap in `revision_gaps`. A cursor inside a gap, or ahead of the counter, came from the lost state. The client sends its outbox first. If a highlight in it is for an article the server no longer knows, the client saves the article again by its url and then sends the highlight. After the fresh download, every highlight the server did not send is queued as a create in the same way, not deleted. If the server refuses one because a person had deleted it, the client accepts that and says nothing. For a highlight the server did send, the server's note, color and tags count.
 
+## Kindle
+
+The server never talks to Amazon. A client that can read the person's Kindle notebook sends each book to `PUT /kindle/books/{asin}`, and the server merges it. A book is a document of kind `book` and source `kindle`, without a url or a body, in `archive`. Its content row holds only its title and author, so search finds it.
+
+- **The same highlight always gets the same id.** It is a UUIDv7 made from a hash of the person, the book and Kindle's own name for the highlight, with its place in the book where the time goes. So ids sort in reading order, a repeated read adds nothing, and a highlight that a device gave back after an older backup was restored is recognized.
+- **Kindle never takes anything away.** Whatever a request leaves out stays as it is. A highlight that is missing from Kindle is kept, because a page that loaded badly looks the same as one where it was deleted. An empty note changes nothing, and a quote that the publisher's limit cut short does not replace a longer one.
+- **What a person did here wins.** Each highlight keeps the note and color that Kindle last had (`kindle_note`, `kindle_color`). A color follows Kindle only while it is still Kindle's. A note that changed on both sides keeps both texts, by the same rule as a note that was edited on two devices. Tags are never touched. A highlight that was deleted here stays deleted, and so does a book, with whatever is highlighted in it later.
+- A row in Kindle that is only a note is stored with an empty quote. Kindle's orange becomes green, which Kindle does not have, so its four colors stay apart.
+- Kindle gives one date for each book and none for a highlight. New highlights get that date.
+- `kindle_books` holds the marker and time of the last complete read of each book. The server only gives them back, so a client keeps no state of its own, and a restored backup makes it read again what was lost.
+
 ## Background work
 
 Work is found by looking at state, so a crash at any point loses nothing. A server that is killed and started again picks up what was due.
@@ -144,6 +155,8 @@ All paths are under `/api/v1`. Times are integer milliseconds since the Unix epo
 | `POST /documents/seen` | Mark up to 1000 ids seen, or unseen with `seen: false` |
 | `GET /highlights` | List, newest first, with filters |
 | `PUT`, `PATCH`, `DELETE /highlights/{id}` | One highlight |
+| `GET /kindle/books` | Every Kindle book that was ever sent, and how far each was read |
+| `PUT /kindle/books/{asin}` | Merge a book and its highlights, as read in Kindle |
 | `POST /subscriptions/discover` | Feeds found at a URL |
 | `GET /subscriptions` | List |
 | `PUT`, `PATCH`, `DELETE /subscriptions/{id}` | Follow, rename or refile, unfollow |
@@ -201,4 +214,4 @@ Checked by `scripts/bench.sh` against 50,000 documents and 20,000 highlights.
 
 ## Not in the first version
 
-Kindle sync, email newsletters, daily review, and PDF and EPUB. The model already has room for them: newsletters are a new row in `document_sources`.
+Email newsletters, daily review, and PDF and EPUB. The model already has room for them: newsletters are a new row in `document_sources`.

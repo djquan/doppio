@@ -1,0 +1,354 @@
+//! Books and highlights that a client read from a Kindle notebook.
+
+use rusqlite::{Connection, OptionalExtension, params};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use super::contents::{NewContent, empty_content, insert_content};
+use super::documents::{NewDocument, get_document, insert_document};
+use super::highlights::merge_note;
+use super::text::{Text, enum_col, opt_uuid_col};
+use super::tx::WriteTx;
+use crate::api::types::{
+    ContentState, DocumentKind, DocumentSource, HighlightColor, HighlightSource, KindleBook,
+    KindleBookResult, KindleHighlight, Location, Millis,
+};
+use crate::error::Result;
+
+const ID_TIME_BITS: u32 = 48;
+
+/// The largest `offset` of a highlight that fits in its id.
+pub const MAX_KINDLE_OFFSET: i64 = (1 << ID_TIME_BITS) - 1;
+
+pub struct KindleBookInput {
+    pub user: Uuid,
+    pub asin: String,
+    pub title: String,
+    pub author: Option<String>,
+    /// A path on this server.
+    pub cover: Option<String>,
+    pub marker: Option<String>,
+    pub at: Millis,
+    pub highlights: Vec<KindleHighlight>,
+}
+
+/// The same thing in Kindle always gets the same id, so a book that is read again after an older
+/// backup was restored finds the rows that a device gave back. It is a UUIDv7 with the place in
+/// the book where the time goes, so the ids of a book's highlights sort in reading order.
+fn kindle_id(user: Uuid, name: &str, offset: i64) -> Uuid {
+    let digest = Sha256::new()
+        .chain_update(user.as_bytes())
+        .chain_update(name.as_bytes())
+        .finalize();
+    let mut random = [0u8; 10];
+    random.copy_from_slice(&digest[..10]);
+    let place = u64::try_from(offset.clamp(0, MAX_KINDLE_OFFSET)).unwrap_or(0);
+    uuid::Builder::from_unix_timestamp_millis(place, &random).into_uuid()
+}
+
+pub fn list_kindle_books(conn: &Connection, user_id: Uuid) -> Result<Vec<KindleBook>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT d.external_id, iif(d.deleted_at IS NULL, d.id, NULL), b.marker, b.read_at
+         FROM documents d
+         LEFT JOIN kindle_books b ON b.user_id = d.user_id AND b.asin = d.external_id
+         WHERE d.user_id = ?1 AND d.source = 'kindle' AND d.external_id IS NOT NULL
+         ORDER BY d.external_id",
+    )?;
+    let books = stmt
+        .query_map([user_id.to_string()], |row| {
+            Ok(KindleBook {
+                asin: row.get(0)?,
+                document_id: opt_uuid_col(row, 1)?,
+                marker: row.get(2)?,
+                read_at: row.get(3)?,
+            })
+        })?
+        .collect::<std::result::Result<_, _>>()?;
+    Ok(books)
+}
+
+/// Adds what is new and applies what changed in Kindle. Whatever `input` leaves out stays as it is,
+/// and whatever the person deleted here stays deleted.
+pub fn sync_kindle_book(
+    tx: &mut WriteTx<'_>,
+    input: &KindleBookInput,
+    now: Millis,
+) -> Result<KindleBookResult> {
+    let mut result = KindleBookResult {
+        document: None,
+        added: 0,
+        updated: 0,
+        unchanged: 0,
+        deleted: 0,
+    };
+    let Some(document) = put_book(tx, input, now)? else {
+        result.deleted = i64::try_from(input.highlights.len()).unwrap_or(i64::MAX);
+        return Ok(result);
+    };
+    for highlight in &input.highlights {
+        *match put_kindle_highlight(tx, input, document, highlight)? {
+            Outcome::Added => &mut result.added,
+            Outcome::Updated => &mut result.updated,
+            Outcome::Unchanged => &mut result.unchanged,
+            Outcome::Deleted => &mut result.deleted,
+        } += 1;
+    }
+    if let Some(marker) = &input.marker {
+        tx.conn().execute(
+            "INSERT INTO kindle_books (user_id, asin, marker, read_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (user_id, asin) DO UPDATE SET marker = ?3, read_at = ?4",
+            params![input.user.to_string(), input.asin, marker, now],
+        )?;
+    }
+    result.document = get_document(tx.conn(), input.user, document)?;
+    Ok(result)
+}
+
+/// The id of the book's document, made or brought up to date. `None` if the person deleted it.
+fn put_book(tx: &mut WriteTx<'_>, input: &KindleBookInput, now: Millis) -> Result<Option<Uuid>> {
+    let user = input.user.to_string();
+    let known = tx
+        .conn()
+        .query_row(
+            "SELECT id, deleted_at IS NOT NULL, title, author, image_url, content_id
+             FROM documents WHERE user_id = ?1 AND source = 'kindle' AND external_id = ?2",
+            params![user, input.asin],
+            |row| {
+                Ok((
+                    super::text::uuid_col(row, 0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, i64>(5)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((id, deleted, title, author, cover, content)) = known else {
+        let id = kindle_id(input.user, &input.asin, 0);
+        let content_id = searchable(tx, &input.title, input.author.as_deref(), now)?;
+        insert_document(
+            tx,
+            &NewDocument {
+                id,
+                user_id: input.user,
+                kind: DocumentKind::Book,
+                source: DocumentSource::Kindle,
+                external_id: Some(&input.asin),
+                subscription_id: None,
+                feed_entry_id: None,
+                url: None,
+                title: &input.title,
+                author: input.author.as_deref(),
+                site_name: None,
+                image_url: input.cover.as_deref(),
+                excerpt: "",
+                word_count: 0,
+                published_at: None,
+                content_id,
+                content_state: ContentState::None,
+                own_body: false,
+                location: Location::Archive,
+                tags: &[],
+                sort_at: input.at,
+                clock: input.at,
+            },
+            now,
+        )?;
+        return Ok(Some(id));
+    };
+    if deleted {
+        return Ok(None);
+    }
+    let new_author = input.author.as_ref().or(author.as_ref());
+    let new_cover = input.cover.as_ref().or(cover.as_ref());
+    let renamed = title != input.title || new_author != author.as_ref();
+    let unsearchable = content == empty_content(tx, now)?;
+    if renamed || unsearchable || new_cover != cover.as_ref() {
+        let content_id = if renamed || unsearchable {
+            searchable(tx, &input.title, new_author.map(String::as_str), now)?
+        } else {
+            content
+        };
+        let rev = tx.bump(&user)?.get();
+        tx.conn().execute(
+            "UPDATE documents SET title = ?2, author = ?3, image_url = ?4, content_id = ?5, rev = ?6
+             WHERE id = ?1",
+            params![id.to_string(), input.title, new_author, new_cover, content_id, rev],
+        )?;
+    }
+    Ok(Some(id))
+}
+
+/// A body with no text, whose title makes search find the book by its title and author.
+fn searchable(tx: &mut WriteTx<'_>, title: &str, author: Option<&str>, now: Millis) -> Result<i64> {
+    let title = [Some(title), author]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let content = NewContent {
+        title: &title,
+        html: "",
+        text: "",
+        word_count: 0,
+    };
+    insert_content(tx, &content, now)
+}
+
+enum Outcome {
+    Added,
+    Updated,
+    Unchanged,
+    Deleted,
+}
+
+#[derive(PartialEq)]
+struct Stored {
+    quote: String,
+    note: String,
+    color: HighlightColor,
+    position: Option<i64>,
+    source: HighlightSource,
+    external_id: Option<String>,
+    kindle_note: Option<String>,
+    kindle_color: Option<HighlightColor>,
+}
+
+fn put_kindle_highlight(
+    tx: &mut WriteTx<'_>,
+    input: &KindleBookInput,
+    document: Uuid,
+    incoming: &KindleHighlight,
+) -> Result<Outcome> {
+    let user = input.user.to_string();
+    let name = format!("{}:{}", input.asin, incoming.external_id);
+    let new_id = kindle_id(input.user, &name, incoming.offset);
+    let known = tx
+        .conn()
+        .query_row(
+            "SELECT quote, note, color, position, source, external_id, kindle_note, kindle_color,
+                    deleted_at IS NOT NULL, id
+             FROM highlights
+             WHERE user_id = ?2 AND (id = ?1 OR (source = 'kindle' AND external_id = ?3))",
+            params![new_id.to_string(), user, name],
+            |row| {
+                let stored = Stored {
+                    quote: row.get(0)?,
+                    note: row.get(1)?,
+                    color: enum_col(row, 2)?,
+                    position: row.get(3)?,
+                    source: enum_col(row, 4)?,
+                    external_id: row.get(5)?,
+                    kindle_note: row.get(6)?,
+                    kindle_color: row
+                        .get::<_, Option<String>>(7)?
+                        .and_then(|text| HighlightColor::parse(&text)),
+                };
+                Ok((stored, row.get::<_, bool>(8)?, row.get::<_, String>(9)?))
+            },
+        )
+        .optional()?;
+    let Some((stored, deleted, id)) = known else {
+        let rev = tx.bump(&user)?.get();
+        tx.conn().execute(
+            "INSERT INTO highlights
+               (id, user_id, document_id, source, external_id, quote, note, color, tags, position,
+                highlighted_at, note_at, color_at, tags_at, kindle_note, kindle_color, rev)
+             VALUES (?1, ?2, ?3, 'kindle', ?4, ?5, ?6, ?7, '[]', ?8, ?9, ?9, ?9, ?9, ?6, ?10, ?11)",
+            params![
+                new_id.to_string(),
+                user,
+                document.to_string(),
+                name,
+                incoming.quote,
+                incoming.note,
+                incoming.color.unwrap_or(HighlightColor::Yellow).as_str(),
+                incoming.position,
+                input.at,
+                incoming.color.map(Text::as_str),
+                rev
+            ],
+        )?;
+        return Ok(Outcome::Added);
+    };
+    if deleted {
+        return Ok(Outcome::Deleted);
+    }
+    let merged = merge(&stored, incoming, name);
+    if merged == stored {
+        return Ok(Outcome::Unchanged);
+    }
+    let rev = tx.bump(&user)?.get();
+    tx.conn().execute(
+        "UPDATE highlights SET quote = ?2, note = ?3, color = ?4, position = ?5, source = ?6,
+            external_id = ?7, kindle_note = ?8, kindle_color = ?9, rev = ?10
+         WHERE id = ?1",
+        params![
+            id,
+            merged.quote,
+            merged.note,
+            merged.color.as_str(),
+            merged.position,
+            merged.source.as_str(),
+            merged.external_id,
+            merged.kindle_note,
+            merged.kindle_color.map(Text::as_str),
+            rev
+        ],
+    )?;
+    Ok(Outcome::Updated)
+}
+
+/// Takes from Kindle what changed there since it was last read. A page that shows less than before
+/// takes nothing away, because it may only have loaded badly.
+fn merge(stored: &Stored, incoming: &KindleHighlight, name: String) -> Stored {
+    let shorter = incoming.quote.chars().count() < stored.quote.chars().count();
+    let cut = incoming.quote.is_empty() || (incoming.truncated && shorter);
+    let quote = if cut { &stored.quote } else { &incoming.quote };
+
+    let (note, kindle_note) = match &stored.kindle_note {
+        _ if incoming.note.is_empty() => (stored.note.clone(), stored.kindle_note.clone()),
+        Some(last) if *last == incoming.note => (stored.note.clone(), Some(last.clone())),
+        None if !stored.note.is_empty() => (stored.note.clone(), Some(incoming.note.clone())),
+        last => {
+            let was = last.as_deref().unwrap_or_default();
+            let note = merge_note(&stored.note, was, &incoming.note);
+            (note, Some(incoming.note.clone()))
+        }
+    };
+    let color = match incoming.color {
+        Some(new) if stored.kindle_color == Some(stored.color) => new,
+        _ => stored.color,
+    };
+    Stored {
+        quote: quote.clone(),
+        note,
+        color,
+        position: incoming.position.or(stored.position),
+        source: HighlightSource::Kindle,
+        external_id: Some(name),
+        kindle_note,
+        kindle_color: incoming.color.or(stored.kindle_color),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_id_is_the_same_every_time_differs_between_people_and_sorts_by_place_in_the_book() {
+        let (alice, bob) = (Uuid::now_v7(), Uuid::now_v7());
+        assert_eq!(kindle_id(alice, "B0:h", 7), kindle_id(alice, "B0:h", 7));
+        assert_ne!(kindle_id(alice, "B0:h", 7), kindle_id(bob, "B0:h", 7));
+        assert_eq!(kindle_id(alice, "B0:h", 7).get_version_num(), 7);
+        let places = [0, 9, 10, 255, 256, 70_000, MAX_KINDLE_OFFSET];
+        let ids: Vec<String> = places
+            .iter()
+            .map(|place| kindle_id(alice, &format!("B0:{place}"), *place).to_string())
+            .collect();
+        assert!(ids.is_sorted(), "{ids:?}");
+    }
+}

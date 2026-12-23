@@ -195,6 +195,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/kindle/books": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every Kindle book that was ever sent, deleted ones too, so a client can tell what to read. */
+        get: operations["listKindleBooks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/kindle/books/{asin}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Adds the book and its highlights, and applies what changed in Kindle since. Repeating it changes
+         *     nothing. A person's own notes, colors, tags and deletions stay: when a note changed on both
+         *     sides, both texts are kept.
+         */
+        put: operations["syncKindleBook"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -637,6 +675,57 @@ export interface components {
             /** Format: int64 */
             expires_at: number;
         };
+        /** @description A Kindle book this server has heard of. */
+        KindleBook: {
+            asin: string;
+            /**
+             * Format: uuid
+             * @description Null when the person deleted the book here. It then stays deleted, with whatever is
+             *     highlighted in it later.
+             */
+            document_id?: string | null;
+            /** @description The `marker` of the last request that had one. */
+            marker?: string | null;
+            read_at?: number | null;
+        };
+        KindleBookResult: {
+            /** Format: int64 */
+            added: number;
+            /**
+             * Format: int64
+             * @description Highlights that the person deleted here, which stay deleted.
+             */
+            deleted: number;
+            document?: components["schemas"]["Document"] | null;
+            /** Format: int64 */
+            unchanged: number;
+            /** Format: int64 */
+            updated: number;
+        };
+        KindleBooks: {
+            books: components["schemas"]["KindleBook"][];
+        };
+        KindleHighlight: {
+            color?: components["schemas"]["HighlightColor"] | null;
+            /** @description What Kindle calls it. The same highlight has the same one every time. */
+            external_id: string;
+            /** @description An empty one changes nothing. */
+            note: string;
+            /**
+             * Format: int64
+             * @description Where it starts in the book, finer than `position`. Orders highlights at one location.
+             */
+            offset: number;
+            /**
+             * Format: int64
+             * @description The Kindle location.
+             */
+            position?: number | null;
+            /** @description Empty for a note on its own, or when the publisher hides the text. */
+            quote: string;
+            /** @description Whether the quote is cut short. It then does not replace a longer one. */
+            truncated: boolean;
+        };
         /** @enum {string} */
         Location: "feed" | "inbox" | "later" | "archive";
         LoginRequest: {
@@ -747,6 +836,25 @@ export interface components {
             problem?: string | null;
             site_url?: string | null;
             /** @description The person's own name for it, or else the feed's. */
+            title: string;
+        };
+        /**
+         * @description What a client read in a Kindle notebook. Whatever is left out stays as it is, so a book can come
+         *     in several requests, and a highlight that is gone from Kindle is kept.
+         */
+        SyncKindleBookRequest: {
+            /** Format: int64 */
+            at: number;
+            author?: string | null;
+            /** @description The web address of the cover. */
+            cover_url?: string | null;
+            /** @description At most 200. */
+            highlights: components["schemas"]["KindleHighlight"][];
+            /**
+             * @description Sent once every highlight of the book is here, with this request or before it. The server
+             *     only gives it back. A client uses it to see that the book has not changed since.
+             */
+            marker?: string | null;
             title: string;
         };
         SyncPage: {
@@ -1770,6 +1878,116 @@ export interface operations {
             };
             /** @description Too many attempts */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    listKindleBooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KindleBooks"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    syncKindleBook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description What Amazon calls the book */
+                asin: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncKindleBookRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KindleBookResult"];
+                };
+            };
+            /** @description The body or a parameter is malformed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not allowed: the action needs the admin, or a cookie request came from another site */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The body is too large */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

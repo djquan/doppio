@@ -274,7 +274,7 @@ pub struct HighlightChange {
 
 /// The note to keep when `new`, typed over `was`, arrives and `stored` is here. Texts written
 /// apart are both kept, the stored one first. `mergeNote` in the web app follows the same rule.
-fn merge_note(stored: &str, was: &str, new: &str) -> String {
+pub(super) fn merge_note(stored: &str, was: &str, new: &str) -> String {
     const GAP: &str = "\n\n";
     let before = |ending: &str| stored.strip_suffix(ending)?.strip_suffix(GAP);
     let join = |first: &str, second: &str| {
@@ -484,7 +484,7 @@ pub(super) fn delete_highlight_in(
     tx.conn().execute(
         "UPDATE highlights SET deleted_at = ?2, rev = ?3, quote = '', note = '', tags = '[]',
             content_id = NULL, anchor_start = NULL, anchor_end = NULL, anchor_prefix = NULL,
-            anchor_suffix = NULL WHERE id = ?1",
+            anchor_suffix = NULL, kindle_note = NULL, kindle_color = NULL WHERE id = ?1",
         params![id, now, rev],
     )?;
     Ok(())

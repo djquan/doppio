@@ -6,6 +6,7 @@ mod contents;
 mod documents;
 mod feeds;
 mod highlights;
+mod kindle;
 mod pages;
 mod retention;
 mod saving;
@@ -29,6 +30,7 @@ pub use contents::*;
 pub use documents::*;
 pub use feeds::*;
 pub use highlights::*;
+pub use kindle::*;
 pub use pages::*;
 pub use retention::*;
 pub use saving::*;
@@ -41,6 +43,7 @@ pub use tx::WriteTx;
 const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0001_initial.sql"),
     include_str!("../../migrations/0002_read_only_tokens.sql"),
+    include_str!("../../migrations/0003_kindle.sql"),
 ];
 
 const READERS: usize = 4;

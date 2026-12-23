@@ -177,6 +177,14 @@ impl TestServer {
         account
     }
 
+    /// The same person after a restart, which gives the server another port.
+    pub fn rejoin(&self, account: &Account) -> Account {
+        Account {
+            base: self.api(""),
+            ..account.clone()
+        }
+    }
+
     /// Runs a statement on a connection of its own, to set up a state the API cannot reach.
     pub fn sql(&self, sql: &str) {
         let conn = rusqlite::Connection::open(self.dir.join("doppio.db")).expect("the database");

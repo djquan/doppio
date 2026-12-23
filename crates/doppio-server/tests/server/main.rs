@@ -7,6 +7,7 @@ mod fetch;
 mod fixtures;
 mod highlights;
 mod isolation;
+mod kindle;
 mod mcp;
 mod network;
 mod openapi;

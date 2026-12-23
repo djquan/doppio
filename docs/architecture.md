@@ -115,6 +115,7 @@ Article images load through `/api/v1/images/{signature}/{url}`. The signature is
 - First run prints a setup token to the log. `/setup` needs it to create the first account, which is the admin.
 - The admin makes single-use invite codes that last seven days.
 - Browsers get an `HttpOnly`, `SameSite=Lax` cookie, `Secure` when the request came over HTTPS. Other clients send `Authorization: Bearer <token>`. A session ends 90 days after its last use. Tokens and sessions are stored hashed. Passwords use Argon2id.
+- A token can be made read-only. It reads everything its owner can and gets a 403 for any request that is not a `GET`, so it cannot save, follow, change its owner's password or make another token. Whether a token is read-only cannot be changed later. A token from before there was a choice has full access.
 - A write authenticated by cookie must carry `Sec-Fetch-Site: same-origin` or a matching `Origin`.
 - Article HTML is sanitized on the server. The app's CSP allows no inline script and no inline style, and forbids framing.
 
@@ -129,7 +130,7 @@ All paths are under `/api/v1`. Times are integer milliseconds since the Unix epo
 | `POST /session`, `DELETE /session` | Log in, log out |
 | `GET /me`, `PUT /me/password` | The account |
 | `POST /invites`, `POST /invites/accept` | Invite (admin), join |
-| `GET /tokens`, `POST /tokens`, `DELETE /tokens/{id}` | API tokens. The secret is shown once |
+| `GET /tokens`, `POST /tokens`, `DELETE /tokens/{id}` | API tokens, optionally read-only. The secret is shown once |
 | `GET /sync` | Changes since a cursor |
 | `GET /documents` | List, newest first, with filters |
 | `PUT /documents/{id}` | Save a URL, with optional `html` the client already has |

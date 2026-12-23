@@ -50,12 +50,13 @@ async fn create_token(
     if name.is_empty() || name.chars().count() > 80 {
         return Err(Error::invalid("the name is 1 to 80 characters"));
     }
+    let read_only = request.read_only.unwrap_or(false);
     let secret = random_secret("dpt_")?;
     let hash = hash_secret(&secret);
     let (id, user, now) = (Uuid::now_v7(), auth.user.id, now_ms());
     let token = app
         .store
-        .write(move |tx| store::create_token(tx, id, user, &name, &hash, now))
+        .write(move |tx| store::create_token(tx, id, user, &name, read_only, &hash, now))
         .await?;
     Ok((StatusCode::CREATED, Json(CreatedToken { token, secret })))
 }

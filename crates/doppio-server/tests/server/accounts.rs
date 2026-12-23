@@ -485,6 +485,79 @@ async fn an_api_token_is_shown_once_listed_without_its_secret_and_can_be_deleted
     assert_eq!(after.status(), StatusCode::UNAUTHORIZED);
 }
 
+/// Every operation that needs an account, with ids that name nothing.
+fn authenticated_operations() -> Vec<(Method, String)> {
+    let doc: serde_json::Value = serde_json::from_str(&doppio_server::api::openapi_json()).unwrap();
+    let mut operations = Vec::new();
+    for (path, item) in doc["paths"].as_object().unwrap() {
+        for (method, operation) in item.as_object().unwrap() {
+            if operation.get("security").is_some() {
+                let path = path
+                    .trim_start_matches("/api/v1")
+                    .replace("{id}", &uuid::Uuid::now_v7().to_string());
+                operations.push((method.to_uppercase().parse().unwrap(), path));
+            }
+        }
+    }
+    operations
+}
+
+#[tokio::test]
+async fn a_read_only_token_reads_and_is_refused_every_write() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let made = alice
+        .post("/tokens", &json!({"name": "assistant", "read_only": true}))
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED);
+    assert_eq!(made.json["read_only"], true);
+    let mut reader = alice.clone();
+    reader.token = made.json["secret"].as_str().unwrap().to_owned();
+
+    let (mut reads, mut writes) = (0, 0);
+    for (method, path) in authenticated_operations() {
+        let reply = reader
+            .send(reader.request(method.clone(), &path).json(&json!({})))
+            .await;
+        if method == Method::GET {
+            reads += 1;
+            assert_ne!(reply.status, StatusCode::FORBIDDEN, "{method} {path}");
+            assert_ne!(reply.status, StatusCode::UNAUTHORIZED, "{method} {path}");
+        } else {
+            writes += 1;
+            assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method} {path}");
+            assert_eq!(reply.error_code(), "forbidden", "{method} {path}");
+        }
+    }
+    assert!(reads > 5 && writes > 10, "{reads} reads, {writes} writes");
+    assert_eq!(
+        alice.get("/tokens").await.json.as_array().unwrap().len(),
+        2,
+        "a read-only token cannot make a token that writes"
+    );
+}
+
+#[tokio::test]
+async fn a_token_has_full_access_unless_it_is_asked_to_be_read_only() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    for body in [
+        json!({"name": "a"}),
+        json!({"name": "b", "read_only": false}),
+        json!({"name": "c", "read_only": null}),
+    ] {
+        let made = alice.post("/tokens", &body).await;
+        assert_eq!(made.json["read_only"], false, "{body}");
+        let mut writer = alice.clone();
+        writer.token = made.json["secret"].as_str().unwrap().to_owned();
+        let write = writer.post("/tokens", &json!({"name": "made by it"})).await;
+        assert_eq!(write.status, StatusCode::CREATED, "{body}");
+    }
+    let listed = alice.get("/tokens").await.json;
+    let listed = listed.as_array().unwrap();
+    assert!(listed.iter().all(|token| token["read_only"] == false));
+}
+
 #[tokio::test]
 async fn secrets_are_stored_only_as_hashes() {
     let server = TestServer::start().await;

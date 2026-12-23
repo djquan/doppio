@@ -54,7 +54,50 @@ pub fn check_password(password: &str) -> Result<()> {
     Ok(())
 }
 
-/// A request that carries credentials, resolved to a user.
+/// A request that carries an API token, resolved to a user. Cookies are not looked at.
+pub struct TokenAuth {
+    pub user: UserRow,
+    pub read_only: bool,
+}
+
+impl FromRequestParts<AppState> for TokenAuth {
+    type Rejection = Error;
+
+    async fn from_request_parts(parts: &mut Parts, app: &AppState) -> Result<Self> {
+        let now = now_ms();
+        let secret = parts
+            .headers
+            .get(AUTHORIZATION)
+            .and_then(|header| header.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .ok_or_else(Error::unauthorized)?;
+        let hash = hash_secret(secret.trim());
+        let principal = app
+            .store
+            .read(move |conn| store::find_token(conn, &hash))
+            .await?
+            .ok_or_else(Error::unauthorized)?;
+        if let Some(token_id) = principal.token_id
+            && principal
+                .token_last_used_at
+                .is_none_or(|at| now - at > TOKEN_TOUCH_EVERY_MS)
+        {
+            let touched = app
+                .store
+                .write(move |tx| store::touch_token(tx, token_id, now))
+                .await;
+            if let Err(err) = touched {
+                tracing::warn!(%err, "could not record a token's last use");
+            }
+        }
+        Ok(Self {
+            user: principal.user,
+            read_only: principal.read_only,
+        })
+    }
+}
+
+/// A request that carries credentials, resolved to a user who may do what its method says.
 pub struct Auth {
     pub user: UserRow,
     /// The session this request came in on, if it used a cookie.
@@ -65,38 +108,18 @@ impl FromRequestParts<AppState> for Auth {
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, app: &AppState) -> Result<Self> {
-        let now = now_ms();
-        if let Some(header) = parts.headers.get(AUTHORIZATION) {
-            let secret = header
-                .to_str()
-                .ok()
-                .and_then(|value| value.strip_prefix("Bearer "))
-                .ok_or_else(Error::unauthorized)?;
-            let hash = hash_secret(secret.trim());
-            let principal = app
-                .store
-                .read(move |conn| store::find_token(conn, &hash))
-                .await?
-                .ok_or_else(Error::unauthorized)?;
-            if let Some(token_id) = principal.token_id
-                && principal
-                    .token_last_used_at
-                    .is_none_or(|at| now - at > TOKEN_TOUCH_EVERY_MS)
-            {
-                let touched = app
-                    .store
-                    .write(move |tx| store::touch_token(tx, token_id, now))
-                    .await;
-                if let Err(err) = touched {
-                    tracing::warn!(%err, "could not record a token's last use");
-                }
+        if parts.headers.contains_key(AUTHORIZATION) {
+            let token = TokenAuth::from_request_parts(parts, app).await?;
+            if token.read_only && !is_safe(&parts.method) {
+                return Err(Error::forbidden("this token can only read"));
             }
             return Ok(Self {
-                user: principal.user,
+                user: token.user,
                 session: None,
             });
         }
 
+        let now = now_ms();
         let secret = session_cookie(&parts.headers).ok_or_else(Error::unauthorized)?;
         let hash = hash_secret(&secret);
         let principal = app

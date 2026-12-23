@@ -481,6 +481,8 @@ export interface components {
             id: string;
             last_used_at?: number | null;
             name: string;
+            /** @description It can read everything and change nothing. */
+            read_only: boolean;
         };
         Change: {
             document: components["schemas"]["Document"];
@@ -529,6 +531,8 @@ export interface components {
         };
         CreateTokenRequest: {
             name: string;
+            /** @description Full access if absent. */
+            read_only?: boolean | null;
         };
         CreatedToken: components["schemas"]["ApiToken"] & {
             /** @description Shown once. */

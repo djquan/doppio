@@ -10,7 +10,10 @@ use crate::api::types::{
 
 /// What each migration was when it shipped. An installed database ran exactly this text, so a
 /// change to it would reach new installations only. Add the next migration instead.
-const SHIPPED: &[&str] = &["9062ed9b53e969c613b590142e30c40b325d299eca9ceef0b352130a8ac22d9d"];
+const SHIPPED: &[&str] = &[
+    "9062ed9b53e969c613b590142e30c40b325d299eca9ceef0b352130a8ac22d9d",
+    "fc10e4ae394867797a599ee4bf15f524198efc1fe82aa5d1427d9bcd3ae9027c",
+];
 
 struct Dir(PathBuf);
 
@@ -71,6 +74,11 @@ const LIBRARY: &str = "
         highlighted_at, note_at, color_at, tags_at, rev)
     VALUES ('h', 'u', 'd', 'doppio', 'portafilter', 'a note', 'yellow', '[]', 1, 1, 1, 1, 2);
     INSERT INTO page_fetches (document_id, url, next_attempt_at) VALUES ('d', 'https://a.test/', 1);";
+
+/// Every migration there is, and `next` after them.
+fn and_then(next: &str) -> Vec<&str> {
+    MIGRATIONS.iter().copied().chain([next]).collect()
+}
 
 fn with_library() -> Dir {
     let dir = Dir::new();
@@ -140,12 +148,28 @@ fn the_tables_of_values_hold_exactly_what_the_code_knows() {
 }
 
 #[test]
+fn a_token_from_before_there_were_read_only_ones_keeps_full_access() {
+    let dir = Dir::new();
+    let store = dir.open_at(&MIGRATIONS[..1]).expect("the first version");
+    lock(&store.inner.writer)
+        .execute_batch(
+            "INSERT INTO users VALUES ('01900000-0000-7000-8000-000000000001', 'dan', 'h', 1, 0, 1);
+             INSERT INTO api_tokens (id, user_id, name, token_hash, created_at)
+             VALUES ('01900000-0000-7000-8000-000000000002',
+                     '01900000-0000-7000-8000-000000000001', 'script', zeroblob(32), 1);",
+        )
+        .expect("a token");
+    drop(store);
+    let store = dir.open();
+    let found = find_token(&lock(&store.inner.writer), &[0; 32]).expect("a query");
+    assert!(!found.expect("the token still works").read_only);
+}
+
+#[test]
 fn an_upgrade_that_makes_a_table_anew_keeps_everything_that_refers_to_it() {
     let dir = with_library();
     let rebuild = rebuild_documents(&dir);
-    let store = dir
-        .open_at(&[MIGRATIONS[0], &rebuild])
-        .expect("the upgrade");
+    let store = dir.open_at(&and_then(&rebuild)).expect("the upgrade");
     let conn = lock(&store.inner.writer);
     for table in ["documents", "highlights", "page_fetches", "contents"] {
         assert_eq!(count(&conn, table), 1, "{table}");
@@ -165,9 +189,7 @@ fn an_upgrade_that_makes_a_table_anew_keeps_everything_that_refers_to_it() {
 fn a_new_kind_of_document_is_one_row_and_an_older_server_then_refuses_the_database() {
     let dir = with_library();
     let newsletters = "INSERT INTO document_sources VALUES ('newsletter')";
-    let store = dir
-        .open_at(&[MIGRATIONS[0], newsletters])
-        .expect("the upgrade");
+    let store = dir.open_at(&and_then(newsletters)).expect("the upgrade");
     lock(&store.inner.writer)
         .execute_batch(
             "UPDATE users SET rev = rev + 1;
@@ -183,7 +205,7 @@ fn a_new_kind_of_document_is_one_row_and_an_older_server_then_refuses_the_databa
 fn a_migration_that_would_orphan_rows_changes_nothing() {
     let dir = with_library();
     let err = dir
-        .open_at(&[MIGRATIONS[0], "DELETE FROM documents"])
+        .open_at(&and_then("DELETE FROM documents"))
         .err()
         .expect("a refusal");
     assert!(err.message.contains("refer to nothing"), "{err}");
@@ -199,7 +221,7 @@ fn the_copy_made_before_an_upgrade_opens_with_the_older_version() {
         "a new database needs no copy"
     );
     let ruinous = "DELETE FROM page_fetches; DELETE FROM highlights; DELETE FROM documents;";
-    drop(dir.open_at(&[MIGRATIONS[0], ruinous]).expect("the upgrade"));
+    drop(dir.open_at(&and_then(ruinous)).expect("the upgrade"));
     let files = dir.backup_files();
     let [backup] = files.as_slice() else {
         panic!("one copy, not {files:?}");
@@ -233,10 +255,7 @@ fn the_copy_made_before_an_upgrade_opens_with_the_older_version() {
 fn an_upgrade_does_not_start_without_a_copy() {
     let dir = with_library();
     std::fs::write(dir.backups(), "in the way").expect("a file where the directory goes");
-    assert!(
-        dir.open_at(&[MIGRATIONS[0], "DELETE FROM page_fetches"])
-            .is_err()
-    );
+    assert!(dir.open_at(&and_then("DELETE FROM page_fetches")).is_err());
     let conn = Connection::open(dir.database()).expect("the database");
     assert_eq!(count(&conn, "page_fetches"), 1);
 }

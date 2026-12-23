@@ -113,6 +113,8 @@ pub struct Principal {
     pub session_expires_at: Option<Millis>,
     pub token_id: Option<Uuid>,
     pub token_last_used_at: Option<Millis>,
+    /// Only a token can be. It reads everything the person has and writes nothing.
+    pub read_only: bool,
 }
 
 pub fn create_session(
@@ -146,6 +148,7 @@ pub fn find_session(conn: &Connection, hash: &TokenHash, now: Millis) -> Result<
                     session_expires_at: Some(row.get(4)?),
                     token_id: None,
                     token_last_used_at: None,
+                    read_only: false,
                 })
             },
         )
@@ -188,16 +191,26 @@ pub fn create_token(
     id: Uuid,
     user_id: Uuid,
     name: &str,
+    read_only: bool,
     hash: &TokenHash,
     now: Millis,
 ) -> Result<ApiToken> {
     tx.conn().execute(
-        "INSERT INTO api_tokens (id, user_id, name, token_hash, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![id.to_string(), user_id.to_string(), name, hash.as_slice(), now],
+        "INSERT INTO api_tokens (id, user_id, name, read_only, token_hash, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            id.to_string(),
+            user_id.to_string(),
+            name,
+            read_only,
+            hash.as_slice(),
+            now
+        ],
     )?;
     Ok(ApiToken {
         id,
         name: name.to_owned(),
+        read_only,
         created_at: now,
         last_used_at: None,
     })
@@ -208,14 +221,15 @@ fn token_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ApiToken> {
     Ok(ApiToken {
         id: parse_uuid(&id)?,
         name: row.get(1)?,
-        created_at: row.get(2)?,
-        last_used_at: row.get(3)?,
+        read_only: row.get(2)?,
+        created_at: row.get(3)?,
+        last_used_at: row.get(4)?,
     })
 }
 
 pub fn list_tokens(conn: &Connection, user_id: Uuid) -> Result<Vec<ApiToken>> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, created_at, last_used_at FROM api_tokens
+        "SELECT id, name, read_only, created_at, last_used_at FROM api_tokens
          WHERE user_id = ?1 ORDER BY created_at, id",
     )?;
     let rows = stmt.query_map([user_id.to_string()], token_from_row)?;
@@ -225,7 +239,7 @@ pub fn list_tokens(conn: &Connection, user_id: Uuid) -> Result<Vec<ApiToken>> {
 pub fn find_token(conn: &Connection, hash: &TokenHash) -> Result<Option<Principal>> {
     Ok(conn
         .query_row(
-            "SELECT u.id, u.username, u.password_hash, u.is_admin, t.id, t.last_used_at
+            "SELECT u.id, u.username, u.password_hash, u.is_admin, t.id, t.last_used_at, t.read_only
              FROM api_tokens t JOIN users u ON u.id = t.user_id
              WHERE t.token_hash = ?1",
             [hash.as_slice()],
@@ -236,6 +250,7 @@ pub fn find_token(conn: &Connection, hash: &TokenHash) -> Result<Option<Principa
                     session_expires_at: None,
                     token_id: Some(parse_uuid(&token_id)?),
                     token_last_used_at: row.get(5)?,
+                    read_only: row.get(6)?,
                 })
             },
         )

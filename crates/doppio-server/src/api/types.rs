@@ -25,7 +25,8 @@ pub enum ErrorCode {
     /// The body or a parameter is malformed. Sending it again will not help.
     Invalid,
     Unauthorized,
-    /// Signed in, but the action needs the admin, or a cookie request came from another site.
+    /// Signed in, but the action needs the admin or a token that may write, or a cookie request
+    /// came from another site.
     Forbidden,
     NotFound,
     /// The id or name is taken by something else.
@@ -91,6 +92,8 @@ pub struct AcceptInviteRequest {
 pub struct ApiToken {
     pub id: Uuid,
     pub name: String,
+    /// It can read everything and change nothing.
+    pub read_only: bool,
     pub created_at: Millis,
     pub last_used_at: Option<Millis>,
 }
@@ -98,6 +101,8 @@ pub struct ApiToken {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct CreateTokenRequest {
     pub name: String,
+    /// Full access if absent.
+    pub read_only: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]

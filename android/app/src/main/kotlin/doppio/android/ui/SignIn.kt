@@ -171,8 +171,8 @@ private fun ServerForm(known: String, onFound: (ServerAddress, setup: Boolean) -
 }
 
 @Composable
-private fun AccountForm(accounts: Accounts, server: HttpUrl, form: SignInAs, invite: String, ended: Boolean = false) {
-    var username by rememberSaveable { mutableStateOf("") }
+private fun AccountForm(accounts: Accounts, server: HttpUrl, form: SignInAs, invite: String, again: String? = null) {
+    var username by rememberSaveable { mutableStateOf(again.orEmpty()) }
     var password by remember { mutableStateOf("") }
     var code by rememberSaveable(form) { mutableStateOf(if (form == SignInAs.JOIN) invite else "") }
     var problem by remember(form) { mutableStateOf<String?>(null) }
@@ -201,8 +201,8 @@ private fun AccountForm(accounts: Accounts, server: HttpUrl, form: SignInAs, inv
         }
     }
 
-    Title(if (ended) "Your session ended" else form.title)
-    Hint(if (ended) "Sign in again to keep going. Nothing you did is lost." else form.lead ?: server.host)
+    Title(if (again != null) "Your session ended" else form.title)
+    Hint(if (again != null) "Sign in again to keep going. Nothing you did is lost." else form.lead ?: server.host)
     if (form != SignInAs.LOGIN) {
         OutlinedTextField(
             code, { code = it }, Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = exactText().copy(imeAction = ImeAction.Next),
@@ -228,11 +228,11 @@ private fun AccountForm(accounts: Accounts, server: HttpUrl, form: SignInAs, inv
 
 /** The token stopped working. The library stays open behind this, and nothing in it is lost. */
 @Composable
-fun SessionEnded(accounts: Accounts, server: HttpUrl, onSignOut: () -> Unit) =
+fun SessionEnded(accounts: Accounts, server: HttpUrl, name: String, onSignOut: () -> Unit) =
     Dialog({}, DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)) {
         Surface(shape = MaterialTheme.shapes.large) {
             Form(Modifier.verticalScroll(rememberScrollState()).padding(22.dp)) {
-                AccountForm(accounts, server, SignInAs.LOGIN, invite = "", ended = true)
+                AccountForm(accounts, server, SignInAs.LOGIN, invite = "", again = name)
                 TextButton(onSignOut) { Text("Sign out instead") }
             }
         }

@@ -1,6 +1,7 @@
 package doppio.android
 
 import android.content.Intent
+import android.os.ParcelFileDescriptor
 import android.view.KeyEvent.KEYCODE_DPAD_DOWN
 import android.view.KeyEvent.KEYCODE_E
 import android.view.KeyEvent.KEYCODE_ENTER
@@ -23,8 +24,10 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
@@ -34,6 +37,7 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
@@ -41,6 +45,7 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import doppio.android.api.Ink
 import doppio.android.api.Location
@@ -260,7 +265,7 @@ class AppTest {
         val line = open.eyeLine()
         try {
             var folded = false
-            for (state in listOf(CLOSED, HALF_OPEN, OPEN, CLOSED, OPEN)) {
+            for (state in listOf(CLOSED, HALF_OPEN, OPEN, CLOSED, OPEN, CLOSED, HALF_OPEN, OPEN)) {
                 val width = open.number("innerWidth")
                 device.executeShellCommand("cmd device_state state $state")
                 device.wakeUp()
@@ -314,6 +319,119 @@ class AppTest {
         reading(SLOW)
         see("Previous article").performTouchInput { swipe(center, center + Offset(width * 5f, 0f)) }
         reading(COFFEE)
+    }
+
+    private fun isOnTop() = device.currentPackageName == server.context.packageName
+
+    @Test fun backUnfoldedLeavesTheArticleThenTheFeedAndThenTheApp() = goBackAllTheWay("932x704")
+    @Test fun backFoldedLeavesTheArticleThenTheFeedAndThenTheApp() = goBackAllTheWay("475x751")
+
+    private fun goBackAllTheWay(dp: String) {
+        size(dp)
+        start()
+        go("Feed")
+        val title = "What a commonplace book gets right"
+        tap(title)
+        reading(title)
+        device.pressBack()
+        gone("Appearance")
+        assertTrue("the app is open", isOnTop())
+        see(title)
+        device.pressBack()
+        see(COFFEE)
+        assertTrue("the app is still open", isOnTop())
+        device.pressBack()
+        until("the app is left") { !isOnTop() }
+    }
+
+    @Test fun theListKeepsItsPlaceWhileAnArticleIsRead() {
+        size("475x751")
+        start()
+        go("Feed")
+        go("Feed")
+        val title = "What a commonplace book gets right"
+        see(title)
+        compose.onNode(hasScrollToKeyAction()).performScrollToIndex(20)
+        val rows = { compose.onAllNodes(hasClickAction() and hasAnyAncestor(hasScrollToKeyAction())).fetchSemanticsNodes().mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.first()?.text } }
+        val before = rows()
+        tap(before[before.size / 2])
+        until("an article is open") { shows("Back to the list") }
+        tap("Back to the list")
+        until("the list is where it was") { rows().first() == before.first() }
+        assertTrue(before.toString(), title !in before)
+    }
+
+    @Test fun aSecondSharedLinkTakesThePlaceOfTheFirst() {
+        val share = { url: String -> Intent(server.context, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url) }
+        start(share("https://example.com/first"))
+        until("the first is there") { compose.onAllNodes(hasSetTextAction() and hasText("https://example.com/first")).fetchSemanticsNodes().isNotEmpty() }
+        server.context.startActivity(share("https://example.com/second").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        until("the second is there") { compose.onAllNodes(hasSetTextAction() and hasText("https://example.com/second")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun twoTapsOnAColorMakeOneHighlight() {
+        start()
+        tap(COFFEE)
+        val quote = "a barista can read the whole preparation"
+        reading(COFFEE).select(quote)
+        val color = see("Highlight blue").fetchSemanticsNode().run { positionOnScreen + Offset(size.width / 2f, size.height / 2f) }
+        repeat(2) { device.click(color.x.toInt(), color.y.toInt()) }
+        onServer("it is there") { (_, highlights) -> highlights.values.any { it.quote == quote } }
+        Thread.sleep(1_000)
+        onServer("there is one") { (_, highlights) -> highlights.values.count { it.quote == quote } == 1 }
+    }
+
+    @Test fun aSessionThatEndedAsksForThePasswordAndGoesOn() {
+        start()
+        tap(COFFEE)
+        reading(COFFEE)
+        val own = session.account.tokenId
+        runBlocking {
+            session.api.tell(Req("DELETE", "/tokens/$own")).data
+            session.mutations.moveDocument(session.db.documents().all().single { it.title == COFFEE }.id, Location.ARCHIVE)
+        }
+        see("Sign out instead")
+        type("Password", PASSWORD)
+        tap("Sign in")
+        gone("Sign out instead")
+        assertTrue("it is another token", session.account.tokenId != own)
+        onServer("what was changed meanwhile is there") { (documents) -> documents.values.single { it.title == COFFEE }.location == Location.ARCHIVE }
+    }
+
+    @Test fun importsFeedsFromAFile() {
+        // Android remembers deleted files for a while, so the name is new each time.
+        val name = "feeds-${System.currentTimeMillis()}"
+        val file = "/sdcard/Download/$name.opml"
+        val opml = """<opml version="2.0"><body><outline text="Imported" type="rss" xmlUrl="http://127.0.0.1:1/imported.xml"/></body></opml>"""
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val (_, input) = instrumentation.uiAutomation.executeShellCommandRw("tee $file")
+        ParcelFileDescriptor.AutoCloseOutputStream(input).use { it.write(opml.encodeToByteArray()) }
+        try {
+            start()
+            go("Settings")
+            tap("Feeds")
+            tap("Import an OPML file")
+            // The file picker of Android. It misses a tap while its drawer slides.
+            until("the file picker shows the file") {
+                val next = device.findObject(By.textStartsWith(name)) ?: device.findObject(By.text("Downloads")) ?: device.findObject(By.desc("Show roots"))
+                next?.visibleCenter?.let { device.click(it.x, it.y) }
+                Thread.sleep(1_000)
+                isOnTop()
+            }
+            see("Followed 1 new feed. 0 were already followed.")
+            onServer("it is followed") { (_, _, feeds) -> feeds.values.any { it.feedUrl.endsWith("/imported.xml") } }
+        } finally {
+            device.executeShellCommand("rm $file")
+        }
+    }
+
+    @Test fun signingOutWithAnArticleOpenLeadsToTheSignIn() {
+        start()
+        tap(COFFEE)
+        reading(COFFEE)
+        app.signOut(agreed = 100)
+        see("Welcome to Doppio")
+        assertTrue(isOnTop())
     }
 
     private fun press(vararg keys: Int) = keys.forEach { device.pressKeyCode(it) }
@@ -422,7 +540,6 @@ class AppTest {
         page().string("[...document.querySelectorAll('mark')].find(m => m.textContent === ${WireJson.encodeToString(quote)}).click(), 'ok'")
         type("Note", "Look at the streams.")
         type("Add a tag", "Brew Notes")
-        tap("Add this tag")
         tap("pink")
         tap("Done")
         onServer("the note, the tag and the color are there") { (_, highlights) ->

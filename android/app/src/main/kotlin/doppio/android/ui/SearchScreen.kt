@@ -40,23 +40,38 @@ import doppio.android.api.Reply
 import doppio.android.api.SearchHit
 import doppio.android.api.SearchResults
 import doppio.android.session.Session
+import doppio.android.sync.Phase
 import doppio.android.text.age
 import doppio.android.text.scanLocal
 import doppio.android.text.site
 import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** `offline` says that only what is on this device was looked at. */
-data class Results(val query: String, val hits: List<SearchHit>, val offline: Boolean)
+data class Results(val query: String, val hits: List<SearchHit>, val offline: Boolean = false, /** The server has yet to answer. */ val searching: Boolean = false)
 
-suspend fun Session.search(query: String): Results {
+private suspend fun Session.searchServer(query: String): Results? {
     val path = "/search?q=${URLEncoder.encode(query, "UTF-8")}&limit=30"
-    return when (val reply = api.get(path, SearchResults.serializer())) {
-        is Reply.Ok -> Results(query, reply.data.hits, offline = false)
-        is Reply.Failed -> withContext(Dispatchers.Default) { Results(query, scanLocal(db.documents().all(), db.highlights().all(), query), offline = true) }
-    }
+    return (api.get(path, SearchResults.serializer()) as? Reply.Ok)?.let { Results(query, it.data.hits) }
+}
+
+private suspend fun Session.searchHere(query: String): List<SearchHit> =
+    withContext(Dispatchers.Default) { scanLocal(db.documents().all(), db.highlights().all(), query) }
+
+/** The server knows whole articles. If it takes its time, what this device finds comes first. */
+fun Session.search(query: String): Flow<Results> = channelFlow {
+    val answer = async { if (engine.phase == Phase.OFFLINE) null else searchServer(query) }
+    val quick = withTimeoutOrNull(500) { answer.await() }
+    if (quick != null) return@channelFlow send(quick)
+    val here = searchHere(query)
+    if (!answer.isCompleted) send(Results(query, here, searching = true))
+    send(answer.await() ?: Results(query, here, offline = true))
 }
 
 @Composable
@@ -67,9 +82,9 @@ fun SearchScreen(app: AppState) {
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { if (text.isEmpty() && app.navigator.open == null) focus.requestFocus() }
     LaunchedEffect(text) {
-        if (text.isBlank() || app.results?.query == text) return@LaunchedEffect
-        delay(200)
-        app.results = app.session.search(text)
+        if (text.isBlank()) return@LaunchedEffect
+        if (app.results?.query != text) delay(200)
+        app.session.search(text).collect { app.results = it }
     }
     Column(Modifier.fillMaxSize().imePadding()) {
         Head("Search")
@@ -89,7 +104,7 @@ fun SearchScreen(app: AppState) {
         when {
             text.isBlank() -> Empty("Type a few words. Every word has to match, and the last one can be the start of a word.")
             results == null -> {}
-            results.hits.isEmpty() -> if (results.query == text) Empty("Nothing matches $text. Try fewer words, or the start of a word.")
+            results.hits.isEmpty() -> if (results.searching) Empty("Searching.") else if (results.query == text) Empty("Nothing matches $text. Try fewer words, or the start of a word.")
             else -> LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp)) {
                 items(results.hits) { Hit(app, it) }
                 item { BottomRoom() }

@@ -1,5 +1,6 @@
 package doppio.android.ui
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
@@ -11,6 +12,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.ExperimentalTextApi
@@ -23,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import doppio.android.R
 import doppio.android.api.Ink
 import doppio.android.session.Theme
@@ -146,6 +149,14 @@ fun isDark(theme: Theme) = when (theme) {
 @Composable
 fun DoppioTheme(dark: Boolean, content: @Composable () -> Unit) {
     val palette = if (dark) Dark else Light
+    val window = LocalActivity.current!!.window
+    SideEffect {
+        // The person may have chosen another theme than their device has.
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
     CompositionLocalProvider(LocalPalette provides palette, LocalContentColor provides palette.ink) {
         MaterialTheme(
             colorScheme = palette.scheme(),

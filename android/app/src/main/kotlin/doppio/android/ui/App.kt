@@ -3,6 +3,7 @@ package doppio.android.ui
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.layout.PaneScaffoldDirective
+import androidx.compose.material3.adaptive.navigation.BackNavigationBehavior
 import androidx.compose.material3.adaptive.navigation3.ListDetailSceneStrategy
 import androidx.compose.material3.adaptive.navigation3.rememberListDetailSceneStrategy
 import androidx.compose.runtime.Composable
@@ -117,6 +119,8 @@ class AppState(
     val beside get() = layout.besides(prefs.reading.value.beside)
 
     fun buttonFocused() = focused && page?.hasFocus() != true
+    /** TalkBack is on, so nothing on screen may hide by itself. */
+    fun speaks() = activity.getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled
     fun showShortcuts() = activity.requestShowKeyboardShortcuts()
 
     fun deselect() = page?.run { post { deselect() } }
@@ -190,7 +194,7 @@ fun Doppio(app: DoppioApp, shared: MutableStateFlow<SharedPage?>, keyboard: Keyb
     DoppioTheme(isDark(reading.theme)) {
         when (val here = session) {
             null -> SignInScreen(app.accounts)
-            else -> key(here.account.tokenId) { Home(app, here, shared, keyboard) }
+            else -> key(here.account.user.id) { Home(app, here, shared, keyboard) }
         }
     }
 }
@@ -256,7 +260,7 @@ private fun Home(doppio: DoppioApp, session: Session, shared: MutableStateFlow<S
 
     val status by session.status.collectAsStateWithLifecycle()
     if (status.phase == Phase.SIGNED_OUT) {
-        SessionEnded(doppio.accounts, session.account.server.toHttpUrl()) { app.sheet = Sheet.SignOut }
+        SessionEnded(doppio.accounts, session.account.server.toHttpUrl(), session.account.user.username) { app.sheet = Sheet.SignOut }
     }
 }
 
@@ -279,7 +283,7 @@ private fun Panes(app: AppState, folds: List<Rect>, modifier: Modifier) {
         backStack = navigator.stack,
         modifier = modifier,
         onBack = { navigator.back() },
-        sceneStrategies = listOf(rememberListDetailSceneStrategy(shouldHandleSinglePaneLayout = true, directive = directive)),
+        sceneStrategies = listOf(rememberListDetailSceneStrategy(shouldHandleSinglePaneLayout = true, backNavigationBehavior = BackNavigationBehavior.PopLatest, directive = directive)),
         entryProvider = entryProvider {
             entry<Articles>(metadata = list) { ListPane(two) { ArticlesScreen(app, it) } }
             entry<Highlights>(metadata = list) { ListPane(two) { HighlightsScreen(app, it) } }

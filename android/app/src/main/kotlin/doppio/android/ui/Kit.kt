@@ -34,6 +34,8 @@ import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -45,6 +47,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 /** An icon that says its name when it is held or pointed at. */
@@ -114,5 +118,22 @@ fun Form(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> U
 fun Modifier.safeTop() = windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
 
 /** At the end of what scrolls under the navigation bar of Android. */
+/** Runs one thing at a time. A second tap while the first still works does nothing. */
+class Once(private val scope: CoroutineScope) {
+    private var busy = false
+
+    operator fun invoke(work: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        scope.launch { try { work() } finally { busy = false } }
+    }
+}
+
+@Composable
+fun rememberOnce(): Once {
+    val scope = rememberCoroutineScope()
+    return remember(scope) { Once(scope) }
+}
+
 @Composable
 fun BottomRoom() = Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.safeDrawing.add(WindowInsets(bottom = 24.dp))))

@@ -22,12 +22,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +55,7 @@ import doppio.android.text.name
 import doppio.android.text.plural
 import doppio.android.text.site
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 
@@ -74,7 +77,11 @@ fun ArticlesScreen(app: AppState, place: Articles) {
         rows?.let { session.refresh(queue, it, open) }
         scope.launch { scroll.scrollToItem(0) }
     }
-    LaunchedEffect(app.again) { if (app.again > 0 && app.navigator.main == place) restart() }
+    var answered by rememberSaveable { mutableIntStateOf(app.again) }
+    LaunchedEffect(app.again) {
+        if (app.again != answered && app.navigator.main == place) restart()
+        answered = app.again
+    }
 
     val feed = feeds?.find { it.id == spec.subscription }
     val title = feed?.name ?: spec.folder ?: TITLES.getValue(spec.location)
@@ -185,7 +192,13 @@ private fun DocList(
                     app.move(doc, to)
                 }
             },
-            toggleSeen = { rows.rows.find { it.id == cursor }?.let { mark(listOf(it), !it.seen) } },
+            toggleSeen = {
+                val at = rows.rows.indexOfFirst { it.id == cursor }
+                rows.rows.getOrNull(at)?.let { doc ->
+                    if (queue.spec.seen != null) pick(if (at < rows.rows.lastIndex) at + 1 else at - 1)
+                    mark(listOf(doc), !doc.seen)
+                }
+            },
             allSeen = { mark(rows.rows, true) },
         ),
     )
@@ -202,7 +215,9 @@ private fun DocList(
     // Going from article to article, the list beside them follows.
     LaunchedEffect(open) {
         val at = rows.rows.indexOfFirst { it.id == open }
-        if (at >= 0 && !isInSight(open) && scroll.layoutInfo.visibleItemsInfo.isNotEmpty()) scroll.animateScrollToItem(maxOf(0, at - 1))
+        if (at < 0) return@LaunchedEffect
+        snapshotFlow { scroll.layoutInfo.visibleItemsInfo.isNotEmpty() }.first { it }
+        if (!isInSight(open)) scroll.animateScrollToItem(maxOf(0, at - 1))
     }
     LazyColumn(
         Modifier.fillMaxSize().semantics { collectionInfo = CollectionInfo(rows.rows.size, 1) },

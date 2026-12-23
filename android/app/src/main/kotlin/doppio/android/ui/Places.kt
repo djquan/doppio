@@ -69,6 +69,11 @@ class Navigator(val stack: SnapshotStateList<Place>) {
         if (stack.size > 1) stack.removeAt(stack.lastIndex)
     }
 
+    /** Back, but only from here. A second tap may come while the screen is on its way out. */
+    fun leave(place: Place) {
+        if (here == place) back()
+    }
+
     private fun replaceAll(places: List<Place>) {
         stack.addAll(places)
         stack.removeRange(0, stack.size - places.size)

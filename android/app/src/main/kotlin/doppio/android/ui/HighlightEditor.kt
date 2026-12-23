@@ -68,6 +68,7 @@ private class Note(private val session: Session, highlight: Highlight) {
 
     /** Another device changed it. It shows as long as nothing was typed here. */
     fun changed(to: String) {
+        if (to == held?.to) from = to
         if (text != from) return
         from = to
         text = to
@@ -117,7 +118,7 @@ private fun Editor(session: Session, app: AppState, highlight: Highlight, focusN
                 keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
             )
             (tooLong(Limit.NOTE, note.text) ?: problem)?.let { Problem(it) }
-            TagEditor(highlight.tags, tagsIn(lists)) { tags -> session.triage.change { editHighlight(id, tags = tags) } }
+            TagEditor(session, highlight.tags, tagsIn(lists)) { tags -> session.triage.change { editHighlight(id, tags = tags) } }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClose) { Text("Done") }
                 OutlinedButton({ scope.launch { clipboard.setClipEntry(highlight.copy(note = note.text).toCopy().toClipEntry()) } }) { Text("Copy") }

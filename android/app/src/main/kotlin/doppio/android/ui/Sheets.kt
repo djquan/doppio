@@ -34,11 +34,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,6 +64,7 @@ import doppio.android.api.WireJson
 import doppio.android.session.Action
 import doppio.android.session.LineLength
 import doppio.android.session.ListSpec
+import doppio.android.session.Session
 import doppio.android.session.TextSize
 import doppio.android.session.Theme
 import doppio.android.text.Limit
@@ -99,7 +103,7 @@ fun Sheets(app: AppState) {
     }
     ModalBottomSheet({ app.sheet = null }, sheetState = state, containerColor = MaterialTheme.colorScheme.surfaceContainerLow, contentColor = MaterialTheme.colorScheme.onSurface) {
         when (open) {
-            is Sheet.Save -> SaveForm(app, open, close)
+            is Sheet.Save -> key(open) { SaveForm(app, open, close) }
             Sheet.More -> SheetColumn { for (to in MORE) Option(to.glyph, to.label, chosen = to.isHere(app.navigator.main)) { close(); app.choose(to) } }
             Sheet.PickFeed -> FeedPicker(app, close)
             is Sheet.EditFeed -> FeedForm(app, open.id, close)
@@ -135,15 +139,15 @@ private fun SaveForm(app: AppState, sheet: Sheet.Save, onClose: () -> Unit) {
     var problem by remember { mutableStateOf("There was no web address in what you shared.".takeIf { sheet.shared && sheet.url.isEmpty() }) }
     val title = sheet.title.takeIf { url == sheet.url }
     val session = app.session
-    val scope = rememberCoroutineScope()
+    val once = rememberOnce()
 
     fun save(to: Location) {
         when (val address = pageAddress(url)) {
             is PageAddress.Bad -> problem = address.problem
-            is PageAddress.Good -> scope.launch {
+            is PageAddress.Good -> once {
                 var id = ""
                 problem = session.triage.change { id = saveUrl(address.url, title, to) }
-                if (problem != null) return@launch
+                if (problem != null) return@once
                 app.shownList()?.takeIf { it.spec.location == to }?.add(listOf(id))
                 onClose()
                 session.messages.say(
@@ -226,7 +230,7 @@ private fun DocumentTags(app: AppState, id: String) {
     val lists by remember { session.db.documents().tagLists() }.collectAsStateWithLifecycle(emptyList())
     val here = doc ?: return
     SheetForm("Article tags") {
-        TagEditor(here.tags, tagsIn(lists)) { tags -> session.triage.change { setDocumentTags(id, tags) } }
+        TagEditor(session, here.tags, tagsIn(lists)) { tags -> session.triage.change { setDocumentTags(id, tags) } }
     }
 }
 
@@ -240,17 +244,19 @@ private fun tagIn(text: String) = text.trim().lowercase(Locale.ROOT).replace(SPA
 /** Each change is stored at once. `onChange` returns why it was not, in words for the person. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TagEditor(tags: List<String>, suggestions: List<String>, onChange: suspend (List<String>) -> String?) {
+fun TagEditor(session: Session, tags: List<String>, suggestions: List<String>, onChange: suspend (List<String>) -> String?) {
     var typed by rememberSaveable { mutableStateOf("") }
     var failed by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-    fun store(next: List<String>) = scope.launch { failed = onChange(next) }
+    fun store(next: List<String>) = session.scope.launch { failed = onChange(next) }
     fun add(text: String) {
         val tag = tagIn(text)
         if (tooLong(Limit.TAG, tag) != null) return
         if (tag.isNotEmpty() && tag !in tags) store(tags + tag)
         typed = ""
     }
+    val rest by rememberUpdatedState { add(typed) }
+    // Closing the sheet keeps a tag that was typed and not added yet.
+    DisposableEffect(Unit) { onDispose { rest() } }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (tags.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (tag in tags) InputChip(
@@ -303,6 +309,7 @@ fun Marks(app: AppState, document: String, unplaced: Set<String>, modifier: Modi
             }
             HorizontalDivider(color = palette.rule)
         }
+        item { BottomRoom() }
     }
 }
 

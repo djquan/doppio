@@ -176,6 +176,7 @@ private fun Follow(app: AppState) {
             }
         }
     }
+    val once = rememberOnce()
     Section("Follow a feed") {
         OutlinedTextField(
             address, { address = it; problem = null }, Modifier.fillMaxWidth(), label = { Text("Site or feed address") }, placeholder = { Text("example.com") }, singleLine = true,
@@ -190,8 +191,8 @@ private fun Follow(app: AppState) {
                 Quiet(feed.feedUrl)
             }
             Button({
-                scope.launch {
-                    if (!session.triage.changeAndSay("Following ${feed.title.ifEmpty { hostOf(feed.feedUrl) }}.") { follow(feed.feedUrl) }) return@launch
+                once {
+                    if (!session.triage.changeAndSay("Following ${feed.title.ifEmpty { hostOf(feed.feedUrl) }}.") { follow(feed.feedUrl) }) return@once
                     found = null
                     address = ""
                 }
@@ -354,8 +355,9 @@ private fun Tokens(app: AppState) = Section("API tokens") {
     Quiet("A token lets another app or script use your account. Send it as a Bearer token.")
     created?.let { Secret("Copy the token for ${it.name} now. It is shown only once.", it.secret, "Copy token") }
     OutlinedTextField(name, { name = it; problem = null }, Modifier.fillMaxWidth(), label = { Text("Name") }, placeholder = { Text("Browser extension") }, singleLine = true)
+    val once = rememberOnce()
     OutlinedButton({
-        scope.launch {
+        once {
             when (val reply = api.call(Req("POST", "/tokens", WireJson.encodeToString(CreateToken(name.trim()))), CreatedToken.serializer())) {
                 is Reply.Ok -> {
                     created = reply.data
@@ -393,8 +395,9 @@ private fun Invites(app: AppState) = Section("Invite someone") {
     var problem by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     Quiet("An invite code works once and lasts seven days. Whoever uses it gets their own library.")
+    val once = rememberOnce()
     OutlinedButton({
-        scope.launch {
+        once {
             when (val reply = app.session.api.call(Req("POST", "/invites"), Invite.serializer())) {
                 is Reply.Ok -> invite = reply.data
                 is Reply.Failed -> problem = reply.failure.words("You are offline.")

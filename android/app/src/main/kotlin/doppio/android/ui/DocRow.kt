@@ -109,7 +109,8 @@ fun DocRow(
                 )
                 .combinedClickable(onLongClickLabel = "More actions", onLongClick = { asking = true }, onClickLabel = "Open", onClick = onOpen)
                 .semantics {
-                    selected = current
+                    // Setting it to false makes TalkBack say so on every row.
+                    if (current) selected = true
                     customActions = (actions + menu).distinctBy { it.label }.map { CustomAccessibilityAction(it.label) { it.run(); true } }
                 }
                 .drawBehind {

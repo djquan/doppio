@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -47,6 +48,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -85,9 +87,12 @@ import doppio.android.text.site
 import kotlin.math.abs
 import kotlin.math.round
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 private val BAR = 56.dp
 
@@ -112,9 +117,9 @@ fun ReaderScreen(app: AppState, place: Read, beside: Boolean) {
     when {
         doc != null -> Article(app, place, doc, beside)
         found == Found.Nowhere -> Column(Modifier.fillMaxSize()) {
-            TopBar(app, null, beside, past = false)
+            TopBar(app, place, null, beside, past = false)
             Empty("This article is not in your library. It may have been deleted, or it belongs to someone else.") {
-                OutlinedButton({ app.navigator.back() }) { Text("Go back") }
+                OutlinedButton({ app.navigator.leave(place) }) { Text("Go back") }
             }
         }
         else -> Box(Modifier.fillMaxSize())
@@ -160,24 +165,33 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
     var ready by remember(doc.id, pages) { mutableStateOf(false) }
     var started by remember(doc.id, pages) { mutableStateOf(false) }
     val progress = remember(doc.id) { Progress(doc) { session.triage.change { setProgress(doc.id, it) } } }
-    LaunchedEffect(scroll.progress, started) {
-        if (!started) return@LaunchedEffect
-        progress.reach(scroll.progress)
-        delay(1_500)
-        progress.save()
+    LaunchedEffect(progress, started) {
+        if (started) snapshotFlow { scroll.progress }.collectLatest {
+            progress.reach(it)
+            delay(1_500)
+            progress.save()
+        }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { session.scope.launch { progress.save() } }
     DisposableEffect(progress) { onDispose { session.scope.launch { progress.save() } } }
 
-    val tucked = scroll.tucked && picked == null
+    // Read apart from the progress, which changes with every frame of scrolling.
+    val scrolledOn by remember(doc.id) { derivedStateOf { scroll.tucked } }
+    val past by remember(doc.id) { derivedStateOf { scroll.past } }
+    val spoken = remember { app.speaks() }
+    val tucked = scrolledOn && picked == null && !spoken
+    // The page still shows the selection for a moment, and a second tap must not highlight it again.
+    val once = rememberOnce()
     val highlight = { chosen: Picked?, color: Ink, withNote: Boolean ->
         if (chosen != null) {
-            session.scope.launch {
+            once {
                 var made = ""
-                if (!session.triage.changeAndSay { made = createHighlight(doc.id, chosen.quote, chosen.anchor, color) }) return@launch
+                if (!session.triage.changeAndSay { made = createHighlight(doc.id, chosen.quote, chosen.anchor, color) }) return@once
+                picked = null
                 app.prefs.change { it.copy(ink = color) }
                 app.deselect()
                 if (withNote) app.sheet = Sheet.EditHighlight(made, note = true)
+                withTimeoutOrNull(1_000) { session.db.highlights().of(doc.id).first { all -> all.any { it.id == made } } }
             }
         }
     }
@@ -245,6 +259,10 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
             LaunchedEffect(page, ready, state) { if (ready && state != null) page.show(state, body as? Body.Ready) }
             LaunchedEffect(page, started, app.jump) {
                 val to = app.jump ?: return@LaunchedEffect
+                if (doc.contentState == ContentState.NONE) {
+                    app.sheet = Sheet.EditHighlight(to)
+                    app.jump = null
+                }
                 if (!started) return@LaunchedEffect
                 page.jump(to)
                 app.jump = null
@@ -258,7 +276,7 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
 
             Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
                 Spacer(Modifier.fillMaxWidth().height(above).background(palette.ground))
-                AnimatedVisibility(!tucked, enter = expandVertically(), exit = shrinkVertically()) { TopBar(app, doc, beside, scroll.past, inset = false) }
+                AnimatedVisibility(!tucked, enter = expandVertically(), exit = shrinkVertically()) { TopBar(app, place, doc, beside, past, inset = false) }
                 LinearProgressIndicator({ scroll.progress.toFloat() }, Modifier.fillMaxWidth().height(2.dp).clearAndSetSemantics {}, trackColor = palette.ground, drawStopIndicator = {})
             }
             if (table == null) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
@@ -301,11 +319,11 @@ private fun rememberNeighbours(app: AppState, place: Read): Neighbours? {
 }
 
 @Composable
-private fun TopBar(app: AppState, doc: Document?, beside: Boolean, past: Boolean, inset: Boolean = true) {
+private fun TopBar(app: AppState, place: Read, doc: Document?, beside: Boolean, past: Boolean, inset: Boolean = true) {
     val palette = LocalPalette.current
     val above = if (inset) WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding() else 0.dp
     Row(Modifier.fillMaxWidth().background(palette.ground).padding(top = above).height(BAR).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        GlyphButton(if (beside) Glyph.CLOSE else Glyph.BACK, if (beside) "Close the article" else "Back to the list", { app.navigator.back() })
+        GlyphButton(if (beside) Glyph.CLOSE else Glyph.BACK, if (beside) "Close the article" else "Back to the list", { app.navigator.leave(place) })
         if (doc == null) return@Row
         if (app.layout.twoPanes && !app.layout.book) {
             GlyphButton(Glyph.LIST, if (beside) "Hide the list" else "Show the list", { app.prefs.change { it.copy(beside = !it.beside) } })

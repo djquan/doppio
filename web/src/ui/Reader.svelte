@@ -105,12 +105,17 @@
   const scan = $derived(d?.kind === 'pdf' && d.content_state === 'ready' && row !== undefined && !row.html.trim());
   const paged = $derived(d?.kind === 'pdf' && (asPages || scan));
   const notice = $derived(d ? noticeFor(d, row?.html, download, offline, paged ? (noPages ?? 'shown') : null) : null);
+  const synced = $derived(app.status.lastSyncedAt);
+  let pagesAsked = '';
   $effect(() => {
     const body = row;
     const [r, e] = [app.replica, app.engine];
-    void app.status.lastSyncedAt;
-    if (!paged || !body || !r || !e || untrack(() => pages?.of) === body.content_id) return;
+    const key = `${body?.content_id}:${synced}`;
+    const here = () => untrack(() => pages?.of) === body?.content_id;
+    if (!paged || !body || !r || !e || key === pagesAsked || here()) return;
+    pagesAsked = key;
     void ensurePages(r, e.api, body).then((got) => {
+      if (here()) return;
       noPages = typeof got === 'string' ? got : null;
       if (typeof got !== 'string') pages = { of: body.content_id, list: got };
     });
@@ -146,7 +151,6 @@
     const cur = d;
     const r = app.replica;
     const e = app.engine;
-    const synced = app.status.lastSyncedAt;
     if (!cur || !r || !e || cur.content_state === 'none') return;
     const key = `${cur.id}:${cur.content_id}:${cur.content_state}`;
     if (key === asked && (synced === askedAfter || untrack(() => download) !== 'offline')) return;

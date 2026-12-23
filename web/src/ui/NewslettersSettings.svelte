@@ -32,8 +32,9 @@
     if (res.ok) mailbox = res.data;
   }
   // Look again when the app reaches the server after it could not.
+  const synced = $derived(app.status.lastSyncedAt);
   $effect(() => {
-    void app.status.lastSyncedAt;
+    void synced;
     void load();
   });
   // While a check runs, bring in the articles as they arrive.

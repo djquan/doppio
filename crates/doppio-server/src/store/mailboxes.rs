@@ -20,7 +20,7 @@ use crate::error::{Error, Result};
 /// After this many refused sign-ins in a row the provider is not asked again, because it may lock
 /// the account.
 pub const MAX_REFUSALS: i64 = 3;
-/// How many checks in a row may fail at one mail before it is left out.
+/// How many checks in a row may fail at one mail before it can be left out.
 const MAX_STUCK: i64 = 3;
 
 /// Where to sign in.
@@ -60,6 +60,8 @@ pub struct DueMailbox {
     pub connection: MailConnection,
     pub cursor: Option<Cursor>,
     pub failures: i64,
+    /// A mail that so many checks failed at that it can be left out.
+    pub stuck: Option<u32>,
 }
 
 /// A mail as the parser prepared it.
@@ -200,7 +202,8 @@ pub fn request_check(tx: &mut WriteTx<'_>, user: Uuid, now: Millis) -> Result<bo
 
 pub fn due_mailboxes(conn: &Connection, now: Millis, limit: usize) -> Result<Vec<DueMailbox>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {CONNECTION_COLUMNS}, uid_validity, last_uid, failures FROM mailboxes
+        "SELECT {CONNECTION_COLUMNS}, uid_validity, last_uid, failures,
+                CASE WHEN stuck_count >= {MAX_STUCK} THEN stuck_uid END FROM mailboxes
          WHERE connection_id IS NOT NULL AND next_check_at <= ?1
          ORDER BY next_check_at, id LIMIT ?2"
     ))?;
@@ -215,6 +218,7 @@ pub fn due_mailboxes(conn: &Connection, now: Millis, limit: usize) -> Result<Vec
                     .zip(last_uid)
                     .map(|(validity, last_uid)| Cursor { validity, last_uid }),
                 failures: row.get(7)?,
+                stuck: row.get(8)?,
             })
         },
     )?;
@@ -244,7 +248,8 @@ fn current(conn: &Connection, connection: Uuid) -> Result<Option<(String, Uuid)>
 /// anew.
 pub fn begin_folder(tx: &mut WriteTx<'_>, connection: Uuid, cursor: Cursor) -> Result<()> {
     tx.conn().execute(
-        "UPDATE mailboxes SET uid_validity = ?2, last_uid = ?3 WHERE connection_id = ?1",
+        "UPDATE mailboxes SET uid_validity = ?2, last_uid = ?3, stuck_uid = NULL, stuck_count = 0
+         WHERE connection_id = ?1",
         params![connection.to_string(), cursor.validity, cursor.last_uid],
     )?;
     Ok(())
@@ -345,11 +350,13 @@ pub enum CheckEnd {
     Read {
         next_check_at: Millis,
     },
-    /// Try again later. `at` is the mail it failed at, if it was one.
+    /// Try again later. `at` is the mail it failed at, if it was one. With `progressed` it
+    /// stored others before, so it is not one more failure in a row.
     Failed {
         message: &'static str,
         next_check_at: Millis,
         at: Option<u32>,
+        progressed: bool,
     },
     /// The name or the password is not accepted.
     Refused {
@@ -384,24 +391,17 @@ pub fn finish_check(
             message,
             next_check_at,
             at,
+            progressed,
         } => {
             tx.conn().execute(
                 "UPDATE mailboxes SET next_check_at = ?2, last_checked_at = ?3, last_error = ?4,
-                    failures = failures + 1,
+                    failures = CASE WHEN ?6 THEN 1 ELSE failures + 1 END,
                     stuck_count = CASE WHEN ?5 IS NULL THEN stuck_count
                                        WHEN stuck_uid IS ?5 THEN stuck_count + 1 ELSE 1 END,
                     stuck_uid = COALESCE(?5, stuck_uid)
                  WHERE connection_id = ?1",
-                params![id, next_check_at, now, message, at],
+                params![id, next_check_at, now, message, at, progressed],
             )?;
-            let skipped = tx.conn().execute(
-                "UPDATE mailboxes SET last_uid = stuck_uid, stuck_uid = NULL, stuck_count = 0
-                 WHERE connection_id = ?1 AND stuck_count >= ?2",
-                params![id, MAX_STUCK],
-            )?;
-            if skipped > 0 {
-                tracing::warn!("a mail that could not be read three times was left out");
-            }
         }
         CheckEnd::Refused { next_check_at } => {
             tx.conn().execute(
@@ -507,7 +507,7 @@ pub fn unmute_sender(
         now,
     )?;
     let empty = empty_content(tx, now)?;
-    for stored in stored_entries(tx.conn(), feed, empty, 0, None)? {
+    for stored in stored_entries(tx.conn(), feed, empty, 0, None, None)? {
         if !entry_is_taken(tx.conn(), user, stored.id)? {
             insert_entry_document(
                 tx,

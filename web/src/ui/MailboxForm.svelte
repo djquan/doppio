@@ -20,6 +20,7 @@
   let folder = $state(folderName(had?.folder ?? 'INBOX'));
   let server = $state(had?.host ?? '');
   let port = $state(had?.port ?? IMAPS);
+  let filledIn = untrack(() => providerOf(address)?.server ?? '');
   let busy = $state(false);
   let problem = $state('');
 
@@ -31,6 +32,9 @@
   function fillIn() {
     problem = '';
     if (provider) [server, port] = [provider.server, IMAPS];
+    // The password must not go to the provider of an address that is not there any more.
+    else if (server === filledIn) server = '';
+    filledIn = provider?.server ?? '';
   }
 
   async function connect(e: SubmitEvent) {

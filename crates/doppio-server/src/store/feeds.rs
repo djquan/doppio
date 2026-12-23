@@ -497,7 +497,14 @@ fn move_entries(tx: &mut WriteTx<'_>, old: i64, target: i64, now: Millis) -> Res
             [sub.to_string()],
             |row| row.get(0),
         )?;
-        let news = stored_entries(tx.conn(), old, empty, since, Some(target))?;
+        let news = stored_entries(
+            tx.conn(),
+            old,
+            empty,
+            since,
+            Some(target),
+            Some(NEW_SUBSCRIBER_ENTRIES),
+        )?;
         give_entries(tx, user, sub, &news, now)?;
     }
     tx.conn().execute(
@@ -960,7 +967,8 @@ pub(super) struct Stored {
     pub(super) entry: PreparedEntry,
 }
 
-/// The most recent entries of `feed_id` that still have a body and were stored since `since`.
+/// The most recent entries of `feed_id`, at most `limit`, that still have a body and were stored
+/// since `since`.
 /// With `unknown_to`, only the ones that feed does not have.
 pub(super) fn stored_entries(
     conn: &Connection,
@@ -968,6 +976,7 @@ pub(super) fn stored_entries(
     empty: i64,
     since: Millis,
     unknown_to: Option<i64>,
+    limit: Option<usize>,
 ) -> Result<Vec<Stored>> {
     let mut stmt = conn.prepare(
         "SELECT e.id, e.content_id, e.guid, e.url, e.title, e.author, e.image_url, e.excerpt,
@@ -978,7 +987,7 @@ pub(super) fn stored_entries(
            AND NOT EXISTS (SELECT 1 FROM feed_entries t WHERE t.feed_id = ?4 AND t.guid = e.guid)
          ORDER BY COALESCE(e.published_at, e.created_at) DESC, e.created_at DESC, e.id LIMIT ?5",
     )?;
-    let limit = i64::try_from(NEW_SUBSCRIBER_ENTRIES).unwrap_or(50);
+    let limit = limit.map_or(-1, |limit| i64::try_from(limit).unwrap_or(-1));
     let rows = stmt.query_map(params![feed_id, empty, since, unknown_to, limit], |row| {
         Ok(Stored {
             id: row.get(0)?,
@@ -1020,7 +1029,8 @@ fn give_entries(
     if !urls.is_empty() {
         let marks = vec!["?"; urls.len()].join(",");
         let mut stmt = tx.conn().prepare(&format!(
-            "SELECT url FROM documents WHERE user_id = ?1 AND released = 0 AND url IN ({marks})"
+            "SELECT url FROM documents WHERE user_id = ?1 AND released = 0
+               AND source <> 'newsletter' AND url IN ({marks})"
         ))?;
         let mut values: Vec<&dyn rusqlite::ToSql> = vec![&user_text];
         values.extend(urls.iter().map(|url| url as &dyn rusqlite::ToSql));
@@ -1058,7 +1068,14 @@ pub fn fan_out_existing(
 ) -> Result<()> {
     let empty = empty_content(tx, now)?;
     refill_old_entries(tx, feed_id, empty, now)?;
-    let entries = stored_entries(tx.conn(), feed_id, empty, 0, None)?;
+    let entries = stored_entries(
+        tx.conn(),
+        feed_id,
+        empty,
+        0,
+        None,
+        Some(NEW_SUBSCRIBER_ENTRIES),
+    )?;
     let given = give_entries(tx, user, subscription, &entries, now)?;
     tx.conn().execute(
         "INSERT OR REPLACE INTO new_followers (subscription_id, room) VALUES (?1, ?2)",

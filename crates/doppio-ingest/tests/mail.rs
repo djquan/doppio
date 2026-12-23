@@ -228,6 +228,9 @@ fn hidden_text_is_not_shown() {
         r#"<span style="visibility:hidden">HIDDEN</span>"#,
         r#"<span style="opacity:0">HIDDEN</span>"#,
         r#"<span style="font-size:0">HIDDEN</span>"#,
+        r#"<div style="font:0/0 a">HIDDEN</div>"#,
+        r#"<div style="position:absolute;left:-9999px">HIDDEN</div>"#,
+        r#"<style><!-- .pre{display:none} --></style><p class="pre">HIDDEN</p>"#,
         r#"<span style="font-size:1px;color:#fff">HIDDEN</span>"#,
         r#"<p hidden>HIDDEN</p>"#,
         r#"<style>.pre { display: none }</style><p class="a pre">HIDDEN</p>"#,
@@ -249,6 +252,9 @@ fn what_only_a_phone_or_no_rule_hides_is_shown() {
         r#"<style>.x { display:none }</style><p class="x" style="display:block">SHOWN</p>"#,
         r#"<div style="font-size:0"><p style="font-size:14px">SHOWN</p></div>"#,
         r#"<noscript><p>SHOWN</p></noscript>"#,
+        r#"<p style="font:400 16px/1.5 Georgia, serif">SHOWN</p>"#,
+        r#"<div style="font-size:0"><p style="font:bold 14px arial;font-weight:400">SHOWN</p></div>"#,
+        r#"<p style="position:absolute;left:0;top:-4px">SHOWN</p>"#,
     ] {
         assert_eq!(html(shown), "<p>SHOWN</p>", "{shown}");
     }
@@ -277,6 +283,8 @@ fn images_that_count_or_make_space_go_and_real_ones_stay() {
         r#"<img src="https://t.example/a.png" width="600" height="8">"#,
         r#"<img src="https://t.example/wf/open?upn=abc">"#,
         r#"<img src="https://t.example/spacer.gif">"#,
+        r#"<img src="https://t.example/pixel/a8f3e2">"#,
+        r#"<img src="https://t.example/p/1x1.gif?u=7">"#,
         r#"<img src="cid:logo@x" alt="Logo">"#,
         r#"<img src="epub:/images/cover.png" width="600">"#,
         r#"<img src="data:image/png;base64,AAAA">"#,
@@ -296,6 +304,23 @@ fn images_that_count_or_make_space_go_and_real_ones_stay() {
         photo,
         r#"<p><img src="/img/https://t.example/photo.jpg" alt="A &quot;photo&quot;" width="600"></p>"#
     );
+}
+
+#[test]
+fn a_picture_is_not_a_counter_because_of_a_word_in_its_address() {
+    for (address, size) in [
+        ("uploads/pixel-10-review.jpg", ""),
+        ("2026/pixel-art/cover.png", ""),
+        ("pixel/cover.png", ""),
+        ("photos/beacon-hill.jpg", ""),
+        ("crop/1x1/600/photo.jpg", ""),
+        ("open", r#" width="600""#),
+    ] {
+        let kept = html(&format!(
+            r#"<img src="https://t.example/{address}"{size} alt="The bridge">"#
+        ));
+        assert!(kept.contains(address), "{address}: {kept}");
+    }
 }
 
 #[test]
@@ -401,6 +426,16 @@ fn the_link_to_the_web_version_is_found_and_taken_out() {
         link("Im Browser \u{f6}ffnen"),
         link("Voir la version en ligne"),
         link("Ver en el navegador"),
+        link("Diese E-Mail im Browser anzeigen"),
+        link("Lire cet e-mail dans votre navigateur"),
+        link("Bekijk deze nieuwsbrief in je browser"),
+        link("Visualizza questa email nel browser"),
+        link("Ver este e-mail no seu navegador"),
+        link("\u{30d6}\u{30e9}\u{30a6}\u{30b6}\u{3067}\u{8868}\u{793a}\u{3059}\u{308b}"),
+        format!(
+            "If this email isn\u{2019}t displayed correctly, {} to view it in your browser.",
+            link("click here")
+        ),
         format!(
             "Having trouble reading this? {}.",
             link("View it in your browser")
@@ -414,6 +449,12 @@ fn the_link_to_the_web_version_is_found_and_taken_out() {
         assert_eq!(mail.url.unwrap().as_str(), "https://w.example/1", "{line}");
         assert_eq!(mail.body.html, format!("<p>{LONG}</p>"), "{line}");
     }
+    let mail = of_html(&format!(
+        "<p>{} <a href=\"https://w.example/2\">Subscribe</a></p><p>{LONG}</p>",
+        link("View in browser")
+    ))
+    .unwrap();
+    assert_eq!(mail.url.unwrap().as_str(), "https://w.example/1");
     let mail = of_html(&format!(
         "<p>No. 7 | {}</p><p>{LONG}</p>",
         link("Read online")
@@ -432,6 +473,19 @@ fn a_link_that_is_about_something_else_is_not_the_web_version() {
         let mail = of_html(&format!("<p>{line}</p><p>{LONG}</p>")).unwrap();
         assert_eq!(mail.url, None, "{line}");
     }
+    for line in [
+        r#"<a href="https://w.example/1">Running SQLite in your browser</a> - a long look at it."#,
+        r#"Photopea edits photos entirely in your browser. <a href="https://w.example/1">Try it</a>."#,
+        r#"The museum has put an online version of its catalogue up. <a href="https://w.example/1">See it here</a>."#,
+        r#"The game is finished. <a href="https://w.example/1">Open it in your browser</a>."#,
+        r#"<a href="https://w.example/1">Read online</a> what the harbour master said."#,
+        "<a href=\"https://w.example/1\">\u{30d6}\u{30e9}\u{30a6}\u{30b6}\u{3067}\u{52d5}\u{304f}\u{30b2}\u{30fc}\u{30e0}</a>",
+    ] {
+        let mail = of_html(&format!("<p>{line}</p><p>{LONG}</p>")).unwrap();
+        assert_eq!(mail.url, None, "{line}");
+        assert_eq!(mail.body.html, html(&format!("<p>{line}</p><p>{LONG}</p>")));
+        assert!(mail.body.html.contains("https://w.example/1"), "{line}");
+    }
     let middle = format!(
         r#"{}<p><a href="https://w.example/1">Read online</a></p>{}"#,
         format!("<p>{LONG}</p>").repeat(20),
@@ -449,6 +503,20 @@ fn addresses_in_plain_text_become_short_links_and_punctuation_stays_outside() {
             r#"And (<a href="http://www.w.example/" rel="noopener noreferrer">w.example</a>)!</p>"#
         )
     );
+}
+
+#[test]
+fn the_web_version_of_plain_text_is_the_address_next_to_its_words() {
+    let of = |line: &str| {
+        let raw = format!("From: a@b.example\r\nSubject: S\r\n\r\n{line}\r\n\r\n{LONG}\r\n");
+        read(raw.as_bytes(), &Proxy).unwrap()
+    };
+    let found = of("View this email in your browser: https://w.example/1?u=2");
+    assert_eq!(found.url.unwrap().as_str(), "https://w.example/1?u=2");
+    assert_eq!(found.body.html.trim(), format!("<p>{LONG}</p>"));
+    let other = of("Play chess in your browser: https://chess.example/");
+    assert_eq!(other.url, None);
+    assert!(other.body.html.contains("Play chess in your browser"));
 }
 
 #[test]

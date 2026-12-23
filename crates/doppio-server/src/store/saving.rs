@@ -58,11 +58,13 @@ pub fn save_document(
         None => {}
     }
 
+    // The address in a mail is only what its sender wrote. The mail is not that page.
     let same_page: Option<(String, String)> = tx
         .conn()
         .query_row(
             "SELECT id, location FROM documents
-             WHERE user_id = ?1 AND url = ?2 AND deleted_at IS NULL ORDER BY created_at, id LIMIT 1",
+             WHERE user_id = ?1 AND url = ?2 AND deleted_at IS NULL
+               AND source <> 'newsletter' ORDER BY created_at, id LIMIT 1",
             params![user, input.url],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -419,6 +421,13 @@ fn adopt_body(tx: &mut WriteTx<'_>, input: &SaveInput, id: Uuid, now: Millis) ->
     let Some((state, current_title, source, current_html, sent_before)) = found else {
         return Ok(());
     };
+    if source == DocumentSource::Newsletter.as_str() {
+        return if input.replace {
+            Err(Error::conflict("a newsletter keeps the text that was sent"))
+        } else {
+            Ok(())
+        };
+    }
     let again = state == "ready" && current_html == body.html;
     if state == "none" || again || (sent_before && !input.replace) {
         return Ok(());
@@ -476,7 +485,8 @@ pub fn saved_state(
     let state: Option<String> = conn
         .query_row(
             "SELECT content_state FROM documents
-             WHERE user_id = ?1 AND deleted_at IS NULL AND (id = ?2 OR url = ?3) LIMIT 1",
+             WHERE user_id = ?1 AND deleted_at IS NULL
+               AND (id = ?2 OR (url = ?3 AND source <> 'newsletter')) LIMIT 1",
             params![user.to_string(), id.to_string(), url],
             |row| row.get(0),
         )

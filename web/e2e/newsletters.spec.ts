@@ -130,6 +130,16 @@ test('the form knows the server of common providers, and says where a password n
   const [address, server] = [page.getByLabel('Mail address'), page.getByLabel('Mail server')];
   await address.fill('ann@gmail.com');
   await expect(server).toHaveValue('imap.gmail.com');
+  await address.fill('ann@work.example');
+  await expect(server).toHaveValue('');
+  await address.fill('dan@me.com');
+  await expect(server).toHaveValue('imap.mail.me.com');
+  await address.fill('dan@me.community');
+  await expect(server).toHaveValue('');
+  await server.fill('mail.work.example');
+  await address.fill('dan@work.example');
+  await expect(server).toHaveValue('mail.work.example');
+  await address.fill('ann@gmail.com');
   await expect(page.getByRole('link', { name: 'How to get one from Gmail' })).toBeVisible();
   await address.fill('ann@icloud.com');
   await expect(server).toHaveValue('imap.mail.me.com');

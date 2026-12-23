@@ -80,7 +80,7 @@
     {:else if seen}
       <p>Nothing here yet. Articles you open or mark as seen come here.</p>
     {:else}
-      <p>You have seen everything. Doppio checks for new {feed && isNewsletter(feed) ? 'mail about every 10' : 'articles about every 30'} minutes.</p>
+      <p>You have seen everything. {feed && isNewsletter(feed) ? 'The next mail from this sender comes here.' : 'Doppio checks for new articles about every 30 minutes.'}</p>
       <p><a class="btn" href={hrefFor({ ...here, seen: true })}>Show seen articles</a></p>
     {/if}
   </div>

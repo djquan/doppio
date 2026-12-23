@@ -466,11 +466,12 @@ pub(super) fn restore_document(
                 UNION
                 SELECT id, created_at FROM documents
                 WHERE user_id = ?1 AND url = ?3 AND deleted_at IS NULL
+                  AND source <> 'newsletter' AND ?5 <> 'newsletter'
                 UNION
                 SELECT d.id, d.created_at FROM files f JOIN documents d ON d.id = f.document_id
                 WHERE f.sha256 = ?4 AND d.user_id = ?1 AND d.deleted_at IS NULL
              ) ORDER BY created_at, id LIMIT 1",
-            params![user, entry, url, file],
+            params![user, entry, url, file, source.as_str()],
             |row| row.get(0),
         )
         .optional()?;

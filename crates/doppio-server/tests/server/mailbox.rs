@@ -17,8 +17,9 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::fixtures::words;
+use crate::fixtures::{Item, article_page, date, rss, words};
 use crate::mcp::Assistant;
+use crate::origin::{Origin, Route};
 
 const USER: &str = "reader@example.org";
 const APP_PASSWORD: &str = "abcd efgh ijkl mnop";
@@ -457,6 +458,255 @@ async fn a_mail_the_server_never_hands_over_does_not_block_the_rest_for_good() {
 }
 
 #[tokio::test]
+async fn an_outage_loses_no_mail_however_often_the_person_checks() {
+    let room = Mailroom::connected().await;
+    for n in 1..=3 {
+        room.arrive(&mail(SPANS, &format!("Issue {n}"), &format!("{n}@x")));
+    }
+    // The provider signs people in and hands out no mail.
+    room.imap.break_with(Faults {
+        refuse: BTreeSet::from([1, 2, 3]),
+        ..Faults::default()
+    });
+    for _ in 0..6 {
+        let reply = room.alice.post("/mailbox/check", &json!({})).await;
+        assert_eq!(reply.status, StatusCode::ACCEPTED);
+        room.server.settle().await;
+    }
+    for _ in 0..3 {
+        room.server.advance(DAY);
+        room.server.settle().await;
+    }
+    assert!(room.documents().await.is_empty());
+    assert_eq!(room.mailbox().await["state"], "retrying");
+    room.imap.break_with(Faults::default());
+    room.server.advance(DAY);
+    room.server.settle().await;
+    assert_eq!(room.titles().await, ["Issue 1", "Issue 2", "Issue 3"]);
+}
+
+#[tokio::test]
+async fn a_mail_that_is_handed_over_late_still_arrives() {
+    let room = Mailroom::connected().await;
+    room.arrive(&mail(SPANS, "Late", "1@x"));
+    room.imap.break_with(Faults {
+        refuse: BTreeSet::from([1]),
+        ..Faults::default()
+    });
+    for _ in 0..5 {
+        room.server.advance(DAY);
+        room.server.settle().await;
+    }
+    room.arrive(&mail(SPANS, "Next", "2@x"));
+    room.imap.break_with(Faults::default());
+    room.server.advance(DAY);
+    room.server.settle().await;
+    assert_eq!(room.titles().await, ["Late", "Next"]);
+}
+
+#[tokio::test]
+async fn a_mail_is_not_blamed_for_the_one_that_had_its_number_before() {
+    let room = Mailroom::connected().await;
+    room.arrive(&mail(SPANS, "Stuck", "1@x"));
+    let broken = || Faults {
+        break_at: BTreeSet::from([1]),
+        ..Faults::default()
+    };
+    room.imap.break_with(broken());
+    for _ in 0..3 {
+        room.server.advance(DAY);
+        room.server.settle().await;
+    }
+    let now = room.now();
+    let stored = |uid: u32, title: &str| imap::StoredMail {
+        uid,
+        raw: mail(SPANS, title, &format!("{title}@x")).into_bytes(),
+        received_at: now,
+        flags: BTreeSet::new(),
+    };
+    room.imap.with_folder(USER, "INBOX", |folder| {
+        folder.validity += 1;
+        folder.mails = vec![stored(1, "Another"), stored(2, "Later")];
+    });
+    room.server.advance(DAY);
+    room.server.settle().await;
+    room.imap.break_with(Faults::default());
+    room.server.advance(DAY);
+    room.server.settle().await;
+    assert_eq!(room.titles().await, ["Another", "Later"]);
+}
+
+#[tokio::test]
+async fn a_check_that_stored_mails_before_it_broke_is_not_one_more_failure() {
+    let room = Mailroom::connected().await;
+    for n in 1..=12 {
+        room.arrive(&mail(SPANS, &format!("Issue {n}"), &format!("{n}@x")));
+    }
+    for at in [3, 5, 7, 9, 11] {
+        room.imap.break_with(Faults {
+            break_at: BTreeSet::from([at]),
+            ..Faults::default()
+        });
+        // The pause does not grow either.
+        room.server.advance(25 * MINUTE);
+        room.server.settle().await;
+        assert_eq!(room.documents().await.len(), at as usize - 1);
+        assert_eq!(room.senders().await[0]["problem"], Value::Null, "{at}");
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_announces_too_much_is_left_before_it_costs_memory() {
+    let room = Mailroom::new().await;
+    room.imap.break_with(Faults {
+        greeting: Some("* LIST () \"/\" {500000000}"),
+        ..Faults::default()
+    });
+    let started = Instant::now();
+    let reply = room.alice.put("/mailbox", &room.account()).await;
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    let message = reply.json.to_string();
+    assert!(message.contains("not the way a mail server"), "{message}");
+}
+
+#[tokio::test]
+async fn a_port_without_tls_is_named_as_the_trouble() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let room = Mailroom::new().await;
+    let plain = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = plain.local_addr().unwrap().port();
+    let received = tokio::spawn(async move {
+        let (mut stream, _) = plain.accept().await.unwrap();
+        stream.write_all(b"* OK ready\r\n").await.unwrap();
+        let mut received = Vec::new();
+        let _ = stream.read_to_end(&mut received).await;
+        received
+    });
+    let reply = room.put_with(json!({"port": port})).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    let message = reply.json.to_string();
+    assert!(message.contains("usual port is 993"), "{message}");
+    let received = String::from_utf8_lossy(&received.await.unwrap()).into_owned();
+    assert!(!received.contains("LOGIN"), "{received}");
+}
+
+#[tokio::test]
+async fn saving_the_page_a_mail_links_to_saves_the_page_and_leaves_the_mail() {
+    let origin = Origin::start().await;
+    let page = article_page("On the web", "wholearticle");
+    origin.set("/post", Route::html(page));
+    let url = origin.url("/post");
+    let room = Mailroom::connected().await;
+    let teaser = format!("<a href=\"{url}\">View in browser</a></p><p>Two lines from a stranger.");
+    room.arrive(&mail_with(SPANS, "A teaser", "1@x", &teaser));
+    room.next_check().await;
+    let sent = room.documents().await[0].clone();
+    assert_eq!(sent["url"], url);
+
+    let id = Uuid::now_v7();
+    let save = json!({"url": url, "at": 5});
+    let saved = room.alice.put(&format!("/documents/{id}"), &save).await;
+    assert_eq!(saved.status, StatusCode::CREATED, "{}", saved.json);
+    assert_eq!(saved.json["id"], id.to_string());
+    room.server.settle().await;
+    let content = room.alice.get(&format!("/documents/{id}/content")).await;
+    assert!(content.json.to_string().contains("wholearticle"));
+    let again = room
+        .alice
+        .put(&format!("/documents/{}", Uuid::now_v7()), &save)
+        .await;
+    assert_eq!(again.json["id"], id.to_string(), "the page is saved once");
+    let documents = room.documents().await;
+    assert_eq!(documents.len(), 2);
+    assert!(documents.contains(&sent), "the mail is as it was");
+}
+
+#[tokio::test]
+async fn a_page_the_extension_sends_does_not_replace_the_mail_it_was_announced_in() {
+    let room = Mailroom::connected().await;
+    let url = "https://spans.example/p/paid";
+    let issue = format!(
+        "<a href=\"{url}\">View in browser</a></p><p>{}",
+        words("fulltext", 400)
+    );
+    room.arrive(&mail_with(SPANS, "Paid issue", "1@x", &issue));
+    room.next_check().await;
+    let sent = room.documents().await[0]["id"].as_str().unwrap().to_owned();
+    let page = json!({"url": url, "html": article_page("Paid issue", "preview"), "at": 5});
+    let saved = room
+        .alice
+        .put(&format!("/documents/{}", Uuid::now_v7()), &page)
+        .await;
+    assert_eq!(saved.status, StatusCode::CREATED, "{}", saved.json);
+    let onto_the_mail = room.alice.put(&format!("/documents/{sent}"), &page).await;
+    assert_eq!(onto_the_mail.status, StatusCode::OK);
+    let content = room.alice.get(&format!("/documents/{sent}/content")).await;
+    let html = content.json["html"].as_str().unwrap();
+    assert!(html.contains("fulltext") && !html.contains("preview"));
+}
+
+#[tokio::test]
+async fn following_a_feed_brings_the_article_a_mail_links_to() {
+    let origin = Origin::start().await;
+    let post = origin.url("/post");
+    let item = Item {
+        guid: "post",
+        link: &post,
+        title: "From the feed",
+        date: &date(1),
+        html: &words("grinder", 200),
+    };
+    origin.set("/feed", Route::feed(rss("Spans", &[item])));
+    let room = Mailroom::connected().await;
+    let teaser = format!("<a href=\"{post}\">View in browser</a></p><p>Read the post.");
+    room.arrive(&mail_with(SPANS, "From the mail", "1@x", &teaser));
+    room.next_check().await;
+    let bob = room.server.member(&room.alice, "bob").await;
+    let follow = json!({"feed_url": origin.url("/feed")});
+    // The second one gets what is stored, and that is where the mail could be in the way.
+    for person in [&bob, &room.alice] {
+        let path = format!("/subscriptions/{}", Uuid::now_v7());
+        let reply = person.put(&path, &follow).await;
+        assert!(reply.status.is_success(), "{}", reply.json);
+        room.server.settle().await;
+    }
+    assert_eq!(room.titles().await, ["From the feed", "From the mail"]);
+}
+
+#[tokio::test]
+async fn a_late_highlight_goes_to_its_own_mail_and_not_to_one_with_the_same_link() {
+    let room = Mailroom::connected().await;
+    for n in 1..=2 {
+        let text = format!(
+            "<a href=\"https://spans.example/newsletter\">Read online</a></p>\
+             <p>Sentence of issue number {n}, which is long enough to read."
+        );
+        room.arrive(&mail_with(
+            SPANS,
+            &format!("Issue {n}"),
+            &format!("{n}@x"),
+            &text,
+        ));
+    }
+    room.next_check().await;
+    let documents = room.documents().await;
+    let first = documents.iter().find(|d| d["title"] == "Issue 1").unwrap();
+    assert_eq!(first["url"], "https://spans.example/newsletter");
+    let path = format!("/documents/{}", first["id"].as_str().unwrap());
+    room.alice.delete(&path).await;
+    let made = room
+        .alice
+        .put(
+            &format!("/highlights/{}", Uuid::now_v7()),
+            &json!({"document_id": first["id"], "quote": "Sentence of issue number 1", "at": 5}),
+        )
+        .await;
+    assert_eq!(made.json["document_id"], first["id"], "{}", made.json);
+    assert_eq!(room.titles().await, ["Issue 1", "Issue 2"]);
+}
+
+#[tokio::test]
 async fn a_server_that_is_slow_is_given_up_on_and_what_arrived_stays() {
     let room = Mailroom::custom(|_, runtime| {
         runtime.mail_limits.command = Duration::from_millis(500);
@@ -848,6 +1098,28 @@ async fn unfollowing_a_sender_mutes_it_until_the_person_shows_it_again() {
         .post("/mailbox/unmute", &json!({"address": "who@example.com"}))
         .await;
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn showing_a_sender_again_brings_back_every_mail_until_they_are_old() {
+    let room = Mailroom::connected().await;
+    for n in 0..80 {
+        room.arrive(&mail(SPANS, &format!("Issue {n}"), &format!("{n}@x")));
+    }
+    room.next_check().await;
+    let unmute = json!({"address": "spans@example.com"});
+    for (days, back) in [(0, 80), (40, 80), (91, 0)] {
+        let sender = room.senders().await[0]["id"].as_str().unwrap().to_owned();
+        room.alice.delete(&format!("/subscriptions/{sender}")).await;
+        assert!(room.documents().await.is_empty());
+        for _ in 0..days {
+            room.server.advance(DAY + MINUTE);
+            room.server.settle().await;
+        }
+        let shown = room.alice.post("/mailbox/unmute", &unmute).await;
+        assert_eq!(shown.status, StatusCode::OK);
+        assert_eq!(room.documents().await.len(), back, "after {days} days");
+    }
 }
 
 #[tokio::test]

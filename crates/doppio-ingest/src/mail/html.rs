@@ -12,6 +12,8 @@ use crate::depth::tame;
 const NORMAL_SIZE: f32 = 16.0;
 /// Text this small is there for spam filters and inbox previews, not for people.
 const INVISIBLE_SIZE: f32 = 1.0;
+/// Text placed this many pixels to the left or above is out of sight.
+const FAR_OUTSIDE: f32 = -999.0;
 const MAX_STYLE_RULES: usize = 5000;
 /// An image up to this many pixels is an icon.
 const ICON: f32 = 48.0;
@@ -59,6 +61,8 @@ struct Look {
     invisible: Option<bool>,
     transparent: Option<bool>,
     clips: Option<bool>,
+    placed: Option<bool>,
+    outside: Option<bool>,
     max_height: Option<f32>,
     height: Option<f32>,
     width: Option<f32>,
@@ -115,6 +119,21 @@ impl Look {
                 "max-height" => self.max_height = pixels(value),
                 "height" => self.height = pixels(value),
                 "width" => self.width = pixels(value),
+                // The size stands before the line height and the name of the font.
+                "font" => {
+                    let size = value
+                        .split_whitespace()
+                        .map(|part| part.split('/').next().unwrap_or(part))
+                        // A number without a unit is the weight.
+                        .filter(|part| *part == "0" || part.parse::<f32>().is_err())
+                        .find_map(font_size);
+                    self.size = size.or(self.size);
+                }
+                "position" => self.placed = Some(matches!(value, "absolute" | "fixed")),
+                "left" | "top" => {
+                    let far = pixels(value).is_some_and(|n| n <= FAR_OUTSIDE);
+                    self.outside = Some(far || self.outside == Some(true));
+                }
                 "font-size" => self.size = font_size(value).or(self.size),
                 "font-weight" => {
                     self.bold = match value {
@@ -153,6 +172,7 @@ impl Look {
         self.display == Some(Display::None)
             || self.invisible == Some(true)
             || self.transparent == Some(true)
+            || self.placed == Some(true) && self.outside == Some(true)
             || self.clips == Some(true) && (flat(self.max_height) || flat(self.height))
     }
 }
@@ -165,7 +185,9 @@ impl Rules {
     fn of(doc: &Document) -> Self {
         let mut rules = Self::default();
         for sheet in doc.select("style").nodes() {
-            rules.read(&without_comments(&sheet.text()));
+            // Old mail programs are kept from showing a style sheet by a comment around it.
+            let css = sheet.text().replace("<!--", " ").replace("-->", " ");
+            rules.read(&without_comments(&css));
         }
         rules
     }
@@ -643,24 +665,35 @@ fn inner_context(node: &NodeRef<'_>, name: &str, look: &Look, outer: &Context) -
 
 // ---- images ----
 
+/// Names of images that nobody is meant to see.
 const COUNTERS: &[&str] = &[
-    "/track/open",
-    "/wf/open",
-    "/open.php",
-    "/open.aspx",
-    "/o.gif",
-    "/open?",
-    "/pixel",
+    "open",
+    "open.php",
+    "open.aspx",
+    "o.gif",
+    "pixel",
     "pixel.gif",
     "pixel.png",
-    "/beacon",
+    "beacon",
+    "beacon.gif",
     "spacer.gif",
     "spacer.png",
     "blank.gif",
     "transparent.gif",
     "transparent.png",
     "1x1",
+    "1x1.gif",
+    "1x1.png",
 ];
+
+/// Whether the last part of the address, or the one before an id, is such a name.
+fn is_counter(src: &str) -> bool {
+    let path = src.split(['?', '#']).next().unwrap_or(src);
+    let mut parts = path.trim_end_matches('/').rsplit('/');
+    let last = parts.next().unwrap_or("");
+    COUNTERS.contains(&last)
+        || !last.contains('.') && parts.next().is_some_and(|part| COUNTERS.contains(&part))
+}
 
 fn image(node: &NodeRef<'_>, look: &Look, context: &Context, out: &mut Collector) {
     let alt = node.attr("alt").unwrap_or_default();
@@ -696,8 +729,10 @@ fn image(node: &NodeRef<'_>, look: &Look, context: &Context, out: &mut Collector
         src.to_owned()
     };
     let lower = src.to_ascii_lowercase();
+    // Smaller ones are gone by now, so a size that is given is one that shows.
+    let sized = width.is_some() || height.is_some();
     if !(lower.starts_with("https://") || lower.starts_with("http://"))
-        || COUNTERS.iter().any(|hint| lower.contains(hint))
+        || !sized && is_counter(&lower)
     {
         return;
     }

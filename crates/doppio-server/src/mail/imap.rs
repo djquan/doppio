@@ -57,6 +57,7 @@ pub enum MailError {
     NameNotFound,
     Unreachable,
     Insecure,
+    NoTls,
     NotMail,
     Refused,
     Busy,
@@ -81,6 +82,9 @@ impl MailError {
             Self::Insecure => {
                 "The mail server did not show a valid certificate for its name, so Doppio did not sign in."
             }
+            Self::NoTls => {
+                "Doppio could not start an encrypted connection (TLS) on this port. The usual port is 993."
+            }
             Self::NotMail => "The server answers, but not the way a mail server (IMAP) does.",
             Self::Refused => {
                 "The mail provider refused the address or the app password. Check both. Most providers want an app password here, not the one you sign in with."
@@ -100,6 +104,7 @@ impl MailError {
             Self::Blocked
                 | Self::NameNotFound
                 | Self::Insecure
+                | Self::NoTls
                 | Self::NotMail
                 | Self::Refused
                 | Self::NoFolder
@@ -244,14 +249,21 @@ impl MailClient {
             .tls
             .connect(name, tcp)
             .await
-            .map_err(|err| match err.kind() {
-                io::ErrorKind::InvalidData => MailError::Insecure,
-                _ => MailError::Unreachable,
-            })?;
+            .map_err(|err| no_tls(&err))?;
         Ok(Metered {
             inner,
             left: ANSWER_BYTES,
+            place: Place::Line,
         })
+    }
+}
+
+fn no_tls(err: &io::Error) -> MailError {
+    let reason = err.get_ref().and_then(|err| err.downcast_ref());
+    match reason {
+        Some(rustls::Error::InvalidCertificate(_)) => MailError::Insecure,
+        Some(_) => MailError::NoTls,
+        None => MailError::Unreachable,
     }
 }
 
@@ -441,17 +453,62 @@ fn internal_date(text: &str) -> Option<Millis> {
         .ok()
 }
 
+/// Where in an answer the server is. A line that ends in `{size}` announces that many bytes of
+/// anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Line,
+    Size(usize),
+    SizeEnd(usize),
+    LineEnd(usize),
+    Inside(usize),
+}
+
+impl Place {
+    fn after(self, byte: u8) -> Self {
+        match (self, byte) {
+            (Self::Inside(left), _) if left > 1 => Self::Inside(left - 1),
+            (Self::Inside(_), _) => Self::Line,
+            (_, b'{') => Self::Size(0),
+            (Self::Size(size), b'0'..=b'9') => {
+                Self::Size(size.saturating_mul(10).saturating_add((byte - b'0').into()))
+            }
+            (Self::Size(size), b'+') => Self::Size(size),
+            (Self::Size(size), b'}') => Self::SizeEnd(size),
+            (Self::SizeEnd(size), b'\r') => Self::LineEnd(size),
+            (Self::LineEnd(size), b'\n') if size > 0 => Self::Inside(size),
+            _ => Self::Line,
+        }
+    }
+}
+
 /// A connection that hands out a limited number of bytes, because the library keeps whatever
-/// the server sends in memory.
+/// the server sends in memory. It also makes room for all that is announced before it arrives,
+/// so an announcement counts like the bytes themselves.
 #[derive(Debug)]
 struct Metered {
     inner: TlsStream<TcpStream>,
     left: usize,
+    place: Place,
 }
 
 impl Metered {
     fn allow(&mut self, bytes: usize) {
         self.left = bytes;
+    }
+
+    fn count(&mut self, bytes: &[u8]) -> io::Result<()> {
+        for byte in bytes {
+            self.left = self.left.saturating_sub(1);
+            let was = self.place;
+            self.place = was.after(*byte);
+            if let (Place::LineEnd(_), Place::Inside(size)) = (was, self.place)
+                && size > self.left
+            {
+                return Err(io::ErrorKind::FileTooLarge.into());
+            }
+        }
+        Ok(())
     }
 }
 
@@ -465,9 +522,8 @@ impl AsyncRead for Metered {
             return Poll::Ready(Err(io::ErrorKind::FileTooLarge.into()));
         }
         let before = buf.filled().len();
-        let read = Pin::new(&mut self.inner).poll_read(cx, buf);
-        self.left = self.left.saturating_sub(buf.filled().len() - before);
-        read
+        std::task::ready!(Pin::new(&mut self.inner).poll_read(cx, buf))?;
+        Poll::Ready(self.count(&buf.filled()[before..]))
     }
 }
 
@@ -515,6 +571,28 @@ mod tests {
             Some(1_783_417_465_000)
         );
         assert_eq!(internal_date("yesterday"), None);
+    }
+
+    #[test]
+    fn announced_bytes_are_seen_wherever_the_reads_break_and_not_inside_a_mail() {
+        let sizes = |answer: &[u8]| {
+            let mut place = Place::Line;
+            let mut sizes = Vec::new();
+            for byte in answer {
+                let was = place;
+                place = was.after(*byte);
+                if let (Place::LineEnd(_), Place::Inside(size)) = (was, place) {
+                    sizes.push(size);
+                }
+            }
+            sizes
+        };
+        assert_eq!(
+            sizes(b"* 1 FETCH (BODY[] {9}\r\n{77}\r\nabc X {5+}\r\nhello)\r\n"),
+            [9, 5]
+        );
+        assert_eq!(sizes(b"* OK {12} {a}\r\n{3}x\r\n{0}\r\n{8}\r\n"), [8]);
+        assert_eq!(sizes(b"* {99999999999999999999999}\r\n"), [usize::MAX]);
     }
 
     #[test]

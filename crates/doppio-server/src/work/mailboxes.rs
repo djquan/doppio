@@ -56,7 +56,19 @@ impl Work {
     }
 
     /// Keeps the password, then lets `store` record the connection. What was there before goes.
+    /// It runs to its end even if the person who asked is gone by then.
     pub async fn change_connection(
+        &self,
+        password: Option<(Uuid, Password)>,
+        store: impl FnOnce(&mut store::WriteTx<'_>) -> Result<()> + Send + 'static,
+    ) -> Result<()> {
+        let work = self.clone();
+        tokio::spawn(async move { work.change_connection_now(password, store).await })
+            .await
+            .map_err(|_| Error::internal("changing the mailbox was broken off"))?
+    }
+
+    async fn change_connection_now(
         &self,
         password: Option<(Uuid, Password)>,
         store: impl FnOnce(&mut store::WriteTx<'_>) -> Result<()> + Send + 'static,
@@ -108,7 +120,8 @@ impl Work {
         let now = self.clock().now();
         let retry = || {
             let interval = Self::ms(self.tuning().mail_interval);
-            self.retry_at(interval, due.failures, now)
+            let failures = if progress.passed > 0 { 0 } else { due.failures };
+            self.retry_at(interval, failures, now)
         };
         let end = match read {
             Err(Halt::Moot) => return true,
@@ -127,6 +140,7 @@ impl Work {
                 message: err.describe(),
                 next_check_at: retry(),
                 at: progress.at,
+                progressed: progress.passed > 0,
             },
             Err(Halt::NoPassword) => CheckEnd::Stopped {
                 message: NO_PASSWORD,
@@ -135,6 +149,7 @@ impl Work {
                 message: OWN_FAULT,
                 next_check_at: retry(),
                 at: None,
+                progressed: progress.passed > 0,
             },
         };
         if !matches!(end, CheckEnd::Read { .. }) {
@@ -168,6 +183,15 @@ impl Work {
         let mut uids = self.new_mails(due, &mut folder).await?;
         let more = uids.len() > MAILS_PER_CHECK;
         uids.truncate(MAILS_PER_CHECK);
+        let same_numbers = due
+            .cursor
+            .is_some_and(|had| had.validity == folder.validity);
+        let at_fault = match due.stuck.filter(|_| same_numbers) {
+            Some(stuck) if uids.first() == Some(&stuck) => {
+                self.hands_over_one_of(&mut folder, &uids[1..]).await?
+            }
+            _ => false,
+        };
         for uids in uids.chunks(LISTED_AT_ONCE) {
             let listed = folder.list(uids).await?;
             for uid in uids {
@@ -179,7 +203,21 @@ impl Work {
                     None => None,
                     Some(listed) => {
                         progress.at = Some(*uid);
-                        self.fetch_mail(&mut folder, *listed).await?
+                        match self.fetch_mail(&mut folder, *listed).await {
+                            Err(Halt::Mail(_)) if at_fault && due.stuck == Some(*uid) => {
+                                tracing::warn!(
+                                    "a mail that could not be read four times was left out"
+                                );
+                                let (id, uid, now) = (*id, *uid, self.clock().now());
+                                self.0
+                                    .store
+                                    .write(move |tx| store::store_mail(tx, id, uid, None, now))
+                                    .await?;
+                                // The connection may be broken, so the rest needs a new one.
+                                return Ok(true);
+                            }
+                            mail => mail?,
+                        }
                     }
                 };
                 let (id, uid, now) = (*id, *uid, self.clock().now());
@@ -197,6 +235,27 @@ impl Work {
         }
         folder.close().await;
         Ok(more)
+    }
+
+    /// Whether the server hands over the newest of these mails that is not too large. If it does,
+    /// its trouble with another one is about that one, and not an outage.
+    async fn hands_over_one_of(
+        &self,
+        folder: &mut Folder,
+        uids: &[u32],
+    ) -> std::result::Result<bool, Halt> {
+        let newest = &uids[uids.len().saturating_sub(LISTED_AT_ONCE)..];
+        if newest.is_empty() {
+            return Ok(false);
+        }
+        let listed = folder.list(newest).await?;
+        let fits = |mail: &Listed| {
+            usize::try_from(mail.size).is_ok_and(|size| size <= self.mail().limits().mail_bytes)
+        };
+        match listed.into_iter().filter(fits).max_by_key(|mail| mail.uid) {
+            Some(mail) => Ok(folder.mail(mail).await?.is_some()),
+            None => Ok(false),
+        }
     }
 
     /// The numbers of the mails to read, oldest first.

@@ -40,7 +40,8 @@ pub fn expire_feed_documents(tx: &mut WriteTx<'_>, cutoff: Millis, now: Millis) 
 
 /// Frees the bodies of entries that no live document shows, once they are old or nobody follows
 /// the feed. The entry itself stays, so a poll does not make it again, unless nobody follows
-/// the feed and nobody deleted the entry. Returns how many entries changed.
+/// the feed and nobody deleted the entry. The mails of a sender that was muted are kept until they
+/// are old, because no poll could bring them back. Returns how many entries changed.
 pub fn compact_entries(tx: &mut WriteTx<'_>, cutoff: Option<Millis>, now: Millis) -> Result<usize> {
     let empty = empty_content(tx, now)?;
     tx.conn().execute(
@@ -55,6 +56,8 @@ pub fn compact_entries(tx: &mut WriteTx<'_>, cutoff: Option<Millis>, now: Millis
             SELECT e.id FROM feed_entries e
             WHERE NOT EXISTS (SELECT 1 FROM subscriptions s
                               WHERE s.feed_id = e.feed_id AND s.deleted_at IS NULL)
+              AND NOT EXISTS (SELECT 1 FROM feeds f
+                              WHERE f.id = e.feed_id AND f.mailbox_id IS NOT NULL)
               AND NOT EXISTS (SELECT 1 FROM documents d
                               WHERE d.feed_entry_id = e.id AND d.released = 0)
             LIMIT ?1)",
@@ -66,7 +69,9 @@ pub fn compact_entries(tx: &mut WriteTx<'_>, cutoff: Option<Millis>, now: Millis
             WHERE e.content_id <> ?1
               AND (e.created_at < ?2
                    OR NOT EXISTS (SELECT 1 FROM subscriptions s
-                                  WHERE s.feed_id = e.feed_id AND s.deleted_at IS NULL))
+                                  WHERE s.feed_id = e.feed_id AND s.deleted_at IS NULL)
+                      AND NOT EXISTS (SELECT 1 FROM feeds f
+                                      WHERE f.id = e.feed_id AND f.mailbox_id IS NOT NULL))
               AND NOT EXISTS (SELECT 1 FROM documents d
                               WHERE d.feed_entry_id = e.id AND d.deleted_at IS NULL)
             LIMIT ?3)",

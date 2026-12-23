@@ -96,21 +96,6 @@ export interface Placement extends Span {
   color: HighlightColor;
 }
 
-/** Split one span across text nodes of the given lengths. Pure, so it can be tested alone. */
-export function segmentsFor(lengths: number[], span: Span): { node: number; from: number; to: number }[] {
-  const out: { node: number; from: number; to: number }[] = [];
-  let at = 0;
-  for (let i = 0; i < lengths.length; i++) {
-    const len = lengths[i]!;
-    const from = Math.max(span.start, at) - at;
-    const to = Math.min(span.end, at + len) - at;
-    if (to > from) out.push({ node: i, from, to });
-    at += len;
-    if (at >= span.end) break;
-  }
-  return out;
-}
-
 export function clearMarks(container: Element): void {
   const marks = container.querySelectorAll('mark[data-hid]');
   for (const mark of Array.from(marks).reverse()) {
@@ -125,26 +110,38 @@ export function clearMarks(container: Element): void {
 /** Wrap each placement in `<mark>` elements. The container's text does not change. */
 export function paintMarks(container: Element, placements: Placement[]): void {
   clearMarks(container);
-  const ordered = [...placements].sort((a, b) => b.start - a.start || a.end - b.end);
-  for (const p of ordered) {
-    const nodes = textNodesOf(container);
-    const segs = segmentsFor(nodes.map((n) => n.data.length), p);
-    for (const seg of segs.reverse()) {
-      const node = nodes[seg.node]!;
-      const middle = seg.from > 0 ? node.splitText(seg.from) : node;
-      if (seg.to - seg.from < middle.data.length) middle.splitText(seg.to - seg.from);
+  const nodes = textNodesOf(container);
+  const starts: number[] = [];
+  let length = 0;
+  for (const node of nodes) {
+    starts.push(length);
+    length += node.data.length;
+  }
+  const split = (i: number, offset: number) => {
+    nodes.splice(i + 1, 0, nodes[i]!.splitText(offset - starts[i]!));
+    starts.splice(i + 1, 0, offset);
+  };
+  // From the last highlight to the first, so a split never moves a node that is still to be found.
+  let first = nodes.length - 1;
+  for (const p of placements.filter((p) => p.start < Math.min(p.end, length)).sort((a, b) => b.start - a.start || a.end - b.end)) {
+    while (starts[first]! > p.start) first--;
+    if (starts[first]! < p.start) split(first++, p.start);
+    let tabIndex = 0;
+    for (let i = first; i < nodes.length && starts[i]! < p.end; i++) {
+      const node = nodes[i]!;
+      if (!node.data) continue;
+      if (starts[i]! + node.data.length > p.end) split(i, p.end);
       const mark = document.createElement('mark');
       mark.className = 'hl';
       mark.dataset.hid = p.id;
       mark.dataset.ink = p.color;
       mark.setAttribute('role', 'button');
       mark.setAttribute('aria-describedby', 'mark-hint');
-      mark.tabIndex = -1;
-      middle.parentNode!.insertBefore(mark, middle);
-      mark.appendChild(middle);
+      mark.tabIndex = tabIndex;
+      tabIndex = -1;
+      node.before(mark);
+      mark.append(node);
     }
-    const own = container.querySelectorAll<HTMLElement>(`mark[data-hid="${CSS.escape(p.id)}"]`);
-    if (own[0]) own[0].tabIndex = 0;
   }
 }
 

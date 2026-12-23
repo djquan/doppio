@@ -209,6 +209,7 @@
     untrack(() => (rendered += 1));
   });
 
+  let painted = '';
   $effect(() => {
     void rendered;
     const el = bodyEl;
@@ -222,8 +223,13 @@
       if (span) found.push({ id: h.id, ...span, color: h.color });
       else lost.add(h.id);
     }
-    paintMarks(el, found);
-    placements = found;
+    // To paint anew takes the focus and the selection away, so only when something moved or changed.
+    const wanted = JSON.stringify([rendered, found]);
+    if (wanted !== painted) {
+      painted = wanted;
+      paintMarks(el, found);
+      placements = found;
+    }
     unplaced = lost;
     void tick().then(measure);
   });
@@ -234,14 +240,13 @@
     if (!el || !m) return;
     const base = m.getBoundingClientRect().top;
     articleHeight = (surface() ?? el).getBoundingClientRect().bottom - base;
-    placedTops = hls.value
-      .filter((h) => !unplaced.has(h.id))
-      .map((h) => {
-        const start = placements.find((p) => p.id === h.id)?.start;
-        const top = start === undefined ? null : paged ? pagesView?.topOf(start) : markOf(h.id)?.getBoundingClientRect().top;
-        return top == null ? null : { highlight: h, top: Math.max(0, top - base) };
-      })
-      .filter((x): x is { highlight: Highlight; top: number } => !!x);
+    const tops = new Map<string, number | null | undefined>();
+    if (paged) for (const p of placements) tops.set(p.id, pagesView?.topOf(p.start));
+    else for (const m of el.querySelectorAll<HTMLElement>('mark[data-hid][tabindex="0"]')) tops.set(m.dataset.hid!, m.getBoundingClientRect().top);
+    placedTops = hls.value.flatMap((h) => {
+      const top = tops.get(h.id);
+      return top == null ? [] : [{ highlight: h, top: Math.max(0, top - base) }];
+    });
   }
 
   /** The words on the line a person is about at, a third down the screen. */

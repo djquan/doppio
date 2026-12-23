@@ -6,7 +6,6 @@ import {
   layoutMargin,
   paintMarks,
   resolveSpan,
-  segmentsFor,
   spanOfRange,
   textNodesOf,
 } from './anchor.ts';
@@ -95,16 +94,6 @@ describe('resolveSpan', () => {
   });
 });
 
-describe('segmentsFor', () => {
-  it('splits a span over three text nodes', () => {
-    expect(segmentsFor([5, 4, 6], { start: 3, end: 11 })).toEqual([
-      { node: 0, from: 3, to: 5 },
-      { node: 1, from: 0, to: 4 },
-      { node: 2, from: 0, to: 2 },
-    ]);
-  });
-});
-
 describe('paintMarks', () => {
   it('wraps a highlight that crosses elements without changing the text, and removes cleanly', () => {
     const el = body('<p>Alpha <em>beta gamma</em> delta</p><p>Epsilon</p>');
@@ -130,6 +119,34 @@ describe('paintMarks', () => {
     expect(text('a')).toBe('one two');
     expect(text('b')).toBe('two three');
     expect(el.textContent).toBe('one two three four');
+  });
+
+  /** The marks as nested brackets, each with its id, and a star on the one that takes the focus. */
+  const drawn = (html: string, ...spans: [id: string, start: number, end: number][]) => {
+    const el = body(html);
+    paintMarks(el, spans.map(([id, start, end]) => ({ id, start, end, color: 'yellow' })));
+    const show = (n: Node): string => {
+      const inside = [...n.childNodes].map(show).join('');
+      if (n instanceof Text) return n.data;
+      return n instanceof HTMLElement && n.dataset.hid ? `${n.dataset.hid}${n.tabIndex === 0 ? '*' : ''}[${inside}]` : inside;
+    };
+    return show(el);
+  };
+
+  it('puts the highlight that starts later around the one it overlaps, and splits the earlier one', () => {
+    expect(drawn('<p>one two three four</p>', ['a', 0, 7], ['b', 4, 13])).toBe('a*[one ]b*[a[two] three] four');
+    expect(drawn('<p>one <em>two</em> three</p>', ['a', 0, 5], ['b', 4, 9])).toBe('a*[one ]b*[a[t]wo]b[ t]hree');
+  });
+
+  it('keeps a highlight inside another, on the same words and at the same start apart', () => {
+    expect(drawn('<p>one two three four</p>', ['a', 0, 18], ['b', 4, 7])).toBe('a*[one ]b*[a[two]]a[ three four]');
+    expect(drawn('<p>one two three</p>', ['a', 0, 7], ['b', 0, 13], ['c', 0, 3])).toBe('c*[a*[b*[one]]]a[b[ two]]b[ three]');
+    expect(drawn('<p>one two</p>', ['a', 4, 7], ['b', 4, 7])).toBe('one a*[b*[two]]');
+  });
+
+  it('passes over a highlight that lies outside the text', () => {
+    expect(drawn('<p>one</p>', ['a', 3, 5], ['b', 9, 12], ['c', 0, 3])).toBe('c*[one]');
+    expect(drawn('', ['a', 0, 3])).toBe('');
   });
 
   it('survives random documents, highlights and repaints', () => {

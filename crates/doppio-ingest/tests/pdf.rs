@@ -464,18 +464,52 @@ fn damage_anywhere_in_a_file_never_panics() {
     }
 }
 
+/// `hand_made`, with the letters A and B standing for others.
+fn with_letters(page: &str, a: &str, b: &str) -> Vec<u8> {
+    let map = format!(
+        "/CIDInit /ProcSet findresource begin begincmap 1 begincodespacerange <00> <FF> \
+         endcodespacerange 2 beginbfchar <41> <{a}> <42> <{b}> endbfchar endcmap end"
+    );
+    let pdf = String::from_utf8(hand_made(&[page])).unwrap();
+    let font = format!(
+        "/BaseFont /Helvetica /ToUnicode 99 0 R >>\nendobj\n99 0 obj\n<< /Length {} >>\n\
+         stream\n{map}\nendstream",
+        map.len()
+    );
+    pdf.replace("/BaseFont /Helvetica >>", &font).into_bytes()
+}
+
 #[test]
 fn a_search_finds_words_that_were_drawn_with_joined_letters() {
-    let map = "/CIDInit /ProcSet findresource begin begincmap 1 begincodespacerange <00> <FF> \
-               endcodespacerange 2 beginbfchar <41> <FB01> <42> <2F47> endbfchar endcmap end";
-    let pdf = hand_made(&["BT /F 12 Tf 40 300 Td (Anal B) Tj ET"]);
-    let pdf = String::from_utf8(pdf).unwrap().replace(
-        "/BaseFont /Helvetica >>",
+    let pdf = with_letters("BT /F 12 Tf 40 300 Td (Anal B) Tj ET", "FB01", "2F47");
+    assert_eq!(blocks(&text(&pdf))[0].1, "final \u{65e5}");
+}
+
+#[test]
+fn chinese_and_japanese_get_no_space_where_a_line_ends() {
+    let (a, b) = ("A".repeat(35), "B".repeat(35));
+    let latin = "and a line in Latin letters that is as long as they are";
+    let pdf = with_letters(
         &format!(
-            "/BaseFont /Helvetica /ToUnicode 99 0 R >>\nendobj\n99 0 obj\n<< /Length {} >>\n\
-             stream\n{map}\nendstream",
-            map.len()
+            "BT /F 12 Tf 14 TL 40 300 Td ({a}) Tj T* ({a}) Tj T* ({latin}) Tj T* ({b}) Tj T* (BBB) Tj ET"
         ),
+        "6F22",
+        "D55C",
     );
-    assert_eq!(blocks(&text(pdf.as_bytes()))[0].1, "final \u{65e5}");
+    let (han, hangul) = ("\u{6f22}".repeat(70), "\u{d55c}".repeat(35));
+    assert_eq!(
+        blocks(&text(&pdf))[0].1,
+        format!("{han} {latin} {hangul} {}", "\u{d55c}".repeat(3))
+    );
+}
+
+#[test]
+fn a_chinese_title_on_two_lines_gets_no_space() {
+    let words = "BT /F 10 Tf 12 TL 40 200 Td (Some words of the text that follow it.) Tj T* (And more.) Tj ET";
+    let pdf = with_letters(
+        &format!("BT /F 20 Tf 24 TL 40 300 Td (AAAAAAAAAA) Tj T* (AAAA) Tj ET {words}"),
+        "6F22",
+        "D55C",
+    );
+    assert_eq!(text(&pdf).title.unwrap(), "\u{6f22}".repeat(14));
 }

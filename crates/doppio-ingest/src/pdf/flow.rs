@@ -241,6 +241,20 @@ fn usual(pages: &[PageLines]) -> Option<Usual> {
     })
 }
 
+/// Chinese and Japanese are written without spaces, so there a line break stands for none.
+fn has_space_between(above: &str, below: &str) -> bool {
+    let is_cjk = |c| {
+        matches!(c,
+            '\u{2e80}'..='\u{312f}'
+            | '\u{31a0}'..='\u{4dbf}'
+            | '\u{4e00}'..='\u{9fff}'
+            | '\u{f900}'..='\u{faff}'
+            | '\u{ff00}'..='\u{ff9f}'
+            | '\u{20000}'..='\u{3ffff}')
+    };
+    !(above.ends_with(is_cjk) && below.starts_with(is_cjk))
+}
+
 fn headline(pages: &[PageLines], usual: &Usual) -> Option<String> {
     let lines: Vec<&Line> = pages.first()?.columns.iter().flatten().take(40).collect();
     let largest = lines
@@ -252,14 +266,19 @@ fn headline(pages: &[PageLines], usual: &Usual) -> Option<String> {
         return None;
     }
     let same = |line: &&&Line| (line.size - largest).abs() < 0.6;
-    let words: Vec<String> = lines
+    let mut text = String::new();
+    for line in lines
         .iter()
         .skip_while(|line| !same(line))
         .take_while(same)
         .take(5)
-        .map(|line| line.text())
-        .collect();
-    let text = words.join(" ");
+    {
+        let line = line.text();
+        if !text.is_empty() && has_space_between(&text, &line) {
+            text.push(' ');
+        }
+        text.push_str(&line);
+    }
     (text.chars().count() <= 300).then_some(text)
 }
 
@@ -711,7 +730,8 @@ impl Writer<'_> {
                 self.runs(piece, from, cut, heading);
             }
             self.place(*page, start, Spot::from(*line));
-            if next.is_some() && hyphen.is_none() && !glued && !initial {
+            let spaced = below.is_some_and(|below| has_space_between(&said, &below));
+            if spaced && hyphen.is_none() && !glued && !initial {
                 self.say(" ");
             }
         }

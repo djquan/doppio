@@ -14,6 +14,8 @@ for (const m of html.matchAll(/<script[^>]*\ssrc="([^"]+\.js)"/g)) files.add(m[1
 for (const m of html.matchAll(/<link[^>]*rel="modulepreload"[^>]*href="([^"]+)"/g)) files.add(m[1]);
 for (const m of html.matchAll(/<link[^>]*href="([^"]+\.js)"[^>]*rel="modulepreload"/g)) files.add(m[1]);
 
+if (!files.size) throw new Error('index.html names no JavaScript that this script recognizes');
+
 let total = 0;
 for (const f of [...files].sort()) {
   const bytes = readFileSync(join(dist, f));

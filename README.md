@@ -107,8 +107,16 @@ DOPPIO_WEB_DIR=web/dist DOPPIO_DATA_DIR=data target/debug/doppio serve
 
 | Check | Command |
 | --- | --- |
-| Server | `cargo test --workspace` |
+| Server | `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` |
 | Web logic and types | `npm --prefix web test`, `npm --prefix web run check` |
-| The app in a browser, against the real server | `cargo build --examples --bins`, `npm --prefix web run e2e` |
+| The app in a browser, against the real server | `cargo build --examples --bins`, `npm --prefix web run build`, `npm --prefix web run e2e` |
 | Speed, against the budgets | `scripts/bench.sh` |
 | The container image | `scripts/test-image.sh` |
+
+After a change to the API in `crates/doppio-server/src/api`:
+
+```sh
+cargo run -q -p doppio-server -- openapi > openapi.json
+npm --prefix web/tools/openapi ci
+npm --prefix web run gen:api
+```

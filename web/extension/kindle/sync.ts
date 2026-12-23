@@ -2,6 +2,7 @@ import { settle, type ApiFailure, type Result } from '../../src/api/client.ts';
 import type { KindleBook, KindleBookResult, KindleHighlight } from '../../src/api/types.ts';
 import { apiOf, type Connection } from '../connection.ts';
 import { dayOf } from './day.ts';
+import { isDue, markerOf } from './marker.ts';
 import { barrierIn, libraryPath, notesPath, PageChanged, readLibrary, readNotes, type Book, type NotesAt } from './notebook.ts';
 import type { Site } from './sites.ts';
 import type { Counts, Outcome, Progress, Stop } from './state.ts';
@@ -11,16 +12,13 @@ export interface Job {
   to: Connection;
   /** Read books too that have not changed since the last time. */
   everything: boolean;
+  /** Books that could not be read the last time. They go last, so that they cannot hold up the others. */
+  failed: Counts['failed'];
 }
 
 /** One request after another, with this between them. Nobody waits for a sync. */
 const PAUSE = 2000;
 const PATIENCE = 60_000;
-const DAY = 24 * 60 * 60 * 1000;
-/** Amazon tells only the day of the last note. Until it is over everywhere, more may follow. */
-const SETTLED = 2 * DAY;
-/** Something may change without the day of the last note changing. */
-const READ_AGAIN = 30 * DAY;
 const PER_REQUEST = 100;
 const TITLE_MAX = 500;
 /** This many books in a row that cannot be read mean that the page has changed. */
@@ -36,41 +34,66 @@ class Stopped extends Error {
 
 /** Reads the notebook and sends what is new to Doppio, one book at a time. */
 export async function syncKindle(job: Job, tell: (progress: Progress) => void): Promise<Outcome> {
-  const counts: Counts = { books: 0, read: 0, added: 0, updated: 0, hidden: 0, failed: [] };
+  const progress: Progress = { books: 0, read: 0, added: 0, updated: 0, hidden: 0, failed: job.failed, title: '', nth: 0, due: 0 };
+  const end = (stop: Stop | null, detail?: string): Outcome => {
+    const { title, nth, due, ...counts } = progress;
+    return { ...counts, at: Date.now(), stop, detail };
+  };
   try {
-    await run(job, counts, tell);
-    return { ...counts, at: Date.now(), stop: null };
+    await run(job, progress, tell);
+    return end(null);
   } catch (e) {
-    if (e instanceof Stopped) return { ...counts, at: Date.now(), stop: e.why, detail: e.message };
-    return { ...counts, at: Date.now(), stop: 'page-changed', detail: e instanceof PageChanged ? e.message : String(e) };
+    return e instanceof Stopped ? end(e.why, e.message) : end('page-changed', e instanceof PageChanged ? e.message : String(e));
   }
 }
 
-async function run({ site, to, everything }: Job, counts: Counts, tell: (progress: Progress) => void) {
+type Get = (path: string) => Promise<Document>;
+
+async function run({ site, to, everything }: Job, progress: Progress, tell: (progress: Progress) => void) {
   const api = apiOf(to);
+  const get: Get = (path) => {
+    tell(progress);
+    return pageFrom(site, path);
+  };
   // Doppio first. Without it there is no reason to go to Amazon.
   const listed = await settle<{ books: KindleBook[] }>(api.GET('/api/v1/kindle/books'), { books: 'list' });
   if (!listed.ok && listed.failure.status === 404) throw new Stopped('doppio-old');
   const known = new Map(sent(listed).books.map((book) => [book.asin, book]));
 
-  const library = await readWholeLibrary(site);
-  if (!library.length && [...known.values()].some((book) => book.document_id)) throw new PageChanged('the notebook shows no books');
-  const due = library.filter((book) => everything || isDue(book, known.get(book.asin))).filter((book) => known.get(book.asin)?.document_id !== null);
-  counts.books = library.length;
+  const library = await readWholeLibrary(get);
+  const here = new Set(library.map((book) => book.asin));
+  const live = [...known.values()].filter((book) => book.document_id);
+  if (live.length && !library.length) throw new PageChanged('the notebook shows no books');
+  if (live.length && !everything && !live.some((book) => here.has(book.asin))) throw new Stopped('other-books');
 
-  let failedInRow = 0;
+  progress.books = library.length;
+  progress.failed = progress.failed.filter((book) => here.has(book.asin));
+  const failedBefore = new Set(progress.failed.map((book) => book.asin));
+  const due = library
+    .filter((book) => known.get(book.asin)?.document_id !== null)
+    .filter((book) => everything || failedBefore.has(book.asin) || isDue(book, known.get(book.asin)))
+    .sort((a, b) => Number(failedBefore.has(a.asin)) - Number(failedBefore.has(b.asin)));
+  progress.due = due.length;
+
+  let failures = 0;
+  let inRow = 0;
   for (const book of due) {
-    tell({ ...counts, failed: [...counts.failed], title: book.title, due: due.length });
+    progress.title = book.title;
+    progress.nth++;
+    const others = progress.failed.filter(({ asin }) => asin !== book.asin);
     try {
-      const { highlights, hidden } = await readWholeBook(site, book.asin);
+      const { highlights, hidden } = await readWholeBook(get, book.asin);
       await store(book, highlights);
-      counts.hidden += hidden;
-      failedInRow = 0;
+      progress.hidden += hidden;
+      progress.read++;
+      progress.failed = others;
+      inRow = 0;
     } catch (e) {
-      if (!(e instanceof PageChanged) || ++failedInRow === CHANGED) throw e;
-      counts.failed.push(book.title);
+      if (!(e instanceof PageChanged)) throw e;
+      progress.failed = [...others, { asin: book.asin, title: book.title }];
+      failures++;
+      if (++inRow === CHANGED || failures === due.length) throw e;
     }
-    counts.read++;
   }
 
   async function store(book: Book, highlights: KindleHighlight[]) {
@@ -85,7 +108,7 @@ async function run({ site, to, everything }: Job, counts: Counts, tell: (progres
               title: book.title.slice(0, TITLE_MAX),
               author: book.author?.slice(0, TITLE_MAX) ?? null,
               cover_url: book.cover,
-              marker: last ? markerOf(book) : null,
+              marker: last ? markerOf(book, known.get(book.asin)) : null,
               at: at ?? Date.now(),
               highlights: highlights.slice(from, from + PER_REQUEST),
             },
@@ -93,26 +116,17 @@ async function run({ site, to, everything }: Job, counts: Counts, tell: (progres
           { added: 'number' },
         ),
       );
-      counts.added += result.added;
-      counts.updated += result.updated;
+      progress.added += result.added;
+      progress.updated += result.updated;
     }
   }
 }
 
-/** The day of the last note, with a sign as long as more could follow on that day. */
-function markerOf({ annotated }: Book): string | null {
-  if (!annotated) return null;
-  const day = dayOf(annotated);
-  return day !== null && Date.now() - day > SETTLED ? annotated : `${annotated} ~`;
-}
-
-const isDue = (book: Book, known: KindleBook | undefined) => !known?.marker || known.marker !== book.annotated || Date.now() - known.read_at! > READ_AGAIN;
-
-async function readWholeLibrary(site: Site): Promise<Book[]> {
+async function readWholeLibrary(get: Get): Promise<Book[]> {
   const books = new Map<string, Book>();
   const seen = new Set<string>();
   for (let token: string | null = null; ; ) {
-    const page = readLibrary(await pageFrom(site, libraryPath(token)), token === null);
+    const page = readLibrary(await get(libraryPath(token)), token === null);
     for (const book of page.books) books.set(book.asin, book);
     if (!page.next || seen.has(page.next)) return [...books.values()];
     seen.add((token = page.next));
@@ -120,12 +134,12 @@ async function readWholeLibrary(site: Site): Promise<Book[]> {
 }
 
 /** Amazon can send a page a second time, or go round in circles. Each row counts once. */
-async function readWholeBook(site: Site, asin: string): Promise<{ highlights: KindleHighlight[]; hidden: number }> {
+async function readWholeBook(get: Get, asin: string): Promise<{ highlights: KindleHighlight[]; hidden: number }> {
   const highlights = new Map<string, KindleHighlight>();
   const seen = new Set<string>();
   const hidden = new Set<string>();
   for (let at: NotesAt | null = null; ; ) {
-    const page = readNotes(await pageFrom(site, notesPath(asin, at)), asin, at === null);
+    const page = readNotes(await get(notesPath(asin, at)), asin, at === null);
     for (const highlight of page.highlights) highlights.set(highlight.external_id, highlight);
     for (const id of page.hidden) hidden.add(id);
     if (!page.next || seen.has(page.next.token)) return { highlights: [...highlights.values()], hidden: hidden.size };

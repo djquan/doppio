@@ -1,7 +1,20 @@
 import { connection } from '../connection.ts';
-import { isKindleMessage, tellKindle, type KindleMessage } from './messages.ts';
+import { isKindleMessage, type KindleMessage } from './messages.ts';
 import { notebookOf, type Site } from './sites.ts';
-import { clearKindleProgress, clearKindleState, kindleState, ownerOf, setKindleProgress, setKindleState, type KindleState, type Outcome, type Stop } from './state.ts';
+import {
+  anyKindleState,
+  clearKindleReading,
+  clearKindleState,
+  kindleReading,
+  kindleState,
+  ownerOf,
+  setKindleReading,
+  setKindleState,
+  type KindleState,
+  type Outcome,
+  type Reading,
+  type Stop,
+} from './state.ts';
 
 const NAME = 'kindle';
 const READER = 'kindle/reader.html';
@@ -17,11 +30,19 @@ const access = (site: Site) => ({ permissions: ['alarms', 'offscreen'], origins:
 /** Chrome asks the person. It only does so right after a click, so nothing may come before this. */
 export const mayReadKindle = (site: Site) => chrome.permissions.request(access(site));
 
+let turn: Promise<unknown> = Promise.resolve();
+/** One thing after the other, so that a disconnect cannot meet a start halfway. */
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const mine = turn.then(work);
+  turn = mine.catch(() => {});
+  return mine;
+}
+
 /** The part of Kindle that lives in the worker. Chrome ends and starts the worker as it likes. */
 export function watchKindle() {
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (!isKindleMessage(message)) return;
-    void hear(message, sender.url).finally(() => reply(undefined));
+    void inTurn(() => hear(message, sender.url)).then(reply, () => reply(null));
     return true;
   });
   // A listener that is not there when the worker starts hears nothing of what woke it.
@@ -31,20 +52,25 @@ export function watchKindle() {
   });
   // Starts the worker with the browser, and the worker picks up below.
   chrome.runtime.onStartup.addListener(() => {});
-  void pickUp();
+  void inTurn(pickUp);
 }
 
-const onAlarm = ({ name }: { name: string }) => void (name === NAME && startIfDue());
+const onAlarm = ({ name }: { name: string }) => void (name === NAME && inTurn(startIfDue));
 
-async function hear(message: KindleMessage, from: string | undefined) {
+async function hear(message: KindleMessage, from: string | undefined): Promise<Reading | null | void> {
   // What runs in a web page may only say that the page is there.
   if (message.kindle === 'visited') return visited();
   if (!from?.startsWith(chrome.runtime.getURL(''))) return;
-  if (message.kindle === 'connect') await connect(message.site);
-  else if (message.kindle === 'disconnect') await disconnect();
-  else if (message.kindle === 'sync') await start(message.everything);
-  else if (message.kindle === 'progress') await setKindleProgress(message.progress);
-  else if (message.kindle === 'done') await done(message.outcome);
+  if (message.kindle === 'connect') return connect(message.site, message.owner);
+  if (message.kindle === 'disconnect') return disconnect();
+  if (message.kindle === 'sync') return start(message.everything);
+  if (message.kindle === 'opened') return pickUp();
+  const reading = await kindleReading();
+  if (message.kindle === 'ready') return reading;
+  if (reading?.id !== message.id) return;
+  if (message.kindle === 'progress') return setKindleReading({ ...reading, progress: message.progress, at: Date.now() });
+  await stopReading();
+  await record(message.outcome, reading.job.to.token);
 }
 
 async function current(): Promise<KindleState | null> {
@@ -52,19 +78,23 @@ async function current(): Promise<KindleState | null> {
   return to && kindleState(to);
 }
 
-async function connect(site: Site) {
+async function connect(site: Site, owner: string) {
   const to = await connection();
-  if (!to) return;
+  if (!to || ownerOf(to) !== owner) return;
+  await stopReading();
+  await chrome.scripting.unregisterContentScripts({ ids: [NAME] }).catch(() => {});
   await setKindleState({ site, owner: ownerOf(to), connectedAt: Date.now(), nextAt: 0, last: null, syncedAt: null });
   await settleIn(site);
   await start(false);
 }
 
+/** After Chrome ended the worker, or the person opened the settings. */
 async function pickUp() {
-  const state = await current();
-  if (!state) return;
+  const [to, state] = [await connection(), await anyKindleState()];
+  if (!to || !state) return;
+  if (state.owner !== ownerOf(to)) return disconnect();
   await settleIn(state.site);
-  if (!starting && !(await isReading())) await clearKindleProgress();
+  await startIfDue();
 }
 
 /** Chrome can lose both of these, when it starts and when the extension gets a new version. */
@@ -74,8 +104,8 @@ async function settleIn(site: Site) {
     await chrome.scripting.registerContentScripts([{ id: NAME, matches: [`${notebookOf(site)}*`], js: ['kindle-visit.js'] }]);
 }
 
-export async function disconnect() {
-  const state = await current();
+async function disconnect() {
+  const state = await anyKindleState();
   await stopReading();
   await clearKindleState();
   await chrome.alarms?.clear(NAME);
@@ -94,38 +124,25 @@ async function startIfDue() {
   if (state && Date.now() >= state.nextAt) await start(false);
 }
 
-let starting = false;
-
-const isReading = async () => (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length > 0;
+const hasPage = async () => (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length > 0;
 
 async function stopReading() {
-  if (await isReading()) await chrome.offscreen.closeDocument();
-  await clearKindleProgress();
+  await clearKindleReading();
+  if (await hasPage()) await chrome.offscreen.closeDocument();
 }
 
 async function start(everything: boolean) {
-  if (starting) return;
-  starting = true;
-  try {
-    await read(everything);
-  } catch (e) {
-    await clearKindleProgress();
-    throw e;
-  } finally {
-    starting = false;
-  }
-}
-
-async function read(everything: boolean) {
   const to = await connection();
   const state = to && (await kindleState(to));
-  if (!to || !state || (await isReading())) return;
-  const nothing = { books: 0, read: 0, added: 0, updated: 0, hidden: 0, failed: [] };
-  if (!(await chrome.permissions.contains(access(state.site)))) return done({ ...nothing, at: Date.now(), stop: 'permission' });
-  await sayWhoAsks(state.site);
-  await setKindleProgress({ ...nothing, title: '', due: 0 });
+  if (!to || !state || ((await kindleReading()) && (await hasPage()))) return;
+  await stopReading();
+  const { site, last } = state;
+  const nothing = { books: 0, read: 0, added: 0, updated: 0, hidden: 0, failed: last?.failed ?? [] };
+  if (!(await chrome.permissions.contains(access(site)))) return record({ ...nothing, at: Date.now(), stop: 'permission' }, to.token);
+  await sayWhoAsks(site);
+  const job = { site, to, everything, failed: nothing.failed };
+  await setKindleReading({ id: crypto.randomUUID(), job, progress: { ...nothing, title: '', nth: 0, due: 0 }, at: Date.now() });
   await chrome.offscreen.createDocument({ url: READER, reasons: ['DOM_PARSER'], justification: 'Reads the pages of the Kindle notebook.' });
-  await tellKindle({ kindle: 'run', job: { site: state.site, to, everything } });
 }
 
 /** Amazon wants software that acts for a person to give its name. The person's own visits stay as they are. */
@@ -141,10 +158,10 @@ const sayWhoAsks = (site: Site) =>
     ],
   });
 
-async function done(outcome: Outcome) {
-  await stopReading();
-  const state = await current();
-  if (!state) return;
+/** What a sync with another token found says nothing about the connection there is now. */
+async function record(outcome: Outcome, token: string) {
+  const [to, state] = [await connection(), await current()];
+  if (!state || to?.token !== token) return;
   const nextAt = outcome.at + (PASSING.includes(outcome.stop) ? HOUR : DAY);
   await setKindleState({ ...state, last: outcome, nextAt, syncedAt: outcome.stop ? state.syncedAt : outcome.at });
 }

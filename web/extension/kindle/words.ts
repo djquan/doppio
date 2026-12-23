@@ -3,7 +3,7 @@ import type { Outcome, Stop } from './state.ts';
 
 /** What happened, and what the person can do about it. */
 export const STOPPED: Record<Stop, string> = {
-  'sign-in': 'Amazon wants you to sign in again. Open your notebook. As soon as it shows your books, the sync goes on by itself.',
+  'sign-in': 'Amazon wants you to sign in. Open your notebook. As soon as it shows your books, the sync goes on by itself.',
   check: 'Amazon wants to know that you are a person. Open your notebook and answer it there. As soon as it shows your books, the sync goes on by itself.',
   'amazon-busy': 'Amazon turned the extension away. It asks again tomorrow. If that keeps happening, disconnect Kindle.',
   'amazon-unreachable': 'Amazon did not answer. The extension tries again within the hour.',
@@ -11,6 +11,7 @@ export const STOPPED: Record<Stop, string> = {
   'doppio-unreachable': 'Doppio did not answer. The extension tries again within the hour.',
   'doppio-old': 'Your Doppio is too old for Kindle books. Update it, then sync again.',
   token: 'Doppio does not let this token add highlights. Disconnect, and connect again with a new one.',
+  'other-books': 'None of your books from before are in this notebook. Perhaps someone else is signed in to Amazon in this browser. If it is yours, press Read every book again.',
   permission: 'Chrome does not let the extension read your notebook any more. Disconnect Kindle, and connect it again.',
 };
 
@@ -18,6 +19,7 @@ export const STOPPED: Record<Stop, string> = {
 export const waitsForPerson = (stop: Stop | null | undefined) => stop === 'sign-in' || stop === 'check';
 
 export function foundIn({ books, read, added, updated }: Outcome): string {
+  if (!books) return 'Amazon shows no books with highlights in your notebook. If it does when you open it, the extension needs an update.';
   const news = [added && plural(added, 'new highlight'), updated && `${updated} changed`].filter(Boolean).join(' and ') || 'nothing new';
   return `${plural(books, 'book')} in your notebook, ${read === books ? 'all' : read || 'none'} read this time, ${news}.`;
 }

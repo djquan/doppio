@@ -167,7 +167,7 @@ test('a book that was annotated in the last days is read again, because more may
 
 test('without a sign-in it says so, and goes on by itself once the person has signed in', async ({ site, ext, settings, doppio, dan }) => {
   await connectKindle(settings);
-  await expect(settings.getByText('Amazon wants you to sign in again.')).toBeVisible({ timeout: 20_000 });
+  await expect(settings.getByText('Amazon wants you to sign in.')).toBeVisible({ timeout: 20_000 });
   await expect(settings.getByRole('link', { name: 'Open your notebook' })).toHaveAttribute('href', NOTEBOOK);
   expect(own(site)).toHaveLength(1);
   expect(await quotes(doppio.url, dan)).toEqual([]);
@@ -182,7 +182,7 @@ test('a session that ends halfway loses nothing, and the next sync goes on where
   await connectKindle(settings);
   await expect.poll(() => quotes(doppio.url, dan), { timeout: 30_000 }).toHaveLength(3);
   site.signOut();
-  await expect(settings.getByText('Amazon wants you to sign in again.')).toBeVisible({ timeout: 20_000 });
+  await expect(settings.getByText('Amazon wants you to sign in.')).toBeVisible({ timeout: 20_000 });
   expect(await quotes(doppio.url, dan)).toHaveLength(3);
   const before = own(site).length;
   await signIn(ext);
@@ -230,6 +230,68 @@ test('one book that cannot be read does not hold up the others, and is tried aga
   site.oddBooks.clear();
   await syncNow(settings);
   await synced(settings, '1 read this time, 3 new highlights');
+});
+
+test('books that cannot be read are tried last, so that they never hold up the others', async ({ site, ext, settings, doppio, dan }) => {
+  const odd = ['B0ODD00001', 'B0ODD00002', 'B0ODD00003'];
+  site.books = [...odd.map((asin) => ({ ...books()[0]!, asin, title: `Odd ${asin.at(-1)}` })), ...site.books];
+  for (const asin of odd) site.oddBooks.add(asin);
+  await signIn(ext);
+  await connectKindle(settings);
+  await expect(settings.getByText('The notebook is not as the extension knows it')).toBeVisible({ timeout: 30_000 });
+  expect(await quotes(doppio.url, dan)).toEqual([]);
+  await syncNow(settings);
+  await expect.poll(() => quotes(doppio.url, dan), { timeout: 30_000 }).toEqual(ALL);
+  await expect(settings.getByText('Could not read Odd 1, Odd 2, Odd 3.')).toBeVisible({ timeout: 30_000 });
+});
+
+test('a sync that never came to its end does not stand in the way of the next', async ({ ext, settings, doppio, dan }) => {
+  await signIn(ext);
+  await connectKindle(settings);
+  await expect(settings.getByRole('status')).toContainText('Reading “', { timeout: 20_000 });
+  await ext.inWorker(async () => {
+    const { offscreen, storage } = (globalThis as any).chrome;
+    await offscreen.closeDocument();
+    const { 'kindle-reading': reading } = await storage.session.get('kindle-reading');
+    await storage.session.set({ 'kindle-reading': { ...reading, at: Date.now() - 4 * 60_000 } });
+  });
+  await expect(settings.getByRole('button', { name: 'Sync now' })).toBeEnabled();
+  await syncNow(settings);
+  await synced(settings);
+  expect(await quotes(doppio.url, dan)).toEqual(ALL);
+});
+
+test('a sync that is due runs when the settings are opened', async ({ site, ext, settings }) => {
+  await signIn(ext);
+  await connectKindle(settings);
+  await synced(settings);
+  const before = own(site).length;
+  await ext.inWorker(async () => {
+    const { storage } = (globalThis as any).chrome;
+    const { kindle } = await storage.local.get('kindle');
+    await storage.local.set({ kindle: { ...kindle, nextAt: 0 } });
+  });
+  await settings.reload();
+  await expect.poll(() => own(site).length, { timeout: 20_000 }).toBe(before + 1);
+});
+
+test('a notebook without books is said plainly', async ({ site, ext, settings }) => {
+  site.books = [];
+  await signIn(ext);
+  await connectKindle(settings);
+  await synced(settings, 'Amazon shows no books with highlights in your notebook.');
+});
+
+test('the notebook of someone else at Amazon is left alone until the person says that it is theirs', async ({ site, ext, settings, doppio, dan }) => {
+  await signIn(ext);
+  await connectKindle(settings);
+  await synced(settings);
+  site.books = [{ ...books()[0]!, asin: 'B0OTHER001', title: 'Of someone else' }];
+  await syncNow(settings);
+  await expect(settings.getByText('None of your books from before are in this notebook.')).toBeVisible({ timeout: 20_000 });
+  expect(await quotes(doppio.url, dan)).toEqual(ALL);
+  await settings.getByRole('button', { name: 'Read every book again' }).click();
+  await synced(settings, '1 book in your notebook, all read this time, 3 new highlights');
 });
 
 test('pages that lead in circles are read once', async ({ site, ext, settings, doppio, dan }) => {
@@ -301,16 +363,24 @@ test('disconnecting forgets the notebook and keeps the highlights', async ({ sit
   expect(own(site).length).toBe(before);
 });
 
-test('someone else on this browser does not get the notebook that was connected before', async ({ ext, settings, line, doppio, dan }) => {
+test('someone who connects from another tab does not get the notebook of the one before', async ({ site, ext, line, doppio, dan }) => {
+  const [settings, other] = [await ext.context.newPage(), await ext.context.newPage()];
+  for (const page of [settings, other]) await page.goto(ext.options);
+  await toDoppio(settings, line.url, dan);
   await signIn(ext);
   await connectKindle(settings);
-  await synced(settings);
+  await expect(settings.getByRole('status')).toContainText('Reading “', { timeout: 20_000 });
   const eve = await invite(doppio.url, dan, 'eve');
-  await settings.getByRole('button', { name: 'Disconnect', exact: true }).click();
-  await toDoppio(settings, line.url, eve);
+  await toDoppio(other, line.url, eve);
+  await expect(other.getByRole('button', { name: 'Connect Kindle' })).toBeVisible();
   await expect(settings.getByRole('button', { name: 'Connect Kindle' })).toBeVisible();
-  await ext.context.newPage().then((page) => page.goto(NOTEBOOK));
-  await settings.waitForTimeout(1500);
+  const kept = () => ext.inWorker(async () => (globalThis as any).chrome.storage.local.get('kindle'));
+  expect(await kept()).toEqual({});
+  const before = own(site).length;
+  await connectKindle(settings);
+  await settings.waitForTimeout(3000);
+  expect(own(site).length, 'nothing is read for a tab that still shows the one before').toBe(before);
+  expect(await kept()).toEqual({});
   expect(await quotes(doppio.url, eve)).toEqual([]);
 });
 

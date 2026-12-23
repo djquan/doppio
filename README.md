@@ -62,6 +62,7 @@ What it cannot do:
 - Publishers limit how much of a book Amazon hands out, often to a tenth. Past that, Amazon shows a highlight cut short or without text. The extension says how many it could not read.
 - Books and documents that you sent to your Kindle yourself are not in Amazon's notebook, so they do not come.
 - Amazon gives one date for a whole book. New highlights get that date.
+- It keeps one Amazon account apart from another only roughly. If the notebook shows none of the books it knows, it stops and asks. Someone else's notebook that shares a book with yours is not noticed, so sync in your own Chrome profile.
 - It never signs in for you, never sees your password, and stops when Amazon asks whether you are a person. Only you can answer that, on Amazon's page.
 - It reads a web page that Amazon can change on any day. Then it stops and says so, and needs an update. Nothing in Doppio is lost.
 

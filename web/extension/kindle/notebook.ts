@@ -59,7 +59,10 @@ export function readLibrary(page: Document, first: boolean): LibraryPage {
       annotated: row.querySelector('input[id^="kp-notebook-annotated-date"]')?.getAttribute('value')?.trim() || null,
     };
   });
-  return { books, next: valueOf(need(page, '.kp-notebook-library-next-page-start')) };
+  const next = valueOf(need(page, '.kp-notebook-library-next-page-start'));
+  if (next && !books.length) throw new PageChanged('a page of the library shows no books');
+  if (books.length && !books.some((book) => book.annotated)) throw new PageChanged('no book has a date');
+  return { books, next };
 }
 
 /** The address holds the size. Without it Amazon sends the picture as large as it has it. */
@@ -69,16 +72,15 @@ function coverOf(img: Element | null): string | null {
 }
 
 export function readNotes(page: Document, asin: string, first: boolean): NotesPage {
-  if (first) {
-    need(page, '#kp-notebook-annotations');
-    if (valueOf(need(page, '#kp-notebook-asin')) !== asin) throw new PageChanged('the page is about another book');
-  }
+  // A later page is only the rows. The first has the same class on a row above the list.
+  const list = first ? need(page, '#kp-notebook-annotations') : page;
+  if (first && valueOf(need(page, '#kp-notebook-asin')) !== asin) throw new PageChanged('the page is about another book');
   const token = valueOf(need(page, '.kp-notebook-annotations-next-page-start'));
   const limit = valueOf(need(page, '.kp-notebook-content-limit-state')) ?? '';
 
   // Every row of the page has the same ids inside, so they are looked up row by row.
-  const places = [...page.querySelectorAll('[id="kp-annotation-location"]')];
-  if (places.length !== page.querySelectorAll('.kp-notebook-row-separator').length) throw new PageChanged('the rows look different');
+  const places = [...list.querySelectorAll('[id="kp-annotation-location"]')];
+  if (places.length !== list.querySelectorAll('.kp-notebook-row-separator').length) throw new PageChanged('the rows look different');
   if (!places.length && page.querySelector('#empty-annotations-pane.aok-hidden')) throw new PageChanged('a book with notes shows none');
 
   const highlights: KindleHighlight[] = [];
@@ -87,13 +89,14 @@ export function readNotes(page: Document, asin: string, first: boolean): NotesPa
     const row = place.closest('.kp-notebook-row-separator')?.parentElement;
     if (!row) throw new PageChanged('a location is outside of its row');
     const name = nameOf(row.id, asin);
-    if (name.type !== 'HIGHLIGHT' && name.type !== 'NOTE') continue;
+    if (name.type === 'BOOKMARK') continue;
+    if (name.type !== 'HIGHLIGHT' && name.type !== 'NOTE') throw new PageChanged(`a row is a ${name.type}`);
     const box = row.querySelector('.kp-notebook-highlight');
     if (name.type === 'HIGHLIGHT' && !box) throw new PageChanged('a highlight has no place for its text');
     const text = row.querySelector('[id="highlight"]');
     if (box && !text && textOf(box) && !box.querySelector('.kp-notebook-highlight-empty-text')) throw new PageChanged('the text of a highlight is somewhere else');
     const quote = textOf(text);
-    const note = textOf(row.querySelector('[id="note"]'));
+    const note = textOf(need(row, '[id="note"]'));
     if (!quote && !note) {
       if (name.type === 'NOTE') throw new PageChanged('a note has no text');
       hidden.push(name.id);
@@ -105,7 +108,7 @@ export function readNotes(page: Document, asin: string, first: boolean): NotesPa
       quote,
       truncated: !quote || /(…|\.\.\.)$/.test(quote),
       note,
-      color: colorOf(box),
+      color: box && colorOf(box),
       position: Number.isSafeInteger(location) ? location : null,
       offset: name.offset,
     });
@@ -128,9 +131,10 @@ function nameOf(id: string, asin: string): { id: string; offset: number; type: s
   return { id: `${offset}:${type}:${uuid}`, offset: Number(offset), type: type! };
 }
 
-function colorOf(box: Element | null): KindleHighlight['color'] {
-  const name = /\bkp-notebook-highlight-(yellow|blue|pink|orange)\b/.exec(box?.className ?? '')?.[1];
-  return name ? COLORS[name as keyof typeof COLORS] : null;
+function colorOf(box: Element): KindleHighlight['color'] {
+  const name = /\bkp-notebook-highlight-(yellow|blue|pink|orange)\b/.exec(box.className)?.[1];
+  if (!name) throw new PageChanged('a highlight has no color that is known');
+  return COLORS[name as keyof typeof COLORS];
 }
 
 function need(within: ParentNode, selector: string): Element {

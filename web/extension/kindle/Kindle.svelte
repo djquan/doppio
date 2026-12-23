@@ -5,7 +5,7 @@
   import { mayReadKindle } from './control.ts';
   import { tellKindle } from './messages.ts';
   import { notebookOf, SITES, type Site } from './sites.ts';
-  import { kindleProgress, kindleState, type KindleState, type Progress } from './state.ts';
+  import { kindleReading, kindleState, ownerOf, type KindleState, type Progress } from './state.ts';
   import { foundIn, onDay, STOPPED, waitsForPerson } from './words.ts';
 
   let { to }: { to: Connection } = $props();
@@ -19,20 +19,26 @@
   const last = $derived(kindle?.last);
 
   async function look() {
-    [kindle, progress] = await Promise.all([kindleState(to), kindleProgress()]);
+    const [state, reading] = await Promise.all([kindleState(to), kindleReading()]);
+    [kindle, progress] = [state, reading?.progress ?? null];
     ready = true;
   }
   onMount(() => {
     void look();
+    void tellKindle({ kindle: 'opened' });
     chrome.storage.onChanged.addListener(look);
-    return () => chrome.storage.onChanged.removeListener(look);
+    const timer = setInterval(look, 30_000);
+    return () => {
+      chrome.storage.onChanged.removeListener(look);
+      clearInterval(timer);
+    };
   });
 
   async function connect(e: SubmitEvent) {
     e.preventDefault();
     refused = !(await mayReadKindle(site));
     if (refused) return;
-    void tellKindle({ kindle: 'connect', site });
+    void tellKindle({ kindle: 'connect', site, owner: ownerOf(to) });
     heading?.focus();
   }
   async function leave() {
@@ -48,7 +54,7 @@
     {#if kindle}
       <div role="status">
         {#if progress}
-          <p>{progress.title ? `Reading “${progress.title}”, ${progress.read + 1} of ${plural(progress.due, 'book')}.` : 'Looking through your notebook.'}</p>
+          <p>{progress.title ? `Reading “${progress.title}”, ${progress.nth} of ${plural(progress.due, 'book')}.` : 'Looking through your notebook.'}</p>
           <p class="hint">You can close this page. It goes slowly so that it is no burden to Amazon.</p>
         {:else}
           {#if last?.stop}<p class="problem">{STOPPED[last.stop]}</p>{/if}
@@ -58,7 +64,7 @@
             <p>{kindle.syncedAt ? `Last synced ${onDay(kindle.syncedAt)}.` : 'Not synced yet.'}</p>
           {/if}
           {#if last?.hidden}<p class="hint">Amazon does not show the text of {plural(last.hidden, 'highlight')} in the books that were read. Publishers limit how much of a book it hands out, and pictures have no text.</p>{/if}
-          {#if last?.failed.length}<p class="problem">Could not read {last.failed.join(', ')}. The next sync tries again.</p>{/if}
+          {#if last?.failed.length}<p class="problem">Could not read {last.failed.map((book) => book.title).join(', ')}. The next sync tries again.</p>{/if}
           {#if last?.detail}<p class="hint">For whoever repairs it: {last.detail}.</p>{/if}
         {/if}
       </div>

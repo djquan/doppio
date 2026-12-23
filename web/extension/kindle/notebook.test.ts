@@ -33,6 +33,12 @@ describe('the library', () => {
     }
   });
 
+  it('throws when a page with more after it shows no books, or no book has a date', () => {
+    expect(() => readLibrary(page(libraryPage([], 'more', true)), true)).toThrow('shows no books');
+    const undated = libraryPage([MOBY], null, true).replaceAll('kp-notebook-annotated-date', 'new');
+    expect(() => readLibrary(page(undated), true)).toThrow('no book has a date');
+  });
+
   it('is empty for someone without books, which is no error', () => {
     expect(readLibrary(page(libraryPage([], null, true)), true)).toEqual({ books: [], next: null });
   });
@@ -106,11 +112,17 @@ describe('a page that is not as expected', () => {
     ['the locations are gone', 'id="kp-annotation-location"', 'id="new"'],
     ['the rows are gone', 'kp-notebook-row-separator', 'new'],
     ['the boxes are gone', 'kp-notebook-highlight kp', 'new kp'],
+    ['the note is somewhere else', 'id="note"', 'id="new"'],
+    ['the colors have other names', 'kp-notebook-highlight-yellow', 'kp-notebook-highlight-lemon'],
     ['the text is somewhere else', 'id="highlight"', 'id="new"'],
     ['the ids have another form', /a-spacing-base" id="[^"]+"/g, 'a-spacing-base" id="new"'],
     ['it is about another book', 'value="B0MOBY"', 'value="B0OTHER"'],
   ])('throws when %s', (_, from, to) => {
     expect(swap(from, to)).toThrow(PageChanged);
+  });
+
+  it('throws on a kind of row that it does not know', () => {
+    expect(() => notes([{ offset: 1, type: 'DRAWING' }])).toThrow('a row is a DRAWING');
   });
 
   it('throws when a row belongs to another book', () => {

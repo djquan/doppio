@@ -70,7 +70,7 @@ for (const scheme of ['light', 'dark'] as const)
     await page.getByRole('button', { name: 'Connect Kindle' }).waitFor();
     await shot('before');
     await page.getByRole('button', { name: 'Connect Kindle' }).click();
-    await page.getByText('Amazon wants you to sign in again.').waitFor();
+    await page.getByText('Amazon wants you to sign in.').waitFor();
     await shot('sign-in');
     const visit = await ext.context.newPage();
     await visit.goto(NOTEBOOK);

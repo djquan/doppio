@@ -4,7 +4,7 @@
  */
 export interface NoteRow {
   offset: number;
-  type?: 'HIGHLIGHT' | 'NOTE' | 'BOOKMARK';
+  type?: 'HIGHLIGHT' | 'NOTE' | 'BOOKMARK' | 'DRAWING';
   quote?: string;
   note?: string;
   color?: 'yellow' | 'blue' | 'pink' | 'orange';
@@ -59,9 +59,9 @@ export function notesPage(book: NoteBook, rows: NoteRow[], next: string | null, 
   const empty = `<div class="a-row ${rows.length ? 'aok-hidden' : ''}" id="empty-annotations-pane"><p>Would you like to take some notes?</p></div>`;
   if (!first) return paging + list + empty;
   return `<!DOCTYPE html><html class="a-no-js"><body><div id="a-page"><div class="a-section" id="annotation-section"><div class="a-scroller">
-${input('id="kp-notebook-asin"', book.asin)}${paging}
-<div class="a-row a-spacing-base"><h3 class="a-spacing-top-small kp-notebook-metadata">${esc(book.title)}</h3><span id="kp-notebook-annotation-count">${rows.length}</span></div>
-<div class="a-row" id="kp-notebook-annotations">${list}${empty}</div></div></div>
+<div class="a-row a-spacing-base"><h3 class="a-spacing-top-small kp-notebook-metadata">${esc(book.title)}</h3></div>
+<div class="a-row a-spacing-large"><div class="a-column a-span10 kp-notebook-row-separator"><span id="kp-notebook-annotation-count">${rows.length} Highlights | 0 Notes</span>${input('id="kp-notebook-asin"', book.asin)}</div></div>
+<div class="a-row" id="kp-notebook-annotations">${paging}${list}${empty}</div></div></div>
 <div class="a-row aok-hidden" id="kp-notebook-annotations-load-error">Sorry</div></div></body></html>`;
 }
 

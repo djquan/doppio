@@ -1,6 +1,7 @@
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { VERSION } from '../src/replica/db.ts';
 import { startDoppio } from './support/server.ts';
 import type { Page } from '@playwright/test';
 import { expect, installApp, replicaNames, setupThroughTheUi, test } from './support/test.ts';
@@ -75,13 +76,13 @@ async function openWithLaterVersion(page: Page, url: string) {
   const [name] = await replicaNames(page);
   await page.goto(`${url}/icon.svg`);
   await page.evaluate(
-    (name) =>
+    ({ name, version }) =>
       new Promise<void>((ok, fail) => {
-        const req = indexedDB.open(name!, 2);
+        const req = indexedDB.open(name!, version);
         req.onsuccess = () => (req.result.close(), ok());
         req.onerror = () => fail(req.error);
       }),
-    name,
+    { name, version: VERSION + 1 },
   );
   await page.goto(url);
 }

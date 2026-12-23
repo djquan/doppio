@@ -10,4 +10,7 @@ test('the sheet of highlights is closed until it is pulled up', async ({ page, f
   await expect(edit).toBeHidden();
   await grip.click();
   await expect(edit).toBeVisible();
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(edit).toBeHidden();
+  await expect(grip).toBeFocused();
 });

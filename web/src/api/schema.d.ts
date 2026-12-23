@@ -30,7 +30,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Marks documents seen. Ids that are not the caller's are ignored, whoever owns them. */
+        /** Marks documents seen or unseen. Ids that are not the caller's are ignored, whoever owns them. */
         post: operations["markDocumentsSeen"];
         delete?: never;
         options?: never;
@@ -644,6 +644,8 @@ export interface components {
             at: number;
             /** @description At most 1000. Unknown ids are ignored. */
             ids: string[];
+            /** @description `false` marks them unseen. Without it they are marked seen. */
+            seen?: boolean | null;
         };
         OpmlResult: {
             /** Format: int64 */

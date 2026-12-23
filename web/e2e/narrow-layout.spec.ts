@@ -2,21 +2,19 @@ import { expect, signInThroughTheUi, test } from './support/test.ts';
 
 test.use({ viewport: { width: 390, height: 844 } });
 
-test('a long feed name wraps without squeezing its count or its button', async ({ page, fx }) => {
+test('a feed with a long name keeps its buttons on the screen', async ({ page, fx }) => {
+  const sub = [...fx.library.sim.subscriptions.values()].find((s) => s.value.title === 'Bench Notes')!;
+  sub.value = { ...sub.value, title: 'The Electronic Frontier Foundation and Friends' };
   await signInThroughTheUi(page, fx, 'dan');
-  await page.goto(`${fx.url}/#/settings/feeds`);
-  const name = page.getByRole('listitem').filter({ hasText: 'benchnotes' }).getByLabel('Name');
-  await name.fill('The Electronic Frontier Foundation and Friends');
-  await name.blur();
-  await page.goto(`${fx.url}/#/feed`);
-  const group = page.getByRole('region', { name: /Electronic Frontier/ });
-  const lines = (el: Element) => {
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
-  };
-  expect(await group.getByRole('button', { name: 'Mark as read' }).evaluate(lines)).toBe(1);
-  expect(await group.locator('header .n').evaluate(lines)).toBe(1);
+  await page.goto(`${fx.url}/#/feed/${sub.value.id}`);
+  await expect(page.getByRole('heading', { name: /Electronic Frontier/ })).toBeVisible();
+  for (const name of ['Edit feed', 'Mark all as seen', 'Save a link']) {
+    const box = (await page.locator('.head').getByRole('button', { name }).boundingBox())!;
+    expect(box.x, name).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width, name).toBeLessThanOrEqual(390);
+    expect(box.height, name).toBeLessThan(60);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 
 test('the outline of the search box is not cut off by the header', async ({ page, fx }) => {

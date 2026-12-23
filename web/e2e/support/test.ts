@@ -1,4 +1,4 @@
-import { test as base, expect, type Page } from '@playwright/test';
+import { test as base, expect, type Locator, type Page } from '@playwright/test';
 import { startFixture, type Fixture } from './fixture.ts';
 import { startDoppio, type RunningServer } from './server.ts';
 import { PASSWORD } from './api.ts';
@@ -33,6 +33,19 @@ export async function signInThroughTheUi(page: Page, server: { url: string }, us
   await page.getByLabel('Username').fill(username);
   await page.getByLabel('Password').fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
+}
+
+/** Drag a finger sideways over an element, starting in its middle. */
+export async function swipeOver(page: Page, target: Locator, dx: number) {
+  await target.scrollIntoViewIfNeeded();
+  const box = (await target.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  const cdp = await page.context().newCDPSession(page);
+  const at = (type: 'touchStart' | 'touchMove', by: number) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: [{ x: x + by, y }] });
+  await at('touchStart', 0);
+  for (let i = 1; i <= 8; i++) await at('touchMove', (dx * i) / 8);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
 }
 
 export async function replicaNames(page: Page): Promise<string[]> {

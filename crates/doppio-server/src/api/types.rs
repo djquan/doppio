@@ -222,6 +222,8 @@ pub struct PatchDocumentRequest {
 pub struct MarkSeenRequest {
     /// At most 1000. Unknown ids are ignored.
     pub ids: Vec<Uuid>,
+    /// `false` marks them unseen. Without it they are marked seen.
+    pub seen: Option<bool>,
     pub at: Millis,
 }
 

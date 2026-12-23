@@ -107,6 +107,19 @@ export function buildLibrary(): Library {
   return { sim, contents, ids };
 }
 
+/** More unseen articles in a feed, each older than everything that is there. */
+export function addFeedItems(library: Library, feed: string, count: number): void {
+  const { sim, contents } = library;
+  const sub = [...sim.subscriptions.values()].find((s) => s.value.title === feed)!.value;
+  const like = [...sim.documents.values()].find((d) => d.value.subscription_id === sub.id)!.value;
+  for (let i = 1; i <= count; i++) {
+    const id = `01900000-0000-7000-8000-1${String(i).padStart(11, '0')}`;
+    contents.set(id, { content_id: 1, html: `<p>Text of number ${i}.</p>` });
+    const value: Document = { ...like, id, url: `${sub.site_url}/more/${i}`, title: `Number ${i}`, sort_at: like.sort_at - (100 + i) * HOUR };
+    sim.documents.set(id, { value, rev: ++sim.rev, clocks: {} });
+  }
+}
+
 /** One saved article that only sam has. */
 export function samsLibrary(): Library {
   const sim = new SimServer();

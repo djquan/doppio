@@ -87,8 +87,25 @@ for (const scheme of ['light', 'dark'] as const) {
       }
 
       await page.goto(`${fx.url}/#/feed`);
-      await page.getByText('Slow Reader Weekly').first().waitFor();
+      const items = page.getByRole('list', { name: 'Feed', exact: true }).getByRole('listitem');
+      await items.first().waitFor();
       await shot('feed');
+      await items.last().getByRole('button', { name: 'More actions' }).click();
+      await shot('row-menu');
+      await page.keyboard.press('Escape');
+      if (size.touch) {
+        await page.getByRole('button', { name: 'All feeds' }).click();
+        await shot('feed-picker');
+        await page.keyboard.press('Escape');
+      }
+      await items.first().getByRole('link').click();
+      await page.locator('.body p').first().waitFor();
+      await shot('reader-from-feed');
+      await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+      await shot('reader-end');
+      await page.goto(`${fx.url}/#/feed?folder=Reading`);
+      await page.getByRole('heading', { name: 'Reading' }).waitFor();
+      await shot('feed-folder');
 
       await page.goto(`${fx.url}/#/highlights`);
       await page.getByText('Name of the app.').waitFor();
@@ -97,6 +114,12 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.goto(`${fx.url}/#/settings/feeds`);
       await page.getByRole('heading', { name: 'Your feeds' }).waitFor();
       await shot('settings-feeds');
+      await page.getByRole('button', { name: 'Edit Bench Notes' }).click();
+      await shot('feed-editor');
+      await page.keyboard.press('Escape');
+      await page.goto(`${fx.url}/#/settings/reading`);
+      await page.getByText('After you move an article').first().waitFor();
+      await shot('settings-reading');
 
       await page.goto(`${fx.url}/#/read/${fx.library.ids.margins}`);
       await page.locator('mark[data-hid]').first().waitFor();

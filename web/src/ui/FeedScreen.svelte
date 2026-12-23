@@ -1,150 +1,113 @@
 <script lang="ts">
   import type { Document, Subscription } from '../api/types.ts';
   import { live } from '../app/live.svelte.ts';
-  import { plural } from '../lib/format.ts';
-  import { allSubscriptions, listByLocation } from '../replica/queries.ts';
-  import { changeAndSay } from './change.ts';
-  import DocRow from './DocRow.svelte';
+  import { go, hrefFor } from '../app/router.ts';
+  import { app } from '../app/session.svelte.ts';
+  import { allSubscriptions, unseenCounts, type Counts } from '../replica/queries.ts';
+  import DocList from './DocList.svelte';
+  import FeedEditor from './FeedEditor.svelte';
+  import FeedTree from './FeedTree.svelte';
+  import Icon from './Icon.svelte';
+  import Incoming from './Incoming.svelte';
+  import Popup from './Popup.svelte';
   import ScreenHead from './ScreenHead.svelte';
-  import { frozenDocs } from './frozenDocs.svelte.ts';
-  import { listFocus } from './listFocus.svelte.ts';
+  import { queueAt, queueRows } from './queue.svelte.ts';
 
-  let { sub }: { sub?: string } = $props();
+  /** One screen shows one list for its whole life. */
+  let { sub, folder, seen = false }: { sub?: string; folder?: string; seen?: boolean } = $props();
 
-  const SHOWN = 8;
-
-  // Unseen first, then newest. The order is frozen when the screen opens.
-  const members = live(() => 0, async (r) => (await listByLocation(r.db, 'feed')).sort((a, b) => Number(a.seen) - Number(b.seen)), [] as Document[]);
-  const subs = live(() => 0, (r) => allSubscriptions(r.db), [] as Subscription[]);
-  const frozen = frozenDocs(members, () => 0);
-
-  const rows = $derived(frozen.rows.filter((d) => !sub || d.subscription_id === sub));
-  const here = $derived(rows.filter((d) => d.location === 'feed'));
-  let expanded = $state(new Set<string>());
-
-  interface Group { sub: Subscription | null; docs: Document[]; unseen: number }
-  interface Folder { name: string | null; groups: Group[]; unseen: number }
-
-  const folders = $derived.by<Folder[]>(() => {
-    const bySub = new Map<string, Document[]>();
-    const orphans: Document[] = [];
-    for (const d of rows) {
-      if (d.subscription_id) (bySub.get(d.subscription_id) ?? bySub.set(d.subscription_id, []).get(d.subscription_id)!).push(d);
-      else orphans.push(d);
-    }
-    const groups: Group[] = subs.value
-      .filter((s) => !sub || s.id === sub)
-      .map((s) => ({ sub: s, docs: bySub.get(s.id) ?? [], unseen: 0 }))
-      .filter((g) => g.docs.length > 0 || sub)
-      .sort((a, b) => a.sub!.title.localeCompare(b.sub!.title));
-    if (orphans.length) groups.push({ sub: null, docs: orphans, unseen: 0 });
-    for (const g of groups) g.unseen = g.docs.filter((d) => d.location === 'feed' && !d.seen).length;
-    const by = new Map<string | null, Group[]>();
-    for (const g of groups) {
-      const key = g.sub?.folder ?? null;
-      by.set(key, [...(by.get(key) ?? []), g]);
-    }
-    return [...by.entries()]
-      .sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : a.localeCompare(b)))
-      .map(([name, gs]) => ({ name, groups: gs, unseen: gs.reduce((n, g) => n + g.unseen, 0) }));
-  });
-
-  const hasFolders = $derived(folders.some((f) => f.name !== null));
-  const unseenAll = $derived(here.filter((d) => !d.seen).length);
   // svelte-ignore state_referenced_locally
-  const keys = listFocus('feed', () => here.filter((d) => folders.some((f) => f.groups.some((g) => g.docs.includes(d) && (expanded.has(g.sub?.id ?? '') || g.docs.indexOf(d) < SHOWN)))), () => rows);
+  const here = { name: 'feed', sub, folder, seen: seen || undefined } as const;
+  const queue = queueAt(hrefFor(here), 'feed', !!here.seen);
+  const synced = $derived(app.status.ready);
+  const subs = live(() => synced, (r) => allSubscriptions(r.db), [] as Subscription[]);
+  const found = queueRows(
+    () => queue,
+    () => {
+      if (sub) return (d: Document) => d.subscription_id === sub;
+      if (!folder) return () => true;
+      if (!subs.ready) return null;
+      const inside = new Set(subs.value.filter((s) => s.folder === folder).map((s) => s.id));
+      return (d: Document) => !!d.subscription_id && inside.has(d.subscription_id);
+    },
+  );
 
-  function markRead(docs: Document[]) {
-    const ids = docs.filter((d) => d.location === 'feed' && !d.seen).map((d) => d.id);
-    if (!ids.length) return;
-    void changeAndSay((m) => m.setSeen(ids, true), `Marked ${plural(ids.length, 'item')} as read.`, {
-      label: 'Undo',
-      run: () => void changeAndSay((m) => m.setSeen(ids, false)),
-    });
-  }
+  const sources = $derived(new Map(subs.value.map((s) => [s.id, s.title])));
+  const feed = $derived(subs.value.find((s) => s.id === sub));
+  const title = $derived(feed?.title ?? folder ?? 'Feed');
+  const unseen = $derived(found.rows.filter((d) => !d.seen).length);
 
-  function expand(id: string) {
-    expanded = new Set([...expanded, id]);
-  }
-  const title = $derived(sub ? (subs.value.find((s) => s.id === sub)?.title ?? 'Feed') : 'Feed');
+  let list = $state<DocList>();
+  let picking = $state(false);
+  let editing = $state.raw<DOMRect | null>(null);
+  const counts = live(() => picking, async (r, open) => (open ? unseenCounts(r.db) : null), null as Counts | null);
 </script>
 
-<ScreenHead title={title} note={unseenAll ? `${unseenAll} unread` : ''}>
-  {#if unseenAll > 0}
-    <button type="button" class="btn quiet small" onclick={() => markRead(here)}>Mark all as read</button>
+<ScreenHead {title} note={seen ? '' : unseen ? `${unseen} unseen` : ''}>
+  {#if feed}
+    <button type="button" class="btn quiet small" onclick={(e) => (editing = e.currentTarget.getBoundingClientRect())}>Edit feed</button>
   {/if}
+  {#if unseen > 0}
+    <button type="button" class="btn quiet small all" aria-label="Mark all as seen" title="Mark all as seen (Shift+M)" onclick={() => list?.markAll()}><Icon name="checks" size={20} /><span>Mark all as seen</span></button>
+  {/if}
+  {#snippet below()}
+    <nav class="tabs" aria-label="Articles to show">
+      <a href={hrefFor({ ...here, seen: undefined })} aria-current={seen ? undefined : 'page'}>Unseen</a>
+      <a href={hrefFor({ ...here, seen: true })} aria-current={seen ? 'page' : undefined}>Seen</a>
+      <button type="button" class="pick" aria-haspopup="dialog" onclick={() => (picking = true)}>{sub || folder ? 'Change feed' : 'All feeds'}<Icon name="down" size={16} /></button>
+    </nav>
+  {/snippet}
 </ScreenHead>
+<Incoming count={found.incoming} />
 
-{#if frozen.incoming > 0}
-  <button type="button" class="incoming" onclick={() => frozen.refresh()}>{plural(frozen.incoming, 'new item')}. Show</button>
+{#if feed?.problem}<p class="problem">This feed has a problem: {feed.problem}</p>{/if}
+
+{#if found.rows.length}
+  <DocList bind:this={list} {queue} rows={found.rows} label={title} {sources} />
+{:else if !app.status.ready}
+  <p class="empty" role="status">Loading your library.</p>
+{:else if found.ready && subs.ready}
+  <div class="empty">
+    {#if subs.value.length === 0}
+      <p>You are not following any feeds yet. Add a site or a feed address, or import an OPML file from another reader.</p>
+      <p><a class="btn primary" href="#/settings/feeds">Add a feed</a></p>
+    {:else if seen}
+      <p>Nothing here yet. Articles you open or mark as seen come here.</p>
+    {:else}
+      <p>You have seen everything. Doppio checks for new articles about every 30 minutes.</p>
+      <p><a class="btn" href={hrefFor({ ...here, seen: true })}>Show seen articles</a></p>
+    {/if}
+  </div>
 {/if}
 
-{#if sub}<p class="crumb"><a href="#/feed">All feeds</a></p>{/if}
-
-{#each folders as folder (folder.name ?? '')}
-  <section class="folder">
-    {#if hasFolders}
-      <header class="fh">
-        <h2>{folder.name ?? 'No folder'}</h2>
-        {#if folder.unseen}<span class="n num">{folder.unseen} unread</span>{/if}
-      </header>
-    {/if}
-    {#each folder.groups as g (g.sub?.id ?? 'other')}
-      <section class="group" aria-label={g.sub?.title ?? 'Other'}>
-        <header class="gh">
-          <h3>{#if g.sub}<a href={`#/feed/${g.sub.id}`}>{g.sub.title}</a>{:else}Other{/if}</h3>
-          {#if g.unseen}<span class="n num">{g.unseen}</span>{/if}
-          {#if g.unseen}
-            <button type="button" class="btn quiet small mark" onclick={() => markRead(g.docs)}>Mark as read</button>
-          {/if}
-        </header>
-        {#if g.sub?.problem}<p class="problem">This feed has a problem: {g.sub.problem}</p>{/if}
-        {#if g.docs.length}
-          <ul>
-            {#each sub || expanded.has(g.sub?.id ?? '') ? g.docs : g.docs.slice(0, SHOWN) as doc (doc.id)}
-              <DocRow {doc} place="feed" focused={doc.id === keys.focusedId} onmove={(id, to) => keys.relocate(id, to)} onundo={(id) => keys.undo(id)} onfocus={(id) => keys.focus(id)} />
-            {/each}
-          </ul>
-          {#if !sub && !expanded.has(g.sub?.id ?? '') && g.docs.length > SHOWN}
-            <button type="button" class="more" onclick={() => expand(g.sub?.id ?? '')}>Show {g.docs.length - SHOWN} more from {g.sub?.title ?? 'here'}</button>
-          {/if}
-        {:else}
-          <p class="hint quiet">Nothing new. Doppio checks about every 30 minutes.</p>
-        {/if}
-      </section>
-    {/each}
-  </section>
-{:else}
-  {#if members.ready}
-    <div class="empty">
-      {#if subs.value.length === 0}
-        <p>You are not following any feeds yet. Add a site or a feed address in Settings, or import an OPML file from another reader.</p>
-        <p><a class="btn primary" href="#/settings/feeds">Add a feed</a></p>
-      {:else}
-        <p>Nothing new in your feeds. Doppio checks about every 30 minutes.</p>
-      {/if}
+{#if picking}
+  <Popup label="Choose a feed" onclose={() => (picking = false)}>
+    <div class="picker">
+      <a class="option" href="#/feed" aria-current={sub || folder ? undefined : 'page'} onclick={() => (picking = false)}><Icon name="feed" size={20} />All feeds{#if counts.value?.feed}<span class="total num" aria-label="{counts.value.feed} unseen">{counts.value.feed}</span>{/if}</a>
+      <FeedTree subs={subs.value} unseen={counts.value?.bySubscription ?? {}} current={here} onpick={() => (picking = false)} />
+      <hr />
+      <a class="option" href="#/settings/feeds" onclick={() => (picking = false)}><Icon name="settings" size={20} />Add and manage feeds</a>
     </div>
-  {/if}
-{/each}
+  </Popup>
+{/if}
+{#if editing && feed}
+  <FeedEditor {feed} subs={subs.value} from={editing} onclose={() => (editing = null)} onunfollowed={() => go('#/feed', { replace: true })} />
+{/if}
 
 <style>
-  .folder { margin-bottom: 1.2rem; }
-  .fh { display: flex; align-items: baseline; gap: 0.7rem; padding: 0.6rem 1.1rem 0; }
-  .fh h2 { font-size: 0.95rem; font-weight: 700; color: var(--steel); }
-  .group { margin-bottom: 0.6rem; }
-  .gh { display: flex; align-items: center; gap: 0.7rem; padding: 0 0.5rem 0.1rem 1.1rem; border-bottom: 2px solid var(--ink); }
-  .gh h3 { font-size: 1.05rem; font-weight: 700; letter-spacing: -0.005em; }
-  .gh h3 a { text-decoration: none; }
-  .gh h3 a:hover { text-decoration: underline; }
-  .n, .mark { flex: none; white-space: nowrap; }
-  .n { font-size: 0.85rem; color: var(--steel); }
-  .mark { margin-left: auto; }
-  .more { display: block; width: 100%; text-align: left; padding: 0.7rem 1.1rem; min-height: 2.75rem; color: var(--steel); font-weight: 560; border-bottom: 1px solid var(--rule); }
-  .more:hover { color: var(--ink); background: var(--enamel-soft); }
-  .problem { margin: 0.5rem 1.1rem; }
-  .quiet { padding: 0.6rem 1.1rem; }
-  .crumb { padding: 0 1.1rem 0.5rem; font-size: 0.9rem; }
+  .tabs { display: flex; align-items: stretch; gap: 0.2rem; }
+  .tabs a { text-decoration: none; padding: 0 0.9rem; min-height: 2.5rem; display: inline-flex; align-items: center; color: var(--steel); font-weight: 560; border-bottom: 3px solid transparent; }
+  .tabs a:first-child { margin-left: -0.9rem; }
+  .tabs a[aria-current='page'] { color: var(--ink); border-bottom-color: var(--enamel); }
+  .pick { margin-left: auto; display: inline-flex; align-items: center; gap: 0.3rem; padding: 0 0.4rem; font-weight: 560; font-size: 0.9rem; }
+  .all { white-space: nowrap; }
+  .all span { display: none; }
+  .problem { margin: 0.8rem 1.1rem; }
   .empty { padding: 2.5rem 1.1rem; max-width: 30rem; color: var(--steel); display: grid; gap: 1rem; }
   .empty a { text-decoration: none; justify-self: start; }
-  .incoming { display: block; width: 100%; padding: 0.6rem 1.1rem; text-align: left; background: var(--enamel); color: var(--on-enamel); font-weight: 600; min-height: 2.75rem; }
+  .picker { --line: 2.75rem; --fold: 2.75rem; --pad: 0.8rem; }
+  .picker .option { font-weight: 560; }
+  .total { margin-left: auto; font-size: 0.82rem; color: var(--steel); font-weight: 450; }
+  @media (min-width: 560px) { .all span { display: inline; } }
+  @media (min-width: 900px) { .pick { display: none; } }
 </style>

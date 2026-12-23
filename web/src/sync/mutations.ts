@@ -74,14 +74,11 @@ export function createMutations(r: Replica, afterWrite: () => void, now: () => n
     undoMove: (id, was) => run([{ type: 'patchDocument', id, body: { ...was, at: now() } }]),
     setSeen(ids, seen) {
       const at = now();
-      if (seen) {
-        const ops: Op[] = [];
-        for (let i = 0; i < ids.length; i += SEEN_CHUNK) {
-          ops.push({ type: 'markSeen', body: { ids: ids.slice(i, i + SEEN_CHUNK), at } });
-        }
-        return run(ops);
+      const ops: Op[] = [];
+      for (let i = 0; i < ids.length; i += SEEN_CHUNK) {
+        ops.push({ type: 'markSeen', body: { ids: ids.slice(i, i + SEEN_CHUNK), seen, at } });
       }
-      return run(ids.map((id): Op => ({ type: 'patchDocument', id, body: { seen: false, at } })));
+      return run(ops);
     },
     setProgress: (id, progress) => run([{ type: 'patchDocument', id, body: { progress, at: now() } }]),
     async setDocumentTags(id, tags) {

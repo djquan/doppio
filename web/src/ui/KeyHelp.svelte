@@ -23,7 +23,7 @@
       <h3>{SCOPE_TITLES[scope]}</h3>
       <dl>
         {#each BINDINGS.filter((b) => b.scope === scope) as b (b.keys)}
-          <dt>{#each keyLabel(b.keys) as k, i (i)}{#if i > 0} then {/if}<kbd>{k}</kbd>{/each}</dt>
+          <dt>{#each keyLabel(b.keys) as k, i (i)}{#if i > 0} then {/if}<kbd>{k}</kbd>{/each}{#if b.also} or <kbd>{keyLabel(b.also)}</kbd>{/if}</dt>
           <dd>{b.label}</dd>
         {/each}
       </dl>

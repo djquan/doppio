@@ -123,7 +123,12 @@ export class SimServer {
       return this.json(200, { highlights: hs.slice(from, to), next: to < hs.length ? String(to) : null });
     }
     if (method === 'POST' && path === '/documents/seen') {
-      for (const id of body.ids as string[]) this.patchDocument(id, { seen: true, at: body.at });
+      const seen = body.seen ?? true;
+      for (const id of body.ids as string[]) {
+        this.patchDocument(id, { seen, at: body.at });
+        const row = this.documents.get(id);
+        if (row && row.value.seen !== seen) this.bump(row);
+      }
       return this.json(204);
     }
     if ((m = path.match(/^\/documents\/([^/]+)$/))) {

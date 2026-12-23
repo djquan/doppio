@@ -139,14 +139,14 @@ export const OPS: Table = {
     rewrite: (op, from, to) => (op.id === from ? { ...op, id: to } : op),
   },
   markSeen: {
-    label: 'read marks',
+    label: 'seen marks',
     gone404: false,
     answer: 'nothing',
     request: (op) => ({ method: 'POST', path: '/documents/seen', body: op.body }),
     effect(rows, op) {
       for (const id of op.body.ids) {
         const d = rows.documents.get(id);
-        if (d && !d.seen) rows.documents.set(id, { ...d, seen: true });
+        if (d) rows.documents.set(id, { ...d, seen: op.body.seen ?? true });
       }
     },
     touches: (op) => op.body.ids.map(doc),

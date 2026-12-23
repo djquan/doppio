@@ -16,8 +16,8 @@ for (const width of [1280, 1720]) {
     expect(right(row)).toBeCloseTo(right(await box(page, '.head')), 0);
     expect(right(row) - right(await box(page, `${ROW} .when`))).toBeLessThan(24);
     await page.goto(`${fx.url}/#/feed`);
-    await expect(page.locator('.group .row').first()).toBeVisible();
-    expect(right(await box(page, '.group .row'))).toBeCloseTo(right(await box(page, '.head')), 0);
+    await expect(page.getByRole('list', { name: 'Feed', exact: true })).toBeVisible();
+    expect(right(await box(page, ROW))).toBeCloseTo(right(await box(page, '.head')), 0);
   });
 }
 
@@ -33,11 +33,11 @@ test('the actions take the place of the date on hover and on keyboard focus, and
   await row.hover();
   await expect(when).toHaveCSS('opacity', '0');
   await expect(row.locator('.acts')).toHaveCSS('opacity', '1');
-  const icon = (await archive.locator('svg').boundingBox())!;
+  const icon = (await row.getByRole('button', { name: 'More actions' }).locator('svg').boundingBox())!;
   expect(Math.abs(right(icon) - right((await when.boundingBox())!))).toBeLessThan(4);
   expect(await box(page, `${ROW} .open`)).toEqual(before);
 
-  await page.mouse.move(0, 0);
+  await page.reload();
   await expect(when).toHaveCSS('opacity', '1');
   await archive.focus();
   await expect(when).toHaveCSS('opacity', '0');

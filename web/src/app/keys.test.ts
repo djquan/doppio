@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { BINDINGS, createMatcher } from './keys.ts';
+import { BINDINGS, createMatcher, keyLabel, keyOf } from './keys.ts';
 
 describe('the key table', () => {
   it('has no two bindings for the same keys in one scope', () => {
     const seen = new Set<string>();
     for (const b of BINDINGS) {
-      const id = `${b.scope}:${b.keys}`;
-      expect(seen.has(id), id).toBe(false);
-      seen.add(id);
+      for (const key of [b.keys, b.also].filter(Boolean)) {
+        const id = `${b.scope}:${key}`;
+        expect(seen.has(id), id).toBe(false);
+        seen.add(id);
+      }
     }
   });
   it('gives every binding a label for the help screen', () => {
@@ -15,11 +17,28 @@ describe('the key table', () => {
   });
 });
 
+describe('key names', () => {
+  it('goes by Shift, not by Caps Lock', () => {
+    expect(keyOf({ key: 'M', shiftKey: false })).toBe('m');
+    expect(keyOf({ key: 'm', shiftKey: true })).toBe('M');
+    expect(keyOf({ key: 'M', shiftKey: true })).toBe('M');
+    expect(keyOf({ key: '?', shiftKey: true })).toBe('?');
+    expect(keyOf({ key: 'ArrowDown', shiftKey: false })).toBe('ArrowDown');
+  });
+  it('spells out Shift and draws the arrows', () => {
+    expect(keyLabel('M')).toEqual(['Shift+M']);
+    expect(keyLabel('ArrowDown')).toEqual(['↓']);
+    expect(keyLabel('g i')).toEqual(['g', 'i']);
+  });
+});
+
 describe('matcher', () => {
   it('prefers the screen scope over everywhere', () => {
     const m = createMatcher();
     expect((m.press('j', ['list', 'everywhere']) as { label: string }).label).toBe('Next item');
-    expect((m.press('j', ['reader', 'everywhere']) as { label: string }).label).toBe('Next paragraph');
+    expect((m.press('j', ['reader', 'everywhere']) as { label: string }).label).toBe('Next article');
+    expect((m.press('ArrowDown', ['list', 'everywhere']) as { label: string }).label).toBe('Next item');
+    expect((m.press('ArrowDown', ['reader', 'everywhere']) as { label: string }).label).toBe('Next paragraph');
   });
   it('waits after g and then goes', () => {
     const m = createMatcher();
@@ -37,6 +56,6 @@ describe('matcher', () => {
     expect((m.press('l', ['list', 'everywhere']) as { keys: string }).keys).toBe('l');
   });
   it('does nothing for keys it does not know', () => {
-    expect(createMatcher().press('z', ['list', 'everywhere'])).toBeNull();
+    expect(createMatcher().press('x', ['list', 'everywhere'])).toBeNull();
   });
 });

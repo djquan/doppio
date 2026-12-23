@@ -315,15 +315,24 @@ fn write_clocks(tx: &mut WriteTx<'_>, user: &str, id: &str, state: &Clocks) -> R
     Ok(())
 }
 
-/// Marks documents seen. Ids that are not the user's are skipped.
-pub fn mark_seen(tx: &mut WriteTx<'_>, user_id: Uuid, ids: &[Uuid], at: Millis) -> Result<()> {
+/// Marks documents seen or unseen. Ids that are not the user's are skipped.
+/// The answer has no rows, so a document whose mark lost gets a new `rev`. The next sync then
+/// brings the client what the server kept.
+pub fn mark_seen(
+    tx: &mut WriteTx<'_>,
+    user_id: Uuid,
+    ids: &[Uuid],
+    seen: bool,
+    at: Millis,
+) -> Result<()> {
     let user = user_id.to_string();
     for id in ids {
         let id = id.to_string();
         let Some(mut state) = clocks(tx.conn(), &user, &id)? else {
             continue;
         };
-        if last_writer_wins(&mut state.seen, &mut state.seen_at, Some(true), at) {
+        let won = last_writer_wins(&mut state.seen, &mut state.seen_at, Some(seen), at);
+        if won || state.seen != seen {
             write_clocks(tx, &user, &id, &state)?;
         }
     }

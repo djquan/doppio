@@ -9,7 +9,7 @@ test('in landscape the list and the reader keep clear of the notch on both sides
   expect((await link.boundingBox())!.x).toBeGreaterThanOrEqual(59);
   await link.click();
   await expect(page.locator('.body p').first()).toBeVisible();
-  for (const part of ['.top > :first-child', '.top > :last-child', '.title h1', '.body p', '.sheet .label']) {
+  for (const part of ['.top > :first-child', '.top > :last-child', '.title h1', '.body p', '.bar > :first-child', '.bar > :last-child']) {
     const box = (await page.locator(part).first().boundingBox())!;
     expect(box.x, part).toBeGreaterThanOrEqual(59);
     expect(box.x + box.width, part).toBeLessThanOrEqual(844 - 59);

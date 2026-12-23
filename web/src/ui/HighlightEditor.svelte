@@ -8,6 +8,7 @@
   import { toast } from '../app/toasts.ts';
   import { tooLong } from '../lib/limits.ts';
   import { change } from './change.ts';
+  import { pressOutside } from './outside.ts';
   import Icon from './Icon.svelte';
   import { setAside, storeNote } from './noteDraft.ts';
   import TagEditor from './TagEditor.svelte';
@@ -143,11 +144,6 @@
     return { left, top, w };
   });
 
-  function outside(e: PointerEvent): boolean {
-    const box = root!.getBoundingClientRect();
-    return e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom;
-  }
-
   function onkeydown(e: KeyboardEvent) {
     if (e.key !== 'Escape') return;
     e.preventDefault();
@@ -157,7 +153,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<dialog bind:this={root} class={['editor', pos ? 'float' : 'sheet']} aria-label="Edit highlight" {onkeydown} {onclose} oncancel={(e) => (e.preventDefault(), close())} onpointerdown={(e) => e.target === root && outside(e) && close()} style:left={pos ? `${pos.left}px` : null} style:top={pos ? `${pos.top}px` : null} style:width={pos ? `${pos.w}px` : null} style:max-height={pos ? `calc(100dvh - ${pos.top}px - 12px)` : null}>
+<dialog bind:this={root} class={['editor', pos ? 'float' : 'sheet']} aria-label="Edit highlight" {onkeydown} {onclose} oncancel={(e) => (e.preventDefault(), close())} {@attach pressOutside(close)} style:left={pos ? `${pos.left}px` : null} style:top={pos ? `${pos.top}px` : null} style:width={pos ? `${pos.w}px` : null} style:max-height={pos ? `calc(100dvh - ${pos.top}px - 12px)` : null}>
   <blockquote>{highlight.quote.length > 160 ? highlight.quote.slice(0, 160) + '…' : highlight.quote}</blockquote>
   <div class="inks" role="radiogroup" aria-label="Color">
     {#each COLORS as c (c)}

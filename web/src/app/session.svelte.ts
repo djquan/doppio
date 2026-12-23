@@ -6,6 +6,7 @@ import { syncContent, sweepImages, DEFAULT_BUDGET, IMAGE_CACHE } from '../sync/c
 import { createEngine, type Engine, type SyncStatus } from '../sync/engine.ts';
 import { createMutations, type Mutations } from '../sync/mutations.ts';
 import { draftsOf, dropDrafts } from './drafts.ts';
+import { dropFolders, loadFolders } from './folders.ts';
 import {
   askWhoIsSignedIn,
   cachedUser,
@@ -20,6 +21,7 @@ import {
 } from './identity.ts';
 import { go, route } from './router.ts';
 import { offerNote, toast, toasts } from './toasts.ts';
+import { forgetUndo } from './undo.ts';
 
 export type Phase = 'boot' | 'unreachable' | 'setup' | 'login' | 'ready';
 
@@ -56,6 +58,7 @@ async function activate(user: User): Promise<void> {
   if (app.user?.id === user.id && app.phase === 'ready') return;
   await deactivate();
   app.user = user;
+  loadFolders(user.id);
   let replica: Replica;
   try {
     replica = await openUserReplica(user.id, (t) => {
@@ -120,6 +123,7 @@ async function deactivate(): Promise<void> {
   app.engine = app.replica = app.mutations = null;
   app.user = app.trouble = null;
   toasts.set([]);
+  forgetUndo();
 }
 
 function installTriggers(engine: Engine): () => void {
@@ -271,6 +275,7 @@ export async function logout(): Promise<{ serverReached: boolean }> {
   if (user) {
     // Drafts go first. A window that is still open keeps what is being typed in it for the next sign in.
     dropDrafts(user.id);
+    dropFolders(user.id);
     startSignOut(user.id);
   }
   app.engine?.stop();

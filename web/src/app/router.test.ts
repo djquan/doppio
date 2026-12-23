@@ -5,6 +5,8 @@ const samples: Route[] = [
   { name: 'list', place: 'later' },
   { name: 'feed' },
   { name: 'feed', sub: 'abc' },
+  { name: 'feed', sub: 'abc', seen: true },
+  { name: 'feed', folder: 'Art & craft', seen: true },
   { name: 'read', id: 'x1', highlight: 'h1' },
   { name: 'highlights', tag: 'to read' },
   { name: 'search', q: 'a b&c' },
@@ -14,9 +16,7 @@ const samples: Route[] = [
 
 describe('routes', () => {
   it.each(samples)('round trips %j', (r) => {
-    expect(parseRoute(hrefFor(r))).toEqual(
-      r.name === 'feed' && !r.sub ? { name: 'feed', sub: undefined } : r.name === 'read' ? expect.objectContaining(r) : r,
-    );
+    expect(parseRoute(hrefFor(r))).toEqual(r);
   });
   it('opens a screen for an address with a stray percent sign', () => {
     expect(parseRoute('#/%')).toEqual({ name: 'list', place: 'inbox' });

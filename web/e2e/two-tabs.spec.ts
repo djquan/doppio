@@ -14,7 +14,8 @@ async function signInAs(page: Page, username: string) {
 async function archiveFirst(page: Page) {
   await page.getByRole('listitem').filter({ hasText: FIRST }).hover();
   await page.getByRole('listitem').filter({ hasText: FIRST }).getByRole('button', { name: 'Archive' }).click();
-  await expect(page.getByText(`Archived: ${FIRST}`)).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Archived.' })).toBeVisible();
+  await expect(page.getByRole('link', { name: FIRST })).toHaveCount(0);
 }
 
 async function signOutThroughTheUi(page: Page, url: string) {

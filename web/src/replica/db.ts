@@ -8,8 +8,6 @@ export interface OutboxEntry {
   /** Bumped when a later edit is folded into this entry, so an in-flight send does not delete it. */
   rev: number;
   queuedAt: number;
-  /** Articles to read again after this is sent, because it may have lost for them. */
-  reread?: string[];
   /**
    * Set when this makes a highlight that the server had before, in case it answers that the highlight
    * was deleted. `stays` accepts that. `returns` makes it under a new id, because a note was typed since.
@@ -62,7 +60,7 @@ const SLOW_MS = 8000;
  * that the last version ignored, or queues a new kind of request. Upgrading reads the whole library
  * again. An app that is older than the copy then leaves it alone.
  */
-const VERSION = 1;
+export const VERSION = 2;
 
 /** Every version has to let go when a later one wants to upgrade, or that one never opens. */
 export async function openReplica(userId: string, onTrouble: (t: Trouble) => void = () => {}, version = VERSION): Promise<Db> {

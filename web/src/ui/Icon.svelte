@@ -1,7 +1,7 @@
 <script lang="ts">
   export type IconName =
     | 'inbox' | 'later' | 'archive' | 'feed' | 'highlights' | 'search' | 'settings'
-    | 'plus' | 'check' | 'more' | 'close' | 'back' | 'note' | 'copy' | 'trash' | 'up' | 'open' | 'tag';
+    | 'plus' | 'check' | 'more' | 'close' | 'checks' | 'back' | 'next' | 'note' | 'copy' | 'trash' | 'up' | 'down' | 'unseen' | 'open' | 'tag';
 
   let { name, size = 22 }: { name: IconName; size?: number } = $props();
 
@@ -18,10 +18,14 @@
     more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
     close: 'm6 6 12 12M18 6 6 18',
     back: 'm14.5 5-7 7 7 7',
+    checks: 'm2.5 12.5 4.5 4.5 8.5-9.5M12 17l9.5-9.5',
+    next: 'm9.5 5 7 7-7 7',
     note: 'M5 4.5h14v11H12l-4 4v-4H5ZM8.5 9h7M8.5 12h4',
     copy: 'M8.5 8.5h11v11h-11ZM15.5 8.5v-4h-11v11h4',
     trash: 'M5 7h14M9.5 7V4.5h5V7M7 7l.8 12.5h8.4L17 7M10.5 10.5v6M13.5 10.5v6',
     up: 'm6 14.5 6-6 6 6',
+    down: 'm6 9.5 6 6 6-6',
+    unseen: 'M12 16.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Z',
     open: 'M13.5 4.5h6v6M19.5 4.5l-8 8M17 14v5.5H4.5V7H10',
     tag: 'M4.5 12.2V4.5h7.7l7.3 7.3-7.7 7.7ZM8.5 8.5h.01',
   };

@@ -30,7 +30,7 @@ test('archiving from the reader stays on the article when it could not be stored
   await row(page).getByRole('link', { name: FIRST }).click();
   await expect(page.locator('.body p').first()).toBeVisible();
   await fillTheDisk(page);
-  await page.getByRole('button', { name: 'Archive', exact: true }).click();
+  await page.getByRole('button', { name: 'Archive', exact: true }).first().click();
   await expect(failure(page)).toBeVisible();
   await expect(page.getByRole('heading', { name: FIRST })).toBeVisible();
 });

@@ -4,10 +4,12 @@ export interface Reading {
   theme: 'system' | 'light' | 'dark';
   size: 's' | 'm' | 'l' | 'xl';
   width: 'narrow' | 'normal' | 'wide';
+  /** Where to go after moving the article that is open. */
+  after: 'list' | 'next';
 }
 
 const KEY = 'doppio.reading';
-const defaults: Reading = { theme: 'system', size: 'm', width: 'normal' };
+const defaults: Reading = { theme: 'system', size: 'm', width: 'normal', after: 'list' };
 
 function load(): Reading {
   try {

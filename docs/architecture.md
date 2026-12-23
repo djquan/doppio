@@ -65,7 +65,7 @@ Each user has a counter, `users.rev`. A write to a synced row increments it and 
 
 - `GET /sync?cursor=N` returns the rows with `rev > N` in order, deletions as tombstones, and the next cursor. Cursor 0 is a full bootstrap and skips tombstones.
 - Clients make ids (UUIDv7), and creates are `PUT /{collection}/{id}`. Repeating any write gives the same result.
-- A patch carries `at`, the time the person acted. Each field group keeps the time of its last change (a document's location, seen, progress and tags; a highlight's note, color and tags), and an older `at` loses. A phone that reconnects cannot undo what was done later on a laptop. The server clamps an `at` in the future to now. A change that loses is still a 200, with the row the server kept and no new `rev`, so the client puts the answered row into its replica. `POST /documents/seen` answers without rows, so the client reads an article again if it changed while the mark waited.
+- A patch carries `at`, the time the person acted. Each field group keeps the time of its last change (a document's location, seen, progress and tags; a highlight's note, color and tags), and an older `at` loses. A phone that reconnects cannot undo what was done later on a laptop. The server clamps an `at` in the future to now. A change that loses is still a 200, with the row the server kept and no new `rev`, so the client puts the answered row into its replica. `POST /documents/seen` answers without rows. An article whose mark lost gets a new `rev` instead, so the next sync brings it.
 - A note does not go by the clock. The patch carries `note_was`, the text the edit started from, and the server merges in its transaction. If the stored note is still that text, the new one replaces it. If it is not, both were written apart, and the server keeps both, the stored one first, with a blank line between them. A repeated request adds nothing, and a later edit replaces only its own part. Clearing a note does not remove what someone else wrote. A merged note may be longer than one edit may be, and nothing is cut. The client applies the same rule to what it shows (`mergeNote` in `web/src/lib/notes.ts`, `merge_note` on the server, with the same test cases). A patch without `note_was` goes by the clock.
 - A client keeps a replica in IndexedDB and an ordered outbox of plain API requests. It changes the replica and appends to the outbox in one transaction. What it shows is the server's state with the pending requests applied again on top. The sync cursor is written only in the transaction that writes the rows it stands for.
 - Only Doppio's own answer counts. An error has `error.code`, and a success is a 204 or the JSON the request asks for. Anything else, such as a page from a proxy or a hotel network, means the server is unreachable: the client keeps everything and tries again.
@@ -131,7 +131,7 @@ All paths are under `/api/v1`. Times are integer milliseconds since the Unix epo
 | `GET`, `PATCH`, `DELETE /documents/{id}` | One document |
 | `GET /documents/{id}/content` | Sanitized HTML and its `content_id` |
 | `POST /documents/{id}/refetch` | Try extraction again |
-| `POST /documents/seen` | Mark up to 1000 ids seen |
+| `POST /documents/seen` | Mark up to 1000 ids seen, or unseen with `seen: false` |
 | `GET /highlights` | List, newest first, with filters |
 | `PUT`, `PATCH`, `DELETE /highlights/{id}` | One highlight |
 | `POST /subscriptions/discover` | Feeds found at a URL |

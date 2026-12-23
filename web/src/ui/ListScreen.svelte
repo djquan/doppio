@@ -1,73 +1,51 @@
 <script lang="ts">
-  import type { Document } from '../api/types.ts';
-  import { live } from '../app/live.svelte.ts';
-  import { app } from '../app/session.svelte.ts';
   import { openSave } from '../app/dialogs.ts';
+  import { hrefFor, type Place } from '../app/router.ts';
+  import { app } from '../app/session.svelte.ts';
   import { plural } from '../lib/format.ts';
-  import { listByLocation } from '../replica/queries.ts';
-  import DocRow from './DocRow.svelte';
+  import DocList from './DocList.svelte';
+  import Incoming from './Incoming.svelte';
   import ScreenHead from './ScreenHead.svelte';
-  import { frozenDocs } from './frozenDocs.svelte.ts';
-  import { listFocus } from './listFocus.svelte.ts';
+  import { queueAt, queueRows } from './queue.svelte.ts';
 
-  let { place }: { place: 'inbox' | 'later' | 'archive' } = $props();
+  /** One screen shows one place for its whole life. */
+  let { place }: { place: Place } = $props();
 
   const titles = { inbox: 'Inbox', later: 'Later', archive: 'Archive' } as const;
   // svelte-ignore state_referenced_locally
-  const members = live(() => place, (r, p) => listByLocation(r.db, p), [] as Document[]);
-  const frozen = frozenDocs(members, () => place);
-  const rows = $derived(frozen.rows);
-  const unseenHere = $derived(rows.filter((d) => d.location === place && !d.seen).length);
-
-  const live_rows = $derived(rows.filter((d) => d.location === place));
-  // svelte-ignore state_referenced_locally
-  const keys = listFocus(place, () => live_rows, () => rows);
+  const queue = queueAt(hrefFor({ name: 'list', place }), place);
+  const all = () => true;
+  const found = queueRows(() => queue, () => all);
+  const unseen = $derived(found.rows.filter((d) => !d.seen).length);
 
   const empty = {
-    inbox: 'Nothing in your inbox. Paste a link anywhere to save it, or follow a feed in Settings.',
-    later: 'Nothing saved for later. Press L on an article, or use the clock button on a row.',
-    archive: 'Nothing archived yet. Press E on an article to archive it.',
+    inbox: 'Nothing in your inbox. Paste a link anywhere to save it, or follow a feed.',
+    later: 'Nothing saved for later. Press L on an article, or swipe it to the right.',
+    archive: 'Nothing archived yet. Press E on an article to archive it, or swipe it to the left.',
   } as const;
 </script>
 
-<ScreenHead title={titles[place]} note={rows.length ? (unseenHere ? `${unseenHere} unread` : plural(live_rows.length, 'item')) : ''} />
+<ScreenHead title={titles[place]} note={unseen ? `${unseen} unseen` : found.rows.length ? plural(found.rows.length, 'item') : ''} />
+<Incoming count={found.incoming} />
 
-{#if frozen.incoming > 0}
-  <button type="button" class="incoming" onclick={() => frozen.refresh()}>{plural(frozen.incoming, 'new item')}. Show</button>
-{/if}
-
-{#if rows.length}
-  <ul class="list" aria-label={titles[place]}>
-    {#each rows as doc (doc.id)}
-      <DocRow
-        {doc}
-        {place}
-        focused={doc.id === keys.focusedId}
-        onmove={(id, to) => keys.relocate(id, to)}
-        onundo={(id) => keys.undo(id)}
-        onfocus={(id) => keys.focus(id)}
-      />
-    {/each}
-  </ul>
-{:else if members.ready}
-  {#if !app.status.ready}
-    <p class="empty" role="status">Loading your library.</p>
-  {:else}
-    <div class="empty">
-      <p>{empty[place]}</p>
-      {#if place === 'inbox'}
-        <p class="acts">
-          <button type="button" class="btn primary" onclick={() => openSave()}>Save a link</button>
-          <a class="btn" href="#/settings/feeds">Add a feed</a>
-        </p>
-      {/if}
-    </div>
-  {/if}
+{#if found.rows.length}
+  <DocList {queue} rows={found.rows} label={titles[place]} />
+{:else if !app.status.ready}
+  <p class="empty" role="status">Loading your library.</p>
+{:else if found.ready}
+  <div class="empty">
+    <p>{empty[place]}</p>
+    {#if place === 'inbox'}
+      <p class="acts">
+        <button type="button" class="btn primary" onclick={() => openSave()}>Save a link</button>
+        <a class="btn" href="#/settings/feeds">Add a feed</a>
+      </p>
+    {/if}
+  </div>
 {/if}
 
 <style>
   .empty { padding: 2.5rem 1.1rem; max-width: 30rem; color: var(--steel); display: grid; gap: 1rem; }
   .acts { display: flex; gap: 0.6rem; flex-wrap: wrap; }
   .acts a { text-decoration: none; }
-  .incoming { display: block; width: 100%; padding: 0.6rem 1.1rem; text-align: left; background: var(--enamel); color: var(--on-enamel); font-weight: 600; min-height: 2.75rem; }
 </style>

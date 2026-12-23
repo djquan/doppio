@@ -56,9 +56,10 @@ test('a feed name that is too long says so and stays in the field', async ({ pag
   await signInThroughTheUi(page, fx, 'dan');
   await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
   await page.goto(`${fx.url}/#/settings/feeds`);
-  const name = page.getByRole('listitem').filter({ hasText: 'longpour' }).getByLabel('Name');
+  await page.getByRole('button', { name: 'Edit The Long Pour' }).click();
+  const name = page.getByLabel('Name');
   await name.fill('n'.repeat(201));
-  await name.blur();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('alert')).toHaveText('A feed name can have at most 200 characters. This one has 201.');
   await expect(name).toHaveValue('n'.repeat(201));
   expect(fx.library.sim.requests.filter((r) => r.startsWith('PATCH'))).toEqual([]);

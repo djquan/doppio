@@ -45,12 +45,12 @@ test('J then Enter opens the next article, also after a place in the menu was cl
   await expect(page.getByRole('heading', { name: FIRST })).toBeVisible();
 });
 
-test('J in an article moves focus to the paragraph, so a screen reader reads it', async ({ page, fx }) => {
+test('the down arrow in an article moves focus to the paragraph, so a screen reader reads it', async ({ page, fx }) => {
   await signInThroughTheUi(page, fx, 'dan');
   await row(page).getByRole('link', { name: FIRST }).click();
   await expect(page.locator('.body p').first()).toBeVisible();
-  await page.keyboard.press('j');
-  await page.keyboard.press('j');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
   await expect(page.locator('[data-focused-block]')).toBeFocused();
 });
 

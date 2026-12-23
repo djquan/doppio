@@ -322,7 +322,7 @@ async fn refetch_document(
     Ok((StatusCode::ACCEPTED, Json(document)))
 }
 
-/// Marks documents seen. Ids that are not the caller's are ignored, whoever owns them.
+/// Marks documents seen or unseen. Ids that are not the caller's are ignored, whoever owns them.
 #[utoipa::path(
     post, path = "/documents/seen", operation_id = "markDocumentsSeen", tag = "documents",
     security(("cookie" = []), ("bearer" = [])),
@@ -338,8 +338,9 @@ async fn mark_seen(
         return Err(Error::invalid("at most 1000 ids"));
     }
     let (user, at) = (auth.user.id, validate::clamp_at(request.at));
+    let seen = request.seen.unwrap_or(true);
     app.store
-        .write(move |tx| store::mark_seen(tx, user, &request.ids, at))
+        .write(move |tx| store::mark_seen(tx, user, &request.ids, seen, at))
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

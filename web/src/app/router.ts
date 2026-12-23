@@ -8,7 +8,8 @@ export type Route =
   | { name: 'setup' }
   | { name: 'join'; code: string }
   | { name: 'list'; place: Place }
-  | { name: 'feed'; sub?: string }
+  /** One feed, one folder or all of them, and the unseen articles unless `seen` is set. */
+  | { name: 'feed'; sub?: string; folder?: string; seen?: true }
   | { name: 'read'; id: string; highlight?: string }
   | { name: 'highlights'; tag?: string }
   | { name: 'search'; q: string }
@@ -42,7 +43,7 @@ export function parseRoute(hash: string): Route {
     case 'join':
       return { name: 'join', code: b ?? '' };
     case 'feed':
-      return { name: 'feed', sub: b };
+      return { name: 'feed', sub: b, folder: b ? undefined : (q.get('folder') ?? undefined), seen: q.get('tab') === 'seen' || undefined };
     case 'read':
       return b ? { name: 'read', id: b, highlight: q.get('h') ?? undefined } : { name: 'list', place: 'inbox' };
     case 'highlights':
@@ -66,8 +67,10 @@ export function hrefFor(route: Route): string {
       return route.code ? `#/join/${enc(route.code)}` : '#/join';
     case 'list':
       return `#/${route.place}`;
-    case 'feed':
-      return route.sub ? `#/feed/${enc(route.sub)}` : '#/feed';
+    case 'feed': {
+      const query = [route.folder && `folder=${enc(route.folder)}`, route.seen && 'tab=seen'].filter(Boolean).join('&');
+      return `#/feed${route.sub ? `/${enc(route.sub)}` : ''}${query && `?${query}`}`;
+    }
     case 'read':
       return `#/read/${enc(route.id)}${route.highlight ? `?h=${enc(route.highlight)}` : ''}`;
     case 'highlights':
@@ -81,24 +84,43 @@ export function hrefFor(route: Route): string {
 
 export const route = store<Route>(parseRoute(typeof location === 'undefined' ? '' : location.hash));
 
-/** How many screens the person has opened in this tab, so "back" knows whether there is somewhere to go. */
-let opened = 0;
-export const canGoBack = () => opened > 0;
+/** What a history entry remembers, also after a reload. */
+interface Entry {
+  /** How many screens lie behind this one. */
+  depth: number;
+  /** The list on this screen, or the one its article was opened from. */
+  list?: string;
+}
+const entry = () => history.state as Entry | null;
+
+let depth = 0;
+export const canGoBack = () => depth > 0;
+export const listHere = () => entry()?.list;
+export function setListHere(list: string): void {
+  if (listHere() !== list) history.replaceState({ depth, list } satisfies Entry, '');
+}
+
+function arrive(first = false): void {
+  const known = entry();
+  const to = parseRoute(location.hash);
+  // One address per screen, so that a link to the screen on show does not add another entry.
+  const href = hrefFor(to);
+  depth = known?.depth ?? (first ? 0 : depth + 1);
+  if (!known || location.hash !== href) history.replaceState({ ...known, depth } satisfies Entry, '', href);
+  route.set(to);
+}
 
 export function go(href: string, opts: { replace?: boolean } = {}): void {
   const target = href.startsWith('#') ? href : `#${href}`;
   if (location.hash === target) return;
-  if (opts.replace) history.replaceState(null, '', target);
-  else {
-    opened += 1;
-    location.hash = target;
-  }
-  route.set(parseRoute(location.hash));
+  if (opts.replace) history.replaceState(history.state, '', target);
+  else location.hash = target;
+  arrive();
 }
 
 export function startRouter(): () => void {
-  const on = () => route.set(parseRoute(location.hash));
+  const on = () => arrive();
   addEventListener('hashchange', on);
-  on();
+  arrive(true);
   return () => removeEventListener('hashchange', on);
 }

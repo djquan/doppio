@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Scope } from '../replica/events.ts';
 import { findDocument } from '../replica/queries.ts';
-import { openReplica } from '../replica/db.ts';
+import { openReplica, VERSION } from '../replica/db.ts';
 import { closeReplica, openUserReplica } from '../replica/replica.ts';
 import { makeDoc } from '../testing/factories.ts';
 import { serve } from '../testing/http-server.ts';
@@ -51,7 +51,7 @@ describe('the engine', () => {
     await c.m.moveDocument('d1', 'later');
     c.engine.stop();
     closeReplica(c.r);
-    const updated = await openReplica(c.r.userId, () => {}, 2);
+    const updated = await openReplica(c.r.userId, () => {}, VERSION + 1);
     expect(await updated.get('meta', 'cursor')).toBe(0);
     expect(await updated.count('outbox')).toBe(1);
     expect((await updated.get('documents', 'd1'))!.location).toBe('later');
@@ -801,6 +801,41 @@ describe('a change that loses to a later one', () => {
     expect(await c.r.db.get('documents', 'd1')).toMatchObject({ seen: true, tags: ['x'] });
     server.fault = () => 'none';
     await c.engine.cycle({ force: true });
+    expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+  });
+
+  it('shows an article as read when a mark as unread was older than the one elsewhere', async () => {
+    const server = new SimServer();
+    server.external.saveDocument('d1', 'https://a.test/1');
+    const behind = await connect(server, () => server.now - 50);
+    server.now += 100;
+    server.external.patchDocument('d1', { seen: true });
+    server.now += 10;
+    await behind.engine.cycle({ force: true });
+    await behind.m.setSeen(['d1'], false);
+    expect((await behind.r.db.get('documents', 'd1'))!.seen).toBe(false);
+    await behind.engine.cycle({ force: true });
+    expect((await behind.r.db.get('documents', 'd1'))!.seen).toBe(true);
+    expect(await replicaSnapshot(behind.r)).toEqual(server.snapshot());
+  });
+
+  it('takes back a mark on many articles without reading each of them again', async () => {
+    const server = new SimServer();
+    const ids = Array.from({ length: 300 }, (_, i) => `d${i}`);
+    for (const id of ids) server.external.saveDocument(id, `https://a.test/${id}`);
+    const c = await connect(server);
+    await c.engine.cycle({ force: true });
+    await c.m.setSeen(ids, true);
+    server.inFlight = async (req) => {
+      if (req.path !== '/sync') return;
+      server.inFlight = () => {};
+      await c.m.setSeen(ids, false);
+    };
+    server.requests.length = 0;
+    await c.engine.cycle({ force: true });
+    await c.engine.cycle({ force: true });
+    expect(server.requests.filter((r) => r !== 'GET /sync')).toEqual(['POST /documents/seen', 'POST /documents/seen']);
+    expect([...server.documents.values()].filter((d) => d.value.seen)).toEqual([]);
     expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
   });
 });

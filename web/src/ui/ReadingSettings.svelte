@@ -8,6 +8,7 @@
   const themes: [Reading['theme'], string][] = [['system', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']];
   const sizes: [Reading['size'], string][] = [['s', 'Small'], ['m', 'Medium'], ['l', 'Large'], ['xl', 'Extra large']];
   const widths: [Reading['width'], string][] = [['narrow', 'Narrow'], ['normal', 'Normal'], ['wide', 'Wide']];
+  const afters: [Reading['after'], string][] = [['list', 'Go back to the list'], ['next', 'Open the next article']];
   const budgets = [50, 100, 200, 500];
 
   // svelte-ignore state_referenced_locally
@@ -55,6 +56,16 @@
 </section>
 
 <section>
+  <h2>After you move an article</h2>
+  <div class="choices" role="radiogroup" aria-label="After you move an article">
+    {#each afters as [v, label] (v)}
+      <button type="button" role="radio" aria-checked={prefs.current.after === v} onclick={() => setReading({ after: v })}>{label}</button>
+    {/each}
+  </div>
+  <p class="hint">This is about archiving an article, or moving it to your inbox or to later, while it is open. J and K always go to the next and the previous article. On a phone, swipe the bar at the bottom.</p>
+</section>
+
+<section>
   <h2>Offline</h2>
   <label class="field">
     <span>Articles kept on this device</span>
@@ -62,7 +73,7 @@
       {#each budgets as b (b)}<option value={b}>{b}</option>{/each}
     </select>
   </label>
-  <p class="hint">Doppio keeps your later list, your inbox and the newest unread feed items, with their images. Articles with a highlight waiting to be sent are never removed.</p>
+  <p class="hint">Doppio keeps your later list, your inbox and the newest unseen feed items, with their images. Articles with a highlight waiting to be sent are never removed.</p>
   <p class="hint num">{stored} {stored === 1 ? 'article is' : 'articles are'} stored now.
     {#if persisted === false}The browser may clear this storage when space runs low. Installing Doppio to your home screen usually prevents that.{/if}
   </p>

@@ -2,39 +2,55 @@
   import type { Document, Location } from '../api/types.ts';
   import { age, host } from '../lib/format.ts';
   import Icon, { type IconName } from './Icon.svelte';
+  import { swipe } from './swipe.ts';
 
   interface Props {
     doc: Document;
-    /** The place this list shows. A document that is no longer there is shown as moved. */
-    place: Location;
+    /** What to name as the origin, when it is not the site. */
+    source?: string;
     focused?: boolean;
-    onmove: (id: string, to: Location) => void;
-    onundo: (id: string) => void;
-    onfocus?: (id: string) => void;
+    onmove: (to: Location) => void;
+    onseen: () => void;
+    onmenu: (from: DOMRect) => void;
+    onpoint: () => void;
+    onfocus: () => void;
   }
-  let { doc, place, focused = false, onmove, onundo, onfocus }: Props = $props();
+  let { doc, source, focused = false, onmove, onseen, onmenu, onpoint, onfocus }: Props = $props();
 
-  const moved = $derived(doc.location !== place);
-  const labels: Record<Location, string> = { inbox: 'Moved to inbox', later: 'Saved for later', archive: 'Archived', feed: 'Moved to feed' };
-  const targets: Record<Location, { to: Location; icon: IconName; label: string }[]> = {
-    inbox: [{ to: 'later', icon: 'later', label: 'Read later' }, { to: 'archive', icon: 'archive', label: 'Archive' }],
-    feed: [{ to: 'later', icon: 'later', label: 'Read later' }, { to: 'archive', icon: 'archive', label: 'Archive' }],
-    later: [{ to: 'inbox', icon: 'inbox', label: 'Move to inbox' }, { to: 'archive', icon: 'archive', label: 'Archive' }],
-    archive: [{ to: 'inbox', icon: 'inbox', label: 'Move to inbox' }, { to: 'later', icon: 'later', label: 'Read later' }],
-  };
-  const site = $derived(doc.site_name || host(doc.url));
+  interface Action { icon: IconName; label: string; key: string; run: () => void }
+  const later: Action = { icon: 'later', label: 'Read later', key: 'L', run: () => onmove('later') };
+  const inbox: Action = { icon: 'inbox', label: 'Move to inbox', key: 'I', run: () => onmove('inbox') };
+  const archive: Action = { icon: 'archive', label: 'Archive', key: 'E', run: () => onmove('archive') };
+  const mark: Action = $derived({ icon: doc.seen ? 'unseen' : 'check', label: doc.seen ? 'Mark as unseen' : 'Mark as seen', key: 'M', run: onseen });
+
+  /** The first is also on phones, and is what a swipe to the left does. The second is a swipe to the right. */
+  const actions = $derived(
+    { inbox: [archive, later], later: [archive, inbox], archive: [inbox, later], feed: [mark, later, archive] }[doc.location],
+  );
+
+  const site = $derived(source || doc.site_name || host(doc.url));
   const partial = $derived(doc.progress > 0.02 && doc.progress < 0.97);
+
+  const ENOUGH = 84;
+  let dx = $state(0);
+  const pulled = $derived(dx < 0 ? actions[0] : dx > 0 ? actions[1] : undefined);
+  const swiping = swipe({
+    move: (by) => (dx = by),
+    end(by) {
+      const action = Math.abs(by) >= ENOUGH ? pulled : undefined;
+      dx = 0;
+      action?.run();
+    },
+  });
 </script>
 
-{#if moved}
-  <li class="row gone" data-id={doc.id}>
-    <span class="msg" role="status">{labels[doc.location]}: <span class="t">{doc.title}</span></span>
-    <button type="button" class="btn quiet small" onclick={() => onundo(doc.id)}>Undo</button>
-  </li>
-{:else}
-  <li class={["row", !doc.seen && "unseen", focused && "focused"]} data-id={doc.id}>
-    <a class="open" href={`#/read/${doc.id}`} onfocus={() => onfocus?.(doc.id)}>
-      {#if !doc.seen}<span class="sr">Unread. </span>{/if}<span class="title">{doc.title}</span>
+<li class={['row', !doc.seen && 'unseen', focused && 'focused']} data-id={doc.id} onpointermove={(e) => e.pointerType === 'mouse' && (e.movementX || e.movementY) && !focused && onpoint()} {@attach swiping}>
+  {#if pulled}
+    <span class={['under', dx < 0 ? 'left' : 'right', Math.abs(dx) >= ENOUGH && 'enough']} aria-hidden="true"><Icon name={pulled.icon} />{pulled.label}</span>
+  {/if}
+  <div class="face" style:transform={dx ? `translateX(${dx}px)` : null}>
+    <a class="open" href={`#/read/${doc.id}`} {onfocus}>
+      {#if !doc.seen}<span class="sr">Unseen. </span>{/if}<span class="title">{doc.title}</span>
       {#if doc.excerpt}<span class="excerpt">{doc.excerpt}</span>{/if}
     </a>
     <span class="meta">
@@ -43,21 +59,26 @@
       <span class="when num">{age(doc.sort_at)}</span>
     </span>
     <span class="acts">
-      {#each targets[place] as t (t.to)}
-        <button type="button" class="act" aria-label={t.label} title={t.label} onclick={() => onmove(doc.id, t.to)}><Icon name={t.icon} size={20} /></button>
+      {#each actions as a, i (a.key)}
+        <button type="button" class={['act', i > 0 && 'roomy']} aria-label={a.label} title={`${a.label} (${a.key})`} onclick={a.run}><Icon name={a.icon} size={20} /></button>
       {/each}
+      <button type="button" class="act" aria-label="More actions" aria-haspopup="dialog" title="More actions" onclick={(e) => onmenu(e.currentTarget.getBoundingClientRect())}><Icon name="more" size={20} /></button>
     </span>
     {#if partial}<span class="progress" aria-hidden="true"><i style:width="{Math.round(doc.progress * 100)}%"></i></span>{/if}
-  </li>
-{/if}
+  </div>
+</li>
 
 <style>
-  .row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'open acts' 'meta acts'; align-items: center; column-gap: 0.5rem; padding: 0.55rem 0.5rem 0.55rem 1.1rem; border-bottom: 1px solid var(--rule); }
-  .row.unseen::before { content: ''; position: absolute; left: 0.4rem; top: 1.05rem; width: 0.4rem; height: 0.4rem; background: var(--enamel); border-radius: 1px; }
-  .row.focused { background: var(--enamel-soft); box-shadow: inset 3px 0 0 var(--enamel); }
+  .row { position: relative; overflow: hidden; border-bottom: 1px solid var(--rule); touch-action: pan-y; scroll-margin: 8rem 0 6rem; }
+  .face { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'open acts' 'meta acts'; align-items: center; column-gap: 0.5rem; padding: 0.55rem 0.3rem 0.55rem 1.1rem; background: var(--ground); }
+  .unseen .face::before { content: ''; position: absolute; left: 0.4rem; top: 1.05rem; width: 0.4rem; height: 0.4rem; background: var(--enamel); border-radius: 1px; }
+  .under { position: absolute; inset: 0; display: flex; align-items: center; gap: 0.6rem; padding: 0 1.2rem; font-weight: 600; background: var(--enamel-soft); color: var(--steel); }
+  .under.left { justify-content: end; }
+  .under.enough { background: var(--enamel); color: var(--on-enamel); }
   .open { grid-area: open; text-decoration: none; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 450; line-height: 1.3; }
   .open::after { content: ''; position: absolute; inset: 0; }
-  .unseen .title { font-weight: 650; }
+  .title { color: var(--steel); }
+  .unseen .title { font-weight: 650; color: var(--ink); }
   .excerpt { display: none; }
   .meta { grid-area: meta; display: flex; gap: 0.9rem; font-size: 0.82rem; color: var(--steel); min-width: 0; }
   .site { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -65,31 +86,37 @@
   .acts { grid-area: acts; display: flex; position: relative; z-index: 1; }
   .act { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; color: var(--steel); border-radius: 0.45rem; }
   .act:hover { background: var(--rule); color: var(--ink); }
-  .progress { position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; }
+  .roomy { display: none; }
+  .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; }
   .progress i { display: block; height: 100%; background: var(--enamel); opacity: 0.6; }
-  .row.gone { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'msg undo'; color: var(--steel); padding-block: 0.3rem; }
-  .gone .msg { grid-area: msg; font-size: 0.92rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .gone .t { color: var(--ink); }
+
+  /* On a phone the finger is the pointer, so nothing is marked as pointed at. */
+  @media (hover: hover) {
+    .row:is(:focus-within, .focused) .face { background: var(--enamel-soft); box-shadow: inset 3px 0 0 var(--enamel); }
+  }
 
   @media (min-width: 900px) {
-    .row { grid-template-columns: minmax(0, 1fr) 12rem 3.5rem 5.5rem; grid-template-areas: 'open meta when acts'; padding: 0.15rem 1.1rem; min-height: 2.75rem; }
+    .face { grid-template-columns: minmax(0, 1fr) 12rem 3.5rem auto; grid-template-areas: 'open meta when acts'; padding: 0.15rem 1.1rem; min-height: 2.75rem; }
     /* The ellipsis is drawn in the style of the line, so the line is styled as the excerpt. */
     .open { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--steel); font-weight: 400; }
-    .title { color: var(--ink); font-weight: 450; }
+    .title { font-weight: 450; }
     .excerpt { display: inline; margin-left: 0.8rem; }
     .meta { display: contents; }
     .site { grid-area: meta; }
     .when { grid-area: when; text-align: right; }
     .state { display: none; }
-    .acts { justify-content: end; margin-right: -0.75rem; }
-    .row.unseen::before { top: 50%; margin-top: -0.2rem; }
+    .acts { justify-content: end; margin-right: -0.5rem; }
+    .act { width: 2.25rem; height: 2.4rem; }
+    .roomy { display: grid; }
+    .unseen .face::before { top: 50%; margin-top: -0.2rem; }
   }
-  /* With a mouse, the actions wait behind the date and take its place. */
+  /* With a mouse, the actions wait behind the source and the date, and cover them. */
   @media (min-width: 900px) and (hover: hover) {
-    .row { grid-template-columns: minmax(0, 1fr) 12rem 5.5rem; grid-template-areas: 'open meta end'; }
-    .when, .acts { grid-area: end; transition: opacity 0.12s; }
-    .acts { opacity: 0; }
-    .row:is(:hover, :focus-within, .focused) .acts { opacity: 1; }
-    .row:is(:hover, :focus-within, .focused) .when { opacity: 0; }
+    .face { grid-template-columns: minmax(0, 1fr) 12rem 3.5rem; grid-template-areas: 'open meta when'; }
+    .when, .acts { transition: opacity 0.12s; }
+    .acts { grid-area: 1 / 2 / 2 / 4; justify-self: end; opacity: 0; background: var(--enamel-soft); }
+    .row:is(:focus-within, .focused) .acts { opacity: 1; }
+    .row:is(:focus-within, .focused) .when { opacity: 0; }
+    .row:is(:focus-within, .focused) .site { margin-right: 5.2rem; }
   }
 </style>

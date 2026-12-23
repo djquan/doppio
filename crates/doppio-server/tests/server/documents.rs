@@ -429,6 +429,28 @@ async fn marking_documents_seen_works_in_bulk_ignores_unknown_ids_and_repeats_cl
     );
     assert_eq!(changes_after(&w.alice, cursor).await["changes"], json!([]));
 
+    let unseen = json!({"ids": made, "seen": false, "at": now_ms() - 400});
+    assert_eq!(
+        w.alice.post("/documents/seen", &unseen).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        ids(&w.alice.get("/documents?seen=false").await.json).len(),
+        3
+    );
+    let cursor = changes_after(&w.alice, 0).await["cursor"].as_i64().unwrap();
+    let late = json!({"ids": made, "seen": true, "at": now_ms() - 60_000});
+    w.alice.post("/documents/seen", &late).await;
+    assert_eq!(
+        ids(&w.alice.get("/documents?seen=true").await.json).len(),
+        0,
+        "a mark that is older than the last one loses"
+    );
+    let told = changes_after(&w.alice, cursor).await;
+    let told = told["changes"].as_array().unwrap();
+    assert_eq!(told.len(), 3, "the client hears which marks lost");
+    assert!(told.iter().all(|c| c["document"]["seen"] == false));
+
     let too_many: Vec<Uuid> = (0..1001).map(|_| Uuid::now_v7()).collect();
     let reply = w
         .alice

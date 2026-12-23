@@ -9,10 +9,11 @@ export interface Toast {
 export const toasts = store<Toast[]>([]);
 let next = 1;
 
-export function toast(text: string, action?: Toast['action'], ms = action ? 9000 : 5000): void {
+export function toast(text: string, action?: Toast['action'], ms = action ? 9000 : 5000): number {
   const id = next++;
   toasts.update((t) => [...t.slice(-2), { id, text, action }]);
   setTimeout(() => dismiss(id), ms);
+  return id;
 }
 
 /** A message about a note that was not saved. It stays longer, because the text may be nowhere else. */

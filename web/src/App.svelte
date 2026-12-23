@@ -2,9 +2,10 @@
   import { fromStore } from 'svelte/store';
   import { openSave, helpDialog } from './app/dialogs.ts';
   import { screenActions } from './app/keyctx.ts';
-  import { createMatcher, ownsKey, type KeyActions, type Scope } from './app/keys.ts';
-  import { go, route } from './app/router.ts';
+  import { createMatcher, keyOf, ownsKey, type KeyActions, type Scope } from './app/keys.ts';
+  import { go, hrefFor, route } from './app/router.ts';
   import { app, boot } from './app/session.svelte.ts';
+  import { undoLast } from './app/undo.ts';
   import { urlIn } from './lib/format.ts';
   import Auth from './ui/Auth.svelte';
   import KeyHelp from './ui/KeyHelp.svelte';
@@ -42,21 +43,23 @@
 
   function onKey(e: KeyboardEvent) {
     if (!pageHasKeys() || e.metaKey || e.ctrlKey || e.altKey || ownsKey(e.target, e.key)) return;
-    const scopes: Scope[] = [current.current.name === 'read' ? 'reader' : 'list', 'everywhere'];
+    const { reader, list } = screens.current;
+    const scopes: Scope[] = [...(reader ? (['reader'] as const) : []), ...(list ? (['list'] as const) : []), 'everywhere'];
     const actions: KeyActions = {
       go: (href) => go(href),
       help: () => helpDialog.set(true),
+      undo: () => void undoLast(),
       focusSearch: () => {
         if (current.current.name === 'search') document.querySelector<HTMLInputElement>('#search-q')?.focus();
         else go('#/search');
       },
       ...screens.current,
     };
-    const hit = matcher.press(e.key, scopes);
+    const hit = matcher.press(keyOf(e), scopes);
     if (hit === 'wait') return;
     if (hit) {
       e.preventDefault();
-      hit.run(actions);
+      if (!e.repeat || hit.held) hit.run(actions);
     }
   }
 
@@ -88,16 +91,16 @@
   {:else}
     <Auth mode="login" />
   {/if}
-{:else}
-  <Nav />
+{:else if app.user}
+  <Nav reading={current.current.name === 'read'} />
   <main id="main" class={["main", current.current.name === 'read' && "reading"]} tabindex="-1">
-    {#key `${app.user?.id} ${current.current.name === 'read' ? current.current.id : current.current.name}`}
+    {#key `${app.user.id} ${current.current.name === 'read' ? current.current.id : current.current.name === 'feed' ? hrefFor(current.current) : current.current.name}`}
       {#if current.current.name === 'list'}
         {#key current.current.place}<ListScreen place={current.current.place} />{/key}
       {:else if current.current.name === 'read'}
         {#await Reader() then m}<m.default id={current.current.id} highlight={current.current.highlight} />{:catch}<ScreenMissing />{/await}
       {:else if current.current.name === 'feed'}
-        {#await FeedScreen() then m}<m.default sub={current.current.sub} />{:catch}<ScreenMissing />{/await}
+        {#await FeedScreen() then m}<m.default sub={current.current.sub} folder={current.current.folder} seen={current.current.seen} />{:catch}<ScreenMissing />{/await}
       {:else if current.current.name === 'highlights'}
         {#await Highlights() then m}<m.default tag={current.current.tag} />{:catch}<ScreenMissing />{/await}
       {:else if current.current.name === 'search'}

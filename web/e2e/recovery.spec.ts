@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { VERSION } from '../src/replica/db.ts';
 import { expect, replicaNames, signInThroughTheUi, test } from './support/test.ts';
 
 const FIRST = 'The case for slow software that works offline';
@@ -26,7 +27,7 @@ const openAt = (page: Page, name: string, version: number) =>
 test('a library that a newer version opened says so instead of opening forever', async ({ page, fx }) => {
   const [name] = await replicaNames(page);
   await page.goto(`${fx.url}/icon.svg`);
-  expect(await openAt(page, name!, 2)).toBe('opened');
+  expect(await openAt(page, name!, VERSION + 1)).toBe('opened');
   await page.goto(`${fx.url}/#/inbox`);
   await expect(page.getByRole('heading', { name: 'This page is older than your library' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
@@ -36,7 +37,7 @@ test('a tab lets a later version upgrade the library and says it has to be reloa
   const [name] = await replicaNames(page);
   const later = await context.newPage();
   await later.goto(`${fx.url}/icon.svg`);
-  expect(await openAt(later, name!, 2)).toBe('opened');
+  expect(await openAt(later, name!, VERSION + 1)).toBe('opened');
   await expect(page.getByRole('heading', { name: 'Doppio was updated in another tab' })).toBeVisible();
   await expect(page.getByRole('link', { name: FIRST })).toBeVisible();
 });

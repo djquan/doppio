@@ -261,27 +261,12 @@ async function keepTyped(tx: Tx, changes: Change[]): Promise<void> {
 /** Replace rows by the server's, then put every pending request back on top of them. */
 async function takeRows(tx: Tx, changes: Change[]): Promise<Set<Scope>> {
   await keepTyped(tx, changes);
-  const waiting = await pendingOps(tx);
-  await noteHidden(tx, waiting, changes);
-  const pending = waiting.map((e) => e.op);
+  const pending = (await pendingOps(tx)).map((e) => e.op);
   const before = await loadRows(tx, [...changes.map(keyOf), ...pending.flatMap(touchesOf)]);
   const after = cloneRows(before);
   for (const c of changes) applyChange(after, c);
   reapply(after, pending, changes.flatMap((c) => (c.type === 'highlight' ? [c.highlight.id] : [])));
   return persist(tx, before, after);
-}
-
-/**
- * The answer to a read mark does not say which articles it lost for. If one of them changed on the
- * server while the mark waited, remember to read that article again once the mark is sent.
- */
-async function noteHidden(tx: Tx, waiting: OutboxEntry[], changes: Change[]): Promise<void> {
-  const changed = new Set(changes.flatMap((c) => (c.type === 'document' ? [c.document.id] : [])));
-  for (const e of waiting) {
-    if (e.op.type !== 'markSeen') continue;
-    const hidden = e.op.body.ids.filter((id) => changed.has(id));
-    if (hidden.length) await tx.objectStore('outbox').put({ ...e, reread: [...new Set([...(e.reread ?? []), ...hidden])] });
-  }
 }
 
 export async function applyServer(r: Replica, changes: Change[], opts: ApplyOptions = {}): Promise<void> {
@@ -304,11 +289,9 @@ export async function finishEntry(r: Replica, sent: OutboxEntry, answer: { row?:
     const unedited = current?.rev === sent.rev;
     if (unedited) {
       await tx.objectStore('outbox').delete(sent.seq!);
-      const reread = (current.reread ?? []).map((id): Key => ({ kind: 'document', id }));
-      const refetch = [...(answer.refetch ?? []), ...reread];
-      if (refetch.length) {
+      if (answer.refetch?.length) {
         const queued = ((await tx.objectStore('meta').get(REFETCH)) as Key[] | undefined) ?? [];
-        await tx.objectStore('meta').put([...queued, ...refetch], REFETCH);
+        await tx.objectStore('meta').put([...queued, ...answer.refetch], REFETCH);
       }
     }
     const scopes = answer.row ? await takeRows(tx, [answer.row]) : new Set<Scope>();

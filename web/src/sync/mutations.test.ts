@@ -94,3 +94,29 @@ it('a page saved again after it was archived moves to where the person saved it'
   expect(server.documents.get(DOC)!.value.location).toBe('later');
   expect((await c.r.db.getAll('documents')).map((d) => [d.id, d.location])).toEqual([[DOC, 'later']]);
 });
+
+describe('marks on many articles', () => {
+  const ids = Array.from({ length: 1500 }, (_, i) => `d${i}`);
+  const seenOnServer = () => ids.filter((id) => server.documents.get(id)!.value.seen).length;
+
+  it('takes one request per thousand, for seen and for unseen', async () => {
+    for (const id of ids) server.external.saveDocument(id, `https://a.test/${id}`);
+    await c.engine.cycle({ force: true });
+    await c.m.setSeen(ids, true);
+    await c.m.setSeen(ids, false);
+    expect(await queued()).toEqual(Array(4).fill('markSeen'));
+    expect((await c.r.db.getAll('documents')).filter((d) => d.seen)).toEqual([]);
+    await c.engine.cycle({ force: true });
+    expect(await queued()).toEqual([]);
+    expect(seenOnServer()).toBe(0);
+    await c.m.setSeen(ids, true);
+    await c.engine.cycle({ force: true });
+    expect(seenOnServer()).toBe(1500);
+  });
+  it('from an older version of the app, without a word on which, means seen', async () => {
+    await enqueue(c.r, [{ type: 'markSeen', body: { ids: [DOC], at: ++server.now } }]);
+    expect((await c.r.db.get('documents', DOC))!.seen).toBe(true);
+    await c.engine.cycle({ force: true });
+    expect(server.documents.get(DOC)!.value.seen).toBe(true);
+  });
+});

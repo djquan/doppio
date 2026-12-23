@@ -43,7 +43,22 @@ test('find a feed from a site address, follow it, and read its item', async ({ p
   await page.getByRole('button', { name: 'Follow' }).click();
   await page.goto(`${doppio.url}/#/feed`);
   await expect(page.getByText('Origin article')).toBeVisible();
+  await expect(page.getByRole('listitem').filter({ hasText: 'Origin article' }).getByText('Origin feed')).toBeVisible();
+  await page.getByRole('link', { name: 'Origin article' }).click();
+  await page.locator('.byline').getByRole('link', { name: 'Origin feed' }).click();
   await expect(page.getByRole('heading', { name: 'Origin feed' })).toBeVisible();
+
+  const unseen = () => page.evaluate(async () => (await (await fetch('/api/v1/documents?seen=false')).json()).documents.length);
+  await expect.poll(unseen).toBe(0);
+  await page.getByRole('link', { name: 'Seen', exact: true }).click();
+  await page.getByRole('button', { name: 'Mark as unseen' }).click();
+  await expect.poll(unseen).toBe(1);
+  await page.getByRole('link', { name: 'Unseen', exact: true }).click();
+  await page.getByRole('button', { name: 'Mark all as seen' }).click();
+  await expect.poll(unseen).toBe(0);
+  await page.keyboard.press('z');
+  await expect(page.getByRole('link', { name: 'Origin article' })).toBeVisible();
+  await expect.poll(unseen).toBe(1);
 });
 
 test('nested paragraphs of a saved page have space between them', async ({ page, doppio }) => {

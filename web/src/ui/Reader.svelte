@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
-  import type { Document, Highlight, HighlightColor, Location } from '../api/types.ts';
+  import type { Document, Highlight, HighlightColor, Location, Subscription } from '../api/types.ts';
   import { live } from '../app/live.svelte.ts';
   import { offer } from '../app/keyctx.ts';
-  import { lastInk, rememberInk } from '../app/prefs.ts';
+  import { lastInk, reading, rememberInk } from '../app/prefs.ts';
   import { patientFetch } from '../app/identity.ts';
   import { canGoBack, go, hrefFor } from '../app/router.ts';
   import { app } from '../app/session.svelte.ts';
@@ -15,10 +15,13 @@
   import { noticeFor, type Download } from '../reader/notice.ts';
   import { anchorFor, blockAt, blocksOf, paintMarks, resolveSpan, spanOfRange, type Placement, type Span } from '../reader/anchor.ts';
   import { change, changeAndSay } from './change.ts';
+  import { neighbours, queueOf, type Neighbours } from './queue.svelte.ts';
+  import { markArticles, moveArticle } from './triage.ts';
   import HighlightEditor from './HighlightEditor.svelte';
   import Icon from './Icon.svelte';
   import MarginNotes from './MarginNotes.svelte';
   import MarginSheet from './MarginSheet.svelte';
+  import ReaderBar from './ReaderBar.svelte';
   import SelectionBar from './SelectionBar.svelte';
   import TagEditor from './TagEditor.svelte';
 
@@ -27,11 +30,26 @@
   const doc = live(() => id, (r, i) => findDocument(r.db, i), undefined as Document | undefined);
   const hls = live(() => id, (r, i) => highlightsOf(r.db, i), [] as Highlight[]);
   const content = live(() => id, (r, i) => r.db.get('content', i), undefined);
+  const feed = live(() => doc.value?.subscription_id, async (r, s) => (s ? r.db.get('subscriptions', s) : undefined), undefined as Subscription | undefined);
   const docTags = live(() => 0, (r) => allDocumentTags(r.db), [] as string[]);
   const hlTags = live(() => 0, (r) => allTags(r.db), [] as string[]);
 
+  /** A new article is a new reader, so the list around it is known from the start. */
+  // svelte-ignore state_referenced_locally
+  const queue = queueOf(id);
+  // svelte-ignore state_referenced_locally
+  queue?.open(id);
+  const around = live(() => id, async (r, i) => (queue ? neighbours(r.db, queue, i) : null), null as Neighbours | null);
+  const near = $derived(queue ? (around.value ?? {}) : null);
+  let sheetOpen = $state(false);
+  function closeSheet() {
+    sheetOpen = false;
+    root?.querySelector<HTMLElement>('[aria-controls="sheet"]')?.focus();
+  }
+
   let root = $state<HTMLElement>();
   let bodyEl = $state<HTMLElement>();
+  let titleEl = $state<HTMLElement>();
   let marginEl = $state<HTMLElement>();
   let wide = $state(false);
   let rendered = $state(0);
@@ -56,7 +74,9 @@
 
   // A save that found the page already here has another id. Move to it.
   $effect(() => {
-    if (d && d.id !== id) go(hrefFor({ name: 'read', id: d.id, highlight: focusHighlight }), { replace: true });
+    if (!d || d.id === id) return;
+    queue?.rename(id, d.id);
+    go(hrefFor({ name: 'read', id: d.id, highlight: focusHighlight }), { replace: true });
   });
 
   $effect(() => {
@@ -90,6 +110,15 @@
     });
   });
 
+  // Have the next article here before it is asked for.
+  let ahead = '';
+  $effect(() => {
+    const next = near?.next;
+    if (!next || !rendered || ahead === next.id || !app.replica || !app.engine || next.content_state === 'none') return;
+    ahead = next.id;
+    void ensureContent(app.replica, app.engine.api, next, { fetchImage: patientFetch });
+  });
+
   async function tryAgain() {
     const e = app.engine;
     if (!e || !d) return;
@@ -103,11 +132,15 @@
   // Mark seen once per open.
   let markedSeen = false;
   $effect(() => {
-    if (d && !d.seen && !markedSeen) {
-      markedSeen = true;
-      const opened = d.id;
-      void change((m) => m.setSeen([opened], true));
-    }
+    if (!d || markedSeen) return;
+    markedSeen = true;
+    const opened = d.id;
+    if (!d.seen) void change((m) => m.setSeen([opened], true));
+  });
+
+  // The screen before took the focus with it. A screen reader goes on from the title.
+  $effect(() => {
+    if (titleEl && document.activeElement === document.body) titleEl.focus({ preventScroll: true });
   });
 
   let renderedKey = '';
@@ -163,13 +196,15 @@
   }
 
   onMount(() => {
+    scrollTo(0, 0);
+    wide = root!.clientWidth >= 880;
     const ro = new ResizeObserver((entries) => {
       for (const e of entries) {
         if (e.target === root) wide = e.contentRect.width >= 880;
       }
       measure();
     });
-    if (root) ro.observe(root);
+    ro.observe(root!);
     if (bodyEl) ro.observe(bodyEl);
     return () => ro.disconnect();
   });
@@ -321,23 +356,25 @@
     el?.setAttribute('data-focused-block', '');
   }
 
+  /** To the paragraph below or above. One that is higher than the screen is read to its end first. */
   function stepBlock(delta: 1 | -1) {
-    if (!bodyEl) return;
-    const blocks = blocksOf(bodyEl);
-    const i = focusedBlock ? blocks.indexOf(focusedBlock) : -1;
-    const next = blocks[Math.min(blocks.length - 1, Math.max(0, i + delta))];
-    if (!next) return;
+    const blocks = bodyEl ? blocksOf(bodyEl) : [];
+    const box = focusedBlock?.getBoundingClientRect();
+    const page = innerHeight * 0.6;
+    if (box && box.height > page && (delta > 0 ? box.bottom > innerHeight : box.top < 0)) return scrollBy(0, delta * page);
+    const next = blocks[focusedBlock ? blocks.indexOf(focusedBlock) + delta : 0];
+    if (!next) return scrollBy(0, delta * page);
     setBlock(next);
     (next as HTMLElement).tabIndex = -1;
     (next as HTMLElement).focus({ preventScroll: true });
-    next.scrollIntoView({ block: 'center', behavior: 'auto' });
+    next.scrollIntoView({ block: next.getBoundingClientRect().height > page ? 'start' : 'center', behavior: 'auto' });
   }
 
   async function highlightHere(withNote: boolean) {
     const color = lastInk();
     if (sel) return createFrom(sel.span, color, withNote);
     if (!focusedBlock || !bodyEl || !row) {
-      toast('Select some text first, or press J to pick a paragraph.');
+      toast('Select some text first, or press ↓ to pick a paragraph.');
       return;
     }
     const block = blockAt(bodyEl, focusedBlock);
@@ -355,33 +392,58 @@
     await createFrom(block.span, color, withNote);
   }
 
-  function leave() {
-    if (canGoBack()) history.back();
-    else go(origin === 'feed' ? '#/feed' : `#/${origin ?? 'inbox'}`);
+  /**
+   * One way out per article. A second key press must not act on the screen that comes after. A
+   * browser may refuse to go when it was asked too often, so after a while the person can try again.
+   */
+  let left = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  onMount(() => () => {
+    clearTimeout(retry);
+    left = true;
+  });
+  function away(go: () => void) {
+    if (left) return;
+    left = true;
+    retry = setTimeout(() => (left = false), 1000);
+    go();
+  }
+  const toList = () => (canGoBack() ? history.back() : go(queue?.href ?? `#/${origin ?? 'inbox'}`));
+  const leave = () => away(toList);
+
+  /** Asked anew, because a key can be faster than what is on screen. */
+  const beside = async (): Promise<Neighbours> => (queue ? neighbours(app.replica!.db, queue, id) : {});
+  /** Stays one step from the list, however many articles were read on the way. */
+  const toArticle = (to: Document) => go(hrefFor({ name: 'read', id: to.id }), { replace: true });
+
+  async function step(delta: 1 | -1) {
+    if (!queue || left) return;
+    const { next, previous } = await beside();
+    const to = delta > 0 ? next : previous;
+    if (to) away(() => toArticle(to));
+    else if (!left) toast(delta > 0 ? 'This is the last article in the list.' : 'This is the first article in the list.');
   }
 
+  let moving = false;
   async function relocate(to: Location) {
-    if (!d) return;
-    // The reader closes before Undo is pressed, and its props are gone by then.
-    const { id: moved, location, seen } = d;
-    if (location === to) return;
-    const said = { archive: 'Archived.', later: 'Saved for later.', inbox: 'Moved to inbox.', feed: 'Moved.' }[to];
-    const stored = await changeAndSay((m) => m.moveDocument(moved, to), said, {
-      label: 'Undo',
-      run: () => void changeAndSay((m) => m.undoMove(moved, { location, seen })),
-    });
-    if (stored && to === 'archive') leave();
+    const cur = d;
+    if (!cur || cur.location === to || moving || left) return;
+    moving = true;
+    const { next, previous } = await beside();
+    const moved = await moveArticle(cur, to);
+    moving = false;
+    if (!moved) return;
+    if (queue?.focused === id) queue.focused = (next ?? previous)?.id ?? null;
+    away(() => (next && reading.get().after === 'next' ? toArticle(next) : toList()));
   }
 
   onMount(() =>
     offer({
       reader: {
         back: leave,
+        article: (delta) => void step(delta),
         move_to: relocate,
-        toggleSeen() {
-          const cur = d;
-          if (cur) void changeAndSay((m) => m.setSeen([cur.id], !cur.seen));
-        },
+        toggleSeen: () => d && void markArticles([d], !d.seen, queue),
         highlight: () => void highlightHere(false),
         note: () => void highlightHere(true),
         block: stepBlock,
@@ -392,10 +454,10 @@
   const editingHighlight = $derived(editing ? hls.value.find((h) => h.id === editing!.id) : undefined);
   const unplacedHighlights = $derived(hls.value.filter((h) => unplaced.has(h.id)));
   const site = $derived(d ? d.site_name || host(d.url) : '');
-  const places: { to: Location; label: string; icon: 'inbox' | 'later' | 'archive' }[] = [
-    { to: 'inbox', label: 'Inbox', icon: 'inbox' },
-    { to: 'later', label: 'Later', icon: 'later' },
-    { to: 'archive', label: 'Archive', icon: 'archive' },
+  const places: { to: Location; label: string; icon: 'inbox' | 'later' | 'archive'; key: string }[] = [
+    { to: 'inbox', label: 'Inbox', icon: 'inbox', key: 'I' },
+    { to: 'later', label: 'Later', icon: 'later', key: 'L' },
+    { to: 'archive', label: 'Archive', icon: 'archive', key: 'E' },
   ];
   let progressNow = $state(0);
   $effect(() => {
@@ -416,15 +478,21 @@
   <p id="mark-hint" hidden>Highlight. Press Enter to edit.</p>
   <div class="meter" aria-hidden="true"><i style:width="{Math.round(progressNow * 100)}%"></i></div>
   <header class="top">
-    <button type="button" class="btn quiet back" onclick={leave} aria-label="Back to the list"><Icon name="back" /><span>Back</span></button>
+    <button type="button" class="btn quiet back" onclick={leave} aria-label="Back to the list" title="Back to the list (U)"><Icon name="back" /><span>Back</span></button>
     {#if d}
-      <div class="places" role="group" aria-label="Where this article lives">
-        {#each places as p (p.to)}
-          <button type="button" class="place" aria-label={p.label} aria-pressed={d.location === p.to} onclick={() => relocate(p.to)} title={p.label}>
-            <Icon name={p.icon} size={20} /><span>{p.label}</span>
-          </button>
-        {/each}
-      </div>
+      {#if wide}
+        {#if near}
+          <button type="button" class="btn quiet step" aria-label="Previous article" title="Previous article (K)" disabled={!near.previous} onclick={() => step(-1)}><Icon name="up" /></button>
+          <button type="button" class="btn quiet step" aria-label="Next article" title="Next article (J)" disabled={!near.next} onclick={() => step(1)}><Icon name="down" /></button>
+        {/if}
+        <div class="places" role="group" aria-label="Where this article lives">
+          {#each places as p (p.to)}
+            <button type="button" class="place" aria-label={p.label} aria-pressed={d.location === p.to} onclick={() => relocate(p.to)} title={`${p.label} (${p.key})`}>
+              <Icon name={p.icon} size={20} /><span>{p.label}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
       {#if d.url}
         <a class="btn quiet small original" aria-label="Open original" href={d.url} target="_blank" rel="noopener noreferrer"><Icon name="open" size={18} /><span>Open original</span></a>
       {/if}
@@ -443,10 +511,10 @@
     <div class="grid">
       <article class="column">
         <header class="title">
-          <h1>{d.title}</h1>
+          <h1 bind:this={titleEl} tabindex="-1">{d.title}</h1>
           <p class="byline">
             {#if d.author}<span>{d.author}</span>{/if}
-            {#if site}<span>{site}</span>{/if}
+            {#if feed.value}<a href={hrefFor({ name: 'feed', sub: feed.value.id })}>{feed.value.title}</a>{:else if site}<span>{site}</span>{/if}
             {#if d.published_at}<span title={fullDate(d.published_at)}>{ago(d.published_at)}</span>{/if}
             {#if d.word_count}<span>{readingTime(d.word_count)}</span>{/if}
           </p>
@@ -468,7 +536,10 @@
 
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="prose body" bind:this={bodyEl} onclick={onBodyClick} onkeydown={onBodyKey} onpointerover={onBodyOver}></div>
-        <p class="end"><button type="button" class="btn" onclick={() => relocate('archive')}>Archive and go back</button></p>
+        <footer class="end">
+          {#if d.location !== 'archive'}<button type="button" class="btn" onclick={() => relocate('archive')}><Icon name="archive" size={20} />Archive</button>{/if}
+          {#if near?.next}<button type="button" class="btn next" onclick={() => step(1)}><span class="hint">Next</span><span class="t">{near.next.title}</span></button>{/if}
+        </footer>
       </article>
 
       <div class="margin" bind:this={marginEl} hidden={!wide}>
@@ -484,7 +555,8 @@
     </div>
 
     {#if !wide}
-      <MarginSheet highlights={hls.value} unplaced={unplaced} onjump={jump} onedit={(h) => openEditor(h.id, null)} />
+      <ReaderBar location={d.location} {near} highlights={hls.value.length} {sheetOpen} onmove={relocate} onstep={step} onsheet={() => (sheetOpen = !sheetOpen)} />
+      {#if sheetOpen}<MarginSheet highlights={hls.value} {unplaced} onjump={jump} onedit={(h) => openEditor(h.id, null)} onclose={closeSheet} />{/if}
     {/if}
   {/if}
 
@@ -507,26 +579,31 @@
   .meter { position: fixed; z-index: 12; top: 0; left: 0; right: 0; height: 3px; }
   .meter i { display: block; height: 100%; background: var(--enamel); transition: width 0.15s linear; }
   .top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 0.3rem; padding: calc(0.4rem + var(--safe-t)) calc(0.6rem + var(--safe-r)) 0.4rem calc(0.6rem + var(--safe-l)); background: color-mix(in srgb, var(--ground) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--rule); }
-  .back span, .original span, .place span { display: none; }
+  .back span, .original span { display: none; }
+  .step { padding: 0; width: 2.75rem; }
   .places { display: flex; margin-left: auto; border: 1px solid var(--rule); border-radius: 0.55rem; overflow: hidden; }
   .place { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; min-width: 2.75rem; min-height: 2.5rem; padding: 0 0.6rem; color: var(--steel); }
   .place + .place { border-left: 1px solid var(--rule); }
   .place[aria-pressed='true'] { background: var(--enamel); color: var(--on-enamel); }
   .place:not([aria-pressed='true']):hover { background: var(--enamel-soft); color: var(--ink); }
-  .original { margin-left: 0.2rem; }
+  .original { margin-left: auto; }
+  .wide .original { margin-left: 0.2rem; }
   .grid { padding: 1.4rem calc(1.1rem + var(--safe-r)) 0 calc(1.1rem + var(--safe-l)); }
   .column { max-width: var(--measure); margin-inline: auto; min-width: 0; }
   .title { display: grid; gap: 0.7rem; margin-bottom: 1.6rem; }
+  h1:focus { outline: none; }
   h1 { font-family: var(--font-read); font-size: clamp(1.6rem, 5.5vw, 2.25rem); line-height: 1.15; letter-spacing: -0.012em; font-weight: 700; text-wrap: balance; font-variation-settings: 'opsz' 36; }
   .byline { display: flex; flex-wrap: wrap; gap: 0.15rem 1.1rem; font-size: 0.9rem; color: var(--steel); }
   .block { margin-bottom: 1.2rem; padding: 0.7rem 0.9rem; border-left: 3px solid var(--rule); display: grid; gap: 0.5rem; color: var(--steel); }
   .again { display: flex; flex-wrap: wrap; gap: 0.4rem; color: var(--ink); }
   .again a { text-decoration: none; }
   .state { padding: 3rem 1.2rem; max-width: 30rem; margin-inline: auto; display: grid; gap: 0.8rem; color: var(--steel); }
-  .end { margin-top: 3rem; display: flex; justify-content: center; }
+  .end { margin-top: 3rem; display: grid; gap: 0.6rem; justify-items: center; }
+  .next { display: grid; justify-items: start; justify-content: start; gap: 0.1rem; width: 100%; padding: 0.8rem 1.1rem; text-align: left; }
+  .next .t { font-weight: 650; line-height: 1.3; }
   .margin[hidden] { display: none; }
 
-  .wide .back span, .wide .original span, .wide .place span { display: inline; }
+  .wide .back span, .wide .original span { display: inline; }
   .wide .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, var(--measure)) minmax(15rem, 18.5rem) minmax(0, 1fr); column-gap: 2.2rem; padding-inline: calc(1.5rem + var(--safe-l)) calc(1.5rem + var(--safe-r)); }
   .wide .column { grid-column: 2; margin: 0; max-width: none; }
   .wide .margin { grid-column: 3; padding-top: 0; }

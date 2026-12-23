@@ -11,5 +11,5 @@ export const openShared = (page: SharedPage) => saveDialog.set({ open: true, sha
 
 export function closeSave(): void {
   saveDialog.set({ open: false, url: '' });
-  if (location.search) history.replaceState(null, '', location.pathname + location.hash);
+  if (location.search) history.replaceState(history.state, '', location.pathname + location.hash);
 }

@@ -10,7 +10,3 @@ export function offer(actions: Pick<KeyActions, 'list' | 'reader'>): () => void 
     if (screenActions.get() === actions) screenActions.set({});
   };
 }
-
-const focusMemory = new Map<string, string>();
-export const rememberFocus = (screen: string, id: string) => void focusMemory.set(screen, id);
-export const recallFocus = (screen: string) => focusMemory.get(screen);

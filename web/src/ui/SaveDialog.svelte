@@ -63,5 +63,10 @@
   dialog::backdrop { background: var(--scrim); }
   form { display: grid; gap: 0.9rem; }
   h2 { font-size: 1.25rem; }
-  .row { display: flex; gap: 0.5rem; justify-content: flex-end; flex-wrap: wrap; }
+  .row { display: flex; gap: 0.5rem; justify-content: flex-end; }
+  @media (max-width: 30rem) {
+    .row { display: grid; grid-template-columns: 1fr 1fr; }
+    .row .btn { padding: 0.3rem 0.4rem; }
+    .row .quiet { grid-column: 1 / -1; order: 1; }
+  }
 </style>

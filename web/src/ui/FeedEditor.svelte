@@ -45,8 +45,8 @@
     {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
     <p class="hint">{feed.feed_url}</p>
     <div class="row">
-      <button type="submit" class="btn small primary">Save</button>
-      <button type="button" class="btn small quiet" onclick={onclose}>Cancel</button>
+      <button type="submit" class="btn primary">Save</button>
+      <button type="button" class="btn quiet" onclick={onclose}>Cancel</button>
     </div>
     <hr />
     {#if sure}

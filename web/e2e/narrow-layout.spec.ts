@@ -37,3 +37,22 @@ test('each reading choice is one row on the narrowest phone', async ({ page, fx 
     expect(tops, name).toEqual(tops.map(() => [tops[0]![0], 0]));
   }
 });
+
+for (const width of [320, 390]) {
+  test(`the two ways to save a link are side by side (${width} px)`, async ({ page, fx }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await signInThroughTheUi(page, fx, 'dan');
+    await page.getByRole('button', { name: 'Save a link' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Save a link' });
+    const at = async (name: string) => {
+      const button = dialog.getByRole('button', { name });
+      expect(await button.evaluate((el) => el.scrollWidth - el.clientWidth), name).toBe(0);
+      return (await button.boundingBox())!;
+    };
+    const [later, inbox, cancel] = [await at('Save for later'), await at('Save to inbox'), await at('Cancel')];
+    expect(later.y).toBe(inbox.y);
+    expect(later.width).toBeCloseTo(inbox.width, 0);
+    expect(later.height).toBeLessThan(60);
+    expect(cancel.y).toBeGreaterThan(later.y + later.height);
+  });
+}

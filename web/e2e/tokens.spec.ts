@@ -34,3 +34,34 @@ test('the browser extension can be downloaded from the installed app', async ({ 
   const [again] = await Promise.all([inATab.waitForEvent('download'), inATab.goto(`${doppio.url}/doppio-extension.zip`).catch(() => {})]);
   expect(readFileSync(await again.path()).equals(built)).toBe(true);
 });
+
+test('a read-only token reads, is refused a write, and says so in the list', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await page.goto(`${doppio.url}/#/settings/account`);
+  await expect(page.getByText(`${doppio.url}/mcp`)).toBeVisible();
+  const make = async (name: string, readOnly: boolean) => {
+    await page.getByLabel('Name', { exact: true }).fill(name);
+    await page.getByRole('checkbox', { name: 'Read only' }).setChecked(readOnly);
+    await page.getByRole('button', { name: 'Create token' }).click();
+    await expect(page.getByText(`Copy the token for ${name} now.`)).toBeVisible();
+    return page.locator('.secret code').innerText();
+  };
+  const assistant = await make('Assistant', true);
+  await expect(page.getByRole('checkbox', { name: 'Read only' })).not.toBeChecked();
+  const script = await make('Script', false);
+
+  const rowOf = (name: string) => page.getByRole('listitem').filter({ hasText: name });
+  await expect(rowOf('Assistant')).toContainText('Read only');
+  await expect(rowOf('Script')).toBeVisible();
+  await expect(rowOf('Script')).not.toContainText('Read only');
+
+  const as = (token: string, method: string) =>
+    fetch(`${doppio.url}/api/v1/tokens`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: method === 'POST' ? JSON.stringify({ name: 'made by a token' }) : undefined,
+    });
+  expect((await as(assistant, 'GET')).status).toBe(200);
+  expect((await as(assistant, 'POST')).status).toBe(403);
+  expect((await as(script, 'POST')).status).toBe(201);
+});

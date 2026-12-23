@@ -306,8 +306,26 @@ fn comments_are_removed() {
 
 #[test]
 fn layout_tags_without_value_are_unwrapped_and_their_text_stays() {
-    let body = clean("<center><font color=red>kept</font></center><span>s</span>");
+    let body = clean("<nobr><font color=red>kept</font></nobr><span>s</span>");
     assert_eq!(body.html, "kept<span>s</span>");
+}
+
+#[test]
+fn blocks_that_are_not_kept_still_keep_their_words_apart() {
+    for tag in ["center", "nav", "form", "fieldset", "search"] {
+        let body = clean(&format!("<{tag}>One</{tag}><{tag}>Two</{tag}>"));
+        assert_eq!(body.html, "<div>One</div><div>Two</div>", "{tag}");
+        assert_eq!(body.word_count, 2, "{tag}");
+    }
+    for tag in ["menu", "dir"] {
+        let body = clean(&format!("<{tag}><li>One</li><li>Two</li></{tag}>"));
+        assert_eq!(body.html, "<ul><li>One</li><li>Two</li></ul>", "{tag}");
+    }
+    let table = clean("<table><form><tr><td>x</td></tr></form></table>");
+    assert_eq!(
+        table.html,
+        "<table><tbody><tr><td>x</td></tr></tbody></table>"
+    );
 }
 
 #[test]

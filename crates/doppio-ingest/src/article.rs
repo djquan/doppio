@@ -360,6 +360,7 @@ fn prepare(
     replace_video_frames(&doc, base);
     doc.select(DROPPED_BEFORE_SERIALIZING).remove();
     unwrap_pictures(&doc);
+    rename_blocks(&doc);
     let mut produced = HashSet::new();
     for img in doc.select("img").nodes() {
         prepare_image(img, base, images, &mut produced);
@@ -419,6 +420,21 @@ fn unwrap_noscript(doc: &Document) {
             unwrap_element(ns);
         } else {
             ns.remove_from_parent();
+        }
+    }
+}
+
+/// Blocks that are not in `TAGS` become ones that are, so that their words stay apart.
+fn rename_blocks(doc: &Document) {
+    for (blocks, name) in [
+        ("center, fieldset, form, legend, nav, search", "div"),
+        ("dir, menu", "ul"),
+    ] {
+        for block in doc.select(blocks).nodes() {
+            // A form that starts between the rows of a table is empty.
+            if block.first_child().is_some() {
+                block.rename(name);
+            }
         }
     }
 }

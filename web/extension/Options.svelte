@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import Brand from '../src/ui/Brand.svelte';
+  import Kindle from './kindle/Kindle.svelte';
+  import { tellKindle } from './kindle/messages.ts';
   import { check, connect, connection, disconnect, isOpen, mayReach, serverFrom, type Connection } from './connection.ts';
 
   let ready = $state(false);
@@ -43,6 +45,7 @@
   }
 
   async function leave() {
+    await tellKindle({ kindle: 'disconnect' });
     await disconnect(to!);
     to = null;
     await tick();
@@ -61,6 +64,7 @@
     <p class="hint">The extension reads a page only when you press the button. It cannot save pictures that need your login, or what a page shows inside a frame.</p>
     <p><button type="button" class="btn" onclick={leave}>Disconnect</button></p>
     <p class="hint">The token stays valid in Doppio until you revoke it there.</p>
+    <Kindle {to} />
   {:else if ready}
     <form onsubmit={submit}>
       <label class="field"><span>Address of your Doppio</span><input class="input" bind:this={first} bind:value={address} required placeholder="https://doppio.example.net" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" /></label>

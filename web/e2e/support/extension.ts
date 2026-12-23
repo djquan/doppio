@@ -25,6 +25,8 @@ export interface Extension {
   /** Press the button in the toolbar while this page is in front. */
   pressOn(page: Page): Promise<Popup>;
   badge(page: Page): Promise<string>;
+  /** Run this in the worker, which can do everything that the extension may. */
+  inWorker<T>(work: () => Promise<T>): Promise<T>;
   stop(): Promise<void>;
 }
 
@@ -33,7 +35,10 @@ export interface Extension {
  * reach Doppio cannot be answered from a test, so these servers are allowed from the start. Pages
  * to save must be on `localhost`, where only the press of the button lets the extension in.
  */
-export async function startExtension(...servers: string[]): Promise<Extension> {
+export const startExtension = (...servers: string[]) => startExtensionWith([], servers);
+
+/** The same, in a Chrome that is started with these switches too. */
+export async function startExtensionWith(args: string[], servers: string[]): Promise<Extension> {
   const home = mkdtempSync(join(tmpdir(), 'doppio-extension-'));
   execFileSync('unzip', ['-q', zip, '-d', home]);
   const path = join(home, 'doppio-extension');
@@ -43,7 +48,7 @@ export async function startExtension(...servers: string[]): Promise<Extension> {
   const context = await chromium.launchPersistentContext(join(home, 'profile'), {
     ...launchOptions,
     ignoreDefaultArgs: ['--disable-extensions'],
-    args: ['--enable-unsafe-extension-debugging'],
+    args: ['--enable-unsafe-extension-debugging', ...args],
   });
   const cdp = await context.browser()!.newBrowserCDPSession();
   const send = cdp.send.bind(cdp) as (method: string, params?: object) => Promise<any>;
@@ -55,6 +60,8 @@ export async function startExtension(...servers: string[]): Promise<Extension> {
     (await send('Target.getTargets', { filter: [{ type }] })).targetInfos;
   const popupUrl = `chrome-extension://${id}/popup.html`;
 
+  const worker = async () => context.serviceWorkers().find((w) => w.url().includes(id)) ?? (await context.waitForEvent('serviceworker'));
+
   return {
     context,
     id,
@@ -65,10 +72,12 @@ export async function startExtension(...servers: string[]): Promise<Extension> {
       await send('Extensions.triggerAction', { id, targetId: tab.targetId });
       return openPopup(cdp, send, async () => (await targets('page')).find((t) => t.url === popupUrl)?.targetId);
     },
+    async inWorker(work) {
+      return (await worker()).evaluate(work);
+    },
     async badge(page) {
       await page.bringToFront();
-      const worker = context.serviceWorkers().find((w) => w.url().includes(id)) ?? (await context.waitForEvent('serviceworker'));
-      return worker.evaluate(async () => {
+      return (await worker()).evaluate(async () => {
         const { tabs, action } = (globalThis as any).chrome;
         const [tab] = await tabs.query({ active: true, lastFocusedWindow: true });
         return action.getBadgeText({ tabId: tab.id });

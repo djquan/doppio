@@ -6,6 +6,7 @@
   import Choices from '../src/ui/Choices.svelte';
   import Icon from '../src/ui/Icon.svelte';
   import TagEditor from '../src/ui/TagEditor.svelte';
+  import KindleNotice from './kindle/KindleNotice.svelte';
   import { apiOf, connection, type Connection } from './connection.ts';
   import type { Saved, SaveRequest } from './save.ts';
 
@@ -137,6 +138,7 @@
   {:else if saved && !saved.ok && (saved.why === 'not-connected' || saved.why === 'signed-out')}
     <footer><button type="button" class="btn primary" onclick={() => chrome.runtime.openOptionsPage()}>Connect</button></footer>
   {/if}
+  {#if to}<KindleNotice {to} />{/if}
 </main>
 
 <style>

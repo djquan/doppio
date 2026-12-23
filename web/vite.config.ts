@@ -61,7 +61,7 @@ export default defineConfig({
   server: { port: 5173, proxy: { '/api': apiTarget } },
   build: { target: 'es2023', sourcemap: false },
   test: {
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'extension/**/*.test.ts'],
     environment: 'node',
     setupFiles: ['src/test-setup.ts'],
   },

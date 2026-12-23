@@ -4,6 +4,9 @@ type S = components['schemas'];
 
 export type Document = S['Document'];
 export type Highlight = S['Highlight'];
+export type KindleBook = S['KindleBook'];
+export type KindleBookResult = S['KindleBookResult'];
+export type KindleHighlight = S['KindleHighlight'];
 export type Subscription = S['Subscription'];
 export type Anchor = S['Anchor'];
 export type Change = S['Change'];

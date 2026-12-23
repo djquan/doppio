@@ -1,0 +1,151 @@
+import type { KindleHighlight } from '../../src/api/types.ts';
+
+/**
+ * Reads the pages of Amazon's Kindle notebook. Amazon promises nothing about them, so whatever is
+ * not as expected throws. A guess could store the wrong thing, or make a changed page look like
+ * a book without highlights.
+ */
+export class PageChanged extends Error {}
+
+export interface Book {
+  asin: string;
+  title: string;
+  author: string | null;
+  cover: string | null;
+  /** The day of the last highlight or note, in the words of the page. */
+  annotated: string | null;
+}
+
+export interface LibraryPage {
+  books: Book[];
+  next: string | null;
+}
+
+export interface NotesPage {
+  highlights: KindleHighlight[];
+  /** The ids of rows without text: over the publisher's limit, or a picture. */
+  hidden: string[];
+  next: NotesAt | null;
+}
+
+export interface NotesAt {
+  token: string;
+  limit: string;
+}
+
+const COLORS = { yellow: 'yellow', blue: 'blue', pink: 'pink', orange: 'green' } as const;
+
+export const libraryPath = (token: string | null) => (token ? `/notebook?${new URLSearchParams({ library: 'list', token })}` : '/notebook');
+
+export const notesPath = (asin: string, at: NotesAt | null) =>
+  `/notebook?${new URLSearchParams({ asin, contentLimitState: at?.limit ?? '', token: at?.token ?? '' })}`;
+
+/** What Amazon shows in place of the notebook. A person has to deal with both. */
+export function barrierIn(page: Document): 'sign-in' | 'check' | null {
+  if (page.querySelector('#captchacharacters, #auth-captcha-guess, form[action*="validateCaptcha"]')) return 'check';
+  return page.querySelector('#ap_email, #ap_password, form[name="signIn"]') ? 'sign-in' : null;
+}
+
+export function readLibrary(page: Document, first: boolean): LibraryPage {
+  if (first) need(page, '#kp-notebook-library');
+  const books = [...page.querySelectorAll('.kp-notebook-library-each-book')].map((row): Book => {
+    if (!row.id) throw new PageChanged('a book has no id');
+    return {
+      asin: row.id,
+      title: textOf(need(row, 'h2.kp-notebook-searchable')) || row.id,
+      // "By: Herman Melville", in the language of the page.
+      author: textOf(row.querySelector('p.kp-notebook-searchable')).replace(/^[^:：]{1,20}[:：]\s*/, '') || null,
+      cover: coverOf(row.querySelector('img.kp-notebook-cover-image')),
+      annotated: row.querySelector('input[id^="kp-notebook-annotated-date"]')?.getAttribute('value')?.trim() || null,
+    };
+  });
+  return { books, next: valueOf(need(page, '.kp-notebook-library-next-page-start')) };
+}
+
+/** The address holds the size. Without it Amazon sends the picture as large as it has it. */
+function coverOf(img: Element | null): string | null {
+  const src = img?.getAttribute('src') ?? '';
+  return /^https:/.test(src) ? src.replace(/\._[^/]*(?=\.\w+$)/, '') : null;
+}
+
+export function readNotes(page: Document, asin: string, first: boolean): NotesPage {
+  if (first) {
+    need(page, '#kp-notebook-annotations');
+    if (valueOf(need(page, '#kp-notebook-asin')) !== asin) throw new PageChanged('the page is about another book');
+  }
+  const token = valueOf(need(page, '.kp-notebook-annotations-next-page-start'));
+  const limit = valueOf(need(page, '.kp-notebook-content-limit-state')) ?? '';
+
+  // Every row of the page has the same ids inside, so they are looked up row by row.
+  const places = [...page.querySelectorAll('[id="kp-annotation-location"]')];
+  if (places.length !== page.querySelectorAll('.kp-notebook-row-separator').length) throw new PageChanged('the rows look different');
+  if (!places.length && page.querySelector('#empty-annotations-pane.aok-hidden')) throw new PageChanged('a book with notes shows none');
+
+  const highlights: KindleHighlight[] = [];
+  const hidden: string[] = [];
+  for (const place of places) {
+    const row = place.closest('.kp-notebook-row-separator')?.parentElement;
+    if (!row) throw new PageChanged('a location is outside of its row');
+    const name = nameOf(row.id, asin);
+    if (name.type !== 'HIGHLIGHT' && name.type !== 'NOTE') continue;
+    const box = row.querySelector('.kp-notebook-highlight');
+    if (name.type === 'HIGHLIGHT' && !box) throw new PageChanged('a highlight has no place for its text');
+    const text = row.querySelector('[id="highlight"]');
+    if (box && !text && textOf(box) && !box.querySelector('.kp-notebook-highlight-empty-text')) throw new PageChanged('the text of a highlight is somewhere else');
+    const quote = textOf(text);
+    const note = textOf(row.querySelector('[id="note"]'));
+    if (!quote && !note) {
+      if (name.type === 'NOTE') throw new PageChanged('a note has no text');
+      hidden.push(name.id);
+      continue;
+    }
+    const location = Number(place.getAttribute('value')?.replace(/\D/g, '') || NaN);
+    highlights.push({
+      external_id: name.id,
+      quote,
+      truncated: !quote || /(…|\.\.\.)$/.test(quote),
+      note,
+      color: colorOf(box),
+      position: Number.isSafeInteger(location) ? location : null,
+      offset: name.offset,
+    });
+  }
+  return { highlights, hidden, next: token === null ? null : { token, limit } };
+}
+
+/**
+ * The id of a row is `<account>:<asin>:<offset>:<type>:<uuid>` in base64. The account is the
+ * person's customer number at Amazon. It is dropped here and goes nowhere.
+ */
+function nameOf(id: string, asin: string): { id: string; offset: number; type: string } {
+  let plain = '';
+  try {
+    plain = atob(id.replace(/-/g, '+').replace(/_/g, '/'));
+  } catch {}
+  const [, , book, offset, type, uuid] = /^([^:]*):([^:]+):(\d+):([A-Z_]+):([\w-]+)$/.exec(plain) ?? [];
+  if (!book) throw new PageChanged('a row has an id of another form');
+  if (book !== asin) throw new PageChanged('a row belongs to another book');
+  return { id: `${offset}:${type}:${uuid}`, offset: Number(offset), type: type! };
+}
+
+function colorOf(box: Element | null): KindleHighlight['color'] {
+  const name = /\bkp-notebook-highlight-(yellow|blue|pink|orange)\b/.exec(box?.className ?? '')?.[1];
+  return name ? COLORS[name as keyof typeof COLORS] : null;
+}
+
+function need(within: ParentNode, selector: string): Element {
+  const found = within.querySelector(selector);
+  if (!found) throw new PageChanged(`there is no ${selector}`);
+  return found;
+}
+
+const valueOf = (input: Element): string | null => input.getAttribute('value')?.trim() || null;
+
+/** The text as the page would show it: line breaks count, line breaks in the source do not. */
+function textOf(of: Element | null): string {
+  const walk = (node: Node): string => {
+    if (node.nodeType === Node.TEXT_NODE) return node.nodeValue!.replace(/[ \t\r\n\f]+/g, ' ');
+    return node.nodeName === 'BR' ? '\n' : [...node.childNodes].map(walk).join('');
+  };
+  return of ? walk(of).replace(/ *\n */g, '\n').replace(/ {2,}/g, ' ').trim() : '';
+}

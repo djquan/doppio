@@ -130,8 +130,8 @@
   {/if}
   <form class="row" onsubmit={makeToken}>
     <label class="field"><span>Name</span><input class="input" bind:value={tokenName} required placeholder="Browser extension" autocomplete="off" /></label>
-    <button class="btn" type="submit">Create token</button>
     <label class="check"><input type="checkbox" bind:checked={readOnly} /><span>Read only <span class="hint">It sees everything and changes nothing. Best for an AI assistant.</span></span></label>
+    <button class="btn" type="submit">Create token</button>
   </form>
   {#if tokenProblem}<p class="problem" role="alert">{tokenProblem}</p>{/if}
   {#if tokens}
@@ -139,7 +139,7 @@
     <ul class="tokens">
       {#each tokens as t (t.id)}
         <li>
-          <span class="t"><strong>{t.name}</strong><span class="hint">{#if t.read_only}Read only. {/if}Created {ago(t.created_at)}{#if t.last_used_at}. Last used {ago(t.last_used_at)}{:else}. Never used{/if}</span></span>
+          <span class="t"><strong>{t.name}</strong><span class="hint">{t.read_only ? 'Read only. ' : ''}Created {ago(t.created_at)}{#if t.last_used_at}. Last used {ago(t.last_used_at)}{:else}. Never used{/if}</span></span>
           <button type="button" class="btn quiet small" onclick={() => revoke(t)} aria-label="Revoke {t.name}">Revoke</button>
         </li>
       {/each}
@@ -194,6 +194,7 @@
   .check input { accent-color: var(--enamel); inline-size: 1.1rem; block-size: 1.1rem; flex: none; translate: 0 0.15rem; }
   .tokens li { display: flex; justify-content: space-between; align-items: center; gap: 0.8rem; padding: 0.6rem 0; border-bottom: 1px solid var(--rule); }
   .t { display: grid; }
+  .tokens .btn { flex: none; }
   .steps { padding-left: 1.2rem; display: grid; gap: 0.4rem; }
   .steps li { list-style: decimal; }
 </style>

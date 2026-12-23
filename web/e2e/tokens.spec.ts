@@ -51,7 +51,7 @@ test('a read-only token reads, is refused a write, and says so in the list', asy
   const script = await make('Script', false);
 
   const rowOf = (name: string) => page.getByRole('listitem').filter({ hasText: name });
-  await expect(rowOf('Assistant')).toContainText('Read only');
+  await expect(rowOf('Assistant')).toContainText('Read only. Created');
   await expect(rowOf('Script')).toBeVisible();
   await expect(rowOf('Script')).not.toContainText('Read only');
 

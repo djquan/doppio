@@ -1,11 +1,12 @@
 import { settle, STATUS } from '../api/client.ts';
 import { publicApi } from './identity.ts';
+import { TYPED } from './keys.ts';
 
 /** The build this tab already reloaded from, so a reload that does not help is not repeated. */
 const RELOADED = 'doppio.reloaded-from';
 
 const typing = () =>
-  [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')].some((el) => el.value !== el.defaultValue);
+  [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(TYPED)].some((el) => el.value !== el.defaultValue);
 
 /**
  * Part of this build is gone, as after an update. Load the current one, unless that would lose

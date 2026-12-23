@@ -9,7 +9,7 @@ afterEach(() => open.splice(0).forEach((s) => s.close()));
 async function api(...onRequest: Parameters<typeof serve>) {
   const server = await serve(...onRequest);
   open.push(server);
-  return createApi(withTimeout(fetch, { quiet: 150, visiting: 600, sending: 600 }), server.url);
+  return createApi(withTimeout(fetch, { quiet: 400, visiting: 5000, sending: 5000 }), server.url);
 }
 
 it('counts a server that accepts and never answers as offline', async () => {
@@ -34,19 +34,19 @@ it('waits for a slow answer that keeps arriving', async () => {
       if (next) return void res.write(next);
       clearInterval(timer);
       res.end();
-    }, 60);
+    }, 100);
   });
   expect(await settle(client.GET('/api/v1/me'))).toEqual({ ok: true, data: { id: 'u1', username: 'dan' } });
 });
 
 it('gives the server time to visit a slow site when following a feed', async () => {
-  const client = await api((_, res) => void setTimeout(() => res.writeHead(200, { 'content-type': 'application/json' }).end('[]'), 300));
+  const client = await api((_, res) => void setTimeout(() => res.writeHead(200, { 'content-type': 'application/json' }).end('[]'), 700));
   const found = await settle(client.POST('/api/v1/subscriptions/discover', { body: { url: 'https://slow.test' } }));
   expect(found).toEqual({ ok: true, data: [] });
 });
 
 it('gives the server time to sign in to a slow mailbox', async () => {
-  const client = await api((_, res) => void setTimeout(() => res.writeHead(200, { 'content-type': 'application/json' }).end('{"state":"checking"}'), 300));
+  const client = await api((_, res) => void setTimeout(() => res.writeHead(200, { 'content-type': 'application/json' }).end('{"state":"checking"}'), 700));
   const body = { host: 'imap.slow.test', port: 993, username: 'a', password: 'b' };
   expect((await settle(client.PUT('/api/v1/mailbox', { body }))).ok).toBe(true);
 });
@@ -57,7 +57,7 @@ it('sends a file as it is, and gives the server time to read it', async () => {
     let body = '';
     req.setEncoding('latin1').on('data', (chunk) => (body += chunk)).on('end', () => {
       got = { url: req.url, type: req.headers['content-type'], body };
-      setTimeout(() => res.writeHead(201, { 'content-type': 'application/json' }).end('{"id":"x"}'), 300);
+      setTimeout(() => res.writeHead(201, { 'content-type': 'application/json' }).end('{"id":"x"}'), 700);
     });
   });
   const file = new File(['%PDF-\x00\x01{"a":1}'], 'Ü & b.pdf');

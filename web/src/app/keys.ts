@@ -105,13 +105,16 @@ export function keyLabel(keys: string): string[] {
   return keys.split(' ').map((k) => names[k] ?? (/^[A-Z]$/.test(k) ? `Shift+${k}` : k));
 }
 
-const FIELDS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
-const PRESSABLE = 'a[href], button, summary, [role="button"]';
+/** What a person types in. A choice, a tick and a file are inputs too, but take no text. */
+export const TYPED = 'input:not([type="radio"], [type="checkbox"], [type="file"]), textarea';
+const FIELDS = `${TYPED}, select, [contenteditable]:not([contenteditable="false"])`;
+const PRESSABLE = 'a[href], button, summary, input, [role="button"]';
 
 /** Does the focused element do something of its own with this key? Then no shortcut may take it. */
 export function ownsKey(target: EventTarget | null, key: string): boolean {
   if (!(target instanceof Element)) return false;
-  return !!target.closest(FIELDS) || ((key === 'Enter' || key === ' ') && !!target.closest(PRESSABLE));
+  const own = key === 'Enter' || key === ' ' ? PRESSABLE : key.startsWith('Arrow') ? '[type="radio"]' : null;
+  return !!target.closest(FIELDS) || (!!own && !!target.closest(own));
 }
 
 /** The key as the table names it. Caps Lock does not make a letter another key, only Shift does. */

@@ -30,6 +30,25 @@ test('the arrow keys go through the choices of a setting, and Tab goes to the ne
   await expect(page.getByRole('radiogroup', { name: 'Text size' }).getByRole('radio', { checked: true })).toBeFocused();
 });
 
+test('the shortcuts go on working after a choice was made', async ({ page, fx }) => {
+  await signInThroughTheUi(page, fx, 'dan');
+  await page.goto(`${fx.url}/#/settings/reading`);
+  await theme(page).getByRole('radio', { name: 'Dark' }).click();
+  await page.keyboard.press('Space');
+  await expect(theme(page).getByRole('radio', { name: 'Dark' })).toBeFocused();
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.setData('text/plain', 'https://example.org/pasted');
+    document.activeElement!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true }));
+  });
+  await expect(page.getByPlaceholder('https://')).toHaveValue('https://example.org/pasted');
+  await page.keyboard.press('Escape');
+  await theme(page).getByRole('radio', { name: 'Light' }).click();
+  await page.keyboard.press('g');
+  await page.keyboard.press('i');
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+});
+
 test('in the editor of a highlight the arrow keys change the color, Enter changes nothing and Escape closes it', async ({ page, fx }) => {
   const { sim, ids } = fx.library;
   const { value } = [...sim.highlights.values()].find((h) => h.value.document_id === ids.margins)!;

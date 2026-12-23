@@ -76,11 +76,16 @@
           },
           "name": {
             "type": "string"
+          },
+          "read_only": {
+            "description": "It can read everything and change nothing.",
+            "type": "boolean"
           }
         },
         "required": [
           "id",
           "name",
+          "read_only",
           "created_at"
         ],
         "type": "object"
@@ -284,6 +289,13 @@
         "properties": {
           "name": {
             "type": "string"
+          },
+          "read_only": {
+            "description": "Full access if absent.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [

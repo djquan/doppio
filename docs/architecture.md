@@ -40,11 +40,11 @@ flowchart LR
 | `crates/doppio-ingest` | Feed parsing, feed discovery, article extraction, sanitizing, the canonical text, anchoring, OPML. Pure functions | Any IO |
 | `crates/doppio-server` | The `doppio` binary: HTTP API, the tools for assistants, auth, store, fetching, polling, OPML import, the image proxy, serving the built web app | Parsing rules |
 | `web` | The web app: local replica, outbox, sync engine, UI | Any rule the server does not also enforce |
-| `web/extension` | The Chrome extension: takes the open page and saves it with an API token. Built into a zip that the server serves with the web app | Extraction. It sends the page and the server reads it. It has no offline copy and no outbox |
+| `web/extension` | The Chrome extension: takes the open page and saves it with an API token. Built into a zip that the server serves with the web app | Extraction. It sends the page and the server reads it. Kindle's notebook is the one page that it reads itself. It has no offline copy and no outbox |
 
 The web app has no private endpoints. Anything it can do, an extension or app can do with an API token.
 
-The extension reads a page only when its button is pressed (`activeTab`), and holds a lasting permission for the origin of its own Doppio and no other. Before it sends the page it removes scripts, form fields and what else commonly holds a site's secrets. That is care and no guarantee: what the page shows goes to Doppio, and the server's sanitizer decides what is stored.
+The extension reads a page only when its button is pressed (`activeTab`), and holds a lasting permission for the origin of its own Doppio and no other, except for [Kindle](#kindle) when a person connects it. Before it sends the page it removes scripts, form fields and what else commonly holds a site's secrets. That is care and no guarantee: what the page shows goes to Doppio, and the server's sanitizer decides what is stored.
 
 ## Data rules
 
@@ -100,6 +100,31 @@ The server never talks to Amazon. A client that can read the person's Kindle not
 - A row in Kindle that is only a note is stored with an empty quote. Kindle's orange becomes green, which Kindle does not have, so its four colors stay apart.
 - Kindle gives one date for each book and none for a highlight. New highlights get that date.
 - `kindle_books` holds the marker and time of the last complete read of each book. The server only gives them back, so a client keeps no state of its own, and a restored backup makes it read again what was lost.
+
+The extension is that client (`web/extension/kindle`):
+
+```mermaid
+sequenceDiagram
+    participant W as Worker (control.ts)
+    participant R as Hidden page (sync.ts)
+    participant D as Doppio
+    participant A as read.amazon.com
+    W->>R: run, once a day or on request
+    R->>D: GET /kindle/books
+    R->>A: the list of books
+    loop each book that changed
+        R->>A: its pages, 2 s apart
+        R->>D: PUT /kindle/books/{asin}
+    end
+    R->>W: how it went
+```
+
+- `notebook.ts` alone knows Amazon's page. Whatever is not as expected throws `PageChanged`, so a changed page is never taken for a book without highlights. A book that cannot be read is named and tried again, and three in a row end the sync. An empty list ends it too when the server has Kindle books.
+- A book is sent only after all of its pages were read, and its marker goes with the last part. The marker is the day of the last note as Amazon writes it. While that day is less than two days old, the marker says so and the book is read again.
+- The row id in the notebook contains the person's customer number. It is cut off in the browser. No cookie is read: Chrome adds them to the requests itself.
+- The hidden page is an offscreen document, because a worker has no HTML parser and Chrome ends it after some minutes. It gets the token in a message and has no access to storage.
+- A redirect means a sign-in, and is not followed. After a sign-in or a check for robots, nothing is asked until the next day, or until the person opens their notebook. A small script in that page only tells the worker that it shows books.
+- The address, `alarms` and `offscreen` are optional permissions, asked for when a person connects Kindle, and given back when they disconnect. `declarativeNetRequestWithHostAccess` cannot be optional, because Chrome does not make it work after a later grant. It has no warning, does nothing without the address, and only adds `Agent/Doppio` to the extension's own requests.
 
 ## Background work
 

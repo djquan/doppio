@@ -37,7 +37,35 @@ Phones install the app and work offline only over HTTPS, because browsers requir
 
 Your Doppio serves the extension that fits it, for Chrome on a computer. Settings, Account has the download, the steps to load it, and the API token it needs. Chrome does not update an extension that is loaded this way. To update it, replace the folder's contents and press the reload button in `chrome://extensions`. The connection stays, because Chrome knows the extension by its folder.
 
-One press of the button, or Alt+Shift+D, saves the page as you see it to your inbox. A page that is in Doppio already keeps the copy you sent before, until you press Replace copy. The extension can read a page only at that moment, and asks Chrome for lasting access to one place, your Doppio. It cannot save the pictures that need your login, or what a page keeps inside frames and web components.
+One press of the button, or Alt+Shift+D, saves the page as you see it to your inbox. A page that is in Doppio already keeps the copy you sent before, until you press Replace copy. The extension can read a page only at that moment, and asks Chrome for lasting access to one place, your Doppio. Connecting Kindle adds one more, below. It cannot save the pictures that need your login, or what a page keeps inside frames and web components.
+
+## Kindle highlights
+
+The browser extension can bring your highlights and notes from Kindle books. It needs a token that may change things, not a read-only one.
+
+1. Open the settings of the extension (press the button, then connect Doppio if you have not yet).
+2. Under Kindle highlights, choose your Amazon and press Connect Kindle. Chrome asks whether the extension may read that one address.
+3. If you are not signed in there, the extension says so. Open your notebook from its settings and sign in on Amazon's own page. The sync goes on by itself.
+
+The first sync reads every book, at one page every two seconds, so a large library takes some minutes. After that the extension syncs once a day while Chrome runs, and reads only the books with new notes. Each book is read again after 30 days. Sync now does it at once, and Read every book again finds what Amazon's dates do not show, such as a changed note.
+
+Your books are under Highlights, with cover, author and passages in the order of the book. Search finds them too.
+
+What happens to a change:
+
+- What you edit, tag or delete in Doppio stays that way. If you change a note both in Kindle and in Doppio, both texts are kept.
+- What you delete in Kindle stays in Doppio. A page that loaded badly looks the same as a deletion, and must not cost you a highlight. Delete it in Doppio too.
+- If you delete a highlight in Doppio, it does not come back.
+
+What it cannot do:
+
+- Publishers limit how much of a book Amazon hands out, often to a tenth. Past that, Amazon shows a highlight cut short or without text. The extension says how many it could not read.
+- Books and documents that you sent to your Kindle yourself are not in Amazon's notebook, so they do not come.
+- Amazon gives one date for a whole book. New highlights get that date.
+- It never signs in for you, never sees your password, and stops when Amazon asks whether you are a person. Only you can answer that, on Amazon's page.
+- It reads a web page that Amazon can change on any day. Then it stops and says so, and needs an update. Nothing in Doppio is lost.
+
+**What Amazon says about this.** Its conditions of use do not allow "data mining, robots, or similar data gathering and extraction tools", and this likely counts as one, even though it reads only your own notes. The extension goes slowly and gives its name (`Agent/Doppio`) with each request, as Amazon asks of software that acts for a person. Amazon could still block it, or limit or close your account. Connect only if you accept that.
 
 ## AI assistants
 

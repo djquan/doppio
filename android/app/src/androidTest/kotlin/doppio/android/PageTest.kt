@@ -182,6 +182,19 @@ class PageTest {
         }
     }
 
+    @Test fun forgetsTheLineOnceThePersonIsBackAtTheTop() {
+        val html = (1..80).joinToString("") { "<p>Paragraph $it of a long text, with enough in it that it runs over more than a single line on any phone there is.</p>" }
+        begin(html, start = Start(progress = 0.4))
+        page.ask("scrollBy(0, 100)")
+        until("the line is known") { last<PageEvent.At>()?.line != null }
+        page.ask("scrollTo(0, 0)")
+        until("there is no line any more") { last<PageEvent.At>()!!.line == null }
+        scenario.onActivity { page.layoutParams = page.layoutParams.apply { this.width = 700 } }
+        until("it is narrow") { page.number("innerWidth * devicePixelRatio").toInt() in 697..703 }
+        Thread.sleep(300)
+        assertEquals("it stays at the top", 0.0, page.number("scrollY"), 0.0)
+    }
+
     private fun topAt(offset: Int) = page.number(
         """(() => {
             const walk = document.createTreeWalker(document.getElementById('body'), NodeFilter.SHOW_TEXT);

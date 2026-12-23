@@ -42,6 +42,8 @@ class Accounts(private val context: Context, private val prefs: Prefs) {
 
     init {
         finishDeleting()
+        // A sign in that was cut off leaves a secret that nothing names.
+        vault.keepOnly((leaving().map { it.tokenId } + listOfNotNull(stored.read<Account>(ACCOUNT)?.tokenId)).toSet())
     }
 
     private val current = MutableStateFlow(open(stored.read<Account>(ACCOUNT)))
@@ -80,9 +82,16 @@ class Accounts(private val context: Context, private val prefs: Prefs) {
         }
         val account = Account(server.toString(), user, token.id)
         // The account names its token, so whichever of the two is stored, they never mix with those of before.
-        val kept = vault.put(token.id, token.secret) &&
-            stored.edit().putString(ACCOUNT, StoredJson.encodeToString(account)).putString(SERVER, account.server).commit()
+        val was = listOf(ACCOUNT, SERVER, LEAVING).associateWith { stored.getString(it, null) }
+        val replaced = before?.let { Leaving(it.account.server, it.account.tokenId) }
+        val kept = vault.put(token.id, token.secret) && stored.edit()
+            .putString(ACCOUNT, StoredJson.encodeToString(account))
+            .putString(SERVER, account.server)
+            .putString(LEAVING, StoredJson.encodeToString(leaving() + listOfNotNull(replaced)))
+            .commit()
         if (!kept) {
+            // What could not be written stays in memory, and the next write would store it after all.
+            stored.edit(commit = true) { was.forEach { (name, value) -> putString(name, value) } }
             Api(server, { Credentials.Token(token.secret) }).tell(Req("DELETE", "/tokens/${token.id}"))
             vault.remove(token.id)
             return refused("There is no room left on this device. Free up some space and try again.")
@@ -90,8 +99,8 @@ class Accounts(private val context: Context, private val prefs: Prefs) {
         if (before == null) {
             current.value = Session(context, account, token.secret, prefs)
         } else {
-            vault.remove(before.account.tokenId)
             before.renew(account, token.secret)
+            revoke()
         }
         return Reply.Ok(Unit)
     }
@@ -131,6 +140,7 @@ class Accounts(private val context: Context, private val prefs: Prefs) {
     private suspend fun revoke(): Boolean {
         for (token in leaving()) {
             val secret = vault.get(token.tokenId)
+            if (secret == null && vault.has(token.tokenId)) continue
             if (secret != null) {
                 val reply = Api(token.server.toHttpUrl(), { Credentials.Token(secret) }).tell(Req("DELETE", "/tokens/${token.tokenId}"))
                 val gone = reply is Reply.Ok || (reply as Reply.Failed).failure.status in setOf(401, 404)

@@ -92,7 +92,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 private val BAR = 56.dp
 
@@ -181,17 +180,24 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
     val spoken = remember { app.speaks() }
     val tucked = scrolledOn && picked == null && !spoken
     // The page still shows the selection for a moment, and a second tap must not highlight it again.
-    val once = rememberOnce()
+    var taken by remember(doc.id) { mutableStateOf<Picked?>(null) }
     val highlight = { chosen: Picked?, color: Ink, withNote: Boolean ->
-        if (chosen != null) {
-            once {
+        if (chosen != null && chosen != taken) {
+            taken = chosen
+            // It is stored even if the person leaves the article meanwhile.
+            session.scope.launch {
                 var made = ""
-                if (!session.triage.changeAndSay { made = createHighlight(doc.id, chosen.quote, chosen.anchor, color) }) return@once
-                picked = null
+                if (!session.triage.changeAndSay { made = createHighlight(doc.id, chosen.quote, chosen.anchor, color) }) {
+                    taken = null
+                    return@launch
+                }
                 app.prefs.change { it.copy(ink = color) }
-                app.deselect()
+                if (app.navigator.open != place) return@launch
+                if (picked == chosen) {
+                    picked = null
+                    app.deselect()
+                }
                 if (withNote) app.sheet = Sheet.EditHighlight(made, note = true)
-                withTimeoutOrNull(1_000) { session.db.highlights().of(doc.id).first { all -> all.any { it.id == made } } }
             }
         }
     }
@@ -201,7 +207,10 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
             PageEvent.Started -> started = true
             is PageEvent.Scroll -> scroll = event
             is PageEvent.At -> line = event.line
-            is PageEvent.Selection -> picked = event.picked
+            is PageEvent.Selection -> {
+                if (event.picked != taken) taken = null
+                picked = event.picked
+            }
             is PageEvent.Take -> when {
                 event.made != null && event.note -> app.sheet = Sheet.EditHighlight(event.made, note = true)
                 event.made != null -> session.scope.launch { session.triage.changeAndSay("Highlight removed.") { deleteHighlight(event.made) } }

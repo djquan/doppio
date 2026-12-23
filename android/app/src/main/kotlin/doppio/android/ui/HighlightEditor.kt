@@ -118,7 +118,9 @@ private fun Editor(session: Session, app: AppState, highlight: Highlight, focusN
                 keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
             )
             (tooLong(Limit.NOTE, note.text) ?: problem)?.let { Problem(it) }
-            TagEditor(session, highlight.tags, tagsIn(lists)) { tags -> session.triage.change { editHighlight(id, tags = tags) } }
+            TagEditor(session, highlight.tags, tagsIn(lists)) { tags ->
+                if (session.db.highlights().get(id) == null) null else session.triage.change { editHighlight(id, tags = tags) }
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClose) { Text("Done") }
                 OutlinedButton({ scope.launch { clipboard.setClipEntry(highlight.copy(note = note.text).toCopy().toClipEntry()) } }) { Text("Copy") }

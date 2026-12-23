@@ -169,6 +169,7 @@ function firstAfter(size: number, after: (at: number) => boolean): number {
 function noteLine(): void {
   // The text was laid out anew and has yet to go back to the line that is known.
   if (started && (isResized() || !isMoved())) return;
+  put = -Infinity;
   if (!started || !blocks.length || scrollY <= 0) return void (line = null);
   const y = eye();
   const block = blocks[firstAfter(blocks.length, (i) => blocks[i]!.getBoundingClientRect().top > y) - 1];
@@ -184,7 +185,7 @@ function noteLine(): void {
 }
 
 /** Where the last resize put the page. Until the person scrolls on from there, the line stays the one they chose. */
-let put = -1;
+let put = -Infinity;
 const isMoved = () => Math.abs(scrollY - put) > 24;
 
 /** Unfolding a phone, turning it or changing the size of the text moves every line. This one stays. */

@@ -22,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,10 +76,10 @@ fun ArticlesScreen(app: AppState, place: Articles) {
         rows?.let { session.refresh(queue, it, open) }
         scope.launch { scroll.scrollToItem(0) }
     }
-    var answered by rememberSaveable { mutableIntStateOf(app.again) }
     LaunchedEffect(app.again) {
-        if (app.again != answered && app.navigator.main == place) restart()
-        answered = app.again
+        if (app.again != place.visit) return@LaunchedEffect
+        app.again = null
+        restart()
     }
 
     val feed = feeds?.find { it.id == spec.subscription }

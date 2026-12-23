@@ -49,7 +49,7 @@ private fun MessageCard(session: Session, message: Message) {
     LaunchedEffect(message.id) {
         val time = message.showMs.toLong()
         delay(patience?.calculateRecommendedTimeoutMillis(time, containsIcons = false, containsText = true, containsControls = message.action != null) ?: time)
-        session.messages.dismiss(message.id)
+        session.messages.expire(message)
     }
     val colors = MaterialTheme.colorScheme
     Surface(

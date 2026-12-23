@@ -35,7 +35,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
@@ -100,8 +99,8 @@ class AppState(
 ) {
     var layout by mutableStateOf(Layout(0.dp, 0.dp))
     var sheet by mutableStateOf(sheet)
-    /** Counts how often the place on screen was chosen again, which reads it anew. */
-    var again by mutableIntStateOf(0)
+    /** The visit to a list that was chosen again while it was on screen, until the list has read itself anew. */
+    var again by mutableStateOf<String?>(null)
     /** The page of the open article. */
     var page: Page? = null
     /** The article that is open, as it is now. */

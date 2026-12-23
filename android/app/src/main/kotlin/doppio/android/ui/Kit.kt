@@ -117,10 +117,9 @@ fun Form(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> U
 @Composable
 fun Modifier.safeTop() = windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
 
-/** At the end of what scrolls under the navigation bar of Android. */
 /** Runs one thing at a time. A second tap while the first still works does nothing. */
 class Once(private val scope: CoroutineScope) {
-    private var busy = false
+    @Volatile private var busy = false
 
     operator fun invoke(work: suspend () -> Unit) {
         if (busy) return
@@ -130,10 +129,8 @@ class Once(private val scope: CoroutineScope) {
 }
 
 @Composable
-fun rememberOnce(): Once {
-    val scope = rememberCoroutineScope()
-    return remember(scope) { Once(scope) }
-}
+fun rememberOnce(scope: CoroutineScope = rememberCoroutineScope()): Once = remember(scope) { Once(scope) }
 
+/** At the end of what scrolls under the navigation bar of Android. */
 @Composable
 fun BottomRoom() = Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.safeDrawing.add(WindowInsets(bottom = 24.dp))))

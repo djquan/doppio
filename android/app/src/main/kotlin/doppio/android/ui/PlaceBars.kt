@@ -64,7 +64,7 @@ private fun Small(content: @Composable () -> Unit) {
 
 /** The place on screen, chosen again, is read anew from its top. */
 fun AppState.choose(to: Destination) {
-    if (to.isHere(navigator.main) && navigator.open == null) again++ else navigator.go(to.place())
+    if (to.isHere(navigator.main) && navigator.open == null) again = (navigator.main as? Articles)?.visit else navigator.go(to.place())
 }
 
 @Composable

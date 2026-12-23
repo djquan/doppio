@@ -31,8 +31,12 @@ private const val PART = ".part"
 /** Writes the whole file or leaves the old one. */
 fun File.replaceWith(bytes: ByteArray) {
     val part = File.createTempFile(name, PART, parentFile)
-    part.writeBytes(bytes)
-    if (!part.renameTo(this)) throw IOException("could not write $name")
+    try {
+        part.writeBytes(bytes)
+        if (!part.renameTo(this)) throw IOException("could not write $name")
+    } finally {
+        part.delete()
+    }
 }
 
 /** Deletes every other file, except those from the last hour, which may still be on their way in. */

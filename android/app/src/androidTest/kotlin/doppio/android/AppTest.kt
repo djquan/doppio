@@ -361,6 +361,25 @@ class AppTest {
         assertTrue(before.toString(), title !in before)
     }
 
+    @Test fun choosingAnotherListAgainLeavesThisOneWhereItIs() {
+        size("475x751")
+        start()
+        runBlocking { for (n in 10..40) session.mutations.saveUrl("https://example.com/$n", "Number $n") }
+        tap("31 new items. Show")
+        see("Number 40")
+        compose.onNode(hasScrollToKeyAction()).performScrollToIndex(20)
+        val before = see("Number 20").fetchSemanticsNode().positionOnScreen
+        go("Feed")
+        go("Feed")
+        see("What a commonplace book gets right")
+        device.pressBack()
+        see("Number 20")
+        Thread.sleep(500)
+        assertEquals(before, see("Number 20").fetchSemanticsNode().positionOnScreen)
+        go("Inbox")
+        see("Number 40")
+    }
+
     @Test fun aSecondSharedLinkTakesThePlaceOfTheFirst() {
         val share = { url: String -> Intent(server.context, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url) }
         start(share("https://example.com/first"))

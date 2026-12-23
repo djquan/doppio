@@ -11,12 +11,14 @@ import doppio.android.session.Accounts
 import doppio.android.session.Prefs
 import doppio.android.sync.Phase
 import java.io.File
+import java.security.KeyStore
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.builtins.ListSerializer
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -99,6 +101,32 @@ class AccountsTest {
         eventually("sent") { me.api.document(article).data.progress == 0.5 }
         accounts.signOut()
         assertFalse("the token of the second sign in is gone too", tokens(me).any { it.name.startsWith("Doppio for Android") })
+    }
+
+    @Test fun signsInAgainAfterAndroidLostTheKey() = runBlocking {
+        val me = server.admin()
+        signIn().data
+        val before = accounts.session.value!!.account.tokenId
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry("doppio")
+        val again = Accounts(app, Prefs(app)).session.value!!
+        assertEquals("", again.token)
+        again.close()
+        signIn().data
+        val session = accounts.session.value!!
+        assertNotEquals(before, session.account.tokenId)
+        session.sync()
+        assertEquals(Phase.IDLE, session.engine.phase)
+        assertEquals(session.token, Accounts(app, Prefs(app)).session.value!!.also { it.close() }.token)
+        assertTrue(tokens(me).any { it.id == session.account.tokenId })
+    }
+
+    @Test fun aSecondSignInReplacesTheTokenOfTheFirst() = runBlocking {
+        val me = server.admin()
+        signIn().data
+        val before = accounts.session.value!!.account.tokenId
+        signIn().data
+        assertEquals(listOf(accounts.session.value!!.account.tokenId), tokens(me).filter { it.name.startsWith("Doppio for Android") }.map { it.id })
+        eventually("the first is forgotten here") { before !in everythingStored() }
     }
 
     @Test fun aSignOutThatWasCutOffIsFinishedAtTheNextStart() = runBlocking {

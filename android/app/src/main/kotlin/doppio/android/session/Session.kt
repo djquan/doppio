@@ -107,7 +107,7 @@ class Session(context: Context, signedIn: Account, secret: String, prefs: Prefs)
     fun renew(account: Account, token: String) {
         this.token = token
         this.account = account
-        engine.cycle(force = true)
+        engine.renew()
     }
 
     suspend fun close() {

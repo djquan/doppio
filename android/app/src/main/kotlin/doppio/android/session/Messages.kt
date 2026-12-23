@@ -52,6 +52,10 @@ class Messages {
     /** A message about a note that has no place to stay. */
     fun offerNote(text: String, note: String, copied: () -> Unit = {}) = say(text, Action.CopyNote(note, copied))
 
+    /** Nobody may have read it. A note that is nowhere else is offered again at the next start. */
+    fun expire(message: Message) =
+        if (message.action is Action.CopyNote) state.update { it - message } else dismiss(message.id)
+
     fun dismiss(id: Long) {
         val gone = state.getAndUpdate { all -> all.filter { it.id != id } }
         gone.find { it.id == id }?.heard?.invoke()

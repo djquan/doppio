@@ -139,7 +139,7 @@ private fun SaveForm(app: AppState, sheet: Sheet.Save, onClose: () -> Unit) {
     var problem by remember { mutableStateOf("There was no web address in what you shared.".takeIf { sheet.shared && sheet.url.isEmpty() }) }
     val title = sheet.title.takeIf { url == sheet.url }
     val session = app.session
-    val once = rememberOnce()
+    val once = rememberOnce(session.scope)
 
     fun save(to: Location) {
         when (val address = pageAddress(url)) {
@@ -254,8 +254,11 @@ fun TagEditor(session: Session, tags: List<String>, suggestions: List<String>, o
         if (tag.isNotEmpty() && tag !in tags) store(tags + tag)
         typed = ""
     }
-    val rest by rememberUpdatedState { add(typed) }
     // Closing the sheet keeps a tag that was typed and not added yet.
+    val rest by rememberUpdatedState {
+        val tag = tagIn(typed)
+        if (tag.isNotEmpty() && tag !in tags) session.scope.launch { onChange(tags + tag)?.let { session.messages.say(it) } }
+    }
     DisposableEffect(Unit) { onDispose { rest() } }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (tags.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

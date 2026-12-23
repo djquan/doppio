@@ -28,14 +28,31 @@ class Vault(context: Context) {
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, STORE).apply { init(spec) }.generateKey()
     }
 
-    /** Returns whether there was room for it. */
+    /** Returns whether it is stored. */
     fun put(name: String, secret: String): Boolean {
-        val cipher = Cipher.getInstance(CIPHER).apply { init(Cipher.ENCRYPT_MODE, key()) }
-        val sealed = cipher.iv + cipher.doFinal(secret.toByteArray())
-        return prefs.edit().putString(name, Base64.encodeToString(sealed, Base64.NO_WRAP)).commit()
+        val sealed = seal(secret) ?: run {
+            // Android lost the key, or cannot use it any more. A new one reads nothing of before.
+            KeyStore.getInstance(STORE).apply { load(null) }.deleteEntry(ALIAS)
+            seal(secret)
+        }
+        return sealed != null && prefs.edit().putString(name, sealed).commit()
     }
 
-    /** Null if there is none, or if Android lost the key. The person then signs in again. */
+    private fun seal(secret: String): String? = try {
+        val cipher = Cipher.getInstance(CIPHER).apply { init(Cipher.ENCRYPT_MODE, key()) }
+        Base64.encodeToString(cipher.iv + cipher.doFinal(secret.toByteArray()), Base64.NO_WRAP)
+    } catch (_: GeneralSecurityException) {
+        null
+    } catch (_: ProviderException) {
+        null
+    }
+
+    fun has(name: String) = name in prefs
+
+    /**
+     * Null if there is none, or if it cannot be read, and then the person signs in again. What was sealed
+     * with a lost key is deleted. It stays if Android only failed to answer.
+     */
     fun get(name: String): String? {
         val sealed = Base64.decode(prefs.getString(name, null) ?: return null, Base64.NO_WRAP)
         return try {
@@ -43,6 +60,7 @@ class Vault(context: Context) {
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, sealed, 0, IV_BYTES))
             String(cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES))
         } catch (_: GeneralSecurityException) {
+            remove(name)
             null
         } catch (_: ProviderException) {
             null
@@ -50,6 +68,8 @@ class Vault(context: Context) {
     }
 
     fun remove(name: String) = prefs.edit(commit = true) { remove(name) }
+
+    fun keepOnly(names: Set<String>) = prefs.edit { for (name in prefs.all.keys - names) remove(name) }
 
     private companion object {
         const val STORE = "AndroidKeyStore"

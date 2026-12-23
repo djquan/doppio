@@ -54,7 +54,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** `offline` says that only what is on this device was looked at. */
-data class Results(val query: String, val hits: List<SearchHit>, val offline: Boolean = false, /** The server has yet to answer. */ val searching: Boolean = false)
+data class Results(val query: String, val hits: List<SearchHit>, val offline: Boolean = false, /** The server has yet to answer. */ val searching: Boolean = false) {
+    val complete get() = !offline && !searching
+}
 
 private suspend fun Session.searchServer(query: String): Results? {
     val path = "/search?q=${URLEncoder.encode(query, "UTF-8")}&limit=30"
@@ -84,7 +86,10 @@ fun SearchScreen(app: AppState) {
     LaunchedEffect(text) {
         if (text.isBlank()) return@LaunchedEffect
         if (app.results?.query != text) delay(200)
-        app.session.search(text).collect { app.results = it }
+        app.session.search(text).collect {
+            // Coming back to what the server found, less than that is no news.
+            if (it.complete || app.results?.query != text || app.results?.complete != true) app.results = it
+        }
     }
     Column(Modifier.fillMaxSize().imePadding()) {
         Head("Search")

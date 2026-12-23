@@ -5,6 +5,7 @@ import androidx.sqlite.SQLiteException
 import doppio.android.api.Api
 import doppio.android.api.ContentState
 import doppio.android.api.Document
+import doppio.android.api.DocumentContent
 import doppio.android.api.DocumentKind
 import doppio.android.api.Location
 import doppio.android.api.Reply
@@ -72,31 +73,30 @@ class Offline(
             bestEffort { db.contents().opened(document.id, now) }
             return stored
         }
-        val got = fetch(document.id, now)
-        if (got !is Body.Ready) return stored ?: got
-        scope.launch { keepImages(imagesIn(got.html)) }
-        return got
-    }
-
-    private suspend fun fetch(id: String, openedAt: Long?): Body {
-        val data = when (val reply = api.content(id)) {
-            is Reply.Failed -> return if (reply.failure.offline) Body.Offline else Body.Missing
+        val got = when (val reply = api.content(document.id)) {
+            is Reply.Failed -> return stored ?: if (reply.failure.offline) Body.Offline else Body.Missing
             is Reply.Ok -> reply.data
         }
-        bestEffort {
-            texts.write(id, data.contentId, data.html)
-            db.contents().put(Content(id, data.contentId, imagesIn(data.html), openedAt ?: db.contents().get(id)?.openedAt ?: 0))
-        }
-        return Body.Ready(data.contentId, data.html)
+        if (keep(got, now)) scope.launch { keepImages(imagesIn(got.html)) }
+        return Body.Ready(got.contentId, got.html)
     }
 
-    /** A device without room left can still show an article. It is only not kept. */
-    private suspend fun bestEffort(store: suspend () -> Unit) = try {
+    private suspend fun keep(got: DocumentContent, openedAt: Long?): Boolean = bestEffort {
+        val id = got.documentId
+        texts.write(id, got.contentId, got.html)
+        db.contents().put(Content(id, got.contentId, imagesIn(got.html), openedAt ?: db.contents().get(id)?.openedAt ?: 0))
+    }
+
+    /** A device without room left can still show an article. It is only not kept. Returns whether it was. */
+    private suspend fun bestEffort(store: suspend () -> Unit): Boolean = try {
         store()
+        true
     } catch (e: IOException) {
         Log.w("Doppio", "an article was not kept", e)
+        false
     } catch (e: SQLiteException) {
         Log.w("Doppio", "an article was not kept", e)
+        false
     }
 
     /** Keep the offline set current: download what is missing and drop what no longer fits. */
@@ -108,7 +108,12 @@ class Offline(
             protected = protectedDocuments(System.currentTimeMillis()),
             budget = budget(),
         )
-        inParallel(plan.fetch) { fetch(it, openedAt = null) != Body.Offline }
+        inParallel(plan.fetch) { id ->
+            when (val reply = api.content(id)) {
+                is Reply.Failed -> !reply.failure.offline
+                is Reply.Ok -> keep(reply.data, openedAt = null)
+            }
+        }
         plan.evict.chunked(500).forEach { db.contents().delete(it) }
         val kept = db.contents().all()
         val used = kept.flatMap { it.images }.toSet()

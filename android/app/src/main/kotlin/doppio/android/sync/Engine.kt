@@ -71,6 +71,9 @@ class Engine(
     private var retry: Job? = null
     private var kick: Job? = null
 
+    /** There is a new token, and the round that is running may not know it. */
+    private var renewed = false
+
     private var fetching: Job? = null
     private var fetchAgain = false
 
@@ -136,10 +139,17 @@ class Engine(
         }
     }
 
+    /** The person signed in again. */
+    fun renew() {
+        synchronized(turn) { renewed = true }
+        enter(Phase.SYNCING)
+        cycle(force = true)
+    }
+
     private suspend fun round(force: Boolean) {
+        if (force) synchronized(turn) { renewed = false }
         val signedOut = phase == Phase.SIGNED_OUT
         if (!force && (signedOut || System.currentTimeMillis() < retryAt)) return
-        // The screen asks for a new sign in until one worked.
         if (!signedOut) enter(Phase.SYNCING)
         try {
             val sent = flush()
@@ -165,12 +175,13 @@ class Engine(
     private fun enter(next: Phase) = progress.update { it.copy(phase = next) }
 
     private fun pause(): Outcome {
-        enter(Phase.SIGNED_OUT)
+        if (!synchronized(turn) { renewed }) enter(Phase.SIGNED_OUT)
         return Outcome.PAUSED
     }
 
     private fun wait(offline: Boolean, afterMs: Long?): Outcome {
-        enter(if (offline) Phase.OFFLINE else Phase.RETRYING)
+        // The screen asks for a new sign in until there is one.
+        if (phase != Phase.SIGNED_OUT) enter(if (offline) Phase.OFFLINE else Phase.RETRYING)
         val ms = backoffMs(attempt++, afterMs, Random.nextDouble())
         retryAt = System.currentTimeMillis() + ms
         retry?.cancel()

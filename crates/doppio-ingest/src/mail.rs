@@ -3,6 +3,7 @@
 mod blocks;
 mod html;
 mod text;
+mod web_link;
 
 use std::borrow::Cow;
 

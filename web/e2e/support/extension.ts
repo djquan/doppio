@@ -148,7 +148,7 @@ async function openPopup(cdp: CDPSession, send: (method: string, params?: object
     text: () => run("document.body?.innerText ?? ''"),
     press: (name) =>
       run(`(() => {
-        const named = [...document.querySelectorAll('button, a')].find((el) => (el.getAttribute('aria-label') ?? el.innerText).trim() === ${JSON.stringify(name)});
+        const named = [...document.querySelectorAll('button, a, label')].find((el) => (el.getAttribute('aria-label') ?? el.innerText).trim() === ${JSON.stringify(name)});
         if (!named) throw new Error('nothing is called ' + ${JSON.stringify(name)});
         named.click();
       })()`),

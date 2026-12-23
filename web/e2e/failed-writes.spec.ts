@@ -79,3 +79,16 @@ test('a note and a tag that could not be stored stay where they were typed', asy
   await expect(editor.getByRole('alert')).toHaveCount(2);
   await expect(tag).toHaveValue('slow');
 });
+
+test('a color that could not be stored is not shown as the one the highlight has', async ({ page, fx }) => {
+  await signInThroughTheUi(page, fx, 'dan');
+  await expect(row(page)).toBeVisible();
+  await page.goto(`${fx.url}/#/read/${fx.library.ids.margins}`);
+  await page.locator('.body mark[data-ink="yellow"]').first().click();
+  const editor = page.getByRole('dialog', { name: 'Edit highlight' });
+  await expect(editor.getByRole('radio', { name: 'yellow' })).toBeChecked();
+  await fillTheDisk(page);
+  await editor.getByRole('radio', { name: 'blue' }).click();
+  await expect(failure(page)).toBeVisible();
+  await expect(editor.getByRole('radio', { name: 'yellow' })).toBeChecked();
+});

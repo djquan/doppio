@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import type { Highlight } from '../api/types.ts';
+  import type { Highlight, HighlightColor } from '../api/types.ts';
   import { COLORS } from '../api/types.ts';
   import { draftOf, dropDraft, holdDraft } from '../app/drafts.ts';
   import { rememberInk } from '../app/prefs.ts';
@@ -97,6 +97,12 @@
     root?.close();
   }
 
+  async function paint(color: HighlightColor) {
+    rememberInk(color);
+    failed = await change((m) => m.editHighlight(id, { color }));
+    if (failed) root!.querySelector<HTMLInputElement>(`[data-ink="${highlight.color}"]`)!.checked = true;
+  }
+
   async function remove() {
     failed = await change((m) => m.deleteHighlight(id));
     if (failed) return;
@@ -107,7 +113,7 @@
 
   onMount(() => {
     root!.showModal();
-    (focusNote ? area : root!.querySelector<HTMLElement>('[aria-checked="true"]'))?.focus();
+    (focusNote ? area : root!.querySelector<HTMLElement>(':checked'))?.focus();
     const leaving = () => {
       hold();
       void saveNote();
@@ -161,18 +167,7 @@
   <blockquote>{highlight.quote.length > 160 ? highlight.quote.slice(0, 160) + '…' : highlight.quote}</blockquote>
   <div class="inks" role="radiogroup" aria-label="Color">
     {#each COLORS as c (c)}
-      <button
-        type="button"
-        role="radio"
-        aria-checked={highlight.color === c}
-        aria-label={c}
-        data-ink={c}
-        class="swatch"
-        onclick={async () => {
-          rememberInk(c);
-          failed = await change((m) => m.editHighlight(id, { color: c }));
-        }}
-      ></button>
+      <input type="radio" name="ink" class="swatch" data-ink={c} aria-label={c} checked={highlight.color === c} onchange={() => paint(c)} />
     {/each}
   </div>
   <label class="field">
@@ -201,8 +196,9 @@
   @keyframes up { from { transform: translateY(24px); opacity: 0; } }
   blockquote { font-family: var(--font-read); font-style: italic; font-size: 0.95rem; color: var(--steel); border-left: 3px solid var(--rule); padding-left: 0.7rem; }
   .inks { display: flex; gap: 0.5rem; }
-  .swatch { width: 2.75rem; height: 2.75rem; border-radius: 50%; background: var(--ink-solid); box-shadow: inset 0 0 0 1.5px var(--steel); }
-  .swatch[aria-checked='true'] { box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 3px var(--ground), 0 0 0 5px var(--ink); }
+  .swatch { appearance: none; margin: 0; cursor: pointer; width: 2.75rem; height: 2.75rem; border-radius: 50%; background: var(--ink-solid); box-shadow: inset 0 0 0 1.5px var(--steel); }
+  .swatch:checked { box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 3px var(--ground), 0 0 0 5px var(--ink); }
+  .swatch:focus-visible { outline-offset: 6px; }
   .row { display: flex; gap: 0.5rem; align-items: center; }
   .done { margin-left: auto; }
 </style>

@@ -33,7 +33,7 @@ test('each reading choice is one row on the narrowest phone', async ({ page, fx 
   for (const name of ['Theme', 'Text size', 'Line length']) {
     const choices = page.getByRole('radiogroup', { name });
     await choices.scrollIntoViewIfNeeded();
-    const tops = await choices.getByRole('radio').evaluateAll((all) => all.map((el) => [el.getBoundingClientRect().top, el.scrollWidth - el.clientWidth]));
+    const tops = await choices.getByRole('radio').evaluateAll((all) => all.map((radio) => radio.closest('label')!).map((el) => [el.getBoundingClientRect().top, el.scrollWidth - el.clientWidth]));
     expect(tops.length, name).toBeGreaterThan(2);
     expect(tops, name).toEqual(tops.map(() => [tops[0]![0], 0]));
   }

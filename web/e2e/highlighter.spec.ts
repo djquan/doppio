@@ -77,6 +77,7 @@ PAGES['/hostile'] = html(
 );
 PAGES['/unseen'] = html('Unseen', `<article><h1>Unseen</h1><p>The third one was made\u{feff}of glass, so that everyone could look at the bubbles.</p>${filler('unseen marks').repeat(3)}</article>`);
 PAGES['/sandbox'] = PAGES['/kettles']!;
+PAGES['/modal'] = html('Modal', `<article><h1>Modal</h1><p>These words are under the dialog, and can be read when it is closed.</p>${filler('modals').repeat(3)}</article><dialog id="own"><p>The words in this dialog can be read as well as any.</p></dialog><script>own.showModal()</script>`);
 
 const STRICT = "default-src 'none'; style-src 'none'; script-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'";
 
@@ -1081,6 +1082,54 @@ test('a note is not lost with its highlight when the color was changed too', asy
   line.state = 'up';
   await on.press('button', 'Try again');
   await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => [h.color, h.note])).toEqual([['pink', 'Typed after the color']]);
+});
+
+test('a page that throws the editor out loses no note, and the bar still comes', async ({ ext, doppio, site, dan }) => {
+  const { page, on } = await reading(ext, `${site.url}/kettles`);
+  await on.select('made of glass');
+  await on.press('button', 'Note');
+  await expect.poll(async () => (await on.see('textbox', 'Note')).focused).toBe(true);
+  await page.keyboard.type('Typed so far');
+  await page.evaluate(() => document.querySelector('doppio-highlighter')!.remove());
+  await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => h.note)).toEqual(['Typed so far']);
+  await on.select('whistled when it was done');
+  await on.press('button', 'Highlight blue');
+  await expect.poll(() => highlights(doppio.url, dan)).toHaveLength(2);
+  await on.clickOn('made of glass');
+  expect((await on.see('textbox', 'Note')).value).toBe('Typed so far');
+});
+
+test('a page that moves or hides the open editor loses no note, and the bar still comes', async ({ ext, doppio, site, dan }) => {
+  const { page, on } = await reading(ext, `${site.url}/modal`);
+  await on.select('words in this dialog');
+  await on.press('button', 'Note');
+  await expect.poll(async () => (await on.see('textbox', 'Note')).focused).toBe(true);
+  await page.keyboard.type('Moved');
+  await page.evaluate(() => document.querySelector('dialog')!.append(document.querySelector('doppio-highlighter')!));
+  await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => h.note)).toEqual(['Moved']);
+  await on.clickOn('words in this dialog');
+  await on.press('textbox', 'Note');
+  await page.keyboard.press('End');
+  await page.keyboard.type(' and hidden');
+  await page.evaluate(() => (document.querySelector('dialog') as HTMLDialogElement).close());
+  await on.select('words are under the dialog');
+  await on.press('button', 'Highlight blue');
+  await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => h.note).sort()).toEqual(['', 'Moved and hidden']);
+});
+
+test('it works in a modal dialog of the page, and outside when that is closed', async ({ ext, doppio, site, dan }) => {
+  const { page, on } = await reading(ext, `${site.url}/modal`);
+  await on.select('words in this dialog');
+  await on.press('button', 'Note');
+  await expect.poll(async () => (await on.see('textbox', 'Note')).focused).toBe(true);
+  await page.keyboard.type('In there');
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => [h.quote, h.note])).toEqual([['words in this dialog', 'In there']]);
+  expect(await page.evaluate(() => (document.querySelector('dialog') as HTMLDialogElement).open), 'the Escape was for the editor').toBe(true);
+  await page.evaluate(() => (document.querySelector('dialog') as HTMLDialogElement).close());
+  await on.select('words are under the dialog');
+  await on.press('button', 'Highlight blue');
+  await expect.poll(() => highlights(doppio.url, dan)).toHaveLength(2);
 });
 
 test('pressing the button again shows what was changed elsewhere', async ({ ext, doppio, site, dan }) => {

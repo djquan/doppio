@@ -143,7 +143,7 @@ export function createUi(pressed: Pressed) {
   /** Follow the words when the page scrolls or changes its size. */
   const place = () => beside.forEach((words, el) => put(el, words));
   function open(el: HTMLElement, words: Range | null) {
-    attach();
+    attach(words);
     host.style.setProperty('--unzoom', String(1 / document.documentElement.currentCSSZoom));
     beside.set(el, words);
     if (el === editor) editor.showModal();
@@ -154,9 +154,18 @@ export function createUi(pressed: Pressed) {
     if (beside.delete(el)) el.hidePopover();
   }
 
-  /** Some pages throw out what they did not put there. */
-  function attach() {
-    if (!host.isConnected) document.documentElement.append(host);
+  /**
+   * Some pages throw out what they did not put there. While a page shows a modal dialog, only what is
+   * in the dialog can be pressed. Moving the element would empty the note, so an open editor stays.
+   */
+  function attach(words: Range | null) {
+    if (editing && host.isConnected) return;
+    const at = words?.startContainer;
+    const modal = (at instanceof Element ? at : at?.parentElement)?.closest('dialog:modal') ?? [...document.querySelectorAll('dialog:modal')].at(-1);
+    const home = modal ?? document.documentElement;
+    if (host.parentNode === home) return;
+    home.append(host);
+    for (const el of beside.keys()) if (el !== editor) el.showPopover();
   }
 
   function say(now: Notice | null) {
@@ -175,7 +184,7 @@ export function createUi(pressed: Pressed) {
     hint.textContent = mark.late ? LATE : mark.merged ? MERGED : mark.kept && !mark.kept.around ? UNPLACED : area ? '' : NO_NOTE;
   }
 
-  attach();
+  attach(null);
   return {
     host,
     place,
@@ -192,11 +201,16 @@ export function createUi(pressed: Pressed) {
     edit(mark: Mark, start: 'note' | 'color') {
       close(bar);
       close(notice);
+      attach(mark.range);
       editing = mark;
       openNote();
       show(mark);
       open(editor, mark.range);
       ((start === 'note' && area) || inks.find((el) => el.checked))?.focus();
+    },
+    /** The page can take the element away or hide what it is in, and then the browser does not say that the editor closed. An open one that nobody sees would block the page. */
+    recover() {
+      if (editing && !(editor.matches(':modal') && editor.checkVisibility())) editor.close();
     },
     /** This highlight changed. */
     refresh: (mark: Mark) => mark === editing && show(mark),

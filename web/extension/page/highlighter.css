@@ -20,6 +20,7 @@
   zoom: var(--unzoom) !important;
   direction: ltr !important;
   color-scheme: light !important;
+  display: contents !important;
 }
 @media (prefers-color-scheme: dark) {
   :host, :root {

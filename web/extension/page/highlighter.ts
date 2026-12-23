@@ -318,8 +318,11 @@ function createHighlighter() {
 
     navigation.addEventListener('currententrychange', isOver, { signal });
     addEventListener('pagehide', () => ui.editing && void save(ui.editing), { signal });
-    const changes = new MutationObserver(look);
-    changes.observe(document.body, { childList: true, characterData: true, subtree: true });
+    const changes = new MutationObserver(() => {
+      ui.recover();
+      look();
+    });
+    changes.observe(document.documentElement, { childList: true, characterData: true, subtree: true, attributeFilter: ['open'] });
     signal.addEventListener('abort', () => {
       changes.disconnect();
       clearTimeout(settled);

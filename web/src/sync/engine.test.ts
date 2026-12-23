@@ -470,6 +470,39 @@ describe('the engine', () => {
     }
   });
 
+  describe('a change made in one tab while another one reads', () => {
+    async function changedDuringThePull() {
+      const server = new SimServer();
+      server.external.saveDocument('d1', 'https://a.test/1');
+      const reading = await connect(server);
+      const other = await connect(server, { userId: reading.r.userId });
+      await reading.engine.cycle({ force: true });
+      server.inFlight = async ({ path }) => {
+        if (path !== '/sync') return;
+        server.inFlight = () => {};
+        await other.m.moveDocument('d1', 'archive');
+        await other.engine.cycle();
+      };
+      server.requests.length = 0;
+      return { server, reading };
+    }
+
+    it('is sent by the tab that was reading', async () => {
+      const { server, reading } = await changedDuringThePull();
+      await reading.engine.cycle({ force: true });
+      expect(server.documents.get('d1')!.value.location).toBe('archive');
+      expect(reading.engine.status.get()).toMatchObject({ phase: 'idle', pending: 0 });
+    });
+
+    it('is tried once and then waits if the server fails on it', async () => {
+      const { server, reading } = await changedDuringThePull();
+      server.fault = ({ method }) => (method === 'PATCH' ? 'server-error' : 'none');
+      await reading.engine.cycle({ force: true });
+      expect(server.requests).toEqual(['GET /sync', 'PATCH /documents/d1', 'GET /sync']);
+      expect(reading.engine.status.get()).toMatchObject({ phase: 'retrying', pending: 1 });
+    });
+  });
+
   it('restores both the place and the unread mark of a moved article', async () => {
     const server = new SimServer();
     server.external.saveDocument('d1', 'https://a.test/1');

@@ -407,7 +407,11 @@ export function createEngine(deps: EngineDeps): Engine {
     const pulled = await pull();
     await refreshPending();
     if (pulled !== 'done') return;
-    if (sent === 'done') retryAt = 0;
+    if (sent === 'done') {
+      retryAt = 0;
+      // Another tab leaves what it queued meanwhile to this one.
+      if (status.get().pending > 0) again = true;
+    }
     status.update((s) => ({ ...s, phase: sent === 'done' ? 'idle' : 'retrying', lastSyncedAt: now(), ready: true }));
     recheckUnfetched();
     await deps.afterSync?.(api, r);

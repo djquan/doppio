@@ -1,7 +1,7 @@
 //! Keeps hostile input from the HTML parsers' slow paths.
 //!
-//! The serializer is quadratic in the number of ampersands in a text, so input past a generous
-//! number of them is cut off.
+//! For each ampersand the serializer looks through the rest of the text up to the next tag, so a
+//! text with more than a generous number of them is cut there.
 //!
 //! An HTML parser pays for the depth of its stack on every tag, so a few megabytes of `<div>` cost
 //! minutes. Browsers stop at 512 levels. This walks the tags with a light model of the stack and
@@ -258,13 +258,24 @@ fn is_in_table(stack: &[Open<'_>]) -> bool {
         .is_some_and(|open| open.name.eq_ignore_ascii_case("table"))
 }
 
-/// `html` cut at its 100,000th ampersand and with the deepest tags removed.
+/// `html` with its deepest tags removed and each text cut at its 100,000th ampersand.
 pub(crate) fn tame(html: &str) -> Cow<'_, str> {
-    let html = match html.match_indices('&').nth(MAX_AMPERSANDS) {
-        Some((at, _)) => &html[..at],
-        None => html,
+    match limit_ampersands(html) {
+        Cow::Borrowed(html) => limit_depth(html, MAX_DEPTH),
+        Cow::Owned(html) => Cow::Owned(limit_depth(&html, MAX_DEPTH).into_owned()),
+    }
+}
+
+fn limit_ampersands(html: &str) -> Cow<'_, str> {
+    if html.match_indices('&').nth(MAX_AMPERSANDS).is_none() {
+        return Cow::Borrowed(html);
+    }
+    let cut = |text: &str| match text.match_indices('&').nth(MAX_AMPERSANDS) {
+        Some((at, _)) => at,
+        None => text.len(),
     };
-    limit_depth(html, MAX_DEPTH)
+    let texts: Vec<&str> = html.split('<').map(|text| &text[..cut(text)]).collect();
+    Cow::Owned(texts.join("<"))
 }
 
 #[cfg(test)]
@@ -537,10 +548,17 @@ mod tests {
     }
 
     #[test]
-    fn a_hundred_thousand_and_one_ampersands_are_cut_off() {
-        let html = "&amp;".repeat(100_001);
+    fn a_hundred_thousand_and_one_ampersands_in_one_text_are_cut_off() {
+        let html = format!("{}<p>kept", "&amp;".repeat(100_001));
         let out = tame(&html);
         assert_eq!(out.matches('&').count(), 100_000);
+        assert!(out.ends_with("&amp;<p>kept"));
+    }
+
+    #[test]
+    fn any_number_of_ampersands_may_be_in_many_texts() {
+        let html = "<p>a &amp; b</p>".repeat(100_001);
+        assert_eq!(tame(&html), html);
     }
 
     #[test]

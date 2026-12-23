@@ -69,7 +69,8 @@ pub fn request_refetch(
     let url: Option<Option<String>> = tx
         .conn()
         .query_row(
-            "SELECT url FROM documents WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+            "SELECT CASE WHEN source <> 'newsletter' THEN url END FROM documents
+             WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
             params![id.to_string(), user_id.to_string()],
             |row| row.get(0),
         )

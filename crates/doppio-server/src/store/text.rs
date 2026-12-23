@@ -28,7 +28,7 @@ macro_rules! text_enum {
 }
 
 text_enum!(DocumentKind { Article => "article", Book => "book" });
-text_enum!(DocumentSource { Feed => "feed", Saved => "saved", Kindle => "kindle" });
+text_enum!(DocumentSource { Feed => "feed", Saved => "saved", Kindle => "kindle", Newsletter => "newsletter" });
 text_enum!(Location { Feed => "feed", Inbox => "inbox", Later => "later", Archive => "archive" });
 text_enum!(ContentState { Pending => "pending", Ready => "ready", Failed => "failed", None => "none" });
 text_enum!(HighlightColor { Yellow => "yellow", Green => "green", Blue => "blue", Pink => "pink" });

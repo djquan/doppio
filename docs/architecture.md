@@ -70,7 +70,7 @@ The extension finds out whether its token is read-only by asking to delete a tok
 ## Data rules
 
 1. **Everything a person owns carries `user_id`, and every query on it filters by `user_id`.** A row that belongs to someone else is a 404, never a 403.
-2. **Fetched feeds are shared, state is not.** `feeds` and `feed_entries` exist once per URL, so two people who follow a feed cost one poll. Each subscriber gets their own `documents` row pointing at the shared content. A page that someone saves gets its own content row and is never shared, because an extension may send a page only that person can see.
+2. **Fetched feeds are shared, state is not.** `feeds` and `feed_entries` exist once per URL, so two people who follow a feed cost one poll. Each subscriber gets their own `documents` row pointing at the shared content. A page that someone saves gets its own content row and is never shared, because an extension may send a page only that person can see. A sender of newsletters is a row in `feeds` too, but it belongs to one mailbox (`feeds.mailbox_id`), and so to one person.
 3. **Content is replaced, not edited.** A `contents` row never changes. A better extraction makes a new row and repoints the documents that have no highlights.
 4. **A highlight always belongs to a document.** A Kindle book is a document of kind `book` without a body. There is one place to look for highlights, whatever their source.
 5. **A highlight is never refused because of its anchor.** If the offsets do not match, the server searches for the quote. If that fails, it stores the highlight unanchored. The one exception is `add_highlight`, the tool for assistants. It refuses words that the article does not have. There a model wrote the request and can invent a quote, and a highlight stands for what an article says. A refusal loses nothing that a person made, and tells the model to copy the words exactly.
@@ -129,6 +129,13 @@ Work is found by looking at state, so a crash at any point loses nothing. A serv
 
 ## Newsletters
 
+Each person can connect one mailbox (`mailboxes`), and every mail in the folder they name becomes a document with the source `newsletter`.
+
+- **A sender is a feed.** It is the address in `From`, in lowercase, with `mail:<mailbox id>/<address>` as its url. It gets a subscription of the person, so folders, names, counts, retention and sync work as for any feed. It carries the name the latest mail gives. The database refuses a sender that could be polled. Nobody else can follow one: every way to follow takes only http and https addresses.
+- **No mail comes twice.** An entry's guid is the `Message-ID`, or a hash of the mail if it has none.
+- **Unfollowing a sender mutes it.** Its later mails are read past and not stored. It comes back only when the person asks, under the name and in the folder it had, with the mails that are still stored.
+- **Disconnecting** forgets the account and keeps the senders and their mails, which then age like any feed's. Connecting again goes on with the same senders.
+
 A newsletter is a mail laid out with tables inside tables. `doppio_ingest::mail` turns one into an article.
 
 - **Which part.** The HTML, or the plain text if there is no HTML or if the HTML is one picture. Attachments and images inside the mail (`cid:`) are left out. A mail that says one charset and uses another is read by what its bytes are.
@@ -183,7 +190,7 @@ All paths are under `/api/v1`. Times are integer milliseconds since the Unix epo
 | `GET /subscriptions` | List |
 | `PUT`, `PATCH`, `DELETE /subscriptions/{id}` | Follow, rename or refile, unfollow |
 | `POST /subscriptions/{id}/refresh` | Poll now |
-| `GET /opml`, `POST /opml` | Export, import |
+| `GET /opml`, `POST /opml` | Export, import. Newsletters are left out |
 | `GET /search` | Full text over documents and highlights |
 | `GET /images/{signature}/{url}` | Image proxy |
 
@@ -204,7 +211,7 @@ All paths are under `/api/v1`. Times are integer milliseconds since the Unix epo
 | `list_articles` | Lists by place, feed, tag and whether opened, 20 or up to 50 a page |
 | `read_article` | The text, a page at a time |
 | `list_highlights` | Lists by article and tag, 20 or up to 50 a page |
-| `list_feeds` | What the person follows, 100 a page |
+| `list_feeds` | What the person follows, 100 a page. A newsletter has the sender's address instead of a url |
 | `update_articles` | Moves up to 50 articles to `inbox`, `later` or `archive`, marks them seen or not, adds and removes tags |
 | `add_highlight` | Highlights words of an article, with a note and tags |
 | `annotate_highlight` | Adds a note and tags to a highlight, below what is there |
@@ -238,4 +245,4 @@ Checked by `scripts/bench.sh` against 50,000 documents and 20,000 highlights.
 
 ## Not in the first version
 
-Kindle sync, email newsletters, daily review, and PDF and EPUB. The model already has room for them: newsletters are a new row in `document_sources`.
+Kindle sync, daily review, and PDF and EPUB.

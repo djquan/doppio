@@ -129,6 +129,8 @@ pub enum DocumentSource {
     Saved,
     /// A Kindle book, known through its highlights.
     Kindle,
+    /// A mail from the person's mailbox.
+    Newsletter,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -332,9 +334,19 @@ pub struct PatchHighlightRequest {
 
 // Subscriptions
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SubscriptionKind {
+    Feed,
+    /// One sender in the person's mailbox. Unfollowing it mutes the sender.
+    Newsletter,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Subscription {
     pub id: Uuid,
+    pub kind: SubscriptionKind,
+    /// For a newsletter `mail:`, an id, `/` and the sender's address.
     pub feed_url: String,
     pub site_url: Option<String>,
     /// The person's own name for it, or else the feed's.
@@ -377,6 +389,61 @@ pub struct OpmlResult {
     pub already_followed: i64,
     /// Entries whose address is not a usable URL.
     pub rejected: Vec<String>,
+}
+
+// Newsletters
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MailboxState {
+    Disconnected,
+    /// A check is due or under way.
+    Checking,
+    Connected,
+    /// The last check failed. It will be tried again.
+    Retrying,
+    /// Doppio will not try again until the person connects anew.
+    Stopped,
+}
+
+/// Where the person's newsletters arrive. The password is never part of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Mailbox {
+    pub state: MailboxState,
+    /// Absent, like the next three, while disconnected.
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub username: Option<String>,
+    pub folder: Option<String>,
+    pub last_checked_at: Option<Millis>,
+    /// Why the last check failed, and what to do about it.
+    pub problem: Option<String>,
+    /// Senders the person stopped showing.
+    pub muted: Vec<MutedSender>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MutedSender {
+    pub address: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct ConnectMailboxRequest {
+    /// The name of the IMAP server.
+    pub host: String,
+    /// Defaults to 993. The connection always uses TLS.
+    pub port: Option<u16>,
+    pub username: String,
+    /// The stored one is used if this is absent and the host, port and username have not changed.
+    pub password: Option<String>,
+    /// Defaults to `INBOX`.
+    pub folder: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct UnmuteRequest {
+    pub address: String,
 }
 
 // Sync

@@ -4,12 +4,16 @@ use uuid::Uuid;
 use super::documents::delete_document_in;
 use super::text::uuid_col;
 use super::tx::WriteTx;
-use crate::api::types::{Millis, Subscription};
+use crate::api::types::{Millis, Subscription, SubscriptionKind};
 use crate::error::{Error, Result};
 
 /// The columns `subscription_from_row` reads, in order.
-pub(super) const SUBSCRIPTION_COLUMNS: &str = "s.id, f.url, f.site_url, COALESCE(s.title, f.title), \
-     s.folder, CASE WHEN f.failures >= 3 THEN f.last_error END, s.created_at";
+pub(super) const SUBSCRIPTION_COLUMNS: &str =
+    "s.id, f.url, f.site_url, COALESCE(s.title, f.title), \
+     s.folder, CASE WHEN f.mailbox_id IS NULL
+          THEN CASE WHEN f.failures >= 3 THEN f.last_error END
+          ELSE (SELECT m.last_error FROM mailboxes m WHERE m.id = f.mailbox_id AND m.failures >= 3)
+     END, s.created_at, f.mailbox_id IS NOT NULL";
 
 pub(super) fn subscription_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Subscription> {
     Ok(Subscription {
@@ -20,6 +24,11 @@ pub(super) fn subscription_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result
         folder: row.get(4)?,
         problem: row.get(5)?,
         created_at: row.get(6)?,
+        kind: if row.get(7)? {
+            SubscriptionKind::Newsletter
+        } else {
+            SubscriptionKind::Feed
+        },
     })
 }
 
@@ -83,11 +92,12 @@ pub fn insert_subscription(
 
 /// A feed nobody followed has not been polled for a while, and one that went away is marked
 /// never to be polled. A new follower makes either due at once. A feed polled in this same
-/// moment, as when the follower caused the first fetch, is left alone.
+/// moment, as when the follower caused the first fetch, is left alone, and so is a sender of a
+/// mailbox.
 fn wake_dormant_feed(tx: &mut WriteTx<'_>, feed_id: i64, now: Millis) -> Result<()> {
     let woken = tx.conn().execute(
         "UPDATE feeds SET next_poll_at = ?2, failures = 0, last_error = NULL
-         WHERE id = ?1 AND (next_poll_at = ?3
+         WHERE id = ?1 AND mailbox_id IS NULL AND (next_poll_at = ?3
             OR (COALESCE(last_polled_at, 0) < ?2
                 AND NOT EXISTS (SELECT 1 FROM subscriptions s
                                 WHERE s.feed_id = ?1 AND s.deleted_at IS NULL)))",

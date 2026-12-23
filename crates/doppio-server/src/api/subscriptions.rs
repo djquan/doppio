@@ -3,7 +3,7 @@ use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
-use doppio_ingest::opml::{self, Outline};
+use doppio_ingest::opml::{self, MAX_NAME_CHARS, Outline};
 use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouterExt};
 use utoipa_axum::routes;
 use uuid::Uuid;
@@ -18,9 +18,6 @@ use crate::discovery;
 use crate::error::{Error, Result};
 use crate::fetch::normalize_url;
 use crate::store;
-
-/// Of a title or a folder.
-const MAX_NAME_CHARS: usize = 200;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -308,14 +305,8 @@ async fn export_opml(State(app): State<AppState>, auth: Auth) -> Result<Response
     Ok(([(CONTENT_TYPE, "text/x-opml; charset=utf-8")], xml).into_response())
 }
 
-const MAX_OPML_FEEDS: usize = 5000;
 /// Other readers write about 500 bytes for each feed.
 const OPML_BODY_LIMIT: usize = 5 * 1024 * 1024;
-
-/// One long name must not stop the import of all the others.
-fn short_name(name: String) -> String {
-    name.chars().take(MAX_NAME_CHARS).collect()
-}
 
 /// Follows every feed in an OPML file, without waiting for any of them. Each new feed is polled
 /// soon after, a few at a time. Importing the same file again follows nothing new.
@@ -330,12 +321,15 @@ async fn import_opml(
     auth: Auth,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<OpmlResult>> {
-    let xml = String::from_utf8(body.to_vec())
-        .map_err(|_| Error::invalid("the file is not UTF-8 text"))?;
-    let outlines = opml::parse(&xml).map_err(|err| Error::invalid(err.to_string()))?;
-    if outlines.len() > MAX_OPML_FEEDS {
-        return Err(Error::invalid("at most 5000 feeds in one file"));
-    }
+    let xml =
+        std::str::from_utf8(&body).map_err(|_| Error::invalid("the file is not UTF-8 text"))?;
+    let outlines = app
+        .work
+        .extractor()
+        .opml(xml)
+        .await
+        .ok_or_else(|| Error::internal("the file could not be read; try again"))?
+        .map_err(|err| Error::invalid(err.to_string()))?;
     let mut rejected = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut feeds = Vec::new();
@@ -347,8 +341,8 @@ async fn import_opml(
         if seen.insert(url.to_string()) {
             feeds.push(store::ImportedFeed {
                 url: url.to_string(),
-                title: outline.title.map(short_name),
-                folder: outline.folder.map(short_name),
+                title: outline.title,
+                folder: outline.folder,
             });
         }
     }

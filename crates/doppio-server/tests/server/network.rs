@@ -904,6 +904,43 @@ async fn an_import_shortens_long_names_and_says_when_the_file_is_too_large() {
     assert_eq!(large.json["error"]["code"], "too_large");
 }
 
+#[tokio::test]
+async fn a_file_made_to_keep_an_import_busy_is_read_or_refused_and_the_server_stays_up() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let import = |outlines: String| {
+        let opml = format!("<opml version=\"2.0\"><body>{outlines}</body></opml>");
+        alice.send(alice.request(reqwest::Method::POST, "/opml").body(opml))
+    };
+    let feed = "<outline xmlUrl=\"https://a.test/f\"/>";
+    let half = 2_300_000;
+
+    let ampersands = "&".repeat(2 * half);
+    let reply = import(format!("<outline text=\"{ampersands}\">{feed}</outline>")).await;
+    assert_eq!(reply.json["added"], 1, "{:?}", reply.json);
+
+    let long_folder = "x".repeat(half);
+    let feeds = feed.repeat(5000);
+    let reply = import(format!("<outline text=\"{long_folder}\">{feeds}</outline>")).await;
+    assert_eq!(reply.json["already_followed"], 1, "{:?}", reply.json);
+
+    let nested = "<outline xmlUrl=\"https://a.test/f\">".repeat(2 * half / 36);
+    let reply = import(nested).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        reply.json["error"]["message"],
+        "at most 5000 feeds in one file"
+    );
+
+    let reply = import("<outline xmlUrl=\"".to_owned()).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    let message = reply.json["error"]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("this is not an OPML file: "),
+        "{message}"
+    );
+}
+
 fn image_urls(html: &str) -> Vec<String> {
     html.split("src=\"")
         .skip(1)

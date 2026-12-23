@@ -1,5 +1,8 @@
 //! What the XML readers share.
 
+/// Such as `&#x010ffff;`.
+const LONGEST_ENTITY: usize = 11;
+
 /// Entities are only the five XML ones and numeric references. Nothing is ever fetched or defined
 /// by the document, and an unknown `&` stays as it is, because bare ampersands in URLs are common.
 pub(crate) fn unescape(raw: &str) -> String {
@@ -8,7 +11,8 @@ pub(crate) fn unescape(raw: &str) -> String {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let decoded = rest.find(';').filter(|&semi| semi <= 10).and_then(|semi| {
+        let near = &rest.as_bytes()[..rest.len().min(LONGEST_ENTITY)];
+        let decoded = near.iter().position(|&b| b == b';').and_then(|semi| {
             let name = &rest[1..semi];
             let ch = match name {
                 "amp" => Some('&'),

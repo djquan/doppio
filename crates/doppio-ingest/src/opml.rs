@@ -1,23 +1,36 @@
 //! Subscription lists.
 
+use std::rc::Rc;
+
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::reader::Reader;
+use serde::{Deserialize, Serialize};
 
+pub use crate::text::MAX_NAME_CHARS;
+use crate::text::cap_chars;
 use crate::xml::unescape;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+const MAX_FEEDS: usize = 5000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outline {
     /// As written in the file. The caller decides whether it is a usable URL.
     pub feed_url: String,
     pub site_url: Option<String>,
+    /// Like the name of a folder, at most `MAX_NAME_CHARS`. One long name must not stop the import
+    /// of all the others.
     pub title: Option<String>,
     /// The nearest enclosing outline that is a folder, meaning one without an `xmlUrl`.
     pub folder: Option<String>,
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("this is not an OPML file: {0}")]
-pub struct OpmlError(pub String);
+#[derive(Debug, thiserror::Error, Serialize, Deserialize)]
+pub enum OpmlError {
+    #[error("this is not an OPML file: {0}")]
+    NotOpml(String),
+    #[error("at most {MAX_FEEDS} feeds in one file")]
+    TooManyFeeds,
+}
 
 struct Attrs {
     xml_url: Option<String>,
@@ -26,9 +39,13 @@ struct Attrs {
     text: Option<String>,
 }
 
-fn non_empty(s: String) -> Option<String> {
+fn non_empty(s: &str) -> Option<String> {
     let s = s.trim();
     (!s.is_empty()).then(|| s.to_string())
+}
+
+fn short_name(s: &str) -> Option<String> {
+    non_empty(cap_chars(s.trim(), MAX_NAME_CHARS))
 }
 
 fn read_attrs(start: &BytesStart<'_>) -> Attrs {
@@ -40,15 +57,15 @@ fn read_attrs(start: &BytesStart<'_>) -> Attrs {
     };
     for attr in start.attributes().with_checks(false).flatten() {
         let name = attr.key.as_ref().to_ascii_lowercase();
-        let slot = match name.as_str() {
-            "xmlurl" => &mut attrs.xml_url,
-            "htmlurl" => &mut attrs.html_url,
-            "title" => &mut attrs.title,
-            "text" => &mut attrs.text,
+        let (slot, read): (_, fn(&str) -> _) = match name.as_str() {
+            "xmlurl" => (&mut attrs.xml_url, non_empty),
+            "htmlurl" => (&mut attrs.html_url, non_empty),
+            "title" => (&mut attrs.title, short_name),
+            "text" => (&mut attrs.text, short_name),
             _ => continue,
         };
         if slot.is_none() {
-            *slot = non_empty(unescape(&attr.value));
+            *slot = read(&unescape(&attr.value));
         }
     }
     attrs
@@ -66,11 +83,13 @@ pub fn parse(xml: &str) -> Result<Vec<Outline>, OpmlError> {
 
     let mut saw_opml = false;
     let mut out = Vec::new();
-    // One entry per open outline: its name if it is a folder, and whether it is a folder at all.
-    let mut open: Vec<Option<String>> = Vec::new();
+    // For each open outline, the folder of the feeds in it.
+    let mut open: Vec<Option<Rc<str>>> = Vec::new();
 
     loop {
-        let event = reader.read_event().map_err(|e| OpmlError(e.to_string()))?;
+        let event = reader
+            .read_event()
+            .map_err(|e| OpmlError::NotOpml(e.to_string()))?;
         match event {
             Event::Start(e) | Event::Empty(e) if e.name().as_ref().eq_ignore_ascii_case("opml") => {
                 saw_opml = true;
@@ -79,21 +98,19 @@ pub fn parse(xml: &str) -> Result<Vec<Outline>, OpmlError> {
                 let attrs = read_attrs(e);
                 let is_start = matches!(event, Event::Start(_));
                 let title = attrs.title.or(attrs.text);
+                let mut folder = open.last().cloned().flatten();
                 match attrs.xml_url {
-                    Some(feed_url) => {
-                        let folder = open.iter().rev().find_map(Clone::clone);
-                        out.push(Outline {
-                            feed_url,
-                            site_url: attrs.html_url,
-                            title,
-                            folder,
-                        });
-                        if is_start {
-                            open.push(None);
-                        }
-                    }
-                    None if is_start => open.push(title),
-                    None => {}
+                    Some(_) if out.len() == MAX_FEEDS => return Err(OpmlError::TooManyFeeds),
+                    Some(feed_url) => out.push(Outline {
+                        feed_url,
+                        site_url: attrs.html_url,
+                        title,
+                        folder: folder.as_deref().map(str::to_owned),
+                    }),
+                    None => folder = title.map(Rc::from).or(folder),
+                }
+                if is_start {
+                    open.push(folder);
                 }
             }
             Event::End(e) if e.name().as_ref().eq_ignore_ascii_case("outline") => {
@@ -104,7 +121,7 @@ pub fn parse(xml: &str) -> Result<Vec<Outline>, OpmlError> {
         }
     }
     if !saw_opml {
-        return Err(OpmlError("there is no <opml> element".into()));
+        return Err(OpmlError::NotOpml("there is no <opml> element".into()));
     }
     Ok(out)
 }

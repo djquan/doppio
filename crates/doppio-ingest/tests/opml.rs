@@ -159,6 +159,39 @@ fn a_feed_outline_that_has_children_does_not_become_a_folder() {
 }
 
 #[test]
+fn names_are_cut_at_200_characters() {
+    let long = "\u{1f600}".repeat(300);
+    let xml = format!(
+        r#"<opml><outline text=" {long}"><outline title="{long}" xmlUrl="https://a.test/f"/></outline></opml>"#
+    );
+    let cut = "\u{1f600}".repeat(200);
+    assert_eq!(
+        parse(&xml).unwrap(),
+        [outline("https://a.test/f", Some(&cut), None, Some(&cut))]
+    );
+}
+
+#[test]
+fn a_feed_outline_inside_a_folder_passes_the_folder_on() {
+    let xml = r#"<opml><outline text="Tech"><outline xmlUrl="https://a.test/f"><outline><outline xmlUrl="https://b.test/f"/></outline></outline></outline><outline xmlUrl="https://c.test/f"/></opml>"#;
+    let folders: Vec<_> = parse(xml).unwrap().into_iter().map(|o| o.folder).collect();
+    assert_eq!(folders, [Some("Tech".into()), Some("Tech".into()), None]);
+}
+
+#[test]
+fn a_file_may_have_5000_feeds_and_reading_stops_at_the_next() {
+    let feeds = |n: usize| "<outline xmlUrl='https://a.test/f'/>".repeat(n);
+    assert_eq!(
+        parse(&format!("<opml>{}</opml>", feeds(5000)))
+            .unwrap()
+            .len(),
+        5000
+    );
+    let err = parse(&format!("<opml>{}</broken", feeds(5001))).unwrap_err();
+    assert_eq!(err.to_string(), "at most 5000 feeds in one file");
+}
+
+#[test]
 fn a_page_of_html_is_not_opml() {
     assert!(parse("<html><body><p>hi</p></body></html>").is_err());
 }

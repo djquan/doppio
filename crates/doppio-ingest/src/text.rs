@@ -1,8 +1,8 @@
 //! What the readers of every format do with text.
 
 pub(crate) const MAX_TITLE_CHARS: usize = 500;
-/// Of a person, a publisher, a sender.
-pub(crate) const MAX_NAME_CHARS: usize = 200;
+/// Of a person, a publisher, a sender, a folder.
+pub const MAX_NAME_CHARS: usize = 200;
 
 pub(crate) fn cap_chars(text: &str, max: usize) -> &str {
     match text.char_indices().nth(max) {

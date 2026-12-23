@@ -12,6 +12,7 @@ use doppio_ingest::charset::feed_bytes;
 use doppio_ingest::epub::{self, EpubError};
 use doppio_ingest::feed::{self, FeedError};
 use doppio_ingest::mail;
+use doppio_ingest::opml::{self, OpmlError, Outline};
 use doppio_ingest::pdf::{self, FigurePlace, PdfError};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::de::DeserializeOwned;
@@ -188,6 +189,7 @@ enum Job {
         base: Option<Url>,
     },
     Paragraphs,
+    Opml,
     Feed {
         url: Url,
         content_type: Option<String>,
@@ -241,6 +243,7 @@ pub fn answer_one() -> std::io::Result<()> {
                 serde_json::to_vec(&body)
             }
             Job::Paragraphs => serde_json::to_vec(&article::paragraphs(&html())),
+            Job::Opml => serde_json::to_vec(&opml::parse(&html())),
             Job::Feed {
                 url,
                 content_type,
@@ -372,6 +375,11 @@ impl Extractor {
     /// The text of a stored body, with its blocks kept apart.
     pub async fn paragraphs(&self, html: &str) -> Option<String> {
         self.run(Job::Paragraphs, html.as_bytes()).await
+    }
+
+    /// The feeds in a subscription list. `None` if the parser was stopped or could not start.
+    pub async fn opml(&self, xml: &str) -> Option<Result<Vec<Outline>, OpmlError>> {
+        self.run(Job::Opml, xml.as_bytes()).await
     }
 
     /// The feed, with its entries that are not in `known`. If the parser gives no answer, only

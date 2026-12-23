@@ -1,7 +1,8 @@
-import { createServer, request, type Server } from 'node:http';
+import { createServer, type Server } from 'node:http';
 import { createServer as listen, type AddressInfo } from 'node:net';
 import { authed, setupAdmin, type Account } from './support/api.ts';
-import { startExtension, type Extension } from './support/extension.ts';
+import { connect, connected, library, startExtension, type Extension } from './support/extension.ts';
+import { startLine, type Line } from './support/line.ts';
 import { expect, test as base } from './support/test.ts';
 
 const prose = (about: string) =>
@@ -31,30 +32,6 @@ async function startMembersSite() {
   return { url: `http://localhost:${(server.address() as AddressInfo).port}`, seen, stop: () => new Promise<void>((ok) => (server.closeAllConnections(), server.close(() => ok()))) };
 }
 
-/** A line to Doppio that can be slow, and that shows what went over it. */
-async function startLine(to: string) {
-  const line = { url: '', delay: 0, sent: [] as { method: string; path: string; cookie?: string; body: string }[], stop: async () => {} };
-  const server = createServer((req, res) => {
-    const chunks: Buffer[] = [];
-    req.on('data', (c) => chunks.push(c)).on('end', () => {
-      const body = Buffer.concat(chunks);
-      line.sent.push({ method: req.method!, path: req.url!, cookie: req.headers.cookie, body: body.toString() });
-      setTimeout(() => {
-        const on = request(to + req.url, { method: req.method, headers: { ...req.headers, host: new URL(to).host } }, (answer) => {
-          res.writeHead(answer.statusCode!, answer.headers);
-          answer.pipe(res);
-        });
-        on.on('error', () => res.destroy()).end(body);
-      }, line.delay);
-    });
-  });
-  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
-  line.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  line.stop = () => new Promise<void>((ok) => (server.closeAllConnections(), server.close(() => ok())));
-  return line;
-}
-
-type Line = Awaited<ReturnType<typeof startLine>>;
 type Site = Awaited<ReturnType<typeof startMembersSite>>;
 const test = base.extend<{ ext: Extension; site: Site; line: Line; dan: Account }>({
   ext: async ({ doppio, site, line }, use) => {
@@ -75,21 +52,6 @@ const test = base.extend<{ ext: Extension; site: Site; line: Line; dan: Account 
   dan: async ({ doppio }, use) => use(await setupAdmin(doppio.url, doppio.setupToken)),
 });
 test.skip(({ isMobile }) => isMobile, 'Chrome on a phone has no extensions');
-
-async function connect(ext: Extension, url: string, token: string) {
-  const page = await ext.context.newPage();
-  await page.goto(ext.options);
-  await page.getByLabel('Address of your Doppio').fill(url);
-  await page.getByLabel('API token').fill(token);
-  await page.getByRole('button', { name: 'Connect' }).click();
-  return page;
-}
-async function connected(ext: Extension, url: string, who: Account) {
-  const page = await connect(ext, url, who.token);
-  await expect(page.getByRole('heading', { name: 'Connected as dan' })).toBeVisible();
-  await page.close();
-}
-const library = async (url: string, who: Account) => (await authed(url, who).get('/documents')).documents as any[];
 
 test('one press saves a page behind a login, as its reader sees it', async ({ ext, doppio, site, line, dan }) => {
   await connected(ext, line.url, dan);

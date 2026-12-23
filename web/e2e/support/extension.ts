@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium, expect, type BrowserContext, type CDPSession, type Page } from '@playwright/test';
 import { launchOptions } from '../../playwright.config.ts';
+import { authed, type Account } from './api.ts';
 
 const zip = resolve(import.meta.dirname, '../../dist/doppio-extension.zip');
 
@@ -24,6 +25,17 @@ export interface Extension {
   options: string;
   /** Press the button in the toolbar while this page is in front. */
   pressOn(page: Page): Promise<Popup>;
+  /**
+   * What Chrome does when Alt+Shift+H is pressed on this page. DevTools cannot press a key that the
+   * browser itself listens to, so the site must be one of the servers that are allowed from the start.
+   */
+  shortcutOn(page: Page): Promise<void>;
+  /** The popup that is open or about to. */
+  popup(): Promise<Popup>;
+  /** What an update of the extension's folder and the reload button in chrome://extensions do. */
+  reload(): Promise<void>;
+  /** Run this where the extension's own script on a page runs, out of reach of the page. */
+  besideThe(page: Page, script: string): Promise<any>;
   badge(page: Page): Promise<string>;
   stop(): Promise<void>;
 }
@@ -42,7 +54,7 @@ export async function startExtension(...servers: string[]): Promise<Extension> {
 
   const context = await chromium.launchPersistentContext(join(home, 'profile'), {
     ...launchOptions,
-    ignoreDefaultArgs: ['--disable-extensions'],
+    ignoreDefaultArgs: ['--disable-extensions', '--disable-back-forward-cache'],
     args: ['--enable-unsafe-extension-debugging'],
   });
   const cdp = await context.browser()!.newBrowserCDPSession();
@@ -55,6 +67,8 @@ export async function startExtension(...servers: string[]): Promise<Extension> {
     (await send('Target.getTargets', { filter: [{ type }] })).targetInfos;
   const popupUrl = `chrome-extension://${id}/popup.html`;
 
+  const popup = () => openPopup(cdp, send, async () => (await targets('page')).find((t) => t.url === popupUrl)?.targetId);
+  const worker = async () => context.serviceWorkers().find((w) => w.url().includes(id)) ?? (await context.waitForEvent('serviceworker'));
   return {
     context,
     id,
@@ -63,12 +77,35 @@ export async function startExtension(...servers: string[]): Promise<Extension> {
       await page.bringToFront();
       const tab = (await targets('tab')).find((t) => t.url === page.url())!;
       await send('Extensions.triggerAction', { id, targetId: tab.targetId });
-      return openPopup(cdp, send, async () => (await targets('page')).find((t) => t.url === popupUrl)?.targetId);
+      return popup();
+    },
+    popup,
+    async reload() {
+      await send('Extensions.loadUnpacked', { path });
+    },
+    async shortcutOn(page) {
+      await page.bringToFront();
+      await (await worker()).evaluate(async () => {
+        const { tabs, commands } = (globalThis as any).chrome;
+        const [tab] = await tabs.query({ active: true, lastFocusedWindow: true });
+        commands.onCommand.dispatch('highlight', tab);
+      });
+    },
+    async besideThe(page, script) {
+      const session = await context.newCDPSession(page);
+      const worlds: { id: number; origin: string }[] = [];
+      session.on('Runtime.executionContextCreated', ({ context }) => worlds.push(context));
+      await session.send('Runtime.enable');
+      const world = worlds.findLast(({ origin }) => origin === `chrome-extension://${id}`);
+      if (!world) throw new Error('the extension has no script on this page');
+      const { result, exceptionDetails } = await session.send('Runtime.evaluate', { contextId: world.id, expression: script, awaitPromise: true, returnByValue: true });
+      await session.detach();
+      if (exceptionDetails) throw new Error(JSON.stringify(exceptionDetails));
+      return result.value;
     },
     async badge(page) {
       await page.bringToFront();
-      const worker = context.serviceWorkers().find((w) => w.url().includes(id)) ?? (await context.waitForEvent('serviceworker'));
-      return worker.evaluate(async () => {
+      return (await worker()).evaluate(async () => {
         const { tabs, action } = (globalThis as any).chrome;
         const [tab] = await tabs.query({ active: true, lastFocusedWindow: true });
         return action.getBadgeText({ tabId: tab.id });
@@ -118,3 +155,18 @@ async function openPopup(cdp: CDPSession, send: (method: string, params?: object
     close: () => send('Target.closeTarget', { targetId }).then(() => {}),
   };
 }
+
+export async function connect(ext: Extension, url: string, token: string) {
+  const page = await ext.context.newPage();
+  await page.goto(ext.options);
+  await page.getByLabel('Address of your Doppio').fill(url);
+  await page.getByLabel('API token').fill(token);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  return page;
+}
+export async function connected(ext: Extension, url: string, who: Account) {
+  const page = await connect(ext, url, who.token);
+  await expect(page.getByRole('heading', { name: 'Connected as dan' })).toBeVisible();
+  await page.close();
+}
+export const library = async (url: string, who: Account) => (await authed(url, who).get('/documents')).documents as any[];

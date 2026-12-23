@@ -436,7 +436,10 @@ fn derived_title(html: &str, url: Option<&Url>) -> String {
             _ => format!("{cut}\u{2026}"),
         };
     }
-    url.map_or_else(|| "Untitled".to_string(), Url::to_string)
+    url.map_or_else(
+        || "Untitled".to_string(),
+        |url| cap_chars(url.as_str(), MAX_TITLE_CHARS),
+    )
 }
 
 fn is_feed_type(kind: &str) -> bool {

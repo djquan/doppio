@@ -6,13 +6,13 @@ mod tools;
 use std::time::{Duration, Instant};
 
 use axum::Router;
-use axum::body::Bytes;
 use axum::extract::{FromRequest, FromRequestParts, Request, State};
 use axum::http::header::{ORIGIN, WWW_AUTHENTICATE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 
+use crate::api::extract::ApiBytes;
 use crate::app::AppState;
 use crate::auth::TokenAuth;
 use crate::error::Error;
@@ -62,12 +62,9 @@ async fn serve(State(app): State<AppState>, request: Request) -> Response {
         }
     };
     let headers = parts.headers.clone();
-    let body = match Bytes::from_request(Request::from_parts(parts, body), &app).await {
-        Ok(body) => body,
-        Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
-            return Error::too_large().into_response();
-        }
-        Err(_) => return Error::invalid("the body could not be read").into_response(),
+    let body = match ApiBytes::from_request(Request::from_parts(parts, body), &app).await {
+        Ok(ApiBytes(body)) => body,
+        Err(err) => return err.into_response(),
     };
     let request = match protocol::read(&headers, &body) {
         Ok(Message::Request(request)) => request,

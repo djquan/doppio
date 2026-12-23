@@ -870,6 +870,40 @@ async fn opml_in_follows_hundreds_without_waiting_and_polls_catch_up_a_few_at_a_
     assert_eq!(out.status, StatusCode::OK);
 }
 
+#[tokio::test]
+async fn an_import_shortens_long_names_and_says_when_the_file_is_too_large() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let import = |outlines: String| {
+        let opml = format!("<opml version=\"2.0\"><body>{outlines}</body></opml>");
+        alice.send(alice.request(reqwest::Method::POST, "/opml").body(opml))
+    };
+    let long = "\u{1f600}".repeat(60_000);
+    let named = import(format!(
+        "<outline text=\"{long}\"><outline type=\"rss\" text=\"{long}\" xmlUrl=\"https://a.test/f\"/></outline>"
+    ))
+    .await;
+    assert_eq!(named.json["added"], 1, "{:?}", named.json);
+    let sub = &alice.get("/subscriptions").await.json[0];
+    for name in ["title", "folder"] {
+        assert_eq!(sub[name].as_str().unwrap().chars().count(), 200, "{name}");
+    }
+
+    let padding = "x".repeat(500);
+    let full: String = (0..5000)
+        .map(|n| {
+            format!(
+                "<outline type=\"rss\" xmlUrl=\"https://a.test/{n}\" description=\"{padding}\"/>"
+            )
+        })
+        .collect();
+    assert_eq!(import(full).await.json["added"], 5000);
+
+    let large = import(format!("<!-- {} -->", "x".repeat(6 * 1024 * 1024))).await;
+    assert_eq!(large.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(large.json["error"]["code"], "too_large");
+}
+
 fn image_urls(html: &str) -> Vec<String> {
     html.split("src=\"")
         .skip(1)

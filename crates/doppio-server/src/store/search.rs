@@ -12,6 +12,8 @@ const RANKED_CANDIDATES: i64 = 5000;
 const MIN_PREFIX_CHARS: usize = 2;
 const MAX_WORDS: usize = 12;
 const MAX_WORD_LEN: usize = 64;
+/// SQLite counts words, and a stranger's page may hold a word of any length.
+const MAX_PART_CHARS: usize = 300;
 const MATCH_START: char = '\u{1}';
 const MATCH_END: char = '\u{2}';
 
@@ -141,7 +143,7 @@ pub fn snippet_parts(snippet: &str) -> Vec<SnippetPart> {
     let mut flush = |text: &mut String, matched: bool| {
         if !text.is_empty() {
             parts.push(SnippetPart {
-                text: std::mem::take(text),
+                text: without_middle(std::mem::take(text)),
                 matched,
             });
         }
@@ -161,6 +163,18 @@ pub fn snippet_parts(snippet: &str) -> Vec<SnippetPart> {
     }
     flush(&mut text, matched);
     parts
+}
+
+/// Both ends of a long text stay, because a match is next to one of them.
+fn without_middle(text: String) -> String {
+    let count = text.chars().count();
+    if count <= MAX_PART_CHARS {
+        return text;
+    }
+    let half = MAX_PART_CHARS / 2;
+    let start = text.chars().take(half);
+    let end = text.chars().skip(count - half);
+    start.chain(['…']).chain(end).collect()
 }
 
 #[cfg(test)]
@@ -204,5 +218,15 @@ mod tests {
                 ("mat", true)
             ]
         );
+    }
+
+    #[test]
+    fn a_long_word_keeps_only_the_ends_that_touch_a_match() {
+        let word = format!("a{}z", "x".repeat(200_000));
+        let parts = snippet_parts(&format!("{word} \u{1}cat\u{2} {word}"));
+        let sizes: Vec<usize> = parts.iter().map(|p| p.text.chars().count()).collect();
+        assert_eq!(sizes, [MAX_PART_CHARS + 1, 3, MAX_PART_CHARS + 1]);
+        assert!(parts[0].text.starts_with('a') && parts[0].text.ends_with("xz "));
+        assert!(parts[2].text.starts_with(" ax") && parts[2].text.ends_with('z'));
     }
 }

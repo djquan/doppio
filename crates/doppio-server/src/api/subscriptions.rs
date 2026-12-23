@@ -1,16 +1,15 @@
 use axum::Json;
-use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use doppio_ingest::opml::{self, Outline};
-use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouterExt};
 use utoipa_axum::routes;
 use uuid::Uuid;
 
 use super::docs::*;
-use super::extract::{ApiJson, ApiPath};
+use super::extract::{ApiBytes, ApiJson, ApiPath};
 use super::types::*;
 use super::validate;
 use crate::app::AppState;
@@ -20,13 +19,16 @@ use crate::error::{Error, Result};
 use crate::fetch::normalize_url;
 use crate::store;
 
+/// Of a title or a folder.
+const MAX_NAME_CHARS: usize = 200;
+
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(discover))
         .routes(routes!(list_subscriptions))
         .routes(routes!(subscribe, patch_subscription, unsubscribe))
         .routes(routes!(refresh_subscription))
-        .routes(routes!(export_opml, import_opml))
+        .routes(routes!(export_opml, import_opml).layer(DefaultBodyLimit::max(OPML_BODY_LIMIT)))
 }
 
 /// Feeds found at a site or feed URL: the address itself if it is a feed, else the feeds its
@@ -126,7 +128,7 @@ pub(crate) async fn follow(
     let folder = request.folder.map(|folder| folder.trim().to_owned());
     for (label, text) in [("the title", &title), ("the folder", &folder)] {
         if let Some(text) = text {
-            validate::text_at_most(label, text, 200)?;
+            validate::text_at_most(label, text, MAX_NAME_CHARS)?;
         }
     }
     let title = title.filter(|title| !title.is_empty());
@@ -219,7 +221,7 @@ async fn patch_subscription(
         ("the folder", &request.folder),
     ] {
         if let Some(text) = text {
-            validate::text_at_most(label, text, 200)?;
+            validate::text_at_most(label, text, MAX_NAME_CHARS)?;
         }
     }
     let user = auth.user.id;
@@ -307,6 +309,13 @@ async fn export_opml(State(app): State<AppState>, auth: Auth) -> Result<Response
 }
 
 const MAX_OPML_FEEDS: usize = 5000;
+/// Other readers write about 500 bytes for each feed.
+const OPML_BODY_LIMIT: usize = 5 * 1024 * 1024;
+
+/// One long name must not stop the import of all the others.
+fn short_name(name: String) -> String {
+    name.chars().take(MAX_NAME_CHARS).collect()
+}
 
 /// Follows every feed in an OPML file, without waiting for any of them. Each new feed is polled
 /// soon after, a few at a time. Importing the same file again follows nothing new.
@@ -319,7 +328,7 @@ const MAX_OPML_FEEDS: usize = 5000;
 async fn import_opml(
     State(app): State<AppState>,
     auth: Auth,
-    body: Bytes,
+    ApiBytes(body): ApiBytes,
 ) -> Result<Json<OpmlResult>> {
     let xml = String::from_utf8(body.to_vec())
         .map_err(|_| Error::invalid("the file is not UTF-8 text"))?;
@@ -338,8 +347,8 @@ async fn import_opml(
         if seen.insert(url.to_string()) {
             feeds.push(store::ImportedFeed {
                 url: url.to_string(),
-                title: outline.title,
-                folder: outline.folder,
+                title: outline.title.map(short_name),
+                folder: outline.folder.map(short_name),
             });
         }
     }

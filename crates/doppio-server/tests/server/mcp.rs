@@ -702,6 +702,14 @@ async fn a_result_stays_within_its_limit_whatever_is_in_it() {
     let read = assistant.call("read_article", read).await;
     assert_eq!(read["tags"].as_array().unwrap().len(), 50);
     assert!(text_of(&read, "text").len() > 5_000);
+    replace_body(
+        &server,
+        article,
+        &format!("espresso {}", "x".repeat(200_000)),
+    );
+    let found = json!({"query": "espresso"});
+    let found = assistant.call("search_library", found).await;
+    assert!(text_of(&found["results"][0], "snippet").starts_with("espresso x"));
     let odd = json!({"location": "x".repeat(900_000)});
     let told = assistant.refusal("list_articles", odd).await;
     assert!(told.contains("more characters"), "{}", told.len());

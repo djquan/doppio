@@ -7,6 +7,9 @@ const TRACKING_EXACT: &[&str] = &[
     "_hsenc", "_hsmi", "mkt_tok", "vero_id",
 ];
 
+/// Servers refuse a longer address, and it would be sent to every device with every list.
+const MAX_ADDRESS_BYTES: usize = 8_000;
+
 fn is_tracking(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     name.starts_with("utm_") || TRACKING_EXACT.contains(&name.as_str())
@@ -16,13 +19,14 @@ fn is_tracking(name: &str) -> bool {
 /// and so do `utm_*` and well-known click-tracking parameters. The host is lowercased and a
 /// default port is dropped, which the parser does. The path, its case and its trailing slash,
 /// and every other parameter stay as they are, because they may select a different page.
-/// `None` for anything else, including an address with a username or password.
+/// `None` for anything else, including an address with a username or password, or one that is too long.
 pub fn normalize_url(text: &str) -> Option<Url> {
     let mut url = Url::parse(text.trim()).ok()?;
     if !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
+        || url.as_str().len() > MAX_ADDRESS_BYTES
     {
         return None;
     }
@@ -124,5 +128,7 @@ mod tests {
         assert!(normalize_url("https://user:pw@a.test/x").is_none());
         assert!(normalize_url("https://user@a.test/x").is_none());
         assert!(normalize_url("not a url").is_none());
+        let long = format!("https://a.test/{}", "x".repeat(MAX_ADDRESS_BYTES));
+        assert!(normalize_url(&long).is_none());
     }
 }

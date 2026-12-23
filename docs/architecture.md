@@ -40,7 +40,7 @@ flowchart LR
 | `crates/doppio-ingest` | Feed parsing, feed discovery, article extraction, sanitizing, the canonical text, anchoring, OPML. Pure functions | Any IO |
 | `crates/doppio-server` | The `doppio` binary: HTTP API, the tools for assistants, auth, store, fetching, polling, OPML import, the image proxy, serving the built web app | Parsing rules |
 | `web` | The web app: local replica, outbox, sync engine, UI | Any rule the server does not also enforce |
-| `web/extension` | The Chrome extension: takes the open page and saves it with an API token, and lets a person highlight on it. Built into a zip that the server serves with the web app | Extraction. It sends the page and the server reads it. It has no offline copy and no outbox |
+| `web/extension` | The Chrome extension: takes the open page and saves it with an API token, and lets a person highlight on it. Built into a zip that the server serves with the web app, next to a file that says its version | Extraction. It sends the page and the server reads it. It has no offline copy and no outbox |
 
 The web app has no private endpoints. Anything it can do, an extension or app can do with an API token.
 

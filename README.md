@@ -35,7 +35,7 @@ Phones install the app and work offline only over HTTPS, because browsers requir
 
 ## Browser extension
 
-Your Doppio serves the extension that fits it, for Chrome on a computer. Settings, Account has the download, the steps to load it, and the API token it needs. Chrome does not update an extension that is loaded this way. To update it, replace the folder's contents and press the reload button in `chrome://extensions`. The connection stays, because Chrome knows the extension by its folder.
+Your Doppio serves the extension that fits it, for Chrome on a computer. Settings, Account has the download, the steps to load it, and the API token it needs. Chrome does not update an extension that is loaded this way. To update it, replace the folder's contents and press the reload button in `chrome://extensions`. The connection stays, because Chrome knows the extension by its folder. The popup says when your Doppio has a newer version than the one that runs.
 
 One press of the button, or Alt+Shift+D, saves the page as you see it to your inbox. A page that is in Doppio already keeps the copy you sent before, until you press Replace copy. The extension can read a page only at that moment, and asks Chrome for lasting access to one place, your Doppio. It cannot save the pictures that need your login, or what a page keeps inside frames and web components.
 

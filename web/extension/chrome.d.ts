@@ -46,6 +46,7 @@ declare namespace chrome {
     }
     const id: string;
     function sendMessage<T>(message: unknown): Promise<T>;
+    function getManifest(): { version: string };
     function openOptionsPage(): Promise<void>;
     const onMessage: Event<(message: unknown, sender: Sender, reply: (answer: unknown) => void) => boolean | undefined>;
     const onInstalled: Event<(details: { reason: string }) => void>;

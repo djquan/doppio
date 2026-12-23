@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { build, defineConfig } from 'vite';
@@ -33,7 +33,10 @@ export default defineConfig({
       name: 'highlighter-and-zip',
       async closeBundle() {
         await highlighter();
-        writeFileSync(resolve(import.meta.dirname, 'dist/doppio-extension.zip'), zipOf(out, 'doppio-extension'));
+        const dist = resolve(import.meta.dirname, 'dist');
+        writeFileSync(resolve(dist, 'doppio-extension.zip'), zipOf(out, 'doppio-extension'));
+        const { version } = JSON.parse(readFileSync(resolve(out, 'manifest.json'), 'utf8'));
+        writeFileSync(resolve(dist, 'doppio-extension.json'), JSON.stringify({ version }));
       },
     },
   ],

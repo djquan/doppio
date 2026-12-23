@@ -6,7 +6,7 @@
   import Choices from '../src/ui/Choices.svelte';
   import Icon from '../src/ui/Icon.svelte';
   import TagEditor from '../src/ui/TagEditor.svelte';
-  import { apiOf, connection, type Connection } from './connection.ts';
+  import { apiOf, connection, hasNewer, type Connection } from './connection.ts';
   import { tell, type Answer, type Saved, type SaveRequest } from './messages.ts';
 
   const PLACES = [['inbox', 'Inbox'], ['later', 'Later'], ['archive', 'Archive']] as const satisfies readonly (readonly [Location, string])[];
@@ -18,6 +18,7 @@
   let trouble = $state('');
   let removed = $state(false);
   let replaced = $state(false);
+  let newer = $state(false);
   let heading = $state<HTMLElement>();
 
   async function send(replace: boolean): Promise<Saved> {
@@ -53,6 +54,7 @@
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     page = { tabId: tab?.id ?? -1, url: tab?.url ?? '', title: tab?.title ?? '', loading: tab?.status === 'loading' };
     await save();
+    newer = !!to && (await hasNewer(to));
   });
 
   const params = () => ({ path: { id: doc!.id } });
@@ -139,6 +141,7 @@
   {:else if saved && !saved.ok && ['not-connected', 'signed-out', 'read-only'].includes(saved.why)}
     <footer><button type="button" class="btn primary" onclick={() => chrome.runtime.openOptionsPage()}>Connect</button></footer>
   {/if}
+  {#if newer}<p class="hint">Your Doppio has a newer version of this extension. <a href="{to!.server}/#/settings/account" target="_blank" rel="noopener">Get it in the settings</a></p>{/if}
 </main>
 
 <style>

@@ -1,8 +1,12 @@
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { createServer as listen, type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { authed, setupAdmin, type Account } from './support/api.ts';
 import { connect, connected, library, startExtension, type Extension } from './support/extension.ts';
 import { startLine, type Line } from './support/line.ts';
+import { startDoppio } from './support/server.ts';
 import { expect, test as base } from './support/test.ts';
 
 const prose = (about: string) =>
@@ -353,4 +357,25 @@ test('a page goes to the person whose token it is, whoever is signed in to the w
   await expect.poll(popup.text).toContain('Saved');
   expect(await library(doppio.url, dan)).toHaveLength(1);
   expect(line.sent.find((r) => r.method === 'PUT')!.cookie).toBeUndefined();
+});
+
+test('the popup says when Doppio has a newer version of the extension', async ({ ext, site, line, dan }) => {
+  await connected(ext, line.url, dan);
+  const page = await ext.context.newPage();
+  await page.goto(`${site.url}/story`);
+  const popup = await ext.pressOn(page);
+  await expect.poll(popup.text).toContain('Saved');
+  await expect.poll(() => line.sent.some((r) => r.path === '/doppio-extension.json')).toBe(true);
+  expect(await popup.text()).not.toContain('newer version');
+  await popup.close();
+
+  const web = mkdtempSync(join(tmpdir(), 'doppio-web-'));
+  cpSync(new URL('../dist', import.meta.url), web, { recursive: true });
+  writeFileSync(join(web, 'doppio-extension.json'), JSON.stringify({ version: '1.10.0' }));
+  const next = await startDoppio({ webDir: web });
+  line.to = next.url;
+  const again = await ext.pressOn(page);
+  await expect.poll(again.text).toContain('Your Doppio has a newer version of this extension.');
+  await next.stop();
+  rmSync(web, { recursive: true });
 });

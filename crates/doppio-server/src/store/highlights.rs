@@ -3,7 +3,7 @@ use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use uuid::Uuid;
 
 use super::contents::{document_content_id, text_of};
-use super::documents::{last_writer_wins, restore_document};
+use super::documents::{add_tags, last_writer_wins, restore_document};
 use super::text::{Binds, Keyset, Page, Text, enum_col, tags_col, tags_json, uuid_col};
 use super::tx::WriteTx;
 use crate::anchoring;
@@ -357,6 +357,98 @@ pub fn change_highlight(
         )?;
     }
     get_highlight(tx.conn(), user_id, id)?.ok_or_else(Error::not_found)
+}
+
+/// Adds a note and tags to one of the user's highlights now. What is there already is not added
+/// again, but a note counts as there only if it is the last one.
+pub fn annotate_highlight(
+    tx: &mut WriteTx<'_>,
+    user_id: Uuid,
+    id: Uuid,
+    note: &str,
+    more_tags: &[String],
+    now: Millis,
+) -> Result<Highlight> {
+    let (had, tags_at): (Vec<String>, Millis) = tx
+        .conn()
+        .query_row(
+            "SELECT tags, tags_at FROM highlights
+             WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+            params![id.to_string(), user_id.to_string()],
+            |row| Ok((tags_col(row, 0)?, row.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(Error::not_found)?;
+    let tags = add_tags(had.iter(), more_tags)?;
+    let change = HighlightChange {
+        note: (!note.is_empty()).then(|| note.to_owned()),
+        note_was: Some(String::new()),
+        color: None,
+        tags: (tags != had).then_some(tags),
+        at: now.max(tags_at + 1),
+    };
+    change_highlight(tx, user_id, id, change)
+}
+
+/// Highlights words of an article, or adds to the highlight that is on them already. The boolean
+/// says which. `None` if the article does not have these words. The article's own spelling of
+/// them is kept.
+pub fn highlight_words(
+    tx: &mut WriteTx<'_>,
+    user_id: Uuid,
+    document_id: Uuid,
+    words: &str,
+    note: &str,
+    tags: &[String],
+    now: Millis,
+) -> Result<Option<(Highlight, bool)>> {
+    let content_id =
+        document_content_id(tx.conn(), user_id, document_id)?.ok_or_else(Error::not_found)?;
+    let text = text_of(tx.conn(), content_id)?.unwrap_or_default();
+    let anywhere = somewhere_in(content_id, String::new(), String::new());
+    let Some(anchor) = anchoring::resolve(&text, content_id, words, &anywhere) else {
+        return Ok(None);
+    };
+    let quote = anchoring::quoted(&text, &anchor)
+        .unwrap_or(words)
+        .to_owned();
+    let there: Option<String> = tx
+        .conn()
+        .query_row(
+            "SELECT id FROM highlights
+             WHERE document_id = ?1 AND user_id = ?2 AND deleted_at IS NULL
+               AND (quote = ?3 OR (content_id = ?4 AND anchor_start = ?5 AND anchor_end = ?6))
+             ORDER BY highlighted_at, id LIMIT 1",
+            params![
+                document_id.to_string(),
+                user_id.to_string(),
+                quote,
+                content_id,
+                anchor.start,
+                anchor.end
+            ],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(id) = there {
+        let id = Uuid::parse_str(&id).map_err(|_| Error::internal("a stored id is not a uuid"))?;
+        let highlight = annotate_highlight(tx, user_id, id, note, tags, now)?;
+        return Ok(Some((highlight, false)));
+    }
+    let new = NewHighlight {
+        id: Uuid::now_v7(),
+        document_id,
+        source: HighlightSource::Doppio,
+        external_id: None,
+        quote,
+        anchor: Some(anchor),
+        position: None,
+        note: note.to_owned(),
+        color: HighlightColor::Yellow,
+        tags: tags.to_vec(),
+        at: now,
+    };
+    put_highlight(tx, user_id, new, now).map(Some)
 }
 
 /// Deletes one of the user's highlights as a tombstone. Deleting what is already gone succeeds.

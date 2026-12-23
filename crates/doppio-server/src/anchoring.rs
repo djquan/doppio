@@ -32,6 +32,15 @@ pub fn resolve(text: &str, content_id: i64, quote: &str, given: &Anchor) -> Opti
     })
 }
 
+/// The words that `anchor` marks in the text it was made for.
+pub fn quoted<'a>(text: &'a str, anchor: &Anchor) -> Option<&'a str> {
+    let span = Span {
+        start: usize::try_from(anchor.start).ok()?,
+        end: usize::try_from(anchor.end).ok()?,
+    };
+    slice(text, span)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

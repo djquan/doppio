@@ -8,6 +8,7 @@ use super::text::{
 };
 use super::tx::WriteTx;
 use crate::api::types::{ContentState, Document, DocumentKind, DocumentSource, Location, Millis};
+use crate::api::validate;
 use crate::error::{Error, Result};
 
 /// The columns `document_from_row` reads, in order.
@@ -294,6 +295,50 @@ pub fn change_document(
             document_from_row,
         )
         .map_err(Error::from)
+}
+
+/// What someone asks for in words: put these there, add this tag. It is worked out here, against
+/// what is stored, and not on a copy that may be old.
+#[derive(Debug, Default, Clone)]
+pub struct DocumentEdit {
+    pub location: Option<Location>,
+    pub seen: Option<bool>,
+    pub add_tags: Vec<String>,
+    pub remove_tags: Vec<String>,
+}
+
+/// Applies `edit` now, after whatever was done before. What is so already is not written, so
+/// asking again changes nothing.
+pub fn edit_document(
+    tx: &mut WriteTx<'_>,
+    user_id: Uuid,
+    id: Uuid,
+    edit: &DocumentEdit,
+    now: Millis,
+) -> Result<Document> {
+    let state = clocks(tx.conn(), &user_id.to_string(), &id.to_string())?;
+    let state = state.ok_or_else(Error::not_found)?;
+    let kept = state
+        .tags
+        .iter()
+        .filter(|tag| !edit.remove_tags.contains(tag));
+    let tags = add_tags(kept, &edit.add_tags)?;
+    let last = state.location_at.max(state.seen_at).max(state.tags_at);
+    let change = DocumentChange {
+        location: edit.location.filter(|location| *location != state.location),
+        seen: edit.seen.filter(|seen| *seen != state.seen),
+        progress: None,
+        tags: (tags != state.tags).then_some(tags),
+        at: now.max(last + 1),
+    };
+    change_document(tx, user_id, id, change)
+}
+
+pub(super) fn add_tags<'a>(
+    tags: impl Iterator<Item = &'a String>,
+    more: &'a [String],
+) -> Result<Vec<String>> {
+    validate::tags(tags.chain(more).cloned().collect())
 }
 
 fn write_clocks(tx: &mut WriteTx<'_>, user: &str, id: &str, state: &Clocks) -> Result<()> {

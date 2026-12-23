@@ -127,6 +127,17 @@ async fn saved(server: &TestServer, user: &Account, title: &str, text: &str) -> 
     id
 }
 
+/// What the person changed in the app. A change needs a later time than the row was made at.
+async fn changed(account: &Account, document: Uuid, mut change: Value) {
+    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    change["at"] = json!(now_ms());
+    let path = format!("/documents/{document}");
+    let after = account.patch(&path, &change).await.json;
+    for (field, value) in change.as_object().unwrap() {
+        assert!(field == "at" || after[field] == *value, "{field}: {after}");
+    }
+}
+
 async fn arrived(server: &TestServer, user: &Account, feed: &SeededFeed, title: &str) -> Uuid {
     let document = FeedDocument {
         user: user.id,
@@ -351,12 +362,17 @@ async fn calls_are_limited_for_each_person() {
 
 struct Alices {
     article: Uuid,
+    highlight: Uuid,
     feed: Uuid,
 }
 
 /// For each tool, arguments that name what is Alice's.
 fn probes(alices: &Alices) -> Vec<(&'static str, Value)> {
-    let Alices { article, feed } = alices;
+    let Alices {
+        article,
+        highlight,
+        feed,
+    } = alices;
     vec![
         ("search_library", json!({"query": "private"})),
         ("list_articles", json!({})),
@@ -366,6 +382,19 @@ fn probes(alices: &Alices) -> Vec<(&'static str, Value)> {
         ("list_highlights", json!({"article_id": article})),
         ("list_feeds", json!({})),
         ("list_feeds", json!({"cursor": feed})),
+        (
+            "update_articles",
+            json!({"article_ids": [article], "location": "archive", "seen": true,
+                "add_tags": ["x"]}),
+        ),
+        (
+            "add_highlight",
+            json!({"article_id": article, "quote": "some private words", "note": "x"}),
+        ),
+        (
+            "annotate_highlight",
+            json!({"highlight_id": highlight, "add_note": "x", "add_tags": ["x"]}),
+        ),
     ]
 }
 
@@ -387,6 +416,7 @@ async fn no_tool_shows_or_changes_what_belongs_to_someone_else() {
         add_kindle_highlight(&server.store(), alice.id, article, "a private quote", 1).await;
     let alices = Alices {
         article,
+        highlight,
         feed: feed.subscription_id,
     };
     let probes = probes(&alices);
@@ -409,7 +439,11 @@ async fn no_tool_shows_or_changes_what_belongs_to_someone_else() {
             "{tool} {arguments} showed {text}"
         );
         for id in [article, highlight, feed.subscription_id] {
-            assert!(!text.contains(&id.to_string()), "{tool} showed {id}");
+            let echoed = json!({"articles": [], "not_found": [id]}).to_string();
+            assert!(
+                text == echoed || !text.contains(&id.to_string()),
+                "{tool} showed {text}"
+            );
         }
     }
     assert_eq!(before, alice.get("/sync").await.json);
@@ -470,8 +504,7 @@ async fn articles_are_listed_by_place_feed_tag_and_whether_they_were_opened() {
     let feed = follow_feed(&server.store(), alice.id, "https://a.test/f", "A").await;
     let arrival = arrived(&server, &alice, &feed, "Arrival").await;
     let kept = saved(&server, &alice, "Kept", "words").await;
-    let tagged = json!({"tags": ["coffee"], "seen": true, "at": now_ms() + 9});
-    alice.patch(&format!("/documents/{kept}"), &tagged).await;
+    changed(&alice, kept, json!({"tags": ["coffee"], "seen": true})).await;
     let assistant = Assistant::of(&server, &alice);
 
     for (filter, expected) in [
@@ -640,4 +673,289 @@ async fn every_feed_is_listed_with_what_is_wrong_with_it() {
     assert_eq!(broken.len(), 1);
     assert_eq!(broken[0]["url"], "https://feed7.test/rss");
     assert_eq!(broken[0]["problem"], "gone");
+}
+
+// Changing
+
+/// The person's counter. It moves with every row that changes.
+async fn revision(account: &Account) -> Value {
+    account.get("/sync").await.json["cursor"].clone()
+}
+
+#[tokio::test]
+async fn articles_are_moved_marked_and_tagged_and_the_rest_of_them_stays() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let assistant = Assistant::of(&server, &alice);
+    let feed = follow_feed(&server.store(), alice.id, "https://a.test/f", "A").await;
+    let first = arrived(&server, &alice, &feed, "First").await;
+    let second = saved(&server, &alice, "Second", "words").await;
+    let change = json!({"tags": ["old", "keep"], "progress": 0.5});
+    changed(&alice, second, change).await;
+    let unknown = Uuid::now_v7();
+
+    let updated = assistant
+        .call(
+            "update_articles",
+            json!({"article_ids": [first, unknown, second], "location": "later",
+                "add_tags": ["new", " keep "], "remove_tags": ["old"]}),
+        )
+        .await;
+    assert_eq!(updated["not_found"], json!([unknown]));
+    assert_eq!(updated["articles"].as_array().unwrap().len(), 2);
+    for (id, tags) in [
+        (first, json!(["new", "keep"])),
+        (second, json!(["keep", "new"])),
+    ] {
+        let document = alice.get(&format!("/documents/{id}")).await.json;
+        assert_eq!(document["location"], "later");
+        assert_eq!(document["tags"], tags);
+        assert_eq!(document["seen"], false);
+    }
+    let seen = json!({"article_ids": [second], "seen": true});
+    assistant.call("update_articles", seen).await;
+    let document = alice.get(&format!("/documents/{second}")).await.json;
+    assert_eq!(document["seen"], true);
+    assert_eq!(document["location"], "later");
+    assert_eq!(document["progress"], 0.5);
+}
+
+#[tokio::test]
+async fn an_update_that_makes_no_sense_changes_nothing() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let assistant = Assistant::of(&server, &alice);
+    let (first, second) = (
+        saved(&server, &alice, "First", "words").await,
+        saved(&server, &alice, "Second", "words").await,
+    );
+    let forty: Vec<String> = (0..40).map(|n| format!("tag {n}")).collect();
+    changed(&alice, second, json!({"tags": forty})).await;
+    let more: Vec<String> = (0..20).map(|n| format!("more {n}")).collect();
+    let before = revision(&alice).await;
+    for arguments in [
+        json!({"article_ids": [], "seen": true}),
+        json!({"article_ids": vec![first; 51], "seen": true}),
+        json!({"article_ids": [first], "location": "feed"}),
+        json!({"article_ids": [first], "add_tags": ["x".repeat(65)]}),
+        json!({"article_ids": [first, second], "add_tags": more}),
+    ] {
+        assistant.refusal("update_articles", arguments).await;
+    }
+    assert_eq!(before, revision(&alice).await);
+}
+
+#[tokio::test]
+async fn a_change_made_right_after_another_one_wins_even_in_the_same_moment() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let assistant = Assistant::of(&server, &alice);
+    let article = saved(&server, &alice, "First", "words").await;
+    server.sql(&format!(
+        "UPDATE users SET rev = rev + 1;
+         UPDATE documents SET location_at = {0}, tags_at = {0}, seen_at = {0},
+             rev = (SELECT rev FROM users)",
+        now_ms() + 60_000
+    ));
+    let asked = json!({"article_ids": [article], "location": "archive", "seen": true,
+        "add_tags": ["x"]});
+    let updated = assistant.call("update_articles", asked).await;
+    let row = &updated["articles"][0];
+    assert_eq!(
+        (&row["location"], &row["seen"], &row["tags"]),
+        (&json!("archive"), &json!(true), &json!(["x"]))
+    );
+}
+
+#[tokio::test]
+async fn words_in_an_article_are_highlighted_where_they_are() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let assistant = Assistant::of(&server, &alice);
+    let text = "Grind finer. It\u{2019}s the\n burrs that matter.";
+    let article = saved(&server, &alice, "Grinders", text).await;
+    let made = assistant
+        .call(
+            "add_highlight",
+            json!({"article_id": article, "quote": " It's the burrs ", "note": " true ",
+                "tags": ["coffee"]}),
+        )
+        .await;
+    assert_eq!(made["already_there"], false);
+    let path = format!("/highlights?document_id={article}");
+    let stored = alice.get(&path).await.json;
+    let stored = &stored["highlights"][0];
+    assert_eq!(stored["id"], made["highlight_id"]);
+    assert_eq!(
+        stored["quote"], "It\u{2019}s the\n burrs",
+        "as the article has it"
+    );
+    assert_eq!(stored["anchor"]["start"], 13);
+    assert_eq!(stored["note"], "true");
+    assert_eq!(stored["tags"], json!(["coffee"]));
+}
+
+#[tokio::test]
+async fn a_quote_the_article_does_not_have_is_refused() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let assistant = Assistant::of(&server, &alice);
+    let article = saved(&server, &alice, "Grinders", "Grind finer.").await;
+    let unfetched = Uuid::now_v7();
+    let page = json!({"url": "https://example.test/slow", "at": now_ms()});
+    alice.put(&format!("/documents/{unfetched}"), &page).await;
+    let before = revision(&alice).await;
+    for (article_id, quote, told) in [
+        (article, "Grind coarser.", "does not have these words"),
+        (article, "", "does not have these words"),
+        (article, "  ", "does not have these words"),
+        (unfetched, "Grind finer.", "does not have these words"),
+        (Uuid::now_v7(), "Grind finer.", "no article"),
+    ] {
+        let arguments = json!({"article_id": article_id, "quote": quote, "note": "mine"});
+        let message = assistant.refusal("add_highlight", arguments).await;
+        assert!(message.contains(told), "{quote:?}: {message}");
+    }
+    let long = json!({"article_id": article, "quote": "Grind", "note": "x".repeat(20_001)});
+    assistant.refusal("add_highlight", long).await;
+    assert_eq!(before, revision(&alice).await);
+}
+
+#[tokio::test]
+async fn what_an_assistant_adds_to_a_highlight_goes_below_what_the_person_wrote() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let assistant = Assistant::of(&server, &alice);
+    let article = saved(&server, &alice, "Grinders", "Grind finer.").await;
+    let highlight = Uuid::now_v7();
+    let body = json!({"document_id": article, "quote": "Grind finer.", "note": "my words",
+        "tags": ["mine"], "color": "blue", "at": now_ms()});
+    alice.put(&format!("/highlights/{highlight}"), &body).await;
+
+    let added = assistant
+        .call(
+            "annotate_highlight",
+            json!({"highlight_id": highlight, "add_note": "more", "add_tags": ["theirs"]}),
+        )
+        .await;
+    assert_eq!(added["note"], "my words\n\nmore");
+    assert_eq!(added["tags"], json!(["mine", "theirs"]));
+    let again = assistant
+        .call(
+            "add_highlight",
+            json!({"article_id": article, "quote": "Grind finer.", "note": "even more"}),
+        )
+        .await;
+    assert_eq!(again["already_there"], true);
+    assert_eq!(again["highlight_id"], json!(highlight));
+    assert_eq!(again["note"], "my words\n\nmore\n\neven more");
+    let stored = alice.get("/highlights").await.json;
+    assert_eq!(stored["highlights"].as_array().unwrap().len(), 1);
+    assert_eq!(stored["highlights"][0]["color"], "blue");
+}
+
+/// Arguments for each tool that writes, in the library of `repeatable_library`.
+fn writes(article: Uuid, highlight: Uuid) -> Vec<(&'static str, Value)> {
+    vec![
+        (
+            "update_articles",
+            json!({"article_ids": [article], "location": "archive", "seen": true,
+                "add_tags": ["b"], "remove_tags": ["a"]}),
+        ),
+        (
+            "add_highlight",
+            json!({"article_id": article, "quote": "the burrs", "note": "n", "tags": ["t"]}),
+        ),
+        (
+            "annotate_highlight",
+            json!({"highlight_id": highlight, "add_note": "n", "add_tags": ["t"]}),
+        ),
+    ]
+}
+
+/// One article with the tag `a` and a highlight with a note.
+async fn repeatable_library(server: &TestServer, alice: &Account) -> (Uuid, Uuid) {
+    let article = saved(server, alice, "Grinders", "Grind finer. It is the burrs.").await;
+    changed(alice, article, json!({"tags": ["a"]})).await;
+    let highlight = Uuid::now_v7();
+    let body = json!({"document_id": article, "quote": "Grind", "note": "mine", "at": now_ms()});
+    alice.put(&format!("/highlights/{highlight}"), &body).await;
+    (article, highlight)
+}
+
+fn names(tools: &[Value], writing: bool) -> BTreeSet<String> {
+    tools
+        .iter()
+        .filter(|tool| tool["annotations"]["readOnlyHint"] != json!(writing))
+        .map(|tool| text_of(tool, "name").to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn every_write_can_be_repeated_and_then_changes_nothing() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let assistant = Assistant::of(&server, &alice);
+    let (article, highlight) = repeatable_library(&server, &alice).await;
+    let writes = writes(article, highlight);
+    let tried: BTreeSet<String> = writes.iter().map(|(tool, _)| (*tool).to_owned()).collect();
+    assert_eq!(names(&assistant.tools().await, true), tried);
+
+    for (tool, arguments) in writes {
+        let before = revision(&alice).await;
+        let first = assistant.call(tool, arguments.clone()).await;
+        let after = revision(&alice).await;
+        assert_ne!(before, after, "{tool} does something");
+        let mut second = assistant.call(tool, arguments).await;
+        assert_eq!(after, revision(&alice).await, "{tool} did it again");
+        for told in ["already_there", "already_saved", "already_followed"] {
+            if first[told] == false {
+                assert_eq!(second[told], true, "{tool}");
+                second[told] = json!(false);
+            }
+        }
+        assert_eq!(first, second, "{tool}");
+    }
+}
+
+#[tokio::test]
+async fn the_same_write_many_times_at_once_is_done_once() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let assistant = Assistant::of(&server, &alice);
+    let (article, highlight) = repeatable_library(&server, &alice).await;
+    for (tool, arguments) in writes(article, highlight) {
+        let calls = (0..8).map(|_| assistant.call(tool, arguments.clone()));
+        futures_util::future::join_all(calls).await;
+    }
+    let highlights = alice.get("/highlights").await.json["highlights"].clone();
+    let highlights = highlights.as_array().unwrap();
+    assert_eq!(highlights.len(), 2);
+    let notes: BTreeSet<&str> = highlights.iter().map(|h| text_of(h, "note")).collect();
+    assert_eq!(notes, BTreeSet::from(["mine\n\nn", "n"]));
+}
+
+#[tokio::test]
+async fn a_read_only_token_neither_sees_nor_uses_the_tools_that_write() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let (article, highlight) = repeatable_library(&server, &alice).await;
+    let body = json!({"name": "reader", "read_only": true});
+    let made = alice.post("/tokens", &body).await;
+    let reader = Assistant::with_token(&server, text_of(&made.json, "secret"));
+    let writer = Assistant::of(&server, &alice);
+
+    let (hers, all) = (reader.tools().await, writer.tools().await);
+    assert_eq!(names(&hers, true), BTreeSet::new());
+    assert_eq!(names(&hers, false), names(&all, false));
+    let before = revision(&alice).await;
+    for (tool, arguments) in writes(article, highlight) {
+        let message = reader.refusal(tool, arguments).await;
+        assert!(message.contains("can only read"), "{tool}: {message}");
+    }
+    assert_eq!(before, revision(&alice).await);
+    let read = reader
+        .call("read_article", json!({"article_id": article}))
+        .await;
+    assert_eq!(read["title"], "Grinders");
 }

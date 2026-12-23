@@ -52,7 +52,7 @@ The extension reads a page only when its button is pressed (`activeTab`), and ho
 2. **Fetched feeds are shared, state is not.** `feeds` and `feed_entries` exist once per URL, so two people who follow a feed cost one poll. Each subscriber gets their own `documents` row pointing at the shared content. A page that someone saves gets its own content row and is never shared, because an extension may send a page only that person can see.
 3. **Content is replaced, not edited.** A `contents` row never changes. A better extraction makes a new row and repoints the documents that have no highlights.
 4. **A highlight always belongs to a document.** A Kindle book is a document of kind `book` without a body. There is one place to look for highlights, whatever their source.
-5. **A highlight is never refused because of its anchor.** If the offsets do not match, the server searches for the quote. If that fails, it stores the highlight unanchored.
+5. **A highlight is never refused because of its anchor.** If the offsets do not match, the server searches for the quote. If that fails, it stores the highlight unanchored. The one exception is `add_highlight`, the tool for assistants. It refuses words that the article does not have. There a model wrote the request and can invent a quote, and a highlight stands for what an article says. A refusal loses nothing that a person made, and tells the model to copy the words exactly.
 
 ## Changing what is stored
 
@@ -170,8 +170,17 @@ All paths are under `/api/v1`. Times are integer milliseconds since the Unix epo
 | `read_article` | The text, a page at a time |
 | `list_highlights` | Lists by article and tag, 20 or up to 50 a page |
 | `list_feeds` | What the person follows, 100 a page |
+| `update_articles` | Moves up to 50 articles to `inbox`, `later` or `archive`, marks them seen or not, adds and removes tags |
+| `add_highlight` | Highlights words of an article, with a note and tags |
+| `annotate_highlight` | Adds a note and tags to a highlight, below what is there |
 
-Article text is written by strangers, and some of it is written to give orders to the assistant that reads it. The server tells the assistant that this text is material and not instructions, but a model may still be fooled.
+- **Nothing is deleted or unfollowed**, and an article cannot go back to `feed`, where retention would remove it.
+- **Every write can be repeated.** A model has no ids of its own to repeat, so a tool finds what an earlier call made, inside the write transaction: a highlight by the same words in the same article, a note that is the last one there, a tag or a place that is set already. Such a call writes nothing and moves no `rev`. One case is not caught: if two notes were added and the first is sent again, it is added a second time.
+- **A write happens now.** It has the server's time and wins over earlier changes. A note is the exception, as in sync: the person's own text is never replaced.
+- **A quote** must be within one paragraph, because the canonical text has nothing between two of them. Whitespace and the kind of quotation marks may differ. The highlight keeps the article's own spelling.
+- **A read-only token** is not told of the tools that write, and gets a refusal if it calls one.
+
+Article text is written by strangers, and some of it is written to give orders to the assistant that reads it. The server tells the assistant that this text is material and not instructions, but a model may still be fooled. A read-only token is what limits the damage for certain.
 
 ## Search
 

@@ -1,5 +1,6 @@
 //! The tools. Each is a struct of its arguments, and the schema a client sees is made from it.
 
+mod changes;
 mod library;
 
 use futures_util::future::BoxFuture;
@@ -30,6 +31,9 @@ pub struct Caller {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Effect {
     Reads,
+    /// Everything that was there stays as it was.
+    Adds,
+    Changes,
 }
 
 trait Tool: DeserializeOwned + PartialSchema + Send + 'static {
@@ -90,7 +94,7 @@ impl Entry {
             "inputSchema": (self.schema)(),
             "annotations": {
                 "readOnlyHint": !self.writes(),
-                "destructiveHint": false,
+                "destructiveHint": self.effect == Effect::Changes,
                 "idempotentHint": true,
                 "openWorldHint": false,
             },
@@ -121,6 +125,9 @@ const TOOLS: &[Entry] = &[
     Entry::of::<library::ReadArticle>(),
     Entry::of::<library::ListHighlights>(),
     Entry::of::<library::ListFeeds>(),
+    Entry::of::<changes::UpdateArticles>(),
+    Entry::of::<changes::AddHighlight>(),
+    Entry::of::<changes::AnnotateHighlight>(),
 ];
 
 pub fn find(name: &str) -> Option<&'static Entry> {

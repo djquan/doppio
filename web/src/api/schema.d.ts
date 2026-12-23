@@ -684,11 +684,16 @@ export interface components {
             /** Format: int64 */
             at: number;
             /**
-             * @description The page as the client sees it. The server then does not fetch it. It also replaces a copy
-             *     that is here already, unless a highlight is in that copy.
+             * @description The page as the client sees it. The server then does not fetch it. It also takes the place
+             *     of a copy that the server fetched, unless a highlight is in that copy.
              */
             html?: string | null;
             location?: components["schemas"]["Location"] | null;
+            /**
+             * @description With `html`: also take the place of a page that a client sent before. The answer is a
+             *     conflict, and nothing changes, when a highlight is in the copy that is here.
+             */
+            replace?: boolean | null;
             tags?: string[] | null;
             title?: string | null;
             url: string;
@@ -999,6 +1004,15 @@ export interface operations {
             };
             /** @description No such row, or it belongs to someone else */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The id or name is taken by something else */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

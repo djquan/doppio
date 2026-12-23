@@ -16,7 +16,7 @@ use tokio::sync::Semaphore;
 use url::Url;
 
 use crate::api::PREFIX;
-use crate::fetch::normalize_url;
+use crate::fetch::page_url;
 use crate::parser::{self, Parser};
 use crate::store::{PageBody, PreparedEntry};
 
@@ -373,7 +373,7 @@ fn prepare_entry(
     let url = entry
         .url
         .as_ref()
-        .and_then(|url| normalize_url(url.as_str()))
+        .and_then(|url| page_url(url.as_str()))
         .map(String::from);
     let teaser = url.is_some() && is_teaser(&body.text);
     PreparedEntry {

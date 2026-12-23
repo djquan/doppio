@@ -856,7 +856,7 @@
             "type": "integer"
           },
           "html": {
-            "description": "The page as the client sees it. The server then does not fetch it. It also replaces a copy\nthat is here already, unless a highlight is in that copy.",
+            "description": "The page as the client sees it. The server then does not fetch it. It also takes the place\nof a copy that the server fetched, unless a highlight is in that copy.",
             "type": [
               "string",
               "null"
@@ -871,6 +871,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "replace": {
+            "description": "With `html`: also take the place of a page that a client sent before. The answer is a\nconflict, and nothing changes, when a highlight is in the copy that is here.",
+            "type": [
+              "boolean",
+              "null"
             ]
           },
           "tags": {
@@ -1692,6 +1699,16 @@
               }
             },
             "description": "No such row, or it belongs to someone else"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The id or name is taken by something else"
           },
           "413": {
             "content": {

@@ -45,6 +45,18 @@ pub fn normalize_url(text: &str) -> Option<Url> {
     Some(url)
 }
 
+/// The address of a page. Like `normalize_url`, but it keeps a fragment that a site routes by, such
+/// as `#/notes/7` or `#inbox/18c2`, because each of those is a page of its own.
+pub fn page_url(text: &str) -> Option<Url> {
+    let mut url = normalize_url(text)?;
+    let given = Url::parse(text.trim()).ok()?;
+    let route = given
+        .fragment()
+        .filter(|f| (f.contains('/') || f.starts_with('!')) && !f.contains(":~:"));
+    url.set_fragment(route);
+    Some(url)
+}
+
 /// Scheme, host and port, for telling whether two addresses are the same site.
 pub fn origin_of(url: &Url) -> (String, String, Option<u16>) {
     (
@@ -87,6 +99,22 @@ mod tests {
             clean("https://a.test/p?q=a%20b"),
             "https://a.test/p?q=a%20b"
         );
+    }
+
+    #[test]
+    fn a_page_keeps_the_fragment_that_selects_it() {
+        let page = |text: &str| page_url(text).expect("a usable address").to_string();
+        for route in ["#/notes/7", "#!notes", "#inbox/18c2"] {
+            let address = format!("https://a.test/app{route}");
+            assert_eq!(page(&address), address);
+            assert_eq!(clean(&address), "https://a.test/app");
+        }
+        assert_eq!(
+            page("https://a.test/p?utm_source=x#top"),
+            "https://a.test/p"
+        );
+        assert_eq!(page("https://a.test/p#:~:text=and/or"), "https://a.test/p");
+        assert!(page_url("https://user:pw@a.test/#/x").is_none());
     }
 
     #[test]

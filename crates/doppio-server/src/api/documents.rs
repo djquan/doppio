@@ -16,7 +16,7 @@ use crate::app::AppState;
 use crate::auth::Auth;
 use crate::error::{Error, Result};
 use crate::extract::PageAnswer;
-use crate::fetch::normalize_url;
+use crate::fetch::page_url;
 use crate::store::{self, DocumentChange, DocumentFilter};
 
 pub const SAVE_BODY_LIMIT: usize = 20 * 1024 * 1024;
@@ -79,7 +79,7 @@ async fn list_documents(
     responses(
         (status = 201, body = Document, description = "Saved"),
         (status = 200, body = Document, description = "Already saved. The id may differ from the one asked for."),
-        E400, E401, E403, E404, E413, E500
+        E400, E401, E403, E404, E409, E413, E500
     )
 )]
 async fn save_document(
@@ -89,7 +89,7 @@ async fn save_document(
     ApiJson(request): ApiJson<SaveDocumentRequest>,
 ) -> Result<(StatusCode, Json<Document>)> {
     validate::client_id(id)?;
-    let url = normalize_url(&request.url).ok_or_else(|| {
+    let url = page_url(&request.url).ok_or_else(|| {
         Error::invalid(
             "the address must be a web address (http or https) without a username or password",
         )
@@ -108,6 +108,7 @@ async fn save_document(
     let user = auth.user.id;
     let address = url.to_string();
 
+    let replace = request.replace.unwrap_or(false);
     let known = {
         let address = address.clone();
         app.store
@@ -129,7 +130,7 @@ async fn save_document(
                 }
             };
             let page = page.filter(|page| !page.text.trim().is_empty());
-            if page.is_none() && known != Some(ContentState::Ready) {
+            if page.is_none() && (replace || known != Some(ContentState::Ready)) {
                 return Err(Error::invalid("the page has no readable text"));
             }
             page
@@ -146,6 +147,7 @@ async fn save_document(
         tags,
         at: validate::clamp_at(request.at),
         body,
+        replace,
     };
     let now = app.work.clock().now();
     let (document, created) = app

@@ -149,6 +149,8 @@ pub struct NewDocument<'a> {
     pub published_at: Option<Millis>,
     pub content_id: i64,
     pub content_state: ContentState,
+    /// Whether the person sent the body themselves.
+    pub own_body: bool,
     pub location: Location,
     pub tags: &'a [String],
     pub sort_at: Millis,
@@ -163,9 +165,9 @@ pub fn insert_document(tx: &mut WriteTx<'_>, doc: &NewDocument<'_>, now: Millis)
            (id, user_id, kind, source, external_id, subscription_id, feed_entry_id, url, title,
             author, site_name, image_url, excerpt, word_count, published_at, content_id,
             content_state, location, location_at, seen, seen_at, progress, progress_at, tags,
-            tags_at, sort_at, created_at, rev)
+            tags_at, sort_at, created_at, rev, own_body)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-                 ?19, 0, ?19, 0, ?19, ?20, ?19, ?21, ?22, ?23)",
+                 ?19, 0, ?19, 0, ?19, ?20, ?19, ?21, ?22, ?23, ?24)",
         params![
             doc.id.to_string(),
             doc.user_id.to_string(),
@@ -190,6 +192,7 @@ pub fn insert_document(tx: &mut WriteTx<'_>, doc: &NewDocument<'_>, now: Millis)
             doc.sort_at,
             now,
             rev,
+            doc.own_body,
         ],
     )?;
     Ok(())

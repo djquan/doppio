@@ -26,6 +26,8 @@ pub struct SaveInput {
     pub at: Millis,
     /// The page as a client sent it, already extracted. Without it the page is fetched later.
     pub body: Option<PageBody>,
+    /// Whether `body` may take the place of one that a client sent before.
+    pub replace: bool,
 }
 
 /// Saves a page, or returns the document that already is that page. The boolean says which.
@@ -121,6 +123,7 @@ pub fn save_document(
             published_at: body.and_then(|b| b.published_at),
             content_id,
             content_state: state,
+            own_body: body.is_some(),
             location: input.location,
             tags: &input.tags,
             sort_at: input.at,
@@ -245,28 +248,46 @@ pub fn import_feeds(
 }
 
 /// The page as the person sees it, which the client sent, becomes the body of a document they
-/// already have, unless a highlight is anchored to what is there. This is how a browser extension
-/// replaces the login page that the server got.
+/// already have. This is how a browser extension replaces the login page that the server got. What
+/// a person sent before only goes when they ask, because this time they may be the one who is
+/// signed out. A body that a highlight is anchored to stays.
 fn adopt_body(tx: &mut WriteTx<'_>, input: &SaveInput, id: Uuid, now: Millis) -> Result<()> {
     let Some(body) = &input.body else {
         return Ok(());
     };
     let id_text = id.to_string();
-    let found: Option<(String, String, String, String)> = tx
+    let found: Option<(String, String, String, String, bool)> = tx
         .conn()
         .query_row(
-            "SELECT d.content_state, d.title, d.source, c.html FROM documents d
+            "SELECT d.content_state, d.title, d.source, c.html, d.own_body FROM documents d
              JOIN contents c ON c.id = d.content_id WHERE d.id = ?1",
             [&id_text],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
         )
         .optional()?;
-    let Some((state, current_title, source, current_html)) = found else {
+    let Some((state, current_title, source, current_html, sent_before)) = found else {
         return Ok(());
     };
     let again = state == "ready" && current_html == body.html;
-    if state == "none" || again || body_is_highlighted(tx.conn(), &id_text)? {
+    if state == "none" || again || (sent_before && !input.replace) {
         return Ok(());
+    }
+    if body_is_highlighted(tx.conn(), &id_text)? {
+        return if input.replace {
+            Err(Error::conflict(
+                "a highlight is in the text that is saved, so that text stays",
+            ))
+        } else {
+            Ok(())
+        };
     }
     let title = input
         .title

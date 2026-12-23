@@ -249,14 +249,53 @@ async fn a_page_sent_by_its_reader_replaces_the_login_page_the_server_got_and_on
 }
 
 #[tokio::test]
-async fn a_page_sent_again_does_not_replace_the_text_a_highlight_is_in() {
+async fn a_page_a_person_sent_is_only_replaced_when_they_ask() {
     let server = TestServer::start().await;
     let alice = server.admin("alice").await;
+    let send = |title: &str, marker: &str, replace: bool| json!({"url": "https://nowhere.invalid/m", "html": article_page(title, marker), "replace": replace, "at": 1});
     let id = Uuid::now_v7().to_string();
-    let send = |marker: &str| json!({"url": "https://nowhere.invalid/m", "html": article_page("Marked", marker), "at": 1});
     alice
-        .put(&format!("/documents/{id}"), &send("teapots"))
+        .put(&format!("/documents/{id}"), &send("Mine", "teapots", false))
         .await;
+
+    for path in [id.clone(), Uuid::now_v7().to_string()] {
+        let reply = alice
+            .put(
+                &format!("/documents/{path}"),
+                &send("Sign in", "passwords", false),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert_eq!(reply.json["title"], "Mine");
+        assert!(body_of(&alice, &id).await.contains("teapots"));
+    }
+
+    let other = format!("/documents/{}", Uuid::now_v7());
+    let blank = json!({"url": "https://nowhere.invalid/m", "html": "<body></body>", "replace": true, "at": 2});
+    assert_eq!(
+        alice.put(&other, &blank).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let replaced = alice.put(&other, &send("Newer", "kettles", true)).await;
+    assert_eq!(replaced.status, StatusCode::OK, "{:?}", replaced.json);
+    assert_eq!(replaced.json["title"], "Newer");
+    assert!(body_of(&alice, &id).await.contains("kettles"));
+    let again = alice.put(&other, &send("Newer", "kettles", true)).await;
+    assert_eq!(again.json, replaced.json, "a repeat changes nothing");
+}
+
+#[tokio::test]
+async fn the_text_a_highlight_is_in_stays_and_asking_to_replace_it_says_so() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set("/m", Route::html(article_page("Marked", "teapots")));
+    let id = Uuid::now_v7().to_string();
+    let path = format!("/documents/{id}");
+    alice
+        .put(&path, &json!({"url": origin.url("/m"), "at": 1}))
+        .await;
+    server.settle().await;
     let put = alice
         .put(
             &format!("/highlights/{}", Uuid::now_v7()),
@@ -264,11 +303,51 @@ async fn a_page_sent_again_does_not_replace_the_text_a_highlight_is_in() {
         )
         .await;
     assert!(put.status.is_success(), "{:?}", put.json);
-    let reply = alice
-        .put(&format!("/documents/{id}"), &send("kettles"))
-        .await;
-    assert_eq!(reply.status, StatusCode::OK);
+    let send = |replace: bool| json!({"url": origin.url("/m"), "html": article_page("Marked", "kettles"), "replace": replace, "at": 3});
+    assert_eq!(alice.put(&path, &send(false)).await.status, StatusCode::OK);
+    assert_eq!(
+        alice.put(&path, &send(true)).await.status,
+        StatusCode::CONFLICT
+    );
     assert!(body_of(&alice, &id).await.contains("teapots"));
+}
+
+#[tokio::test]
+async fn two_pages_that_a_site_tells_apart_by_the_fragment_are_two_documents() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set("/app", Route::html(article_page("App", "shell")));
+    let mut ids = Vec::new();
+    for note in ["alpha", "beta"] {
+        let url = format!("{}#/{note}", origin.url("/app"));
+        let reply = alice
+            .put(
+                &format!("/documents/{}", Uuid::now_v7()),
+                &json!({"url": url, "html": article_page(note, note), "at": 1}),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::CREATED);
+        assert_eq!(reply.json["url"], url);
+        ids.push((reply.json["id"].as_str().unwrap().to_owned(), note));
+    }
+    for (id, note) in ids {
+        assert!(body_of(&alice, &id).await.contains(note));
+    }
+    let fetched = Uuid::now_v7();
+    let url = format!("{}#/gamma", origin.url("/app"));
+    alice
+        .put(
+            &format!("/documents/{fetched}"),
+            &json!({"url": url, "at": 1}),
+        )
+        .await;
+    server.settle().await;
+    assert!(
+        body_of(&alice, &fetched.to_string())
+            .await
+            .contains("shell")
+    );
 }
 
 #[tokio::test]

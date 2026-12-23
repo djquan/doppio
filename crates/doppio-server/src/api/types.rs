@@ -197,9 +197,12 @@ pub struct DocumentPage {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SaveDocumentRequest {
     pub url: String,
-    /// The page as the client sees it. The server then does not fetch it. It also replaces a copy
-    /// that is here already, unless a highlight is in that copy.
+    /// The page as the client sees it. The server then does not fetch it. It also takes the place
+    /// of a copy that the server fetched, unless a highlight is in that copy.
     pub html: Option<String>,
+    /// With `html`: also take the place of a page that a client sent before. The answer is a
+    /// conflict, and nothing changes, when a highlight is in the copy that is here.
+    pub replace: Option<bool>,
     pub title: Option<String>,
     /// Defaults to `inbox`.
     pub location: Option<Location>,

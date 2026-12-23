@@ -856,6 +856,7 @@ fn insert_entry_document(
             } else {
                 ContentState::Ready
             },
+            own_body: false,
             location: Location::Feed,
             tags: &[],
             sort_at: entry.published_at.map_or(now, |at| at.min(now)),

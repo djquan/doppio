@@ -168,7 +168,7 @@ function firstAfter(size: number, after: (at: number) => boolean): number {
 
 function noteLine(): void {
   // The text was laid out anew and has yet to go back to the line that is known.
-  if (started && isResized()) return;
+  if (started && (isResized() || !isMoved())) return;
   if (!started || !blocks.length || scrollY <= 0) return void (line = null);
   const y = eye();
   const block = blocks[firstAfter(blocks.length, (i) => blocks[i]!.getBoundingClientRect().top > y) - 1];
@@ -183,17 +183,24 @@ function noteLine(): void {
   line = { offset: range.toString().length, below: rectOf(node, char).top - y };
 }
 
+/** Where the last resize put the page. Until the person scrolls on from there, the line stays the one they chose. */
+let put = -1;
+const isMoved = () => Math.abs(scrollY - put) > 24;
+
 /** Unfolding a phone, turning it or changing the size of the text moves every line. This one stays. */
 function goToLine(): void {
   if (!line) return;
   const at = rectAt(line.offset);
   if (at) scrollBy(0, at.top - eye() - line.below);
+  put = scrollY;
 }
 
 let width = 0;
 let size = '';
 const isResized = () => width > 0 && (width !== body.clientWidth || size !== getComputedStyle(body).fontSize);
 new ResizeObserver(() => {
+  // Folding goes through many sizes, and one of them is none.
+  if (!body.clientWidth) return;
   const resized = isResized();
   [width, size] = [body.clientWidth, getComputedStyle(body).fontSize];
   if (resized && started) goToLine();
@@ -238,6 +245,13 @@ document.addEventListener('selectionchange', () => {
   settle = setTimeout(() => {
     tell('selection', { picked: pick(selected()) });
   }, 140);
+});
+
+body.addEventListener('keydown', (e) => {
+  const mark = (e.target as Element).closest<HTMLElement>('mark[data-hid]');
+  if (e.key !== 'Enter' || !mark) return;
+  e.preventDefault();
+  tell('mark', { id: mark.dataset.hid });
 });
 
 body.addEventListener('click', (e) => {

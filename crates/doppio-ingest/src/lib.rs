@@ -11,4 +11,5 @@ pub mod feed;
 pub mod mail;
 pub mod opml;
 pub mod pdf;
+mod text;
 mod xml;

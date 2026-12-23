@@ -8,6 +8,7 @@ use url::Url;
 use super::glyphs::Held;
 use super::layout::{Line, Piece, Run};
 use super::{FigurePlace, LinePlace};
+use crate::text::{escape, letters};
 
 pub(super) struct PageLines {
     pub held: Held,
@@ -71,9 +72,10 @@ pub(super) fn flow(
     };
     let headline = headline(&pages, &usual);
     let mut blocks = blocks(&pages, &usual);
-    let shown = title.or(headline.as_deref()).map(squash);
+    let shown = title.or(headline.as_deref()).map(letters);
     if let Some(at) = blocks.iter().take(8).position(|block| {
-        matches!(block.kind, Kind::Heading(size) if size > 0) && Some(squash(&said(block))) == shown
+        matches!(block.kind, Kind::Heading(size) if size > 0)
+            && Some(letters(&said(block))) == shown
     }) {
         blocks.remove(at);
     }
@@ -104,13 +106,6 @@ fn pictures_only(pages: &[PageLines]) -> Flow {
         places: vec![Vec::new(); pages.len()],
         headline: None,
     }
-}
-
-fn squash(text: &str) -> String {
-    text.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
 }
 
 fn said(block: &Block<'_>) -> String {
@@ -677,7 +672,7 @@ impl Writer<'_> {
     }
 
     fn say(&mut self, text: &str) {
-        self.html.push_str(&super::super::article::escape(text));
+        self.html.push_str(&escape(text));
         self.text_only(text);
     }
 
@@ -746,7 +741,7 @@ impl Writer<'_> {
             }
             let link = run.link.and_then(|link| self.links.get(link));
             if let Some(link) = link {
-                let href = super::super::article::escape(link.as_str());
+                let href = escape(link.as_str());
                 self.html.push_str(&format!("<a href=\"{href}\">"));
             }
             let tags: Vec<&str> = [
@@ -881,7 +876,7 @@ impl Writer<'_> {
             width: shown.width() / on.held.width,
             height: shown.height() / on.held.height,
         };
-        let src = super::super::article::escape(&show(&place));
+        let src = escape(&show(&place));
         let (width, height) = (shown.width().round(), shown.height().round());
         self.html.push_str(&format!(
             "<figure><img src=\"{src}\" alt=\"\" width=\"{width}\" height=\"{height}\"></figure>"

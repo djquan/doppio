@@ -3,9 +3,9 @@
 use feed_rs::model;
 use url::Url;
 
+use crate::text::{MAX_NAME_CHARS, MAX_TITLE_CHARS, cap_chars, escape, line, words};
+
 const MAX_ENTRIES: usize = 200;
-const MAX_TITLE_CHARS: usize = 500;
-const MAX_AUTHOR_CHARS: usize = 200;
 const MAX_DISCOVERED: usize = 20;
 const MAX_XML_DEPTH: usize = 256;
 const DERIVED_TITLE_CHARS: usize = 80;
@@ -53,17 +53,6 @@ fn http_url(base: &Url, href: &str) -> Option<Url> {
     base.join(href.trim()).ok().filter(is_http)
 }
 
-fn cap_chars(s: &str, max: usize) -> String {
-    match s.char_indices().nth(max) {
-        Some((at, _)) => s[..at].to_string(),
-        None => s.to_string(),
-    }
-}
-
-fn collapse_whitespace(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 /// Feed titles are text, but publishers put entities and even tags in them.
 fn plain_text(s: &str) -> String {
     let decoded = if s.contains(['&', '<']) {
@@ -71,28 +60,14 @@ fn plain_text(s: &str) -> String {
     } else {
         s.to_string()
     };
-    collapse_whitespace(&decoded)
-}
-
-fn escape_html(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            c => out.push(c),
-        }
-    }
-    out
+    words(&decoded)
 }
 
 fn text_to_html(text: &str) -> String {
     text.split("\n\n")
         .map(str::trim)
         .filter(|p| !p.is_empty())
-        .map(|p| format!("<p>{}</p>", escape_html(p).replace('\n', "<br>")))
+        .map(|p| format!("<p>{}</p>", escape(p).replace('\n', "<br>")))
         .collect()
 }
 
@@ -330,8 +305,7 @@ fn convert(feed: model::Feed, feed_url: &Url, bodies: bool) -> Feed {
     let title = feed
         .title
         .as_ref()
-        .map(|t| cap_chars(&plain_text(&t.content), MAX_TITLE_CHARS))
-        .filter(|t| !t.is_empty());
+        .and_then(|t| line(&plain_text(&t.content), MAX_TITLE_CHARS));
     let feed_author = person_name(&feed.authors);
 
     let mut order: Vec<(usize, Option<i64>)> = feed
@@ -403,13 +377,13 @@ fn convert_entry(
 
     let html = if bodies { html } else { String::new() };
     let title = if !raw_title.is_empty() {
-        cap_chars(&raw_title, MAX_TITLE_CHARS)
+        cap_chars(&raw_title, MAX_TITLE_CHARS).to_owned()
     } else {
         derived_title(&html, url.as_ref())
     };
     let author = person_name(&entry.authors)
         .or_else(|| feed_author.map(str::to_string))
-        .map(|a| cap_chars(&a, MAX_AUTHOR_CHARS));
+        .map(|a| cap_chars(&a, MAX_NAME_CHARS).to_owned());
     let image =
         entry_image(entry, &base).or_else(|| image_in_html(&html, url.as_ref().unwrap_or(&base)));
 
@@ -425,11 +399,11 @@ fn convert_entry(
 }
 
 fn derived_title(html: &str, url: Option<&Url>) -> String {
-    let text = collapse_whitespace(&dom_query::Document::fragment(html).formatted_text());
+    let text = words(&dom_query::Document::fragment(html).formatted_text());
     if !text.is_empty() {
         let cut = cap_chars(&text, DERIVED_TITLE_CHARS);
         if cut.len() == text.len() {
-            return cut;
+            return text;
         }
         return match cut.rfind(' ') {
             Some(at) if at > 0 => format!("{}\u{2026}", &cut[..at]),
@@ -438,7 +412,7 @@ fn derived_title(html: &str, url: Option<&Url>) -> String {
     }
     url.map_or_else(
         || "Untitled".to_string(),
-        |url| cap_chars(url.as_str(), MAX_TITLE_CHARS),
+        |url| cap_chars(url.as_str(), MAX_TITLE_CHARS).to_owned(),
     )
 }
 
@@ -489,7 +463,7 @@ pub fn discover(page_html: &str, page_url: &Url) -> Vec<FeedLink> {
         }
         let title = link
             .attr("title")
-            .map(|t| collapse_whitespace(&t))
+            .map(|t| words(&t))
             .filter(|t| !t.is_empty());
         found.push(FeedLink { url, title });
         if found.len() >= MAX_DISCOVERED {

@@ -17,6 +17,7 @@ use hayro::{RenderCache, RenderSettings, render_into};
 use serde::{Deserialize, Serialize};
 
 use crate::article::{self, Body};
+use crate::text::{MAX_NAME_CHARS, MAX_TITLE_CHARS, line};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum PdfError {
@@ -115,8 +116,7 @@ pub fn read(bytes: &[u8], figure: &dyn Fn(&FigurePlace) -> String) -> Result<Pdf
         author: data
             .author
             .as_deref()
-            .map(decode)
-            .and_then(|author| article::non_empty(Some(author), article::MAX_AUTHOR_CHARS)),
+            .and_then(|author| line(&decode(author), MAX_NAME_CHARS)),
         published_at: data.creation_date.and_then(millis),
         excerpt: article::excerpt_of(&body),
         body,
@@ -151,7 +151,7 @@ fn decode(bytes: &[u8]) -> String {
 
 /// Programs put the name of their own file there, or nothing worth showing.
 fn title_of(bytes: &[u8]) -> Option<String> {
-    let title = article::non_empty(Some(decode(bytes)), article::MAX_TITLE_CHARS)?;
+    let title = line(&decode(bytes), MAX_TITLE_CHARS)?;
     let lower = title.to_lowercase();
     let file = lower.rsplit_once('.').is_some_and(|(_, end)| {
         (2..=5).contains(&end.len())

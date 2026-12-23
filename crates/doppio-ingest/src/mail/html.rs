@@ -8,6 +8,7 @@ use dom_query::{Document, NodeRef};
 
 use super::blocks::{Block, Cell, Format, Image, Kind, Para, Piece, append, is_separator};
 use crate::depth::tame;
+use crate::text::words;
 
 const NORMAL_SIZE: f32 = 16.0;
 /// Text this small is there for spam filters and inbox previews, not for people.
@@ -697,7 +698,7 @@ fn is_counter(src: &str) -> bool {
 
 fn image(node: &NodeRef<'_>, look: &Look, context: &Context, out: &mut Collector) {
     let alt = node.attr("alt").unwrap_or_default();
-    let alt = alt.split_whitespace().collect::<Vec<_>>().join(" ");
+    let alt = words(&alt);
     let attribute = |name: &str| node.attr(name).and_then(|value| pixels(value.trim()));
     let width = attribute("width").or(look.width);
     let height = attribute("height").or(look.height);

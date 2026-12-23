@@ -13,6 +13,7 @@ use zip::ZipArchive;
 use crate::article::{self, BOOK_SCHEME, Body, ImageRewriter};
 use crate::charset::decode_text;
 use crate::depth::{VOID, is_one_of, name_end, tag_end, tame};
+use crate::text::{MAX_NAME_CHARS, MAX_TITLE_CHARS, escape, letters, line};
 use crate::xml::unescape;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -65,7 +66,9 @@ pub fn read(bytes: &[u8], images: &dyn ImageRewriter) -> Result<Book, EpubError>
     Ok(Book {
         title: package.title(),
         author: package.author(),
-        publisher: article::non_empty(package.first("publisher"), article::MAX_AUTHOR_CHARS),
+        publisher: package
+            .first("publisher")
+            .and_then(|name| line(&name, MAX_NAME_CHARS)),
         published_at: package.date(),
         excerpt,
         cover: package.cover(),
@@ -275,7 +278,7 @@ impl Package {
     }
 
     fn title(&self) -> Option<String> {
-        article::non_empty(self.first("title"), article::MAX_TITLE_CHARS)
+        line(&self.first("title")?, MAX_TITLE_CHARS)
     }
 
     fn author(&self) -> Option<String> {
@@ -299,7 +302,7 @@ impl Package {
         } else {
             writers.join(", ")
         };
-        article::non_empty(Some(all), article::MAX_AUTHOR_CHARS)
+        line(&all, MAX_NAME_CHARS)
     }
 
     fn description(&self) -> Option<String> {
@@ -359,7 +362,7 @@ impl Package {
     fn labels(&self, files: &mut Files<'_>) -> HashMap<String, String> {
         let mut out = HashMap::new();
         let mut name = |base: &Url, href: &str, label: &str| {
-            let label = article::non_empty(Some(label.to_owned()), article::MAX_TITLE_CHARS);
+            let label = line(label, MAX_TITLE_CHARS);
             if let (Some(path), Some(label)) =
                 (base.join(href).ok().and_then(|u| path_of(&u)), label)
             {
@@ -454,9 +457,7 @@ fn as_html(xhtml: &str) -> String {
             past("-->")
         } else if let Some(data) = rest.strip_prefix("<![CDATA[") {
             let end = past("]]>");
-            out.push_str(&article::escape(
-                &data[..data.find("]]>").unwrap_or(data.len())],
-            ));
+            out.push_str(&escape(&data[..data.find("]]>").unwrap_or(data.len())]));
             rest = &rest[end..];
             continue;
         } else if rest[1..].starts_with(|c: char| c.is_ascii_alphabetic()) {
@@ -571,7 +572,7 @@ fn drawings_to_images(doc: &Document) {
             .descendants_it()
             .filter(|node| node.is("image"))
             .filter_map(|image| image.attr("href").or_else(|| image.attr("xlink:href")))
-            .map(|src| format!("<img src=\"{}\" alt=\"\">", article::escape(&src)))
+            .map(|src| format!("<img src=\"{}\" alt=\"\">", escape(&src)))
             .collect();
         if !images.is_empty() {
             svg.replace_with_html(images);
@@ -581,16 +582,10 @@ fn drawings_to_images(doc: &Document) {
 
 /// Gives a chapter that has no heading the name it has in the contents.
 fn name_chapter(doc: &Document, label: &str) {
-    let squash = |text: &str| -> String {
-        text.chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect()
-    };
     if doc.select("h1, h2, h3, h4, h5, h6").exists() {
         return;
     }
-    let said = squash(label);
+    let said = letters(label);
     let blocks = doc.select("p, div");
     let first = blocks
         .nodes()
@@ -598,12 +593,12 @@ fn name_chapter(doc: &Document, label: &str) {
         .filter(|block| !block.descendants_it().any(|node| node.is("p, div")))
         .find(|block| !block.text().trim().is_empty());
     match first {
-        Some(first) if squash(&first.text()) == said => first.rename("h2"),
+        Some(first) if letters(&first.text()) == said => first.rename("h2"),
         Some(_) => doc
             .select("html")
             .nodes()
             .iter()
-            .for_each(|root| root.prepend_html(format!("<h2>{}</h2>", article::escape(label)))),
+            .for_each(|root| root.prepend_html(format!("<h2>{}</h2>", escape(label)))),
         None => {}
     }
 }

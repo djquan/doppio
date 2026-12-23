@@ -7,6 +7,7 @@ use std::rc::Rc;
 use url::Url;
 
 use crate::article;
+use crate::text::{escape, letters, words};
 
 /// How far from either end of a mail its "view in browser" link can be.
 const NEAR_THE_START: usize = 12;
@@ -583,8 +584,7 @@ fn text_without_addresses(para: &Para) -> String {
 
 /// Whether the text is about the web version of the mail and about nothing else.
 fn is_about_web_version(text: &str) -> bool {
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut text = text.to_lowercase().replace('\u{2019}', "'");
+    let mut text = words(text).to_lowercase().replace('\u{2019}', "'");
     if !WEB_VERSION.iter().any(|phrase| text.contains(phrase)) {
         return false;
     }
@@ -694,16 +694,9 @@ pub fn is_separator(c: char) -> bool {
         )
 }
 
-fn letters_of(text: &str) -> String {
-    text.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
 /// Removes the first line when it only repeats the subject. The link on it leads to the post.
 fn drop_title(blocks: &mut Vec<Block>, subject: &str) -> Option<Url> {
-    let subject = letters_of(subject);
+    let subject = letters(subject);
     if subject.is_empty() {
         return None;
     }
@@ -711,7 +704,7 @@ fn drop_title(blocks: &mut Vec<Block>, subject: &str) -> Option<Url> {
         .iter()
         .take(NEAR_THE_START)
         .position(|block| match block {
-            Block::Para(para) => !para.has_image() && letters_of(&para.text()) == subject,
+            Block::Para(para) => !para.has_image() && letters(&para.text()) == subject,
             _ => false,
         })?;
     let Block::Para(title) = blocks.remove(at) else {
@@ -763,18 +756,6 @@ fn excerpt(blocks: &[Block]) -> Option<String> {
 }
 
 // ---- HTML ----
-
-fn escape(out: &mut String, text: &str) {
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            c => out.push(c),
-        }
-    }
-}
 
 /// Not sanitized: addresses are as the mail has them.
 pub fn render(blocks: &[Block]) -> String {
@@ -908,7 +889,7 @@ fn render_pieces(out: &mut String, para: &Para) {
         }
         open = tags;
         match piece {
-            Piece::Text(text, _) => escape(out, text),
+            Piece::Text(text, _) => out.push_str(&escape(text)),
             Piece::Image(image, _) => render_image(out, image),
             Piece::Break => {}
         }
@@ -922,7 +903,7 @@ fn tags(format: &Format, in_heading: bool) -> Vec<(String, &'static str)> {
     let mut tags = Vec::new();
     if let Some(link) = &format.link {
         let mut open = String::from("<a href=\"");
-        escape(&mut open, link);
+        open.push_str(&escape(link));
         open.push_str("\">");
         tags.push((open, "</a>"));
     }
@@ -943,9 +924,9 @@ fn tags(format: &Format, in_heading: bool) -> Vec<(String, &'static str)> {
 
 fn render_image(out: &mut String, image: &Image) {
     out.push_str("<img src=\"");
-    escape(out, &image.src);
+    out.push_str(&escape(&image.src));
     out.push_str("\" alt=\"");
-    escape(out, &image.alt);
+    out.push_str(&escape(&image.alt));
     out.push('"');
     for (name, value) in [("width", image.width), ("height", image.height)] {
         if let Some(value) = value {

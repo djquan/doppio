@@ -11,10 +11,9 @@ use mail_parser::{AddressList, HeaderName, MessageParser, MessagePart, MessageRe
 use url::Url;
 
 use crate::article::{self, Body, ImageRewriter};
+use crate::text::{MAX_NAME_CHARS, MAX_TITLE_CHARS, cap_chars, line};
 use blocks::Block;
 
-const MAX_SUBJECT_CHARS: usize = 500;
-const MAX_NAME_CHARS: usize = 200;
 const MAX_ADDRESS_BYTES: usize = 254;
 /// An HTML part with less text than this gives way to a text part that says more than the second.
 const LITTLE_TEXT: usize = 40;
@@ -75,7 +74,7 @@ fn read_with(
             if excerpt.is_empty() {
                 "No subject".to_owned()
             } else {
-                excerpt.chars().take(80).collect()
+                cap_chars(&excerpt, 80).to_owned()
             }
         }),
         sent_at: root
@@ -98,9 +97,9 @@ fn subject(root: &MessageRef<'_>) -> Option<String> {
     {
         // Not allowed in a header, and written all the same.
         let read = Charset::Windows1252.decode(header.raw_value());
-        return clean(&read, MAX_SUBJECT_CHARS);
+        return clean(&read, MAX_TITLE_CHARS);
     }
-    clean(given, MAX_SUBJECT_CHARS)
+    clean(given, MAX_TITLE_CHARS)
 }
 
 fn body(root: &MessageRef<'_>, from_html: &impl Fn(&str) -> Vec<Block>) -> Vec<Block> {
@@ -191,9 +190,7 @@ fn clean(text: &str, max: usize) -> Option<String> {
     } else {
         text.into()
     };
-    let words: Vec<&str> = visible.split_whitespace().collect();
-    let line: String = words.join(" ").chars().take(max).collect();
-    (!line.is_empty()).then_some(line)
+    line(&visible, max)
 }
 
 fn is_unprintable(c: char) -> bool {

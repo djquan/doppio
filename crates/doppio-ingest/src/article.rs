@@ -9,10 +9,9 @@ use jiff::{Timestamp, civil::DateTime, tz::Offset};
 use url::Url;
 
 use crate::depth::tame;
+use crate::text::{MAX_NAME_CHARS, MAX_TITLE_CHARS, cap_chars, escape, line, words};
 
 const MAX_ELEMENTS: usize = 150_000;
-pub(crate) const MAX_TITLE_CHARS: usize = 500;
-pub(crate) const MAX_AUTHOR_CHARS: usize = 200;
 const EXCERPT_CHARS: usize = 200;
 const MAX_IMAGE_DIMENSION: u32 = 20_000;
 /// A page that extracts to less than this is a login wall or an error page, not an article.
@@ -43,18 +42,6 @@ pub struct Article {
     pub body: Body,
 }
 
-fn cap_chars(s: &str, max: usize) -> String {
-    match s.char_indices().nth(max) {
-        Some((at, _)) => s[..at].to_string(),
-        None => s.to_string(),
-    }
-}
-
-pub(crate) fn non_empty(s: Option<String>, max: usize) -> Option<String> {
-    s.map(|s| cap_chars(&s.split_whitespace().collect::<Vec<_>>().join(" "), max))
-        .filter(|s| !s.is_empty())
-}
-
 /// The readable part of a whole page. `None` when there is no article in it.
 pub fn extract(page_html: &str, page_url: &Url, images: &dyn ImageRewriter) -> Option<Article> {
     let limited = tame(page_html);
@@ -76,9 +63,11 @@ pub fn extract(page_html: &str, page_url: &Url, images: &dyn ImageRewriter) -> O
         .and_then(|i| page_url.join(i.trim()).ok())
         .filter(|u| matches!(u.scheme(), "http" | "https"));
     Some(Article {
-        title: non_empty(Some(article.title), MAX_TITLE_CHARS),
-        author: non_empty(article.byline, MAX_AUTHOR_CHARS),
-        site_name: non_empty(article.site_name, MAX_AUTHOR_CHARS),
+        title: line(&article.title, MAX_TITLE_CHARS),
+        author: article.byline.and_then(|name| line(&name, MAX_NAME_CHARS)),
+        site_name: article
+            .site_name
+            .and_then(|name| line(&name, MAX_NAME_CHARS)),
         image,
         published_at: article.published_time.as_deref().and_then(parse_time),
         excerpt: excerpt_of(&body),
@@ -151,15 +140,14 @@ pub(crate) fn measured(html: String) -> Body {
 
 /// The first words of a text, for a list row.
 pub fn excerpt(text: &str) -> String {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let joined = words.join(" ");
+    let joined = words(text);
     if joined.chars().count() <= EXCERPT_CHARS {
         return joined;
     }
     let cut = cap_chars(&joined, EXCERPT_CHARS);
     let at_word = match cut.rfind(' ') {
         Some(at) if at > EXCERPT_CHARS / 2 => &cut[..at],
-        _ => cut.as_str(),
+        _ => cut,
     };
     format!(
         "{}\u{2026}",
@@ -326,20 +314,6 @@ fn cleaner() -> ammonia::Builder<'static> {
     b
 }
 
-pub(crate) fn escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
 fn resolve(base: Option<&Url>, raw: &str) -> Option<Url> {
     let raw = raw.trim();
     if raw.is_empty() {
@@ -500,11 +474,10 @@ fn replace_video_frames(doc: &Document, base: Option<&Url>) {
             .and_then(|u| video_link(&u));
         match link {
             Some((href, label)) => {
-                let title = frame
+                let text = frame
                     .attr("title")
-                    .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
-                    .filter(|t| !t.is_empty());
-                let text = title.map_or_else(|| label.to_string(), |t| cap_chars(&t, 200));
+                    .and_then(|title| line(&title, MAX_NAME_CHARS))
+                    .unwrap_or_else(|| label.to_owned());
                 frame.replace_with_html(format!(
                     "<a href=\"{}\">{}</a>",
                     escape(&href),

@@ -17,7 +17,8 @@ pub fn routes() -> OpenApiRouter<AppState> {
 }
 
 /// Rows changed since `cursor`, oldest first, with deletions as tombstones.
-/// Cursor 0 is a full bootstrap and has no tombstones.
+/// Cursor 0 is a full bootstrap and has no tombstones. Its later pages have none that are older
+/// than the bootstrap if they are asked for with `bootstrap_rev`.
 #[utoipa::path(
     get, path = "/sync", operation_id = "getSync", tag = "sync",
     security(("cookie" = []), ("bearer" = [])),
@@ -37,7 +38,7 @@ async fn get_sync(
     let user = auth.user.id;
     let page = app
         .store
-        .read(move |conn| store::sync_page(conn, user, cursor, limit))
+        .read(move |conn| store::sync_page(conn, user, cursor, query.bootstrap_rev, limit))
         .await?;
     Ok(Json(page))
 }

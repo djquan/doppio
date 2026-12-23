@@ -77,22 +77,20 @@ async fn the_list_and_sync_queries_use_their_index_and_do_not_sort() {
                 "highlight page",
                 explain(conn, &sql, params_from_iter(binds))?,
             ));
-            for bootstrap in [false, true] {
-                let [documents, highlights, subscriptions] = sync_queries(bootstrap);
-                for (name, sql) in [
-                    ("document sync", documents),
-                    ("highlight sync", highlights),
-                    ("subscription sync", subscriptions),
-                ] {
-                    plans.push((
-                        name,
-                        explain(
-                            conn,
-                            &sql,
-                            rusqlite::params![user.to_string(), 0_i64, 201_i64],
-                        )?,
-                    ));
-                }
+            let [documents, highlights, subscriptions] = sync_queries();
+            for (name, sql) in [
+                ("document sync", documents),
+                ("highlight sync", highlights),
+                ("subscription sync", subscriptions),
+            ] {
+                plans.push((
+                    name,
+                    explain(
+                        conn,
+                        &sql,
+                        rusqlite::params![user.to_string(), 0_i64, 201_i64, 5_i64],
+                    )?,
+                ));
             }
             Ok(plans)
         })

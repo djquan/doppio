@@ -10,31 +10,26 @@ use crate::error::{Error, Result};
 
 type Revved = (i64, Change);
 
-/// The statements, one per synced table. Each reads its table in `rev` order from its index.
-pub fn sync_queries(bootstrap: bool) -> [String; 3] {
-    let live = |alias: &str| {
-        if bootstrap {
-            format!(" AND {alias}.deleted_at IS NULL")
-        } else {
-            String::new()
-        }
-    };
+/// The statements, one per synced table. Each reads its table in `rev` order from its index, and
+/// leaves out the deletions up to `?4`.
+pub fn sync_queries() -> [String; 3] {
+    let wanted = |alias: &str| format!(" AND ({alias}.deleted_at IS NULL OR {alias}.rev > ?4)");
     [
         format!(
             "SELECT {DOCUMENT_COLUMNS}, d.deleted_at, d.rev FROM documents d
              WHERE d.user_id = ?1 AND d.rev > ?2{} ORDER BY d.rev LIMIT ?3",
-            live("d")
+            wanted("d")
         ),
         format!(
             "SELECT {HIGHLIGHT_COLUMNS}, h.deleted_at, h.rev FROM highlights h
              WHERE h.user_id = ?1 AND h.rev > ?2{} ORDER BY h.rev LIMIT ?3",
-            live("h")
+            wanted("h")
         ),
         format!(
             "SELECT {SUBSCRIPTION_COLUMNS}, s.deleted_at, s.rev
              FROM subscriptions s JOIN feeds f ON f.id = s.feed_id
              WHERE s.user_id = ?1 AND s.rev > ?2{} ORDER BY s.rev LIMIT ?3",
-            live("s")
+            wanted("s")
         ),
     ]
 }
@@ -42,12 +37,12 @@ pub fn sync_queries(bootstrap: bool) -> [String; 3] {
 fn changes(
     conn: &Connection,
     sql: &str,
-    args: (&str, i64, i64),
+    args: [&dyn rusqlite::ToSql; 4],
     width: usize,
     read: impl Fn(&rusqlite::Row<'_>, bool) -> rusqlite::Result<Change>,
 ) -> Result<Vec<Revved>> {
     let mut stmt = conn.prepare_cached(sql)?;
-    let rows = stmt.query_map(params![args.0, args.1, args.2], |row| {
+    let rows = stmt.query_map(args, |row| {
         let deleted: Option<Millis> = row.get(width)?;
         let rev: i64 = row.get(width + 1)?;
         Ok((rev, read(row, deleted.is_some())?))
@@ -55,8 +50,15 @@ fn changes(
     Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
-/// Rows of one user with a revision after `cursor`, oldest first.
-pub fn sync_page(conn: &Connection, user_id: Uuid, cursor: i64, limit: usize) -> Result<SyncPage> {
+/// Rows of one user with a revision after `cursor`, oldest first. Deletions up to `bootstrap_rev`
+/// are left out: whoever began with nothing at that revision never had the rows.
+pub fn sync_page(
+    conn: &Connection,
+    user_id: Uuid,
+    cursor: i64,
+    bootstrap_rev: Option<i64>,
+    limit: usize,
+) -> Result<SyncPage> {
     let user = user_id.to_string();
     let current: i64 = conn.query_row("SELECT rev FROM users WHERE id = ?1", [&user], |row| {
         row.get(0)
@@ -71,9 +73,14 @@ pub fn sync_page(conn: &Connection, user_id: Uuid, cursor: i64, limit: usize) ->
         return Err(Error::cursor_gone());
     }
     let fetch = i64::try_from(limit + 1).unwrap_or(i64::MAX);
-    let [documents, highlights, subscriptions] = sync_queries(cursor == 0);
+    let never_had = if cursor == 0 {
+        current
+    } else {
+        bootstrap_rev.unwrap_or(0)
+    };
+    let [documents, highlights, subscriptions] = sync_queries();
 
-    let args = (user.as_str(), cursor, fetch);
+    let args: [&dyn rusqlite::ToSql; 4] = [&user, &cursor, &fetch, &never_had];
     let mut all = changes(conn, &documents, args, 19, |row, deleted| {
         Ok(if deleted {
             Change::DocumentDeleted {
@@ -119,5 +126,6 @@ pub fn sync_page(conn: &Connection, user_id: Uuid, cursor: i64, limit: usize) ->
         changes: all.into_iter().map(|(_, change)| change).collect(),
         cursor,
         has_more,
+        rev: current,
     })
 }

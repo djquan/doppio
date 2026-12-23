@@ -157,6 +157,48 @@ async fn paging_with_a_tiny_limit_returns_every_change_exactly_once() {
     assert_eq!(unique.len(), 13);
 }
 
+#[tokio::test]
+async fn later_pages_of_a_bootstrap_leave_out_only_what_was_gone_before_it_began() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let mut ids = Vec::new();
+    for n in 0..8 {
+        let title = format!("n{n}");
+        let (id, _) =
+            add_saved_document(&server.store(), alice.id, &title, "t", Location::Inbox).await;
+        ids.push(id);
+    }
+    for id in &ids[..4] {
+        alice.delete(&format!("/documents/{id}")).await;
+    }
+
+    let first = alice.get("/sync?limit=2").await.json;
+    assert_eq!(
+        rev_key(&first["changes"][0]),
+        format!("document:{}", ids[4])
+    );
+    let began = first["rev"].as_i64().unwrap();
+    alice.delete(&format!("/documents/{}", ids[4])).await;
+
+    let mut cursor = first["cursor"].as_i64().unwrap();
+    let mut rest = Vec::new();
+    loop {
+        let path = format!("/sync?limit=2&cursor={cursor}&bootstrap_rev={began}");
+        let page = alice.get(&path).await.json;
+        rest.extend(page["changes"].as_array().unwrap().iter().map(rev_key));
+        cursor = page["cursor"].as_i64().unwrap();
+        if page["has_more"] == false {
+            break;
+        }
+    }
+    let expected = [
+        format!("document:{}", ids[6]),
+        format!("document:{}", ids[7]),
+        format!("document_deleted:{}", ids[4]),
+    ];
+    assert_eq!(rest, expected);
+}
+
 async fn drain(alice: &Account, cursor: &mut i64, seen: &mut HashMap<String, i64>) {
     loop {
         let page = alice.get(&format!("/sync?cursor={cursor}&limit=7")).await;

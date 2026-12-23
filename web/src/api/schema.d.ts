@@ -523,7 +523,8 @@ export interface paths {
         };
         /**
          * Rows changed since `cursor`, oldest first, with deletions as tombstones.
-         *     Cursor 0 is a full bootstrap and has no tombstones.
+         *     Cursor 0 is a full bootstrap and has no tombstones. Its later pages have none that are older
+         *     than the bootstrap if they are asked for with `bootstrap_rev`.
          */
         get: operations["getSync"];
         put?: never;
@@ -948,6 +949,11 @@ export interface components {
             cursor: number;
             /** @description Ask again at once. */
             has_more: boolean;
+            /**
+             * Format: int64
+             * @description The newest revision there was when this page was read.
+             */
+            rev: number;
         };
         UnmuteRequest: {
             address: string;
@@ -3413,6 +3419,11 @@ export interface operations {
             query?: {
                 /** @description The `cursor` of the previous page. Defaults to 0, a full bootstrap. */
                 cursor?: number;
+                /**
+                 * @description For the pages of a full bootstrap after the first: the `rev` of the first one. Rows that
+                 *     were deleted before that are then left out.
+                 */
+                bootstrap_rev?: number;
                 /** @description From 1 to 500. Defaults to 200. */
                 limit?: number;
             };

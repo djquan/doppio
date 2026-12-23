@@ -499,6 +499,9 @@ pub struct UnmuteRequest {
 pub struct SyncQuery {
     /// The `cursor` of the previous page. Defaults to 0, a full bootstrap.
     pub cursor: Option<i64>,
+    /// For the pages of a full bootstrap after the first: the `rev` of the first one. Rows that
+    /// were deleted before that are then left out.
+    pub bootstrap_rev: Option<i64>,
     /// From 1 to 500. Defaults to 200.
     pub limit: Option<u32>,
 }
@@ -520,6 +523,8 @@ pub struct SyncPage {
     pub cursor: i64,
     /// Ask again at once.
     pub has_more: bool,
+    /// The newest revision there was when this page was read.
+    pub rev: i64,
 }
 
 // Search

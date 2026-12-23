@@ -102,7 +102,9 @@ pub(crate) fn clean(
             html = escape(&Document::fragment(html.as_str()).text());
         }
     }
-    html
+    // A parser drops this mark at the start of its input, and `innerHTML` does not, so the text
+    // would be longer in a browser.
+    html.trim_start_matches('\u{feff}').to_owned()
 }
 
 /// Addresses inside a book, such as `epub:/text/chapter-1.xhtml`.

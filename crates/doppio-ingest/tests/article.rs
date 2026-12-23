@@ -329,6 +329,19 @@ fn blocks_that_are_not_kept_still_keep_their_words_apart() {
 }
 
 #[test]
+fn a_body_never_starts_with_a_byte_order_mark() {
+    for html in [
+        "\u{feff}One",
+        "\u{feff}\u{feff}<p>One</p>",
+        "<nobr>\u{feff}One</nobr>",
+    ] {
+        let body = clean(html);
+        assert!(!body.html.starts_with('\u{feff}'), "{html:?}");
+        assert_eq!(body.text, "One", "{html:?}");
+    }
+}
+
+#[test]
 fn form_controls_are_removed_but_prose_around_them_stays() {
     let body = clean(
         r#"<form action="/x"><label>Name</label><input name="a" value="v"><select><option>opt</option></select><button>Subscribe now</button><textarea>draft</textarea><p>The article text.</p></form>"#,

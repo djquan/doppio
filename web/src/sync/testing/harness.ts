@@ -31,7 +31,7 @@ export async function newClient(server: SimServer, now: () => number = () => (se
       if (note) handedBack.push(note);
     },
     random: () => 0,
-    patience: { quiet: 15, visiting: 15 },
+    patience: { quiet: 15, visiting: 15, sending: 15 },
     recheckMs: 1,
   });
   const m = createMutations(r, () => {}, now);

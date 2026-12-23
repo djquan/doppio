@@ -14,11 +14,17 @@ export interface Patience {
   quiet: number;
   /** The same for requests that make the server visit a site, which it gives up on after 20 s. */
   visiting: number;
+  /** For a file on its way there, which the server then reads before it says a word. */
+  sending: number;
 }
-const PATIENCE: Patience = { quiet: 15_000, visiting: 60_000 };
+const PATIENCE: Patience = { quiet: 15_000, visiting: 60_000, sending: 20 * 60_000 };
 
-const visitsSites = (req: Request) =>
-  (req.method === 'PUT' || req.method === 'POST') && /^\/api\/v1\/(subscriptions\/|opml)/.test(new URL(req.url).pathname);
+function patienceFor(req: Request, patience: Patience): number {
+  if (req.method !== 'PUT' && req.method !== 'POST') return patience.quiet;
+  const { pathname } = new URL(req.url);
+  if (/^\/api\/v1\/documents\/[^/]+\/file$/.test(pathname)) return patience.sending;
+  return /^\/api\/v1\/(subscriptions\/|opml)/.test(pathname) ? patience.visiting : patience.quiet;
+}
 
 /**
  * Give up on a request that goes quiet, before or during its body, or when `stop` fires. A slow
@@ -46,7 +52,7 @@ export function withTimeout(fetchImpl: typeof fetch, patience: Patience = PATIEN
     if (stop?.aborted || req.signal.aborted) giveUp();
     gone.signal.throwIfAborted();
 
-    wait(visitsSites(req) ? patience.visiting : patience.quiet);
+    wait(patienceFor(req, patience));
     try {
       const res = await new Promise<Response>((ok, fail) => {
         onGone(() => fail(gone.signal.reason));

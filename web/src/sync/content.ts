@@ -1,5 +1,5 @@
 import { settle, type Api } from '../api/client.ts';
-import type { Document } from '../api/types.ts';
+import type { Document, DocumentPages, FilePage } from '../api/types.ts';
 import { imagesInUse, type ContentRow } from '../replica/db.ts';
 import type { Replica } from '../replica/replica.ts';
 
@@ -9,7 +9,7 @@ const RECENTLY_OPENED_MS = 24 * 3600 * 1000;
 
 /** Documents worth keeping offline, best first: read later, then the inbox, then the newest unseen feed items. */
 export function wantedOffline(docs: Document[]): Document[] {
-  const readable = docs.filter((d) => d.kind === 'article' && d.content_state !== 'none');
+  const readable = docs.filter((d) => d.content_state !== 'none');
   const newest = (a: Document, b: Document) => b.sort_at - a.sort_at;
   const of = (loc: Document['location']) => readable.filter((d) => d.location === loc).sort(newest);
   return [...of('later'), ...of('inbox'), ...of('feed').filter((d) => !d.seen)];
@@ -153,6 +153,21 @@ export async function ensureContent(r: Replica, api: Api, doc: Document, deps: P
   void keepImages(got.images, { fetchImage: deps.fetchImage, caches: globalThis.caches });
   await r.db.put('content', got);
   return got;
+}
+
+/** The pages of a PDF whose body is here, from the replica when it has them. */
+export async function ensurePages(r: Replica, api: Api, body: ContentRow): Promise<FilePage[] | NoBody> {
+  if (body.pages) return body.pages;
+  const id = body.document_id;
+  const res = await settle<DocumentPages>(api.GET('/api/v1/documents/{id}/pages', { params: { path: { id } } }), { content_id: 'number', pages: 'list' });
+  if (!res.ok) return res.failure.status === 'network' ? 'offline' : 'missing';
+  const { content_id, pages } = res.data;
+  if (content_id !== body.content_id) return 'missing';
+  const tx = r.db.transaction('content', 'readwrite');
+  const now = await tx.store.get(id);
+  if (now?.content_id === content_id) await tx.store.put({ ...now, pages });
+  await tx.done;
+  return pages;
 }
 
 /** Keep the offline set current: download what is missing and drop what no longer fits. */

@@ -28,13 +28,22 @@ export default defineConfig({
           { src: '/icon.svg', sizes: 'any', type: 'image/svg+xml' },
         ],
         share_target: {
-          action: '/',
-          method: 'GET',
-          params: { title: 'title', text: 'text', url: 'url' },
+          // Only public/share.js answers this address.
+          action: '/share',
+          method: 'POST',
+          enctype: 'multipart/form-data',
+          params: {
+            title: 'title',
+            text: 'text',
+            url: 'url',
+            files: [{ name: 'file', accept: ['application/pdf', '.pdf', 'application/epub+zip', '.epub'] }],
+          },
         },
       },
       workbox: {
+        importScripts: ['share.js'],
         globPatterns: ['**/*.{js,css,html,svg,png}', '**/*latin-wght-*.woff2'],
+        globIgnores: ['share.js'],
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//, /\.zip$/],
         cleanupOutdatedCaches: true,

@@ -25,6 +25,8 @@ export interface KeyActions {
     note(): void;
     block(delta: 1 | -1): void;
     list(): void;
+    contents(): void;
+    pages(): void;
     size(delta: 1 | -1): void;
     width(delta: 1 | -1): void;
   };
@@ -73,6 +75,8 @@ export const BINDINGS: Binding[] = [
   { keys: 'm', scope: 'reader', label: 'Mark as seen or unseen', run: (a) => a.reader?.toggleSeen() },
 
   { keys: '[', scope: 'reader', label: 'Show or hide the list beside the article', run: (a) => a.reader?.list() },
+  { keys: 'c', scope: 'reader', label: 'Contents', run: (a) => a.reader?.contents() },
+  { keys: 'o', scope: 'reader', label: 'Original pages of a PDF, or its text', run: (a) => a.reader?.pages() },
   { keys: '+', also: '=', scope: 'reader', label: 'Larger text', run: (a) => a.reader?.size(1) },
   { keys: '-', scope: 'reader', label: 'Smaller text', run: (a) => a.reader?.size(-1) },
   { keys: '>', scope: 'reader', label: 'Longer lines', run: (a) => a.reader?.width(1) },

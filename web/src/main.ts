@@ -7,14 +7,15 @@ import './styles/prose.css';
 import { mount } from 'svelte';
 import App from './App.svelte';
 import { initPrefs } from './app/prefs.ts';
-import { openShared } from './app/dialogs.ts';
+import { openFiles, openShared } from './app/dialogs.ts';
 import { startRouter } from './app/router.ts';
-import { sharedPage } from './app/share.ts';
+import { sharedFiles, sharedPage } from './app/share.ts';
 
 initPrefs();
 
 const shared = sharedPage(location.search);
 if (shared) openShared(shared);
+void sharedFiles(location.search).then((files) => files && openFiles(files, true));
 startRouter();
 
 mount(App, { target: document.getElementById('app')! });

@@ -4,6 +4,7 @@ A double shot: a feed reader and a highlight manager in one cup. Self-hosted, fo
 
 - Follow RSS, Atom and JSON feeds, and save any web page.
 - Save the page you are on from Chrome, also when it is behind a login.
+- Read PDFs and EPUBs, as text that fits the screen or as the original pages.
 - Highlight and annotate while you read.
 - Everything the web app does goes through a documented API.
 - Let an AI assistant such as Claude search, read and file your library.

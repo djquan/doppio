@@ -498,7 +498,7 @@ describe('a server that accepts connections and never answers', () => {
   async function hung() {
     const server = await serve(() => {});
     const r = await openUserReplica(`hung-${Math.random()}`);
-    const engine = createEngine({ replica: r, fetch, base: server.url, notice: () => {}, patience: { quiet: 100, visiting: 100 } });
+    const engine = createEngine({ replica: r, fetch, base: server.url, notice: () => {}, patience: { quiet: 100, visiting: 100, sending: 100 } });
     const m = createMutations(r, () => {});
     return { r, engine, m, close: () => (engine.stop(), server.close(), closeReplica(r)) };
   }

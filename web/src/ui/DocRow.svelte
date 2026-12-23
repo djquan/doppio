@@ -60,7 +60,7 @@
       {#if doc.content_state === 'pending'}<span class="state">Fetching</span>{/if}
       <span class="when num">{age(doc.sort_at)}</span>
     </span>
-    {#if doc.image_url && !missing}<img class="thumb" src={doc.image_url} alt="" loading="lazy" decoding="async" onerror={() => (missing = true)} />{/if}
+    {#if doc.image_url && !missing}<img class={['thumb', doc.kind !== 'article' && 'cover']} src={doc.image_url} alt="" loading="lazy" decoding="async" onerror={() => (missing = true)} />{/if}
     <span class="acts">
       {#each actions as a (a.key)}
         <button type="button" class="act" aria-label={a.label} title={`${a.label} (${a.key})`} onclick={a.run}><Icon name={a.icon} size={20} /></button>
@@ -87,6 +87,7 @@
   .site { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .when, .state { flex: none; }
   .thumb { grid-area: thumb; align-self: start; width: 4.25rem; height: 4.25rem; object-fit: cover; border-radius: 0.35rem; background: var(--surface); }
+  .cover { object-position: top; }
   .row:not(.unseen) .thumb { opacity: 0.72; }
   .acts { grid-area: acts; display: flex; position: relative; z-index: 1; margin-block: -0.6rem; }
   @media (hover: none) { .face:not(:has(.thumb)) .acts { margin-right: -1.3rem; } }

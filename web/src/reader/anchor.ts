@@ -148,6 +148,21 @@ export function paintMarks(container: Element, placements: Placement[]): void {
   }
 }
 
+/** The place in the page of one position in the container's text. */
+export function rangeAt(container: Element, offset: number): Range | null {
+  let at = 0;
+  for (const node of textNodesOf(container)) {
+    if (at + node.data.length > offset) {
+      const range = document.createRange();
+      range.setStart(node, offset - at);
+      range.setEnd(node, offset - at + 1);
+      return range;
+    }
+    at += node.data.length;
+  }
+  return null;
+}
+
 const BLOCKS = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, pre, figcaption';
 
 /** The innermost readable block around a node, as a span of the container's text. */

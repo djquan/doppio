@@ -1,6 +1,6 @@
 <script lang="ts">
   import { fromStore } from 'svelte/store';
-  import { openSave, helpDialog } from './app/dialogs.ts';
+  import { openFiles, openSave, helpDialog, saveDialog } from './app/dialogs.ts';
   import { screenActions } from './app/keyctx.ts';
   import { createMatcher, keyOf, ownsKey, type KeyActions, type Scope } from './app/keys.ts';
   import { go, route } from './app/router.ts';
@@ -64,9 +64,23 @@
       openSave(url);
     }
   }
+
+  /** Files dropped anywhere are to be saved. Without this the browser would leave the app to show one. */
+  const carriesFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+  function onDragOver(e: DragEvent) {
+    if (!carriesFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer!.dropEffect = app.phase === 'ready' ? 'copy' : 'none';
+  }
+  function onDrop(e: DragEvent) {
+    if (!carriesFiles(e)) return;
+    e.preventDefault();
+    const files = [...e.dataTransfer!.files];
+    if (files.length && (pageHasKeys() || saveDialog.get().open)) openFiles(files);
+  }
 </script>
 
-<svelte:window onkeydown={onKey} onpaste={onPaste} />
+<svelte:window onkeydown={onKey} onpaste={onPaste} ondragover={onDragOver} ondrop={onDrop} />
 
 {#if app.phase === 'boot'}
   <p class="boot" role="status">Opening Doppio.</p>

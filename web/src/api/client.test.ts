@@ -1,6 +1,7 @@
 import { afterEach, expect, it } from 'vitest';
 import { serve } from '../testing/http-server.ts';
 import { createApi, settle, withTimeout } from './client.ts';
+import { sendFile } from '../sync/files.ts';
 
 const open: { close(): void }[] = [];
 afterEach(() => open.splice(0).forEach((s) => s.close()));
@@ -8,7 +9,7 @@ afterEach(() => open.splice(0).forEach((s) => s.close()));
 async function api(...onRequest: Parameters<typeof serve>) {
   const server = await serve(...onRequest);
   open.push(server);
-  return createApi(withTimeout(fetch, { quiet: 150, visiting: 600 }), server.url);
+  return createApi(withTimeout(fetch, { quiet: 150, visiting: 600, sending: 600 }), server.url);
 }
 
 it('counts a server that accepts and never answers as offline', async () => {
@@ -42,4 +43,21 @@ it('gives the server time to visit a slow site when following a feed', async () 
   const client = await api((_, res) => void setTimeout(() => res.writeHead(200, { 'content-type': 'application/json' }).end('[]'), 300));
   const found = await settle(client.POST('/api/v1/subscriptions/discover', { body: { url: 'https://slow.test' } }));
   expect(found).toEqual({ ok: true, data: [] });
+});
+
+it('sends a file as it is, and gives the server time to read it', async () => {
+  let got: { url?: string; type?: string; body: string } | undefined;
+  const client = await api((req, res) => {
+    let body = '';
+    req.setEncoding('latin1').on('data', (chunk) => (body += chunk)).on('end', () => {
+      got = { url: req.url, type: req.headers['content-type'], body };
+      setTimeout(() => res.writeHead(201, { 'content-type': 'application/json' }).end('{"id":"x"}'), 300);
+    });
+  });
+  const file = new File(['%PDF-\x00\x01{"a":1}'], 'Ü & b.pdf');
+  const sent = await sendFile(client, file, { id: 'x', location: 'later', signal: new AbortController().signal });
+  expect(sent.ok).toBe(true);
+  const url = new URL(got!.url!, 'http://any');
+  expect([url.pathname, url.searchParams.get('name'), url.searchParams.get('location')]).toEqual(['/api/v1/documents/x/file', 'Ü & b.pdf', 'later']);
+  expect([got!.type, got!.body]).toEqual(['application/octet-stream', '%PDF-\x00\x01{"a":1}']);
 });

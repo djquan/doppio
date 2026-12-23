@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { Document, Highlight, Subscription } from '../api/types.ts';
+import type { Document, FilePage, Highlight, Subscription } from '../api/types.ts';
 import type { Op } from '../sync/ops.ts';
 
 export interface OutboxEntry {
@@ -21,6 +21,8 @@ export interface ContentRow {
   html: string;
   /** Image URLs inside the body, so eviction can drop them from the cache too. */
   images: string[];
+  /** The pages of a PDF, once a person looked at them. */
+  pages?: FilePage[];
   fetched_at: number;
   opened_at: number;
 }
@@ -60,7 +62,7 @@ const SLOW_MS = 8000;
  * that the last version ignored, or queues a new kind of request. Upgrading reads the whole library
  * again. An app that is older than the copy then leaves it alone.
  */
-export const VERSION = 2;
+export const VERSION = 3;
 
 /** Every version has to let go when a later one wants to upgrade, or that one never opens. */
 export async function openReplica(userId: string, onTrouble: (t: Trouble) => void = () => {}, version = VERSION): Promise<Db> {
@@ -113,7 +115,7 @@ export async function imagesInUse(): Promise<Set<string>> {
       blocking: (_current, _next, event) => (event.target as unknown as IDBDatabase).close(),
     }).catch(() => null);
     if (!db) continue;
-    for (const row of await db.getAll('content')) for (const url of row.images) used.add(url);
+    for (const row of await db.getAll('content')) for (const url of [...row.images, ...(row.pages ?? []).map((p) => p.image_url)]) used.add(url);
     for (const doc of await db.getAll('documents')) if (doc.image_url) used.add(doc.image_url);
     db.close();
   }

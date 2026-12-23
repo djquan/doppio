@@ -37,7 +37,7 @@
     <p>{empty[place]}</p>
     {#if place === 'inbox'}
       <p class="acts">
-        <button type="button" class="btn primary" onclick={() => openSave()}>Save a link</button>
+        <button type="button" class="btn primary" onclick={() => openSave()}>Save a link or file</button>
         <a class="btn" href="#/settings/feeds">Add a feed</a>
       </p>
     {/if}

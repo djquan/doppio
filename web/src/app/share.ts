@@ -22,3 +22,26 @@ export function sharedPage(search: string): SharedPage | null {
   const url = addressIn(link!) ?? addressIn(text!) ?? addressIn(title!) ?? '';
   return { url, title: title && !addressIn(title) ? title.trim() : undefined };
 }
+
+/** Where public/share.js, which runs in the service worker, leaves files that were shared. */
+const SHARED = 'doppio-shared';
+
+/** The files that a share left here, or null if this was no share of files. */
+export async function sharedFiles(search: string): Promise<File[] | null> {
+  if (!new URLSearchParams(search).has('files')) return null;
+  try {
+    const cache = await caches.open(SHARED);
+    return await Promise.all(
+      (await cache.keys()).map(async (key) => {
+        const kept = (await cache.match(key))!;
+        return new File([await kept.blob()], decodeURIComponent(kept.headers.get('x-name') ?? ''));
+      }),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export async function forgetSharedFiles(): Promise<void> {
+  await globalThis.caches?.delete(SHARED).catch(() => false);
+}

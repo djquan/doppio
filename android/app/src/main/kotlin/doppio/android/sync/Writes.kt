@@ -14,6 +14,12 @@ import doppio.android.store.OutboxEntry
 import doppio.android.store.currentId
 import doppio.android.store.replace
 import doppio.android.text.mergeNote
+import doppio.android.text.uuidv7
+import kotlinx.serialization.Serializable
+
+/** Something the person has to hear, even if the app was closed when it happened. `note` is a text of theirs that has no place to stay. */
+@Serializable
+data class Notice(val message: String, val note: String? = null)
 
 /** Every change to the stored library. Each function does all of its work or none of it. */
 class Writes(private val db: Library) {
@@ -83,11 +89,12 @@ class Writes(private val db: Library) {
      * That row counts even after a 200, because the change may have lost to a later one. An entry that
      * was edited meanwhile holds a newer request, so it stays. Returns whether it was unedited.
      */
-    suspend fun finish(sent: OutboxEntry, row: Change? = null, refetch: List<Key> = emptyList()): Boolean =
+    suspend fun finish(sent: OutboxEntry, row: Change? = null, refetch: List<Key> = emptyList(), notice: Notice? = null): Boolean =
         db.withWriteTransaction {
             val unedited = db.outbox().get(sent.seq)?.rev == sent.rev
             if (unedited) {
                 db.outbox().delete(sent.seq)
+                if (notice != null) db.meta().put(Meta(Library.NOTICE + uuidv7(System.currentTimeMillis()), WireJson.encodeToString(notice)))
                 if (refetch.isNotEmpty()) {
                     db.meta().put(Meta(Library.REFETCH, WireJson.encodeToString(refetches() + refetch)))
                 }
@@ -104,8 +111,7 @@ class Writes(private val db: Library) {
      * on it, replace the temporary row, repoint the queue, and remember the real id for screens and
      * edits that still hold the temporary one.
      */
-    suspend fun adoptExisting(finished: OutboxEntry?, tempId: String, existing: Change) = db.withWriteTransaction {
-        val real = existing.key
+    suspend fun adoptExisting(finished: OutboxEntry?, tempId: String, real: Key, existing: Change?) = db.withWriteTransaction {
         finished?.let { db.outbox().delete(it.seq) }
         db.replace(tempId, real.id)
         val waiting = db.outbox().all()
@@ -120,7 +126,7 @@ class Writes(private val db: Library) {
         after.highlights.replaceAll { _, h -> if (h.documentId == tempId) h.copy(documentId = real.id) else h }
         after.documents.remove(tempId)
         after.subscriptions.remove(tempId)
-        after.apply(existing)
+        if (existing != null) after.apply(existing)
         reapply(after, pending)
         persist(before, after)
     }

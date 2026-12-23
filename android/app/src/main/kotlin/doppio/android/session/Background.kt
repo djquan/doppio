@@ -21,7 +21,7 @@ class Background(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val accounts = (applicationContext as DoppioApp).accounts
         val leftBehind = !accounts.finishSigningOut()
         val session = accounts.session.value
-        session?.engine?.cycle(force = true)?.join()
+        session?.engine?.cycleFully()
         val unfinished = session?.engine?.phase in setOf(Phase.OFFLINE, Phase.RETRYING)
         return if (leftBehind || unfinished) Result.retry() else Result.success()
     }

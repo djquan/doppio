@@ -1,6 +1,8 @@
 package doppio.android.store
 
 import android.content.Context
+import androidx.room3.ColumnTypeConverter
+import androidx.room3.ColumnTypeConverters
 import androidx.room3.Dao
 import androidx.room3.Database
 import androidx.room3.Entity
@@ -8,8 +10,6 @@ import androidx.room3.PrimaryKey
 import androidx.room3.Query
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
-import androidx.room3.ColumnTypeConverter
-import androidx.room3.ColumnTypeConverters
 import androidx.room3.Upsert
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import doppio.android.api.Anchor
@@ -205,6 +205,10 @@ interface Metas {
     @Query("SELECT value FROM meta WHERE name = :name")
     fun watch(name: String): Flow<String?>
 
+    /** Rows whose names match, in the order of their names. */
+    @Query("SELECT * FROM meta WHERE name LIKE :pattern ORDER BY name")
+    fun like(pattern: String): Flow<List<Meta>>
+
     @Upsert suspend fun put(row: Meta)
 
     @Query("DELETE FROM meta WHERE name = :name")
@@ -235,6 +239,8 @@ abstract class Library : RoomDatabase() {
         const val CURSOR = "cursor"
         /** Rows whose request was dropped or may have lost, to be read again. */
         const val REFETCH = "refetch"
+        /** Starts the names of rows that hold what the person has yet to hear. */
+        const val NOTICE = "notice:"
 
         private fun nameFor(userId: String) = "doppio-$userId.db"
 

@@ -49,10 +49,8 @@ class Engine(
     private val db: Library,
     private val writes: Writes,
     private val api: Api,
-    /** `note` is a text of the person's that has no place to stay. */
-    private val notice: (message: String, note: String?) -> Unit,
-    /** Runs after a clean pull. */
-    private val afterSync: suspend () -> Unit,
+    /** Fetches what should be here for reading offline, after a clean pull. */
+    private val prefetch: suspend () -> Unit,
 ) {
     private val progress = MutableStateFlow(SyncStatus())
     val phase: Phase get() = progress.value.phase
@@ -73,13 +71,16 @@ class Engine(
     private var retry: Job? = null
     private var kick: Job? = null
 
+    private var fetching: Job? = null
+    private var fetchAgain = false
+
     /** Pages the server was still fetching at the last pull, and how often that was checked. */
     private val unfetched = mutableSetOf<String>()
     private var rechecks = 0
     private var recheck: Job? = null
 
     /**
-     * Send the outbox, pull changes, then prefetch. Several callers share one round, and a call during
+     * Send the outbox and pull changes. Several callers share one round, and a call during
      * a round adds another. `force` does not wait for the next retry.
      */
     fun cycle(force: Boolean = false): Job = synchronized(turn) {
@@ -103,6 +104,29 @@ class Engine(
         }
     }
 
+    /** Beside the rounds, so that a slow picture never holds up a change. */
+    private fun fetchSoon() = synchronized(turn) {
+        fetchAgain = true
+        if (fetching?.isActive == true) return@synchronized
+        fetching = scope.launch {
+            while (synchronized(turn) { fetchAgain.also { fetchAgain = false; if (!it) fetching = null } }) {
+                try {
+                    prefetch()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("Doppio", "could not fetch everything for offline", e)
+                }
+            }
+        }
+    }
+
+    /** Sync, and wait until everything for reading offline is here too. */
+    suspend fun cycleFully() {
+        cycle(force = true).join()
+        synchronized(turn) { fetching }?.join()
+    }
+
     /** Run again soon, after a local change. */
     fun kick() {
         kick?.cancel()
@@ -113,8 +137,10 @@ class Engine(
     }
 
     private suspend fun round(force: Boolean) {
-        if (!force && System.currentTimeMillis() < retryAt) return
-        enter(Phase.SYNCING)
+        val signedOut = phase == Phase.SIGNED_OUT
+        if (!force && (signedOut || System.currentTimeMillis() < retryAt)) return
+        // The screen asks for a new sign in until one worked.
+        if (!signedOut) enter(Phase.SYNCING)
         try {
             val sent = flush()
             if (sent == Outcome.PAUSED || sent == Outcome.OFFLINE) return
@@ -125,7 +151,7 @@ class Engine(
                 it.copy(phase = if (sent == Outcome.DONE) Phase.IDLE else Phase.RETRYING, lastSyncedAt = System.currentTimeMillis())
             }
             recheckUnfetched()
-            afterSync()
+            fetchSoon()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -195,10 +221,10 @@ class Engine(
                 Verdict.SignedOut -> return pause()
                 is Verdict.Drop -> {
                     val row = (op as? Op.PutMark)?.let { Change.MarkGone(it.id) }
-                    if (writes.finish(entry, row, refetch = op.touches)) {
-                        // The server knows the article, so it refused the highlight because a person deleted it.
-                        val wasDeleted = entry.ifDeleted == IfDeleted.STAYS && op is Op.PutMark && savedAgain[op.body.documentId] == true
-                        if (!wasDeleted) notice(verdict.message, noteIn(op))
+                    // The server knows the article, so it refused the highlight because a person deleted it.
+                    val wasDeleted = entry.ifDeleted == IfDeleted.STAYS && op is Op.PutMark && savedAgain[op.body.documentId] == true
+                    val notice = if (wasDeleted) null else Notice(verdict.message + about(op), noteIn(op))
+                    if (writes.finish(entry, row, refetch = op.touches, notice)) {
                         settleRefetches()
                     }
                 }
@@ -225,10 +251,11 @@ class Engine(
     }
 
     /** A save or a follow of something already there answers with the existing row, under its own id. */
-    private suspend fun take(entry: OutboxEntry, row: Change?) {
+    private suspend fun take(entry: OutboxEntry, taken: Taken) {
         val op = entry.op
+        val row = taken.row
         val asked = (op as? Op.SaveDoc)?.id ?: (op as? Op.Follow)?.id
-        if (row != null && asked != null && row.key.id != asked) return writes.adoptExisting(entry, asked, row)
+        if (taken.key != null && asked != null && taken.key.id != asked) return writes.adoptExisting(entry, asked, taken.key, row)
         if (op is Op.PutMark && entry.ifDeleted != null && row is Change.Mark) {
             // Another device may have made it again first, with the note it had.
             val note = op.body.note.orEmpty()
@@ -245,6 +272,13 @@ class Engine(
         if (op !is Op.PutMark || entry.ifDeleted != IfDeleted.RETURNS) return false
         writes.renewHighlight(entry.seq, uuidv7(now))
         return true
+    }
+
+    /** What was lost, if the person can only find it by its address. */
+    private fun about(op: Op) = when (op) {
+        is Op.SaveDoc -> " ${op.body.url}"
+        is Op.Follow -> " ${op.body.feedUrl}"
+        else -> ""
     }
 
     private fun noteIn(op: Op): String? = when (op) {
@@ -277,11 +311,11 @@ class Engine(
             location = article.location.takeIf { it != Location.FEED },
             tags = article.tags,
         )
-        val row = when (val answer = Op.SaveDoc(article.id, body).send(api)) {
+        val (key, row) = when (val answer = Op.SaveDoc(article.id, body).send(api)) {
             is Reply.Failed -> return answer.failure
             is Reply.Ok -> answer.data
         }
-        if (row.key.id == article.id) writes.applyServer(listOf(row)) else writes.adoptExisting(null, article.id, row)
+        if (key!!.id == article.id) writes.applyServer(listOfNotNull(row)) else writes.adoptExisting(null, article.id, key, row)
         return null
     }
 

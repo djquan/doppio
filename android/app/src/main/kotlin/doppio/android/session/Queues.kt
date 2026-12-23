@@ -1,5 +1,6 @@
 package doppio.android.session
 
+import android.util.Log
 import doppio.android.api.Document
 import doppio.android.api.Location
 import java.io.File
@@ -101,5 +102,10 @@ class Queues(private val file: File) {
 
     fun keepOnly(visits: Set<String>) = all.keys.retainAll(visits)
 
-    fun save() = file.writeText(StoredJson.encodeToString(all.mapValues { (_, queue) -> Kept(queue.spec, queue.state.value) }))
+    fun save() = try {
+        file.writeText(StoredJson.encodeToString(all.mapValues { (_, queue) -> Kept(queue.spec, queue.state.value) }))
+    } catch (e: IOException) {
+        Log.w("Doppio", "the open lists were not kept", e)
+        Unit
+    }
 }

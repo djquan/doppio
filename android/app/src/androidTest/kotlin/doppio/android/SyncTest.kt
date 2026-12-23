@@ -8,6 +8,7 @@ import doppio.android.api.Location
 import doppio.android.api.PatchDocument
 import doppio.android.api.PatchHighlight
 import doppio.android.api.Subscribe
+import doppio.android.session.Prefs
 import doppio.android.session.Session
 import doppio.android.store.currentId
 import doppio.android.sync.Body
@@ -20,6 +21,7 @@ import kotlin.random.Random
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -146,12 +148,14 @@ class SyncTest {
         val id = me.save("/long").id
         app.sync()
         val token = app.token
-        app.token = "dpt_wrong"
+        app.renew(app.account, "dpt_wrong")
         app.mutations.moveDocument(id, Location.LATER)
         app.sync()
         assertEquals(Phase.SIGNED_OUT, app.engine.phase)
         assertEquals(1, app.queued().size)
-        app.token = token
+        app.engine.cycle().join()
+        assertEquals("a round in between changes nothing on screen", Phase.SIGNED_OUT, app.engine.phase)
+        app.renew(app.account, token)
         app.sync()
         assertEquals(Phase.IDLE, app.engine.phase)
         assertSynced()
@@ -172,13 +176,42 @@ class SyncTest {
         app.mutations.follow("http://127.0.0.1:1/feed.xml")
         assertEquals(1, app.library().third.size)
         app.sync()
-        assertEquals(listOf("That feed could not be reached, so it was not followed."), messages())
+        assertEquals(listOf("That feed could not be reached, so it was not followed. http://127.0.0.1:1/feed.xml"), messages())
         assertSynced()
+    }
+
+    @Test fun saysWhatWasRefusedAlsoAfterARestart() = test {
+        app.mutations.follow("${server.site.url}/nowhere.xml")
+        app.sync()
+        app.close()
+        val again = Session(server.context, app.account, app.token, Prefs(server.context))
+        try {
+            val said = { again.messages.shown.value.filter { "/nowhere.xml" in it.text } }
+            eventually("the person hears of it") { said().size == 1 }
+            again.messages.dismiss(said().single().id)
+            eventually("and only once") { again.db.meta().like("notice:%").first().isEmpty() }
+        } finally {
+            again.close()
+        }
+    }
+
+    @Test fun goesOnAfterAnAnswerItCannotRead() = test {
+        val article = me.save("/long").id
+        app.sync()
+        val id = app.mutations.mark(article)
+        app.sync()
+        server.way(Way.NEWER)
+        app.mutations.editNote(id, "", "still sent")
+        app.mutations.moveDocument(article, Location.LATER)
+        app.sync()
+        assertSynced()
+        assertEquals("still sent", me.library().second.getValue(id).note)
+        assertEquals(Location.LATER, me.api.document(article).data.location)
     }
 
     @Test fun joinsAFeedThatWasFollowedBefore() = test {
         val address = server.site.feeds.first().url
-        val there = (elsewhere(Op.Follow(uuidv7(), 1, Subscribe(address))) as Change.Feed).subscription.id
+        val there = (elsewhere(Op.Follow(uuidv7(), 1, Subscribe(address))).row as Change.Feed).subscription.id
         val temporary = app.mutations.follow(address)
         app.mutations.editSubscription(temporary, folder = "News")
         app.sync()

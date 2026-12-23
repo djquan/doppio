@@ -3,6 +3,7 @@ package doppio.android.session
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -16,7 +17,7 @@ sealed interface Action {
     }
 }
 
-data class Message(val id: Long, val text: String, val action: Action?) {
+data class Message(val id: Long, val text: String, val action: Action?, val heard: () -> Unit = {}) {
     val showMs: Int
         get() = when (action) {
             null -> 5_000
@@ -42,8 +43,8 @@ class Messages {
     private val turn = Mutex()
 
     @Synchronized
-    fun say(text: String, action: Action? = null): Long {
-        val message = Message(++made, text, action)
+    fun say(text: String, action: Action? = null, heard: () -> Unit = {}): Long {
+        val message = Message(++made, text, action, heard)
         state.update { it.takeLast(2) + message }
         return message.id
     }
@@ -51,7 +52,10 @@ class Messages {
     /** A message about a note that has no place to stay. */
     fun offerNote(text: String, note: String, copied: () -> Unit = {}) = say(text, Action.CopyNote(note, copied))
 
-    fun dismiss(id: Long) = state.update { all -> all.filter { it.id != id } }
+    fun dismiss(id: Long) {
+        val gone = state.getAndUpdate { all -> all.filter { it.id != id } }
+        gone.find { it.id == id }?.heard?.invoke()
+    }
 
     /** Changes that can be undone, and undoing them, happen one after the other in the order they were asked for. */
     suspend fun <T> inTurn(work: suspend () -> T): T = turn.withLock { work() }

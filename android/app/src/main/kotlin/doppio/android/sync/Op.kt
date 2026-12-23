@@ -26,6 +26,9 @@ import doppio.android.text.mergeNote
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+/** The server took a request. `key` names the row it answered with, and `row` is that row if this version can read it. */
+data class Taken(val key: Key? = null, val row: Change? = null)
+
 /** One API request waiting to be sent. The outbox is an ordered list of these. */
 @Serializable
 sealed interface Op {
@@ -38,8 +41,7 @@ sealed interface Op {
     /** Rows the effect reads or writes, so they can be loaded first. */
     val touches: List<Key>
 
-    /** Sends the request. The answer is the row as the server has it, if it answers with one. */
-    suspend fun send(api: Api): Reply<Change?>
+    suspend fun send(api: Api): Reply<Taken>
 
     /** The change shown at once, before the server has heard of it. */
     fun effect(rows: Rows)
@@ -219,10 +221,10 @@ private fun feed(id: String) = Key(Kind.SUBSCRIPTION, id)
 
 private inline fun <reified T> json(body: T) = WireJson.encodeToString(body)
 
-private suspend fun Api.document(req: Req) = call(req, Document.serializer()).map { Change.Doc(it) }
-private suspend fun Api.highlight(req: Req) = call(req, Highlight.serializer()).map { Change.Mark(it) }
-private suspend fun Api.subscription(req: Req) = call(req, Subscription.serializer()).map { Change.Feed(it) }
-private suspend fun Api.nothing(req: Req): Reply<Change?> = tell(req).map { null }
+private suspend fun Api.document(req: Req) = row(req, Document.serializer()).map { (id, row) -> Taken(doc(id), row?.let(Change::Doc)) }
+private suspend fun Api.highlight(req: Req) = row(req, Highlight.serializer()).map { (id, row) -> Taken(mark(id), row?.let(Change::Mark)) }
+private suspend fun Api.subscription(req: Req) = row(req, Subscription.serializer()).map { (id, row) -> Taken(feed(id), row?.let(Change::Feed)) }
+private suspend fun Api.nothing(req: Req) = tell(req).map { Taken() }
 
 private fun blankDocument(id: String, body: SaveDocument) = Document(
     id = id,

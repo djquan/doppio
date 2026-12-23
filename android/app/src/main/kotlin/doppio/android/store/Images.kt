@@ -1,10 +1,12 @@
 package doppio.android.store
 
+import android.util.Log
 import doppio.android.api.API_PREFIX
 import doppio.android.api.Api
 import doppio.android.api.Failure
 import doppio.android.api.Reply
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
@@ -33,9 +35,12 @@ class Images(private val folder: File, private val api: Api) {
         if (has(path)) return Got.STORED
         if (path in refused) return Got.REFUSED
         return when (val reply = api.image(path)) {
-            is Reply.Ok -> {
+            is Reply.Ok -> try {
                 fileFor(path).replaceWith(reply.data)
                 Got.STORED
+            } catch (e: IOException) {
+                Log.w("Doppio", "a picture was not kept", e)
+                Got.NO_ANSWER
             }
             is Reply.Failed -> {
                 val code = (reply.failure as? Failure.Refused)?.code

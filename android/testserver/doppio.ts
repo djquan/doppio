@@ -5,14 +5,16 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { text } from 'node:stream/consumers';
 
 const root = resolve(import.meta.dirname, '../..');
 
 /**
  * What lies between the device and Doppio. `refuse` hangs up, `portal` answers itself like the
- * sign in page of a hotel, and `lose` passes a write on and then loses the answer.
+ * sign in page of a hotel, and `lose` passes a write on and then loses the answer. `newer` answers
+ * writes with a color that this version of the app has never heard of.
  */
-export type Way = 'open' | 'refuse' | 'portal' | 'lose';
+export type Way = 'open' | 'refuse' | 'portal' | 'lose' | 'newer';
 
 /** The real `doppio` binary with a data folder of its own, reached through a proxy that stays when it stops. */
 export class Doppio {
@@ -38,9 +40,14 @@ export class Doppio {
     if (this.way === 'refuse') return void req.socket.destroy();
     if (this.way === 'portal') return void res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Sign in to WiFi</title>');
     const { method, url, headers } = req;
+    if (this.way === 'newer') delete headers['accept-encoding'];
     const onward = request({ host: '127.0.0.1', port: this.port, method, path: url, headers }, (answer) => {
       this.requests.push(`${method} ${url!.split('?')[0]}`);
       if (this.way === 'lose' && method !== 'GET') return void answer.resume().on('end', () => req.socket.destroy());
+      if (this.way === 'newer' && method !== 'GET') {
+        delete answer.headers['content-length'];
+        return void text(answer).then((body) => res.writeHead(answer.statusCode!, answer.headers).end(body.replace('"pink"', '"violet"')));
+      }
       res.writeHead(answer.statusCode!, answer.headers);
       answer.pipe(res);
     });

@@ -68,7 +68,7 @@ class DoppioApp : Application() {
     /** The app is not on screen any more, and Android may end it without another word. */
     private fun leave() {
         val session = accounts.session.value ?: return
-        session.queues.save()
         if (session.status.value.pending > 0) Background.soon(this)
+        session.queues.save()
     }
 }

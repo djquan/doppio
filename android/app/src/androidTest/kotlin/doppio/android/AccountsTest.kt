@@ -8,6 +8,7 @@ import doppio.android.api.Setup
 import doppio.android.api.WireJson
 import doppio.android.api.status
 import doppio.android.session.Accounts
+import doppio.android.session.Prefs
 import doppio.android.sync.Phase
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -100,6 +101,21 @@ class AccountsTest {
         assertFalse("the token of the second sign in is gone too", tokens(me).any { it.name.startsWith("Doppio for Android") })
     }
 
+    @Test fun aSignOutThatWasCutOffIsFinishedAtTheNextStart() = runBlocking {
+        server.admin().save("/long")
+        signIn().data
+        val session = accounts.session.value!!
+        session.sync()
+        val user = session.account.user.id
+        val library = app.getDatabasePath("doppio-$user.db")
+        assertTrue(library.exists())
+        accounts.signOut()
+        library.writeText("left behind")
+        app.getSharedPreferences("accounts", 0).edit().putString("deleting", user).commit()
+        assertNull(Accounts(app, Prefs(app)).session.value)
+        assertFalse(library.exists())
+    }
+
     @Test fun keepsPeopleApart() = runBlocking {
         val dan = server.admin()
         server.invite(dan, "sam")
@@ -107,6 +123,10 @@ class AccountsTest {
         signIn("dan").data
         accounts.session.value!!.sync()
         assertEquals(1, accounts.session.value!!.library().first.size)
+        val refused = signIn("sam") as Reply.Failed
+        assertTrue(refused.failure.message, "belongs to dan" in refused.failure.message)
+        assertEquals("dan", accounts.session.value!!.account.user.username)
+        accounts.signOut()
         signIn("sam").data
         val sam = accounts.session.value!!
         sam.sync()

@@ -1,5 +1,7 @@
 package doppio.android.sync
 
+import android.util.Log
+import androidx.sqlite.SQLiteException
 import doppio.android.api.Api
 import doppio.android.api.ContentState
 import doppio.android.api.Document
@@ -12,10 +14,13 @@ import doppio.android.store.Images
 import doppio.android.store.Library
 import doppio.android.store.Texts
 import doppio.android.store.imagesIn
+import java.io.IOException
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Documents worth keeping offline, best first: read later, then the inbox, then the newest unseen feed items. */
 fun wantedOffline(documents: List<Document>): List<Document> {
@@ -57,12 +62,14 @@ class Offline(
     private val budget: () -> Int,
 ) {
     /** The text of an article, from this device when it has it, otherwise from the server. */
-    suspend fun open(document: Document): Body {
+    suspend fun open(document: Document): Body = withContext(Dispatchers.IO) { read(document) }
+
+    private suspend fun read(document: Document): Body {
         val now = System.currentTimeMillis()
         val have = db.contents().get(document.id)
         val stored = have?.let { texts.read(it.documentId, it.contentId) }?.let { Body.Ready(have.contentId, it) }
         if (stored != null && stored.contentId == document.contentId) {
-            db.contents().opened(document.id, now)
+            bestEffort { db.contents().opened(document.id, now) }
             return stored
         }
         val got = fetch(document.id, now)
@@ -76,9 +83,20 @@ class Offline(
             is Reply.Failed -> return if (reply.failure.offline) Body.Offline else Body.Missing
             is Reply.Ok -> reply.data
         }
-        texts.write(id, data.contentId, data.html)
-        db.contents().put(Content(id, data.contentId, imagesIn(data.html), openedAt ?: db.contents().get(id)?.openedAt ?: 0))
+        bestEffort {
+            texts.write(id, data.contentId, data.html)
+            db.contents().put(Content(id, data.contentId, imagesIn(data.html), openedAt ?: db.contents().get(id)?.openedAt ?: 0))
+        }
         return Body.Ready(data.contentId, data.html)
+    }
+
+    /** A device without room left can still show an article. It is only not kept. */
+    private suspend fun bestEffort(store: suspend () -> Unit) = try {
+        store()
+    } catch (e: IOException) {
+        Log.w("Doppio", "an article was not kept", e)
+    } catch (e: SQLiteException) {
+        Log.w("Doppio", "an article was not kept", e)
     }
 
     /** Keep the offline set current: download what is missing and drop what no longer fits. */

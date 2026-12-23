@@ -8,12 +8,14 @@ import doppio.android.api.Document
 import doppio.android.api.Location
 import doppio.android.api.Subscription
 import doppio.android.api.User
+import doppio.android.api.WireJson
 import doppio.android.store.Images
 import doppio.android.store.Library
 import doppio.android.store.SeenCount
 import doppio.android.store.Texts
 import doppio.android.sync.Engine
 import doppio.android.sync.Mutations
+import doppio.android.sync.Notice
 import doppio.android.sync.Offline
 import doppio.android.sync.SyncStatus
 import doppio.android.sync.Writes
@@ -38,7 +40,12 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 data class Account(val server: String, val user: User, val tokenId: String)
 
 /** One signed-in person: their library on this device and everything that works on it. */
-class Session(context: Context, val account: Account, @Volatile var token: String, prefs: Prefs) {
+class Session(context: Context, signedIn: Account, secret: String, prefs: Prefs) {
+    @Volatile var account = signedIn
+        private set
+    @Volatile var token = secret
+        private set
+
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val api = Api(account.server.toHttpUrl(), { Credentials.Token(token) })
     val db = Library.open(context, account.user.id)
@@ -54,8 +61,7 @@ class Session(context: Context, val account: Account, @Volatile var token: Strin
     private val writes = Writes(db)
     val engine = Engine(
         scope, db, writes, api,
-        notice = { message, note -> if (note == null) messages.say(message) else messages.offerNote(message, note) },
-        afterSync = offline::sync,
+        prefetch = offline::sync,
     )
     val status: StateFlow<SyncStatus> = engine.status.stateIn(scope, SharingStarted.Eagerly, SyncStatus())
     val mutations = Mutations(db, writes, engine::kick)
@@ -82,7 +88,26 @@ class Session(context: Context, val account: Account, @Volatile var token: Strin
     private fun <T : Any> keep(flow: Flow<T>): StateFlow<T?> = flow.stateIn(scope, SharingStarted.WhileSubscribed(5_000), null)
 
     init {
+        scope.launch { tellNotices() }
         scope.launch { for (draft in drafts.all()) drafts.store(draft, triage, messages) }
+    }
+
+    private suspend fun tellNotices() {
+        val told = mutableSetOf<String>()
+        db.meta().like(Library.NOTICE + "%").collect { all ->
+            for ((key, stored) in all) if (told.add(key)) {
+                val notice = WireJson.decodeFromString<Notice>(stored)
+                val action = notice.note?.let { Action.CopyNote(it) {} }
+                messages.say(notice.message, action) { scope.launch { db.meta().delete(key) } }
+            }
+        }
+    }
+
+    /** The same person signed in again. */
+    fun renew(account: Account, token: String) {
+        this.token = token
+        this.account = account
+        engine.cycle(force = true)
     }
 
     suspend fun close() {

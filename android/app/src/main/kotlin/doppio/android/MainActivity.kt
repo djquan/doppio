@@ -44,6 +44,6 @@ class MainActivity : ComponentActivity() {
 
     private fun take(intent: Intent) {
         if (intent.action != Intent.ACTION_SEND) return
-        shared.value = sharedPage(intent.getStringExtra(Intent.EXTRA_SUBJECT), intent.getStringExtra(Intent.EXTRA_TEXT)) ?: SharedPage("", null)
+        shared.value = sharedPage(intent.getStringExtra(Intent.EXTRA_SUBJECT), intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()) ?: SharedPage("", null)
     }
 }

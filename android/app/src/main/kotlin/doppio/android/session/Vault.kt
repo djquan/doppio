@@ -7,6 +7,7 @@ import android.util.Base64
 import androidx.core.content.edit
 import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.ProviderException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -27,10 +28,11 @@ class Vault(context: Context) {
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, STORE).apply { init(spec) }.generateKey()
     }
 
-    fun put(name: String, secret: String) {
+    /** Returns whether there was room for it. */
+    fun put(name: String, secret: String): Boolean {
         val cipher = Cipher.getInstance(CIPHER).apply { init(Cipher.ENCRYPT_MODE, key()) }
         val sealed = cipher.iv + cipher.doFinal(secret.toByteArray())
-        prefs.edit(commit = true) { putString(name, Base64.encodeToString(sealed, Base64.NO_WRAP)) }
+        return prefs.edit().putString(name, Base64.encodeToString(sealed, Base64.NO_WRAP)).commit()
     }
 
     /** Null if there is none, or if Android lost the key. The person then signs in again. */
@@ -41,6 +43,8 @@ class Vault(context: Context) {
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, sealed, 0, IV_BYTES))
             String(cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES))
         } catch (_: GeneralSecurityException) {
+            null
+        } catch (_: ProviderException) {
             null
         }
     }

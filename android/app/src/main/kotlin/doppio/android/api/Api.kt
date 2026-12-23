@@ -2,6 +2,8 @@ package doppio.android.api
 
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -11,6 +13,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNamingStrategy
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -24,8 +27,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 /** Names are snake case on the wire. Absent and null mean the same, and neither is sent. */
 @OptIn(ExperimentalSerializationApi::class)
@@ -135,6 +136,19 @@ class Api(
 
     suspend fun <T : Any> call(req: Req, type: DeserializationStrategy<T>): Reply<T> =
         run(req) { status, _, text -> if (status == 204) null else WireJson.decodeFromString(type, text) }
+
+    /** A row in answer to a write, by its id. The row is null if it holds something that this version does not know. */
+    suspend fun <T : Any> row(req: Req, type: DeserializationStrategy<T>): Reply<Pair<String, T?>> = run(req) { _, _, text ->
+        val answer = WireJson.parseToJsonElement(text) as? JsonObject
+        val id = (answer?.get("id") as? JsonPrimitive)?.takeIf { it.isString }?.content
+        id?.to(
+            try {
+                WireJson.decodeFromJsonElement(type, answer)
+            } catch (_: SerializationException) {
+                null
+            },
+        )
+    }
 
     suspend fun tell(req: Req): Reply<Unit> = run(req) { status, _, _ -> Unit.takeIf { status == 204 } }
 

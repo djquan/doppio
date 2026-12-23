@@ -49,7 +49,7 @@ data class Site(val url: String, val saved: List<SavedPage>, val feeds: List<Sit
 @Serializable
 private data class Started(val url: String, val setupToken: String, val site: Site)
 
-enum class Way { OPEN, REFUSE, PORTAL, LOSE }
+enum class Way { OPEN, REFUSE, PORTAL, LOSE, NEWER }
 
 /** Articles, highlights and feeds, by id. */
 typealias Library = Triple<Map<String, Document>, Map<String, Highlight>, Map<String, Subscription>>
@@ -134,7 +134,7 @@ class TestServer : ExternalResource() {
         suspend fun save(path: String, location: Location = Location.INBOX, title: String? = null): Document {
             val id = uuidv7()
             val op = Op.SaveDoc(id, SaveDocument(site.url + path, System.currentTimeMillis(), title, location))
-            return (op.send(api).data as Change.Doc).document
+            return (op.send(api).data.row as Change.Doc).document
         }
 
         /** Everything the server holds for this person. */

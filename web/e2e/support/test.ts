@@ -1,16 +1,22 @@
 import { test as base, expect, type Locator, type Page } from '@playwright/test';
 import { startFixture, type Fixture } from './fixture.ts';
+import { startMailroom, type Mailroom } from './mail.ts';
 import { startDoppio, type RunningServer } from './server.ts';
 import { PASSWORD } from './api.ts';
 
 export { expect, PASSWORD };
 
 /** Every test gets its own doppio on its own port and data directory. */
-export const test = base.extend<{ doppio: RunningServer; fx: Fixture }>({
+export const test = base.extend<{ doppio: RunningServer; mailroom: Mailroom; fx: Fixture }>({
   fx: async ({}, use) => {
     const fx = await startFixture();
     await use(fx);
     await fx.stop();
+  },
+  mailroom: async ({}, use) => {
+    const mailroom = await startMailroom();
+    await use(mailroom);
+    await mailroom.stop();
   },
   doppio: async ({}, use) => {
     const server = await startDoppio();

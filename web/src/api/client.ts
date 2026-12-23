@@ -12,13 +12,13 @@ export function createApi(fetchImpl: typeof fetch, base: string): Api {
 export interface Patience {
   /** Milliseconds without a byte before a request counts as hung. */
   quiet: number;
-  /** The same for requests that make the server visit a site, which it gives up on after 20 s. */
+  /** The same for requests that make the server visit a site or a mailbox. It gives up long before. */
   visiting: number;
 }
 const PATIENCE: Patience = { quiet: 15_000, visiting: 60_000 };
 
 const visitsSites = (req: Request) =>
-  (req.method === 'PUT' || req.method === 'POST') && /^\/api\/v1\/(subscriptions\/|opml)/.test(new URL(req.url).pathname);
+  (req.method === 'PUT' || req.method === 'POST') && /^\/api\/v1\/(subscriptions\/|opml|mailbox$)/.test(new URL(req.url).pathname);
 
 /**
  * Give up on a request that goes quiet, before or during its body, or when `stop` fires. A slow

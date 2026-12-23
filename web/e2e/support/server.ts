@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-const root = resolve(import.meta.dirname, '../../..');
+export const root = resolve(import.meta.dirname, '../../..');
 
 export interface RunningServer {
   url: string;
@@ -24,12 +24,20 @@ async function freePort(): Promise<number> {
   });
 }
 
+interface Options {
+  webDir?: string;
+  env?: Record<string, string>;
+}
+
 /** Starts the real `doppio` binary on a free port with an empty data directory. */
-export async function startDoppio(opts: { webDir?: string; env?: Record<string, string> } = {}): Promise<RunningServer> {
+export const startDoppio = async (opts: Options = {}): Promise<RunningServer> =>
+  (await launch(process.env.DOPPIO_BIN ?? join(root, 'target/debug/doppio'), ['serve'], opts)).server;
+
+/** Starts a program that is configured like `doppio serve` and prints a setup token. */
+export async function launch(bin: string, args: string[], opts: Options = {}): Promise<{ server: RunningServer; child: ChildProcess; printed: () => string }> {
   const dir = mkdtempSync(join(tmpdir(), 'doppio-e2e-'));
   const port = await freePort();
-  const bin = process.env.DOPPIO_BIN ?? join(root, 'target/debug/doppio');
-  const child: ChildProcess = spawn(bin, ['serve'], {
+  const child: ChildProcess = spawn(bin, args, {
     env: {
       ...process.env,
       NO_COLOR: '1',
@@ -39,7 +47,7 @@ export async function startDoppio(opts: { webDir?: string; env?: Record<string, 
       DOPPIO_ALLOW_PRIVATE_NETWORK: '1',
       ...opts.env,
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe'],
   });
 
   let log = '';
@@ -57,7 +65,7 @@ export async function startDoppio(opts: { webDir?: string; env?: Record<string, 
 
   const setupToken = await token;
   const url = `http://127.0.0.1:${port}`;
-  return {
+  const server: RunningServer = {
     url,
     setupToken,
     async stop() {
@@ -68,4 +76,5 @@ export async function startDoppio(opts: { webDir?: string; env?: Record<string, 
       rmSync(dir, { recursive: true, force: true });
     },
   };
+  return { server, child, printed: () => log };
 }

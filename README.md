@@ -105,6 +105,6 @@ DOPPIO_WEB_DIR=web/dist DOPPIO_DATA_DIR=data target/debug/doppio serve
 | --- | --- |
 | Server | `cargo test --workspace` |
 | Web logic and types | `npm --prefix web test`, `npm --prefix web run check` |
-| The app in a browser, against the real server | `npm --prefix web run e2e` |
+| The app in a browser, against the real server | `cargo build --examples --bins`, `npm --prefix web run e2e` |
 | Speed, against the budgets | `scripts/bench.sh` |
 | The container image | `scripts/test-image.sh` |

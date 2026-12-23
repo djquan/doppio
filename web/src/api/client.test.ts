@@ -43,3 +43,9 @@ it('gives the server time to visit a slow site when following a feed', async () 
   const found = await settle(client.POST('/api/v1/subscriptions/discover', { body: { url: 'https://slow.test' } }));
   expect(found).toEqual({ ok: true, data: [] });
 });
+
+it('gives the server time to sign in to a slow mailbox', async () => {
+  const client = await api((_, res) => void setTimeout(() => res.writeHead(200, { 'content-type': 'application/json' }).end('{"state":"checking"}'), 300));
+  const body = { host: 'imap.slow.test', port: 993, username: 'a', password: 'b' };
+  expect((await settle(client.PUT('/api/v1/mailbox', { body }))).ok).toBe(true);
+});

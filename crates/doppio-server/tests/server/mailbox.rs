@@ -244,6 +244,12 @@ async fn each_check_brings_what_is_new_and_nothing_twice() {
     room.next_check().await;
     assert_eq!(room.titles().await, ["One", "Two", "Two of another"]);
     assert_eq!(room.senders().await.len(), 2);
+
+    room.imap.take_commands();
+    room.next_check().await;
+    let asked = room.imap.take_commands();
+    assert!(asked.iter().any(|c| c.starts_with("UID SEARCH")));
+    assert!(!asked.iter().any(|c| c.starts_with("UID FETCH")));
 }
 
 #[tokio::test]

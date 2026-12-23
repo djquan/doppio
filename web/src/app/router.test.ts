@@ -11,6 +11,7 @@ const samples: Route[] = [
   { name: 'highlights', tag: 'to read' },
   { name: 'search', q: 'a b&c' },
   { name: 'settings', tab: 'account' },
+  { name: 'settings', tab: 'newsletters' },
   { name: 'join', code: 'k-1' },
 ];
 

@@ -1,8 +1,20 @@
 package doppio.android
 
 import android.content.Intent
+import android.view.KeyEvent.KEYCODE_DPAD_DOWN
+import android.view.KeyEvent.KEYCODE_E
+import android.view.KeyEvent.KEYCODE_ENTER
+import android.view.KeyEvent.KEYCODE_G
+import android.view.KeyEvent.KEYCODE_H
+import android.view.KeyEvent.KEYCODE_J
+import android.view.KeyEvent.KEYCODE_K
+import android.view.KeyEvent.KEYCODE_L
+import android.view.KeyEvent.KEYCODE_SLASH
+import android.view.KeyEvent.KEYCODE_U
+import android.view.KeyEvent.KEYCODE_Z
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -15,13 +27,16 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.test.core.app.ActivityScenario
@@ -259,7 +274,7 @@ class AppTest {
                 assertEquals("the line in state $state", line, open.eyeLine())
             }
         } finally {
-            device.executeShellCommand("cmd device_state state reset")
+            unfold()
         }
     }
 
@@ -289,6 +304,111 @@ class AppTest {
         until("there is another page") { page() !== before }
         reading("A long article")
         until("it is at the line") { page().eyeLine() == line }
+    }
+
+    @Test fun theBarOfAnArticleTakesASwipe() {
+        start()
+        tap(COFFEE)
+        reading(COFFEE)
+        see("Next article").performTouchInput { swipe(center, center - Offset(width * 5f, 0f)) }
+        reading(SLOW)
+        see("Previous article").performTouchInput { swipe(center, center + Offset(width * 5f, 0f)) }
+        reading(COFFEE)
+    }
+
+    private fun press(vararg keys: Int) = keys.forEach { device.pressKeyCode(it) }
+
+    @Test fun everythingInAListWorksFromTheKeyboard() {
+        start()
+        val at = { title: String -> until("the keyboard is at \"$title\"") { compose.onAllNodes(isFocused() and hasText(title)).fetchSemanticsNodes().isNotEmpty() } }
+        see("A long article")
+        press(KEYCODE_J)
+        at("A long article")
+        press(KEYCODE_DPAD_DOWN, KEYCODE_J)
+        at(COFFEE)
+        press(KEYCODE_E)
+        see("Archived.")
+        at(SLOW)
+        press(KEYCODE_Z)
+        see("Undone.")
+        press(KEYCODE_K)
+        at(COFFEE)
+        press(KEYCODE_ENTER)
+        reading(COFFEE)
+        press(KEYCODE_U)
+        gone("Close the article")
+        at(COFFEE)
+        press(KEYCODE_G, KEYCODE_L)
+        until("this is Later") { compose.onAllNodes(isSelected() and hasText("Later")).fetchSemanticsNodes().isNotEmpty() }
+        press(KEYCODE_SLASH)
+        until("a field has the focus") { compose.onAllNodes(hasSetTextAction() and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+        press(KEYCODE_J, KEYCODE_E)
+        until("letters are letters again") { compose.onAllNodes(hasSetTextAction() and hasText("je")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun readsAndHighlightsFromTheKeyboard() {
+        start()
+        tap(COFFEE)
+        val open = reading(COFFEE)
+        // Android takes the first arrow after a touch for itself, to give something the focus.
+        press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_DOWN)
+        until("the keyboard is at a paragraph") { open.number("document.querySelectorAll('[data-focused-block]').length") == 1.0 }
+        val paragraph = open.string("document.querySelector('[data-focused-block]').textContent")
+        press(KEYCODE_H)
+        onServer("the paragraph is highlighted") { (_, highlights) -> highlights.values.any { it.quote == paragraph } }
+        until("it is painted") { open.string("[...document.querySelectorAll('mark')].map((m) => m.textContent).join('')").contains(paragraph.take(12)) }
+        press(KEYCODE_H)
+        see("Highlight removed.")
+        onServer("the highlight is gone") { (_, highlights) -> highlights.values.none { it.quote == paragraph } }
+        press(KEYCODE_J)
+        reading(SLOW)
+    }
+
+    private fun unfold() {
+        device.executeShellCommand("cmd device_state state reset")
+        Thread.sleep(1_500)
+        device.wakeUp()
+        device.executeShellCommand("wm dismiss-keyguard")
+        device.waitForIdle()
+    }
+
+    /** A device that is half open. Its fold runs down the middle of the open screen. */
+    private fun halfOpen(work: () -> Unit) {
+        assumeTrue("this device folds", "HALF_OPENED" in device.executeShellCommand("cmd device_state print-states"))
+        try {
+            device.executeShellCommand("cmd device_state state $HALF_OPEN")
+            work()
+        } finally {
+            device.setOrientationNatural()
+            device.unfreezeRotation()
+            unfold()
+        }
+    }
+
+    @Test fun halfOpenLikeABookEachPageHasItsSide() = halfOpen {
+        start()
+        app.prefs.change { it.copy(beside = false) }
+        tap(COFFEE)
+        reading(COFFEE)
+        until("the list ends before the fold and the article starts after it") {
+            val list = compose.onAllNodes(hasText(SLOW)).fetchSemanticsNodes().firstOrNull()?.boundsInWindow ?: return@until false
+            val article = IntArray(2).also { page().getLocationInWindow(it) }[0]
+            val fold = device.displayWidth / 2
+            list.right < fold && article > fold && article < fold + 60 * density / 160
+        }
+    }
+
+    @Test fun halfOpenLikeALaptopTheTextIsAboveTheFold() = halfOpen {
+        start()
+        tap(COFFEE)
+        val open = reading(COFFEE)
+        device.setOrientationLeft()
+        until("the article ends at the fold and its highlights are below") {
+            val fold = device.displayHeight / 2
+            val marks = compose.onAllNodes(hasText("two streams from one basket")).fetchSemanticsNodes().firstOrNull()?.boundsInWindow ?: return@until false
+            device.displayHeight > device.displayWidth && open === page() && open.height in fold - 40..fold && marks.top > fold
+        }
+        see("Archive")
     }
 
     @Test fun highlightsWithAColorANoteAndATag() {

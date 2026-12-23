@@ -102,7 +102,7 @@ fun Sheets(app: AppState) {
             is Sheet.EditFeed -> FeedForm(app, open.id, close)
             is Sheet.EditHighlight -> HighlightEditor(app, open, close)
             is Sheet.DocumentTags -> DocumentTags(app, open.id)
-            is Sheet.Marks -> Marks(app, open, close)
+            is Sheet.Marks -> Marks(app, open.document, open.unplaced, onGo = close)
             Sheet.Appearance -> Appearance(app)
             Sheet.SignOut -> SignOutForm(app, close)
         }
@@ -271,21 +271,21 @@ fun TagEditor(tags: List<String>, suggestions: List<String>, onChange: suspend (
 
 /** The highlights of the open article. */
 @Composable
-private fun Marks(app: AppState, sheet: Sheet.Marks, onClose: () -> Unit) {
-    val highlights by remember(sheet.document) { app.session.db.highlights().of(sheet.document) }.collectAsStateWithLifecycle(emptyList())
+fun Marks(app: AppState, document: String, unplaced: Set<String>, modifier: Modifier = Modifier, onGo: () -> Unit = {}) {
+    val highlights by remember(document) { app.session.db.highlights().of(document) }.collectAsStateWithLifecycle(emptyList())
     val palette = LocalPalette.current
-    LazyColumn(Modifier.fillMaxWidth()) {
+    LazyColumn(modifier.fillMaxWidth()) {
         item { Box(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) { SheetTitle("Highlights") } }
         if (highlights.isEmpty()) item {
             Quiet("Select text in the article to highlight it. Your highlights collect here.", Modifier.padding(20.dp))
         }
         items(highlights.sortedBy { it.anchor?.start ?: Int.MAX_VALUE }, key = { it.id }) { highlight ->
-            val lost = highlight.id in sheet.unplaced
+            val lost = highlight.id in unplaced
             Row(
                 Modifier
                     .fillMaxWidth()
                     .clickable(onClickLabel = if (lost) "Edit" else "Go to it") {
-                        if (lost) app.sheet = Sheet.EditHighlight(highlight.id) else { onClose(); app.jump = highlight.id }
+                        if (lost) app.sheet = Sheet.EditHighlight(highlight.id) else { onGo(); app.jump = highlight.id }
                     }
                     .drawBehind { drawRect(palette.solidMarks.getValue(highlight.color), size = Size(4.dp.toPx(), size.height)) }
                     .padding(start = 20.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),

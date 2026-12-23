@@ -69,6 +69,8 @@ sealed interface PageEvent {
     @Serializable @SerialName("scroll") data class Scroll(val progress: Double, val tucked: Boolean, val past: Boolean) : PageEvent
     @Serializable @SerialName("line") data class At(val line: Line? = null) : PageEvent
     @Serializable @SerialName("selection") data class Selection(val picked: Picked? = null) : PageEvent
+    /** To highlight the selection or the paragraph the keyboard is at. `made` is a highlight that is there already. */
+    @Serializable @SerialName("take") data class Take(val picked: Picked? = null, val note: Boolean, val made: String? = null) : PageEvent
     @Serializable @SerialName("mark") data class Mark(val id: String) : PageEvent
     @Serializable @SerialName("unplaced") data class Unplaced(val ids: Set<String>) : PageEvent
     @Serializable @SerialName("feed") data object Feed : PageEvent
@@ -119,6 +121,8 @@ class Page(
 
     fun jump(highlight: String) = run("jump(${WireJson.encodeToString(highlight)})")
     fun turnPage(by: Int) = run("turnPage($by)")
+    fun stepBlock(by: Int) = run("stepBlock($by)")
+    fun take(note: Boolean) = run("take($note)")
     fun deselect() = run("deselect()")
 
     /** JSON may hold two characters that end a line in a script. */

@@ -4,6 +4,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,10 +35,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
@@ -52,6 +58,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -75,6 +82,7 @@ import doppio.android.text.noticeFor
 import doppio.android.text.plural
 import doppio.android.text.readingTime
 import doppio.android.text.site
+import kotlin.math.abs
 import kotlin.math.round
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
@@ -124,6 +132,9 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
     val feed = feeds?.find { it.id == doc.subscriptionId }
     val near = rememberNeighbours(app, place)
 
+    SideEffect { app.article = doc }
+    DisposableEffect(doc.id) { onDispose { if (app.article?.id == doc.id) app.article = null } }
+
     var body by remember(doc.id) { mutableStateOf<Body?>(null) }
     LaunchedEffect(doc.id, doc.contentId, doc.contentState, if (body == Body.Offline) status.lastSyncedAt else null) {
         if (doc.contentState == ContentState.NONE) return@LaunchedEffect
@@ -159,8 +170,7 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
     DisposableEffect(progress) { onDispose { session.scope.launch { progress.save() } } }
 
     val tucked = scroll.tucked && picked == null
-    val highlight = { color: Ink, withNote: Boolean ->
-        val chosen = picked
+    val highlight = { chosen: Picked?, color: Ink, withNote: Boolean ->
         if (chosen != null) {
             session.scope.launch {
                 var made = ""
@@ -178,6 +188,12 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
             is PageEvent.Scroll -> scroll = event
             is PageEvent.At -> line = event.line
             is PageEvent.Selection -> picked = event.picked
+            is PageEvent.Take -> when {
+                event.made != null && event.note -> app.sheet = Sheet.EditHighlight(event.made, note = true)
+                event.made != null -> session.scope.launch { session.triage.changeAndSay("Highlight removed.") { deleteHighlight(event.made) } }
+                event.picked != null -> highlight(event.picked, reading.ink, event.note)
+                else -> session.messages.say("Select some text first, or press ↓ to pick a paragraph.")
+            }
             is PageEvent.Mark -> app.sheet = Sheet.EditHighlight(event.id)
             is PageEvent.Unplaced -> unplaced = event.ids
             PageEvent.Feed -> feed?.let { app.navigator.go(visiting(FEED.copy(subscription = it.id))) } ?: Unit
@@ -191,6 +207,7 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
 
     val density = LocalDensity.current
     val above = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+    val table = app.layout.table
     val under = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val nextTitle by remember(near?.next) { near?.next?.let { session.db.documents().watch(it) } ?: flowOf(null) }.collectAsStateWithLifecycle(null)
     val state = marks?.let { all ->
@@ -208,39 +225,50 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
             archivable = doc.location != Location.ARCHIVE,
             look = Look(
                 if (palette.dark) "dark" else "light", SIZES.getValue(reading.size), reading.width.name.lowercase(),
-                density.fontScale, (above + BAR).value, (under + BAR).value,
+                density.fontScale, (above + BAR).value, if (table == null) (under + BAR).value else 0f,
             ),
             start = begin,
         )
     }
 
-    Box(Modifier.fillMaxSize().background(palette.ground).semantics { paneTitle = doc.title }) {
-        val context = LocalContext.current
-        val page = remember(doc.id, pages) { Page(context, session.images, app::browse, gone = { pages++ }) { hear(it) } }
-        page.setBackgroundColor(palette.ground.toArgb())
-        LaunchedEffect(page, ready, state) { if (ready && state != null) page.show(state, body as? Body.Ready) }
-        LaunchedEffect(page, started, app.jump) {
-            val to = app.jump ?: return@LaunchedEffect
-            if (!started) return@LaunchedEffect
-            page.jump(to)
-            app.jump = null
-        }
-        DisposableEffect(page) {
-            app.page = page
-            onDispose { if (app.page == page) app.page = null }
-        }
-        key(page) { AndroidView({ page }, Modifier.fillMaxSize(), onRelease = { it.destroy() }) }
+    val controls = @Composable {
+        val chosen = picked
+        if (chosen != null) SelectionBar(reading.ink, { ink, note -> highlight(chosen, ink, note) }) { app.deselect() }
+        else AnimatedVisibility(!tucked || table != null, enter = expandVertically(), exit = shrinkVertically()) { BottomBar(app, doc, near, marks.orEmpty().size, unplaced) }
+    }
+    Column(Modifier.fillMaxSize().background(palette.ground).semantics { paneTitle = doc.title }) {
+        // Half folded like a laptop, the upper half is for reading and the lower one for the hands.
+        Box(if (table == null) Modifier.weight(1f) else Modifier.height(table)) {
+            val context = LocalContext.current
+            val page = remember(doc.id, pages) { Page(context, session.images, app::browse, gone = { pages++ }) { hear(it) } }
+            page.setBackgroundColor(palette.ground.toArgb())
+            LaunchedEffect(page, ready, state) { if (ready && state != null) page.show(state, body as? Body.Ready) }
+            LaunchedEffect(page, started, app.jump) {
+                val to = app.jump ?: return@LaunchedEffect
+                if (!started) return@LaunchedEffect
+                page.jump(to)
+                app.jump = null
+            }
+            DisposableEffect(page) {
+                app.page = page
+                onDispose { if (app.page == page) app.page = null }
+            }
+            LaunchedEffect(page, started) { if (started && !page.isInTouchMode) page.requestFocus() }
+            key(page) { AndroidView({ page }, Modifier.fillMaxSize(), onRelease = { it.destroy() }) }
 
-        Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
-            Spacer(Modifier.fillMaxWidth().height(above).background(palette.ground))
-            AnimatedVisibility(!tucked, enter = expandVertically(), exit = shrinkVertically()) { TopBar(app, doc, beside, scroll.past, inset = false) }
-            LinearProgressIndicator({ scroll.progress.toFloat() }, Modifier.fillMaxWidth().height(2.dp).clearAndSetSemantics {}, trackColor = palette.ground, drawStopIndicator = {})
+            Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+                Spacer(Modifier.fillMaxWidth().height(above).background(palette.ground))
+                AnimatedVisibility(!tucked, enter = expandVertically(), exit = shrinkVertically()) { TopBar(app, doc, beside, scroll.past, inset = false) }
+                LinearProgressIndicator({ scroll.progress.toFloat() }, Modifier.fillMaxWidth().height(2.dp).clearAndSetSemantics {}, trackColor = palette.ground, drawStopIndicator = {})
+            }
+            if (table == null) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                controls()
+                Spacer(Modifier.fillMaxWidth().height(under).background(palette.ground))
+            }
         }
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-            val chosen = picked
-            if (chosen != null) SelectionBar(reading.ink, highlight) { app.deselect() }
-            else AnimatedVisibility(!tucked, enter = expandVertically(), exit = shrinkVertically()) { BottomBar(app, doc, near, marks.orEmpty().size, unplaced) }
-            Spacer(Modifier.fillMaxWidth().height(under).background(palette.ground))
+        if (table != null) {
+            controls()
+            Marks(app, doc.id, unplaced, Modifier.weight(1f).padding(top = 8.dp))
         }
     }
 }
@@ -279,7 +307,7 @@ private fun TopBar(app: AppState, doc: Document?, beside: Boolean, past: Boolean
     Row(Modifier.fillMaxWidth().background(palette.ground).padding(top = above).height(BAR).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         GlyphButton(if (beside) Glyph.CLOSE else Glyph.BACK, if (beside) "Close the article" else "Back to the list", { app.navigator.back() })
         if (doc == null) return@Row
-        if (app.layout.twoPanes) {
+        if (app.layout.twoPanes && !app.layout.book) {
             GlyphButton(Glyph.LIST, if (beside) "Hide the list" else "Show the list", { app.prefs.change { it.copy(beside = !it.beside) } })
         }
         Text(
@@ -294,7 +322,24 @@ private fun TopBar(app: AppState, doc: Document?, beside: Boolean, past: Boolean
 @Composable
 private fun BottomBar(app: AppState, doc: Document, near: Neighbours?, highlights: Int, unplaced: Set<String>) {
     val palette = LocalPalette.current
-    Column(Modifier.fillMaxWidth().background(palette.ground)) {
+    var pulled by remember { mutableFloatStateOf(0f) }
+    val (hint, enough) = with(LocalDensity.current) { HINT.toPx() to ENOUGH.toPx() }
+    val to = if (pulled < -hint) near?.next else if (pulled > hint) near?.previous else null
+    val title by produceState<String?>(null, to) { value = to?.let { app.session.db.documents().get(it)?.title } }
+    Column(
+        Modifier.fillMaxWidth().background(palette.ground).draggable(
+            rememberDraggableState { pulled += it }, Orientation.Horizontal, enabled = near != null,
+            onDragStopped = {
+                if (abs(pulled) >= enough) app.step(if (pulled < 0) 1 else -1)
+                pulled = 0f
+            },
+        ),
+    ) {
+        if (to != null) Text(
+            "${if (pulled < 0) "Next" else "Previous"}: ${title.orEmpty()}",
+            Modifier.fillMaxWidth().background(if (abs(pulled) >= enough) palette.enamel else palette.enamelSoft).padding(horizontal = 18.dp, vertical = 10.dp),
+            if (abs(pulled) >= enough) palette.onEnamel else palette.steel, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
         HorizontalDivider(color = palette.rule)
         Row(Modifier.fillMaxWidth().height(BAR).padding(horizontal = 4.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
             if (near != null) GlyphButton(Glyph.UP, "Previous article", { app.step(-1) }, enabled = near.previous != null)
@@ -315,6 +360,10 @@ private fun BottomBar(app: AppState, doc: Document, near: Neighbours?, highlight
         }
     }
 }
+
+/** How far a finger pulls the bar before it says where to, and before it goes there. */
+private val HINT = 24.dp
+private val ENOUGH = 56.dp
 
 private val PLACES = listOf(
     Triple(Location.INBOX, Glyph.INBOX, "Move to inbox"),

@@ -1,5 +1,5 @@
 import type { Anchor, HighlightColor } from '../../web/src/api/types.ts';
-import { anchorFor, blocksOf, paintMarks, resolveSpan, spanOfRange, textNodesOf, type Placement } from '../../web/src/reader/anchor.ts';
+import { anchorFor, blockAt, blocksOf, paintMarks, resolveSpan, spanOfRange, textNodesOf, type Placement, type Span } from '../../web/src/reader/anchor.ts';
 import './reader.css';
 
 /** What the app shows here. The names are those of `PageState` in Page.kt. */
@@ -78,6 +78,7 @@ async function show(next: State): Promise<void> {
     if (state !== next) return;
     body.innerHTML = html;
     drawn = key;
+    block = null;
     blocks = blocksOf(body);
   }
   if (!drawn) return;
@@ -104,9 +105,11 @@ function mark(): void {
   const now = JSON.stringify([drawn, placed]);
   if (now !== painted) paintMarks(body, placed);
   painted = now;
+  marks = placed;
   tell('unplaced', { ids: lost });
 }
 let painted = '';
+let marks: Placement[] = [];
 
 const marksOf = (id: string) => [...body.querySelectorAll<HTMLElement>(`mark[data-hid="${CSS.escape(id)}"]`)];
 
@@ -221,14 +224,19 @@ addEventListener('scroll', () => {
   }, 120);
 }, { passive: true });
 
+function selected(): Span | null {
+  const selection = getSelection();
+  const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+  return range && drawn ? spanOfRange(body, range) : null;
+}
+
+const pick = (span: Span | null) => span && anchorFor(body.textContent ?? '', span, state!.body!.content_id);
+
 let settle: ReturnType<typeof setTimeout> | undefined;
 document.addEventListener('selectionchange', () => {
   clearTimeout(settle);
   settle = setTimeout(() => {
-    const selection = getSelection();
-    const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
-    const span = range && drawn ? spanOfRange(body, range) : null;
-    tell('selection', { picked: span && anchorFor(body.textContent ?? '', span, state!.body!.content_id) });
+    tell('selection', { picked: pick(selected()) });
   }, 140);
 });
 
@@ -252,5 +260,29 @@ function turnPage(by: 1 | -1): void {
   scrollBy({ top: by * (innerHeight - top - bottom - 60), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
 
-Object.assign(window, { doppio: { show, jump, turnPage, deselect: () => getSelection()?.removeAllRanges() } });
+/** The paragraph the keyboard is at. */
+let block: Element | null = null;
+
+/** To the paragraph below or above. One that is higher than the screen is read to its end first. */
+function stepBlock(by: 1 | -1): void {
+  const box = block?.getBoundingClientRect();
+  const view = innerHeight * 0.6;
+  if (box && box.height > view && (by > 0 ? box.bottom > innerHeight : box.top < 0)) return scrollBy(0, by * view);
+  const at = block ? blocks.indexOf(block) + by : blocks.findIndex((b) => b.getBoundingClientRect().bottom > state!.look.top);
+  const next = blocks[at];
+  if (!next) return scrollBy(0, by * view);
+  delete (block as HTMLElement | null)?.dataset.focusedBlock;
+  block = next;
+  (next as HTMLElement).dataset.focusedBlock = 'key';
+  next.scrollIntoView({ block: next.getBoundingClientRect().height > view ? 'start' : 'center' });
+}
+
+function take(note: boolean): void {
+  const chosen = selected();
+  const span = chosen ?? (block && blockAt(body, block)?.span) ?? null;
+  const made = chosen ? undefined : marks.find((m) => m.start === span?.start && m.end === span.end)?.id;
+  tell('take', { picked: pick(span), note, made: made ?? null });
+}
+
+Object.assign(window, { doppio: { show, jump, turnPage, stepBlock, take, deselect: () => getSelection()?.removeAllRanges() } });
 tell('ready');

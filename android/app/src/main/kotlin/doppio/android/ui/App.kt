@@ -1,8 +1,9 @@
 package doppio.android.ui
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
-import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
-import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.layout.PaneScaffoldDirective
 import androidx.compose.material3.adaptive.navigation3.ListDetailSceneStrategy
 import androidx.compose.material3.adaptive.navigation3.rememberListDetailSceneStrategy
@@ -40,7 +41,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.coerceIn
@@ -68,10 +71,18 @@ import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** How much room there is. The limits are those of web/src/app/layout.svelte.ts. */
-data class Layout(val width: Dp, val height: Dp) {
+data class Layout(
+    val width: Dp,
+    val height: Dp,
+    /** Half folded like a book: a list has the left page and an article the right one. */
+    val book: Boolean = false,
+    /** Half folded like a laptop: how far down the fold is. */
+    val table: Dp? = null,
+) {
     val rail = width >= 640.dp
     /** Room for a list beside an article. */
     val twoPanes = width >= 800.dp && height >= 480.dp
+    fun besides(wanted: Boolean) = twoPanes && (wanted || book)
     val listWidth = (width * 0.26f).coerceIn(312.dp, 432.dp)
 }
 
@@ -82,7 +93,7 @@ class AppState(
     val prefs: Prefs,
     val navigator: Navigator,
     val pictures: ImageLoader,
-    private val context: Context,
+    private val activity: Activity,
     sheet: Sheet?,
 ) {
     var layout by mutableStateOf(Layout(0.dp, 0.dp))
@@ -91,13 +102,22 @@ class AppState(
     var again by mutableIntStateOf(0)
     /** The page of the open article. */
     var page: Page? = null
+    /** The article that is open, as it is now. */
+    var article: Document? = null
+    /** What the list on screen offers to the keyboard. */
+    var list: ListKeys? = null
+    /** Something on screen has the focus of the keyboard. */
+    var focused = false
     /** A highlight to go to in the article that is open. */
     var jump by mutableStateOf<String?>(null)
 
     /** The last search, so the way back from an article leads to its results at once. */
     var results by mutableStateOf<Results?>(null)
 
-    val beside get() = layout.twoPanes && prefs.reading.value.beside
+    val beside get() = layout.besides(prefs.reading.value.beside)
+
+    fun buttonFocused() = focused && page?.hasFocus() != true
+    fun showShortcuts() = activity.requestShowKeyboardShortcuts()
 
     fun deselect() = page?.run { post { deselect() } }
 
@@ -105,7 +125,7 @@ class AppState(
         val address = url.toUri()
         if (address.scheme?.lowercase() !in setOf("http", "https", "mailto")) return
         try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, address).addCategory(Intent.CATEGORY_BROWSABLE))
+            activity.startActivity(Intent(Intent.ACTION_VIEW, address).addCategory(Intent.CATEGORY_BROWSABLE))
         } catch (_: ActivityNotFoundException) {
             session.messages.say("No app on this device can open that link.")
         }
@@ -136,7 +156,7 @@ class AppState(
         val next = place?.let { near(it)?.next }
         session.scope.launch {
             if (!session.triage.move(document, to) || place == null) return@launch
-            context.mainExecutor.execute {
+            activity.mainExecutor.execute {
                 when {
                     navigator.open != place -> {}
                     next != null && (beside || prefs.reading.value.after == After.NEXT) -> navigator.read(next, place.visit)
@@ -159,32 +179,44 @@ class AppState(
     }
 }
 
+private val FOLD = 8.dp
+
 private val SheetSaver = Saver<Sheet?, String>(save = { StoredJson.encodeToString(it) }, restore = { StoredJson.decodeFromString<Sheet?>(it) })
 
 @Composable
-fun Doppio(app: DoppioApp, shared: MutableStateFlow<SharedPage?>) {
+fun Doppio(app: DoppioApp, shared: MutableStateFlow<SharedPage?>, keyboard: Keyboard) {
     val session by app.accounts.session.collectAsStateWithLifecycle()
     val reading by app.prefs.reading.collectAsStateWithLifecycle()
     DoppioTheme(isDark(reading.theme)) {
         when (val here = session) {
             null -> SignInScreen(app.accounts)
-            else -> key(here.account.tokenId) { Home(app, here, shared) }
+            else -> key(here.account.tokenId) { Home(app, here, shared, keyboard) }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
-private fun Home(doppio: DoppioApp, session: Session, shared: MutableStateFlow<SharedPage?>) {
-    val context = LocalContext.current
+private fun Home(doppio: DoppioApp, session: Session, shared: MutableStateFlow<SharedPage?>, keyboard: Keyboard) {
+    val activity = LocalActivity.current!!
     val navigator = rememberNavigator(session.account.user.id)
     val sheet = rememberSaveable(stateSaver = SheetSaver) { mutableStateOf(null) }
-    val app = remember { AppState(session, doppio.prefs, navigator, pictureLoader(context.applicationContext, session), context, sheet.value) }
+    val app = remember { AppState(session, doppio.prefs, navigator, pictureLoader(activity.applicationContext, session), activity, sheet.value) }
     sheet.value = app.sheet
     val size = LocalWindowInfo.current.containerDpSize
-    app.layout = Layout(size.width, size.height)
+    val density = LocalDensity.current
+    val posture = currentWindowAdaptiveInfoV2().windowPosture
+    // No text runs into the fold.
+    val folds = posture.hingeList.filter { it.isVertical && it.isSeparating }.map { it.bounds.run { with(density) { Rect(left - FOLD.toPx(), top, right + FOLD.toPx(), bottom) } } }
+    val table = posture.hingeList.find { !it.isVertical && it.isSeparating }?.takeIf { posture.isTabletop }?.let { with(density) { it.bounds.top.toDp() } }
+    app.layout = Layout(size.width, size.height, folds.isNotEmpty(), table)
     DisposableEffect(Unit) {
         session.queues.keepOnly(navigator.stack.mapNotNull { (it as? Articles)?.visit ?: (it as? Read)?.visit }.toSet())
-        onDispose { app.pictures.shutdown() }
+        keyboard.app = app
+        onDispose {
+            keyboard.app = null
+            app.pictures.shutdown()
+        }
     }
 
     val page by shared.collectAsStateWithLifecycle()
@@ -193,7 +225,7 @@ private fun Home(doppio: DoppioApp, session: Session, shared: MutableStateFlow<S
         shared.value = null
     }
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).onFocusChanged { app.focused = it.hasFocus }) {
         // One layout for every width. With two of them, folding would build the open article anew.
         Column(Modifier.fillMaxSize()) {
             val rail = app.layout.rail
@@ -205,7 +237,7 @@ private fun Home(doppio: DoppioApp, session: Session, shared: MutableStateFlow<S
                     VerticalDivider()
                 }
                 Panes(
-                    app,
+                    app, folds,
                     Modifier
                         .weight(1f)
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(sides))
@@ -230,19 +262,17 @@ private fun Home(doppio: DoppioApp, session: Session, shared: MutableStateFlow<S
 
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
-private fun Panes(app: AppState, modifier: Modifier) {
+private fun Panes(app: AppState, folds: List<Rect>, modifier: Modifier) {
     val reading by app.prefs.reading.collectAsStateWithLifecycle()
     val navigator = app.navigator
-    val hidden = navigator.open != null && !reading.beside
-    val two = app.layout.twoPanes && !hidden
-    val hinges = currentWindowAdaptiveInfo().windowPosture.hingeList.filter { it.isVertical && it.isSeparating }.map { it.bounds }
+    val two = app.layout.besides(reading.beside || navigator.open == null)
     val directive = PaneScaffoldDirective(
         maxHorizontalPartitions = if (two) 2 else 1,
         horizontalPartitionSpacerSize = 0.dp,
         maxVerticalPartitions = 1,
         verticalPartitionSpacerSize = 0.dp,
         defaultPanePreferredWidth = app.layout.listWidth,
-        excludedBounds = hinges,
+        excludedBounds = folds,
     )
     val list = ListDetailSceneStrategy.listPane { Nobody() } + ListDetailSceneStrategy.preferredPaneSize(width = app.layout.listWidth)
     NavDisplay(

@@ -19,14 +19,23 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.CollectionInfo
 import androidx.compose.ui.semantics.collectionInfo
 import androidx.compose.ui.semantics.semantics
@@ -145,12 +154,55 @@ private fun DocList(
     val session = app.session
     val mark = { docs: List<Document>, seen: Boolean -> session.scope.launch { session.triage.mark(docs, seen, queue) } }
 
+    var cursor by rememberSaveable { mutableStateOf<String?>(null) }
+    val focus = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
+    val byKeyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
+    val isInSight = { id: String? ->
+        scroll.layoutInfo.visibleItemsInfo.any { it.key == id && it.offset >= 0 && it.offset + it.size <= scroll.layoutInfo.viewportEndOffset }
+    }
+    val pick = { at: Int ->
+        val doc = rows.rows.getOrNull(at)
+        if (doc != null) {
+            cursor = doc.id
+            scope.launch {
+                if (!isInSight(doc.id)) scroll.scrollToItem(maxOf(0, at - 1))
+                withFrameNanos {}
+                focus.requestFocus()
+            }
+        }
+    }
+    val keys by rememberUpdatedState(
+        ListKeys(
+            step = { by ->
+                val at = rows.rows.indexOfFirst { it.id == cursor }
+                pick(if (at < 0) scroll.firstVisibleItemIndex else at + by)
+            },
+            move = { to ->
+                val at = rows.rows.indexOfFirst { it.id == cursor }
+                rows.rows.getOrNull(at)?.let { doc ->
+                    pick(if (at < rows.rows.lastIndex) at + 1 else at - 1)
+                    app.move(doc, to)
+                }
+            },
+            toggleSeen = { rows.rows.find { it.id == cursor }?.let { mark(listOf(it), !it.seen) } },
+            allSeen = { mark(rows.rows, true) },
+        ),
+    )
+    DisposableEffect(visit) {
+        val here = ListKeys({ keys.step(it) }, { keys.move(it) }, { keys.toggleSeen() }, { keys.allSeen() })
+        app.list = here
+        onDispose { if (app.list == here) app.list = null }
+    }
+    LaunchedEffect(open) {
+        if (open != null) cursor = open
+        else if (byKeyboard && cursor != null) pick(rows.rows.indexOfFirst { it.id == cursor })
+    }
+
     // Going from article to article, the list beside them follows.
     LaunchedEffect(open) {
         val at = rows.rows.indexOfFirst { it.id == open }
-        val visible = scroll.layoutInfo.visibleItemsInfo
-        val inSight = visible.any { it.key == open && it.offset >= 0 && it.offset + it.size <= scroll.layoutInfo.viewportEndOffset }
-        if (at >= 0 && !inSight && visible.isNotEmpty()) scroll.animateScrollToItem(maxOf(0, at - 1))
+        if (at >= 0 && !isInSight(open) && scroll.layoutInfo.visibleItemsInfo.isNotEmpty()) scroll.animateScrollToItem(maxOf(0, at - 1))
     }
     LazyColumn(
         Modifier.fillMaxSize().semantics { collectionInfo = CollectionInfo(rows.rows.size, 1) },
@@ -177,7 +229,10 @@ private fun DocList(
                     queue.open(doc.id)
                     app.navigator.read(doc.id, visit)
                 },
-                modifier = Modifier.animateItem(),
+                modifier = Modifier
+                    .animateItem()
+                    .onFocusChanged { if (it.hasFocus) cursor = doc.id }
+                    .then(if (doc.id == cursor) Modifier.focusRequester(focus) else Modifier),
             )
         }
         item(contentType = 1) { BottomRoom() }

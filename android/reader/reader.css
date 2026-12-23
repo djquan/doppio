@@ -37,3 +37,4 @@ button { font: inherit; color: inherit; background: none; border: 0; }
 [data-ink='blue'] { --ink-bg: var(--ink-blue); }
 [data-ink='pink'] { --ink-bg: var(--ink-pink); }
 @media (prefers-reduced-motion: reduce) { .prose mark.hl[data-flash] { animation: none; outline: 2px solid var(--enamel); } }
+:focus-visible { outline: 2px solid var(--enamel); outline-offset: 2px; }

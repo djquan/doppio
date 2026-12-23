@@ -37,7 +37,7 @@ flowchart LR
 
 | Part | Owns | Does not own |
 | --- | --- | --- |
-| `crates/doppio-ingest` | Feed parsing, feed discovery, article extraction, sanitizing, the canonical text, anchoring, OPML. Pure functions | Any IO |
+| `crates/doppio-ingest` | Feed parsing, feed discovery, article extraction, reading mails, sanitizing, the canonical text, anchoring, OPML. Pure functions | Any IO |
 | `crates/doppio-server` | The `doppio` binary: HTTP API, the tools for assistants, auth, store, fetching, polling, OPML import, the image proxy, serving the built web app | Parsing rules |
 | `web` | The web app: local replica, outbox, sync engine, UI | Any rule the server does not also enforce |
 | `web/extension` | The Chrome extension: takes the open page and saves it with an API token, and lets a person highlight on it. Built into a zip that the server serves with the web app, next to a file that says its version | Extraction. It sends the page and the server reads it. It has no offline copy and no outbox |
@@ -126,6 +126,20 @@ Work is found by looking at state, so a crash at any point loses nothing. A serv
 - **Failures** to save a result push the next attempt back by ten minutes, so a full disk does not become a loop of requests. Background errors are logged with the host and never a full URL.
 - **Retention.** A document still in `feed`, without highlights or tags, is deleted 90 days after it arrived (`DOPPIO_FEED_RETENTION_DAYS`, 0 keeps everything). It runs at start and daily. Deleted highlights stay as tombstones without their text. Deleted documents stay as tombstones and drop their body, so bodies that nothing refers to are removed. A feed entry older than the cutoff that no document shows keeps its fingerprint but loses its body, so the next poll does not bring it back. A document the person deleted does not come back at a poll. A document removed by unfollowing does come back when the feed is followed again. The entries of a feed nobody follows are removed along with its validators, except those a person deleted.
 - **Shutdown** stops starting work and lets what is running finish: up to 3 seconds for requests, then up to 5 for background work. A copy of the database that is still being made is abandoned. Docker kills a container after 10.
+
+## Newsletters
+
+A newsletter is a mail laid out with tables inside tables. `doppio_ingest::mail` turns one into an article.
+
+- **Which part.** The HTML, or the plain text if there is no HTML or if the HTML is one picture. Attachments and images inside the mail (`cid:`) are left out. A mail that says one charset and uses another is read by what its bytes are.
+- **From layout to blocks.** The converter walks what a mail program would show and makes a flat list of paragraphs, headings, lists, quotes, images and tables. It then renders that list as HTML, and the sanitizer for articles reads it like any other. A table stays a table only if it has at least two rows and two columns of short text and nothing else in it. All other tables are taken apart, cell by cell. A row of short cells becomes one line, and rows that begin with a bullet become a list.
+- **What goes.** Text that a style hides, in the element or in a rule for one class or id, text of one pixel, runs of invisible characters, counting pixels, spacer images, icons, and empty blocks. Rules inside `@media` do not count.
+- **What a mail program shows by size** gets a meaning: short text much larger than the rest is a heading.
+- **Plain text** is joined where a line was only broken because it was full. Its addresses become links that show no tracking codes.
+- **The address** of the article is the mail's "view in browser" link, or the link on its title. The line with that link and a title that repeats the subject are left out. Nothing is ever fetched from the address.
+- **The excerpt** starts at the first paragraph with 40 characters of text that is not a link.
+
+The mails in `crates/doppio-ingest/tests/fixtures/mails` each have the HTML they should become next to them.
 
 ## Outbound requests
 

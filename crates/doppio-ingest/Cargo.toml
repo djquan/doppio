@@ -11,6 +11,7 @@ dom_query.workspace = true
 dom_smoothie.workspace = true
 feed-rs.workspace = true
 jiff.workspace = true
+mail-parser.workspace = true
 quick-xml.workspace = true
 thiserror.workspace = true
 url.workspace = true

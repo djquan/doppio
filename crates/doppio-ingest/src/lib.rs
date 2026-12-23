@@ -6,4 +6,5 @@ pub mod anchor;
 pub mod article;
 mod depth;
 pub mod feed;
+pub mod mail;
 pub mod opml;

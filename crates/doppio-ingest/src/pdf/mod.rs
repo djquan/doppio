@@ -14,6 +14,7 @@ use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
 use hayro::{RenderCache, RenderSettings, render_into};
+use serde::{Deserialize, Serialize};
 
 use crate::article::{self, Body};
 
@@ -26,7 +27,7 @@ pub enum PdfError {
 }
 
 /// Where a line of the text is on its page. Places are parts of the page's width and height.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LinePlace {
     /// In UTF-16 units of the text.
     pub start: usize,
@@ -38,7 +39,7 @@ pub struct LinePlace {
 }
 
 /// A picture on a page, as parts of the page's width and height.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct FigurePlace {
     /// From 1.
     pub page: usize,
@@ -48,7 +49,7 @@ pub struct FigurePlace {
     pub height: f64,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Page {
     /// In points.
     pub width: f64,

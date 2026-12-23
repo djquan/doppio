@@ -123,6 +123,17 @@ impl ImageCache {
 
     /// The image at `address`, from disk if it is there, else fetched once however many ask.
     pub async fn get(&self, address: &str) -> std::result::Result<Arc<Image>, ImageError> {
+        let (cache, wanted) = (self.clone(), address.to_owned());
+        self.get_made(address, async move { cache.fetch(&wanted).await })
+            .await
+    }
+
+    /// The image known as `address`, from disk if it is there, else what `make` gives.
+    pub async fn get_made(
+        &self,
+        address: &str,
+        make: impl Future<Output = std::result::Result<Vec<u8>, ImageError>> + Send + 'static,
+    ) -> std::result::Result<Arc<Image>, ImageError> {
         let key = key_of(address);
         if let Ok(bytes) = tokio::fs::read(self.path(&key)).await
             && let Some(content_type) = sniff(&bytes)
@@ -142,14 +153,13 @@ impl ImageCache {
                 Some(shared) => shared.clone(),
                 None => {
                     let cache = self.clone();
-                    let address = address.to_owned();
                     let owned = key.clone();
                     let task = tokio::spawn(async move {
                         let _forget = Forget {
                             cache: cache.clone(),
                             key: owned.clone(),
                         };
-                        cache.fetch_and_keep(&address, &owned).await
+                        cache.keep(make.await?, &owned).await
                     });
                     let shared = async move { task.await.unwrap_or(Err(ImageError::Upstream)) }
                         .boxed()
@@ -162,11 +172,7 @@ impl ImageCache {
         shared.await
     }
 
-    async fn fetch_and_keep(
-        &self,
-        address: &str,
-        key: &str,
-    ) -> std::result::Result<Arc<Image>, ImageError> {
+    async fn fetch(&self, address: &str) -> std::result::Result<Vec<u8>, ImageError> {
         let url = Url::parse(address).map_err(|_| ImageError::Unavailable)?;
         let host = host_of(&url);
         let _places = self
@@ -188,12 +194,15 @@ impl ImageCache {
             })
             .inspect_err(|err| tracing::debug!(host, ?err, "an image could not be fetched"))?;
         match fetched.status {
-            200..=299 => {}
-            408 | 429 | 500..=599 => return Err(ImageError::Upstream),
-            _ => return Err(ImageError::Unavailable),
+            200..=299 => Ok(fetched.body),
+            408 | 429 | 500..=599 => Err(ImageError::Upstream),
+            _ => Err(ImageError::Unavailable),
         }
-        let content_type = sniff(&fetched.body).ok_or(ImageError::Unavailable)?;
-        let size = fetched.body.len() as u64;
+    }
+
+    async fn keep(&self, bytes: Vec<u8>, key: &str) -> std::result::Result<Arc<Image>, ImageError> {
+        let content_type = sniff(&bytes).ok_or(ImageError::Unavailable)?;
+        let size = bytes.len() as u64;
         let (path, tmp) = (
             self.path(key),
             self.0
@@ -201,7 +210,6 @@ impl ImageCache {
                 .join("tmp")
                 .join(uuid::Uuid::now_v7().to_string()),
         );
-        let bytes = fetched.body;
         let kept = {
             let bytes = bytes.clone();
             tokio::task::spawn_blocking(move || {
@@ -216,7 +224,7 @@ impl ImageCache {
         if matches!(kept, Ok(Ok(()))) {
             self.account(size).await;
         } else {
-            tracing::warn!(host, "an image could not be written to the cache");
+            tracing::warn!("an image could not be written to the cache");
         }
         Ok(Arc::new(Image {
             content_type,

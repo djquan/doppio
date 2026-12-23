@@ -471,7 +471,8 @@
       "DocumentKind": {
         "enum": [
           "article",
-          "book"
+          "book",
+          "pdf"
         ],
         "type": "string"
       },
@@ -496,11 +497,37 @@
         ],
         "type": "object"
       },
+      "DocumentPages": {
+        "properties": {
+          "content_id": {
+            "description": "The body that the lines count into.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "document_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/FilePage"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "document_id",
+          "content_id",
+          "pages"
+        ],
+        "type": "object"
+      },
       "DocumentSource": {
         "enum": [
           "feed",
           "saved",
-          "kindle"
+          "kindle",
+          "file"
         ],
         "type": "string"
       },
@@ -557,6 +584,36 @@
         "required": [
           "feed_url",
           "title"
+        ],
+        "type": "object"
+      },
+      "FilePage": {
+        "properties": {
+          "height": {
+            "format": "double",
+            "type": "number"
+          },
+          "image_url": {
+            "description": "A path on this server.",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/PageLine"
+            },
+            "type": "array"
+          },
+          "width": {
+            "description": "In points. Only the shape matters.",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "width",
+          "height",
+          "image_url",
+          "lines"
         ],
         "type": "object"
       },
@@ -750,6 +807,45 @@
           "added",
           "already_followed",
           "rejected"
+        ],
+        "type": "object"
+      },
+      "PageLine": {
+        "description": "Where a line of the canonical text is on its page. The place is from 0 to 1, as a part of the\npage's width and height.",
+        "properties": {
+          "end": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "height": {
+            "format": "double",
+            "type": "number"
+          },
+          "start": {
+            "description": "In UTF-16 units of the canonical text, like an anchor.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "width": {
+            "format": "double",
+            "type": "number"
+          },
+          "x": {
+            "format": "double",
+            "type": "number"
+          },
+          "y": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "x",
+          "y",
+          "width",
+          "height"
         ],
         "type": "object"
       },
@@ -1839,6 +1935,303 @@
         ]
       }
     },
+    "/api/v1/documents/{id}/file": {
+      "get": {
+        "operationId": "getFile",
+        "parameters": [
+          {
+            "description": "The document id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "The file"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such row, or it belongs to someone else"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "The PDF or EPUB as it was saved. Only documents that were read from one have it.",
+        "tags": [
+          "documents"
+        ]
+      },
+      "put": {
+        "operationId": "saveFile",
+        "parameters": [
+          {
+            "description": "A UUIDv7 made by the client",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "What the file is called. It stands in for a title that the file does not have.",
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Defaults to `inbox`.",
+            "in": "query",
+            "name": "location",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Location"
+            }
+          },
+          {
+            "description": "When the person saved it.",
+            "in": "query",
+            "name": "at",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "description": "The file",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            },
+            "description": "Already saved. The id may differ from the one asked for."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            },
+            "description": "Saved"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body or a parameter is malformed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not allowed: the action needs the admin, or a cookie request came from another site"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such row, or it belongs to someone else"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Saves a PDF or an EPUB, at most 100 MB. The body is the file itself. It is read before the\nanswer comes, which can take a minute for a very long book. Sending a file that is already\nsaved returns the existing document, with its own id.",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/api/v1/documents/{id}/pages": {
+      "get": {
+        "operationId": "getDocumentPages",
+        "parameters": [
+          {
+            "description": "The document id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentPages"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "The content id, quoted",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The client's copy is current"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such document, or it has no pages"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "The pages of a PDF as they were printed, and where each line of the text is on them. The\n`ETag` is the content id, and `If-None-Match` gets a 304.",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
     "/api/v1/documents/{id}/refetch": {
       "post": {
         "operationId": "refetchDocument",
@@ -2409,7 +2802,7 @@
             "bearer": []
           }
         ],
-        "summary": "An article image through the proxy. Only addresses this server signed are served, and only\nraster images (JPEG, PNG, GIF, WebP, AVIF), whatever the site says they are.",
+        "summary": "An article image through the proxy, or a picture out of a file that the person has. Only\naddresses this server signed are served, and only\nraster images (JPEG, PNG, GIF, WebP, AVIF), whatever the site says they are.",
         "tags": [
           "documents"
         ]

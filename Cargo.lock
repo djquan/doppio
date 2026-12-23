@@ -587,6 +587,7 @@ dependencies = [
  "jiff",
  "percent-encoding",
  "quick-xml 0.43.0",
+ "serde",
  "thiserror",
  "url",
  "zip",
@@ -606,6 +607,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hmac",
  "jiff",
+ "percent-encoding",
  "reqwest",
  "rusqlite",
  "serde",
@@ -620,6 +622,7 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "uuid",
+ "zip",
 ]
 
 [[package]]

@@ -10,6 +10,7 @@ use super::tx::WriteTx;
 use crate::api::types::{ContentState, Document, DocumentKind, DocumentSource, Location, Millis};
 use crate::api::validate;
 use crate::error::{Error, Result};
+use crate::files::original_address;
 
 /// The columns `document_from_row` reads, in order.
 pub(super) const DOCUMENT_COLUMNS: &str = "d.id, d.kind, d.source, d.subscription_id, d.url, \
@@ -455,6 +456,7 @@ pub(super) fn restore_document(
         )
         .optional()?
         .ok_or_else(Error::not_found)?;
+    let file = super::files::hash_of(tx.conn(), &id_text)?;
     let copy: Option<String> = tx
         .conn()
         .query_row(
@@ -464,8 +466,11 @@ pub(super) fn restore_document(
                 UNION
                 SELECT id, created_at FROM documents
                 WHERE user_id = ?1 AND url = ?3 AND deleted_at IS NULL
+                UNION
+                SELECT d.id, d.created_at FROM files f JOIN documents d ON d.id = f.document_id
+                WHERE f.sha256 = ?4 AND d.user_id = ?1 AND d.deleted_at IS NULL
              ) ORDER BY created_at, id LIMIT 1",
-            params![user, entry, url],
+            params![user, entry, url, file],
             |row| row.get(0),
         )
         .optional()?;
@@ -482,7 +487,8 @@ pub(super) fn restore_document(
             |row| row.get(0),
         )
         .optional()?;
-    let state = match (body, &url) {
+    let page = file.map(|hash| original_address(&hash)).or(url);
+    let state = match (body, &page) {
         (Some(_), _) => ContentState::Ready,
         (None, Some(url)) => {
             super::pages::queue_document_page(tx, id, url, now)?;

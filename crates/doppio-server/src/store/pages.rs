@@ -7,11 +7,13 @@ use uuid::Uuid;
 use super::contents::{NewContent, insert_content, text_len};
 use super::documents::{DOCUMENT_COLUMNS, document_from_row};
 use super::feeds::body_is_highlighted;
+use super::files::{FileBody, hash_of, set_file};
 use super::highlights::place_highlights;
 use super::text::Text;
 use super::tx::WriteTx;
-use crate::api::types::{ContentState, Document, Millis};
+use crate::api::types::{ContentState, Document, DocumentKind, Millis};
 use crate::error::{Error, Result};
+use crate::files::original_address;
 
 #[derive(Debug, Clone)]
 pub struct PageJob {
@@ -59,7 +61,7 @@ pub fn queue_document_page(
     Ok(())
 }
 
-/// A person asked to try a page again. The body stays readable while it is fetched.
+/// A person asked to try a page again, or to read a file again. The body stays readable while it is fetched.
 pub fn request_refetch(
     tx: &mut WriteTx<'_>,
     user_id: Uuid,
@@ -74,9 +76,12 @@ pub fn request_refetch(
             |row| row.get(0),
         )
         .optional()?;
-    let url = url
-        .ok_or_else(Error::not_found)?
-        .ok_or_else(|| Error::invalid("this document has no page to fetch"))?;
+    let url = match url.ok_or_else(Error::not_found)? {
+        Some(url) => url,
+        None => hash_of(tx.conn(), &id.to_string())?
+            .map(|hash| original_address(&hash))
+            .ok_or_else(|| Error::invalid("this document has no page to fetch"))?,
+    };
     queue_document_page(tx, id, &url, now)?;
     set_state(
         tx,
@@ -110,6 +115,8 @@ pub struct PageBody {
 #[derive(Debug)]
 pub enum PageOutcome {
     Fetched(PageBody),
+    /// The address leads to a PDF or an EPUB.
+    File(Box<FileBody>),
     /// The page is not worth trying again. The body stays as it was, empty if it never had one,
     /// and the client says so.
     Failed,
@@ -139,6 +146,14 @@ fn set_state(tx: &mut WriteTx<'_>, user: &str, doc: &str, state: ContentState) -
     Ok(())
 }
 
+/// Who a body is from.
+pub(super) enum BodyFrom<'a> {
+    Web,
+    /// The person sent the page as they see it.
+    Person,
+    File(&'a FileBody),
+}
+
 pub(super) fn replace_body(
     tx: &mut WriteTx<'_>,
     user: &str,
@@ -146,15 +161,25 @@ pub(super) fn replace_body(
     content_id: i64,
     body: &PageBody,
     replace_title: Option<&str>,
-    own: bool,
+    from: BodyFrom<'_>,
 ) -> Result<()> {
+    let (own, file) = match from {
+        BodyFrom::Web => (false, None),
+        BodyFrom::Person => (true, None),
+        BodyFrom::File(file) => (true, Some(file)),
+    };
+    let was_file = hash_of(tx.conn(), doc)?.is_some();
+    let kind = match file {
+        Some(file) => Some(file.document_kind()),
+        None => was_file.then_some(DocumentKind::Article),
+    };
     let rev = tx.bump(user)?.get();
     tx.conn().execute(
         "UPDATE documents SET content_id = ?2, excerpt = ?3, word_count = ?4,
             author = COALESCE(?5, author), site_name = COALESCE(?6, site_name),
             image_url = COALESCE(?7, image_url), published_at = COALESCE(?8, published_at),
             title = COALESCE(?9, title), content_state = 'ready', rev = ?10,
-            own_body = ?11 WHERE id = ?1",
+            own_body = ?11, kind = COALESCE(?12, kind) WHERE id = ?1",
         params![
             doc,
             content_id,
@@ -166,9 +191,11 @@ pub(super) fn replace_body(
             body.published_at,
             replace_title,
             rev,
-            own
+            own,
+            kind.map(Text::as_str)
         ],
     )?;
+    set_file(tx, doc, content_id, file)?;
     place_highlights(tx, user, doc, content_id, &body.text)
 }
 
@@ -242,14 +269,17 @@ fn apply_to_document(
     };
     let highlighted = body_is_highlighted(tx.conn(), &id_text)?;
     let placeholder = title.is_empty() || url.as_deref() == Some(title.as_str());
+    let mut show = |body: &PageBody, from: BodyFrom<'_>| {
+        let new_title = placeholder.then_some(body.title.as_deref()).flatten();
+        let content = insert_content(tx, &new_content(new_title.unwrap_or(&title), body), now)?;
+        replace_body(tx, &user, &id_text, content, body, new_title, from)
+    };
     match outcome {
-        PageOutcome::Fetched(body) if !highlighted => {
-            let new_title = placeholder.then_some(body.title.as_deref()).flatten();
-            let content =
-                insert_content(tx, &new_content(new_title.unwrap_or(&title), &body), now)?;
-            replace_body(tx, &user, &id_text, content, &body, new_title, false)?;
+        PageOutcome::Fetched(body) if !highlighted => show(&body, BodyFrom::Web)?,
+        PageOutcome::File(file) if !highlighted => show(&file.body, BodyFrom::File(&file))?,
+        PageOutcome::Fetched(_) | PageOutcome::File(_) => {
+            set_state(tx, &user, &id_text, ContentState::Ready)?;
         }
-        PageOutcome::Fetched(_) => set_state(tx, &user, &id_text, ContentState::Ready)?,
         PageOutcome::Failed => set_state(tx, &user, &id_text, ContentState::Failed)?,
         PageOutcome::Retry { .. } => {}
     }
@@ -297,13 +327,14 @@ fn apply_to_entry(
             for (doc, user, _) in docs {
                 match new_content_id {
                     Some(content) if !body_is_highlighted(tx.conn(), &doc)? => {
-                        replace_body(tx, &user, &doc, content, &body, None, false)?;
+                        replace_body(tx, &user, &doc, content, &body, None, BodyFrom::Web)?;
                     }
                     _ => set_state(tx, &user, &doc, ContentState::Ready)?,
                 }
             }
         }
-        PageOutcome::Failed => {
+        // Only the page of a document is looked at for a file.
+        PageOutcome::Failed | PageOutcome::File(_) => {
             for (doc, user, state) in docs {
                 if state == ContentState::Pending.as_str() {
                     set_state(tx, &user, &doc, ContentState::Failed)?;

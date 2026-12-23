@@ -10,6 +10,7 @@ pub mod discovery;
 pub mod error;
 pub mod extract;
 pub mod fetch;
+pub mod files;
 pub mod health;
 pub mod http;
 mod mcp;

@@ -120,6 +120,8 @@ pub struct CreatedToken {
 pub enum DocumentKind {
     Article,
     Book,
+    /// It has pages. `GET /documents/{id}/pages` has them.
+    Pdf,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -129,6 +131,8 @@ pub enum DocumentSource {
     Saved,
     /// A Kindle book, known through its highlights.
     Kindle,
+    /// A PDF or EPUB that the person sent.
+    File,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -242,6 +246,48 @@ pub struct DocumentContent {
     pub content_id: i64,
     /// Sanitized. Its `textContent` is the canonical text that anchors count into.
     pub html: String,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SaveFileQuery {
+    /// What the file is called. It stands in for a title that the file does not have.
+    pub name: Option<String>,
+    /// Defaults to `inbox`.
+    pub location: Option<Location>,
+    /// When the person saved it.
+    pub at: Millis,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct DocumentPages {
+    pub document_id: Uuid,
+    /// The body that the lines count into.
+    pub content_id: i64,
+    pub pages: Vec<FilePage>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct FilePage {
+    /// In points. Only the shape matters.
+    pub width: f64,
+    pub height: f64,
+    /// A path on this server.
+    pub image_url: String,
+    pub lines: Vec<PageLine>,
+}
+
+/// Where a line of the canonical text is on its page. The place is from 0 to 1, as a part of the
+/// page's width and height.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct PageLine {
+    /// In UTF-16 units of the canonical text, like an anchor.
+    pub start: usize,
+    pub end: usize,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
 // Highlights

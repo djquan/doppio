@@ -114,7 +114,7 @@ pub(crate) fn clean(
 }
 
 /// Addresses inside a book, such as `epub:/text/chapter-1.xhtml`.
-pub(crate) const BOOK_SCHEME: &str = "epub";
+pub const BOOK_SCHEME: &str = "epub";
 
 const ANCHOR_PREFIX: &str = "doppio-";
 

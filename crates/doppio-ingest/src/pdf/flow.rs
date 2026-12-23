@@ -901,10 +901,10 @@ impl Writer<'_> {
             places.push(LinePlace {
                 start,
                 end: self.at,
-                x: shown.x0 / on.held.width,
-                y: shown.y0 / on.held.height,
-                width: shown.width() / on.held.width,
-                height: shown.height() / on.held.height,
+                x: part_of(shown.x0, on.held.width),
+                y: part_of(shown.y0, on.held.height),
+                width: part_of(shown.width(), on.held.width),
+                height: part_of(shown.height(), on.held.height),
             });
         }
     }
@@ -938,4 +938,9 @@ impl From<&Piece> for Spot {
             size: piece.tallest,
         }
     }
+}
+
+/// To a ten-thousandth, less than what one can see, because a long file has very many of these.
+fn part_of(length: f64, whole: f64) -> f64 {
+    (length / whole * 10_000.0).round() / 10_000.0
 }

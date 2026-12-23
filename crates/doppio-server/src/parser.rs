@@ -17,9 +17,31 @@ use tokio::process::Command;
 /// The argument that makes this program parse one document and exit.
 pub const COMMAND: &str = "parse";
 
+/// What one process may take before it is stopped.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub time: Duration,
+    pub memory_kb: u64,
+}
+
 /// Large real pages take well under a second.
-const TIME: Duration = Duration::from_secs(10);
-const MEMORY_KB: u64 = 384 * 1024;
+pub const MARKUP: Limits = Limits {
+    time: Duration::from_secs(10),
+    memory_kb: 384 * 1024,
+};
+
+/// A whole PDF or book.
+pub const WHOLE_FILE: Limits = Limits {
+    time: Duration::from_secs(60),
+    memory_kb: 640 * 1024,
+};
+
+/// One picture out of a PDF or a book.
+pub const PICTURE: Limits = Limits {
+    time: Duration::from_secs(20),
+    memory_kb: 384 * 1024,
+};
+
 const ANSWER_BYTES: u64 = 128 * 1024 * 1024;
 const LOOK_EVERY: Duration = Duration::from_millis(20);
 
@@ -40,7 +62,23 @@ impl Parser {
 
     /// The answer to `job` about `input`, or `None` if the parser crashed or was stopped.
     /// Dropping the future stops it too.
-    pub async fn run<J: Serialize, A: DeserializeOwned>(&self, job: &J, input: &[u8]) -> Option<A> {
+    pub async fn run<J: Serialize, A: DeserializeOwned>(
+        &self,
+        job: &J,
+        input: &[u8],
+        limits: Limits,
+    ) -> Option<A> {
+        serde_json::from_slice(&self.run_bytes(job, input, limits).await?)
+            .inspect_err(|err| tracing::error!(%err, "the parser gave a strange answer"))
+            .ok()
+    }
+
+    pub async fn run_bytes<J: Serialize>(
+        &self,
+        job: &J,
+        input: &[u8],
+        limits: Limits,
+    ) -> Option<Vec<u8>> {
         let mut header = serde_json::to_vec(job).ok()?;
         header.push(b'\n');
         let mut child = Command::new(&self.program)
@@ -73,19 +111,18 @@ impl Parser {
         };
         let answer = tokio::select! {
             answer = work => answer,
-            () = tokio::time::sleep(TIME) => None,
-            () = outgrown(pid) => None,
+            () = tokio::time::sleep(limits.time) => None,
+            () = outgrown(pid, limits.memory_kb) => None,
         };
-        let parsed = answer.and_then(|answer| serde_json::from_slice(&answer).ok());
-        if parsed.is_none() {
+        if answer.is_none() {
             tracing::warn!(bytes = input.len(), "a document could not be parsed");
         }
-        parsed
+        answer
     }
 }
 
 /// Ends when the process holds more memory than it may.
-async fn outgrown(pid: u32) {
+async fn outgrown(pid: u32, memory_kb: u64) {
     let status = format!("/proc/{pid}/status");
     loop {
         tokio::time::sleep(LOOK_EVERY).await;
@@ -94,7 +131,7 @@ async fn outgrown(pid: u32) {
             .ok()
             .and_then(|text| resident_kb(&text));
         match resident {
-            Some(kb) if kb > MEMORY_KB => return,
+            Some(kb) if kb > memory_kb => return,
             Some(_) => {}
             // It has ended, or this system does not say.
             None => std::future::pending().await,
@@ -112,13 +149,13 @@ fn resident_kb(status: &str) -> Option<u64> {
 /// The other end of `Parser::run`: reads one job and its input from stdin, and writes what
 /// `work` makes of them to stdout.
 pub fn answer_one<J: DeserializeOwned>(
-    work: impl FnOnce(J, &[u8]) -> serde_json::Result<Vec<u8>>,
+    work: impl FnOnce(J, &[u8]) -> io::Result<Vec<u8>>,
 ) -> io::Result<()> {
     // If the machine runs out of memory first, this is what should go, not the server.
     let _ = std::fs::write("/proc/self/oom_score_adj", "1000");
     // Nobody is left to stop this process if the server was killed.
     std::thread::spawn(|| {
-        std::thread::sleep(TIME * 2);
+        std::thread::sleep(WHOLE_FILE.time * 2);
         std::process::exit(1);
     });
     let mut given = Vec::new();

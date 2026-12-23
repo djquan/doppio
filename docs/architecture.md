@@ -1,6 +1,6 @@
 # Doppio architecture
 
-Doppio is a self-hosted reader and highlight manager for one household. It follows RSS feeds, saves web pages, keeps highlights, and works offline on a phone. One Rust process and one SQLite file serve everything.
+Doppio is a self-hosted reader and highlight manager for one household. It follows RSS feeds, saves web pages, PDFs and EPUBs, keeps highlights, and works offline on a phone. One Rust process and one SQLite file serve everything.
 
 This document is the contract. When code and document disagree, decide which is right and fix the other in the same change.
 
@@ -37,7 +37,7 @@ flowchart LR
 
 | Part | Owns | Does not own |
 | --- | --- | --- |
-| `crates/doppio-ingest` | Feed parsing, feed discovery, article extraction, sanitizing, the canonical text, anchoring, OPML. Pure functions | Any IO |
+| `crates/doppio-ingest` | Feed parsing, feed discovery, article extraction, reading and drawing PDFs, reading EPUBs, sanitizing, the canonical text, anchoring, OPML. Pure functions | Any IO |
 | `crates/doppio-server` | The `doppio` binary: HTTP API, the tools for assistants, auth, store, fetching, polling, OPML import, the image proxy, serving the built web app | Parsing rules |
 | `web` | The web app: local replica, outbox, sync engine, UI | Any rule the server does not also enforce |
 | `web/extension` | The Chrome extension: takes the open page and saves it with an API token, and lets a person highlight on it. Built into a zip that the server serves with the web app, next to a file that says its version | Extraction. It sends the page and the server reads it. It has no offline copy and no outbox |
@@ -72,7 +72,7 @@ The extension finds out whether its token is read-only by asking to delete a tok
 1. **Everything a person owns carries `user_id`, and every query on it filters by `user_id`.** A row that belongs to someone else is a 404, never a 403.
 2. **Fetched feeds are shared, state is not.** `feeds` and `feed_entries` exist once per URL, so two people who follow a feed cost one poll. Each subscriber gets their own `documents` row pointing at the shared content. A page that someone saves gets its own content row and is never shared, because an extension may send a page only that person can see.
 3. **Content is replaced, not edited.** A `contents` row never changes. A better extraction makes a new row and repoints the documents that have no highlights.
-4. **A highlight always belongs to a document.** A Kindle book is a document of kind `book` without a body. There is one place to look for highlights, whatever their source.
+4. **A highlight always belongs to a document.** A Kindle book is a document of kind `book` without a body, where an EPUB is one with a body. There is one place to look for highlights, whatever their source.
 5. **A highlight is never refused because of its anchor.** If the offsets do not match, the server searches for the quote. If that fails, it stores the highlight unanchored. The one exception is `add_highlight`, the tool for assistants. It refuses words that the article does not have. There a model wrote the request and can invent a quote, and a highlight stands for what an article says. A refusal loses nothing that a person made, and tells the model to copy the words exactly.
 
 ## Changing what is stored
@@ -88,6 +88,17 @@ The extension finds out whether its token is read-only by asking to delete a tok
 The canonical text of a content row is every text node of its sanitized HTML, in document order, joined with nothing and with whitespace untouched. A browser gets the same string from `textContent` of the element it put the HTML in. The server computes it by parsing the exact HTML it stores, so that parser quirks (such as the newline dropped after `<pre>`) apply on both sides.
 
 An anchor is `start` and `end` into that text, counted in **UTF-16 code units**, plus the quote and up to 32 units of `prefix` and `suffix`.
+
+## Files
+
+A PDF or an EPUB becomes a document with a body like any other, so highlights, search, progress and offline reading work as they do for an article. A person sends the file (`PUT /documents/{id}/file`, source `file`), or saves an address that turns out to lead to one (source `saved`).
+
+- **The file is kept** in `files/<sha256>` in the data directory. It never changes, two people who add the same one share it, and it is on disk before a row in the `files` table refers to it. A person who adds a file they already have gets the document that is there.
+- **A PDF says only where each letter stands.** `doppio-ingest` finds lines, columns, paragraphs, headings, lists, code and simple tables from that, leaves out page numbers and running titles, and shows figures as pictures cut from the page. That is a guess, and it is wrong for formulas, for tables with an unusual shape, and for text that runs from right to left. So a PDF also has its pages as printed: `GET /documents/{id}/pages` gives a picture of each page and the place of each line of the canonical text on it. Places are in `page_layouts` by `content_id`, because they hold for one body only. A scan has pages and no text.
+- **A book** is one body with a section for each chapter. Its links inside the book and its footnotes lead to places in that body. A file with a copy lock or a password is refused in plain words, and nothing tries to open the lock.
+- **Pictures** out of a file have signed addresses on the image route, with an address such as `doppio:/files/<sha256>/page/3/...` in place of one on the web. The signature is not enough for them: the person must have a document with that file. What is drawn is kept in the image cache.
+- **Reading again** (`refetch`) reads the stored file when there is no web address. That is how an old PDF gets what a newer version of the reader does better.
+- **When it goes.** A file stays for 15 days after the last document that needs it is deleted, which is as long as a daily copy of the database may refer to it.
 
 ## Sync
 
@@ -120,16 +131,16 @@ Work is found by looking at state, so a crash at any point loses nothing. A serv
 - **Entries.** An entry is stored once per feed and fingerprinted. An unchanged entry writes nothing. A changed entry gives documents without highlights the new body and does not make them unseen. A new entry becomes a document for every subscriber in one transaction per feed. The first poll of a feed gives subscribers its newest 50 entries and stores the rest. A subscriber who joins later gets the newest 50 at once. If some of those had lost their body, the row in `new_followers` says how many the subscriber is still owed, and the next successful poll delivers them. What is published after they followed does not count against that. An entry the person deleted never comes back. When a feed moves to the address of a feed Doppio already has, its entries move along, so nobody gets an article twice.
 - **Page fetches.** `page_fetches` holds one row per page still to fetch, for a saved URL or for a feed entry whose own body is a teaser. A transient failure is tried again after 1, 3 and 8 hours, then the document is `failed` with whatever body it had, which is empty for a saved page. A row is deleted when it is done or has failed for good. Page fetches are queued only for entries that get a document.
 - **A teaser** is a feed body with fewer than 500 characters of text, or one whose last 120 characters end in an ellipsis or contain a phrase such as "read more" or "continue reading", on an entry that has a url. A page fetched for a teaser replaces it only when it has more text, so the feed body is the fallback. A teaser that changes under the same url, as when it shows a score, does not replace a page that was fetched. A page the person sent themselves is never replaced by the feed or by a fetch that was already running.
-- **Extraction** runs two documents at a time.
-- **Hostile markup.** A few kilobytes of HTML can make a parser use gigabytes or run for hours, in more ways than a check beforehand can find. So every parse of a page or a feed runs in a process of its own (`doppio parse`, started by the server), which is killed after 10 seconds or at 384 MB. A page that gets no answer is tried again like a failed fetch, then is `failed`. A feed that gets none is read again without the bodies of its entries. New entries then come without one, the pages they link to are fetched, stored bodies stay, and the next poll asks for the whole feed again.
-- **Backups.** Once a day, before retention, the database is copied with `VACUUM INTO` to `DOPPIO_BACKUP_DIR`, read back, and only then given its name. The last 14 stay, and the copies made before an upgrade always stay. A failed copy is tried again after an hour. An unfinished copy is removed. The server does not start if it cannot write to the directory, and when the newest copy is more than three days old, the health check fails.
+- **Extraction** runs two documents at a time, and next to them one file and two pictures out of files. A page fetch has 3 minutes in all, because it may turn out to be a long PDF.
+- **Hostile markup.** A few kilobytes of HTML can make a parser use gigabytes or run for hours, in more ways than a check beforehand can find. So every parse of a page or a feed runs in a process of its own (`doppio parse`, started by the server), which is killed after 10 seconds or at 384 MB. A PDF or an EPUB is read and drawn in the same way, with 60 seconds and 640 MB for a whole file and 20 seconds and 384 MB for a picture. A page that gets no answer is tried again like a failed fetch, then is `failed`. A feed that gets none is read again without the bodies of its entries. New entries then come without one, the pages they link to are fetched, stored bodies stay, and the next poll asks for the whole feed again.
+- **Backups.** Once a day, before retention, the database is copied with `VACUUM INTO` to `DOPPIO_BACKUP_DIR`, read back, and only then given its name. The last 14 stay, and the copies made before an upgrade always stay. A failed copy is tried again after an hour. An unfinished copy is removed. The server does not start if it cannot write to the directory, and when the newest copy is more than three days old, the health check fails. PDFs and EPUBs are copied to `files` in the same directory within an hour, each once. A copy is removed together with its file by retention and never because the file is missing.
 - **Failures** to save a result push the next attempt back by ten minutes, so a full disk does not become a loop of requests. Background errors are logged with the host and never a full URL.
 - **Retention.** A document still in `feed`, without highlights or tags, is deleted 90 days after it arrived (`DOPPIO_FEED_RETENTION_DAYS`, 0 keeps everything). It runs at start and daily. Deleted highlights stay as tombstones without their text. Deleted documents stay as tombstones and drop their body, so bodies that nothing refers to are removed. A feed entry older than the cutoff that no document shows keeps its fingerprint but loses its body, so the next poll does not bring it back. A document the person deleted does not come back at a poll. A document removed by unfollowing does come back when the feed is followed again. The entries of a feed nobody follows are removed along with its validators, except those a person deleted.
 - **Shutdown** stops starting work and lets what is running finish: up to 3 seconds for requests, then up to 5 for background work. A copy of the database that is still being made is abandoned. Docker kills a container after 10.
 
 ## Outbound requests
 
-Every outbound request goes through one fetcher. It allows only http and https, without credentials in the address, and any port. It resolves the name once, refuses if any address is not public, connects to the address it checked, and repeats this for each of up to five redirects, which it follows itself. Not public means private, loopback, link-local, shared address space (100.64.0.0/10, which includes Tailscale), unique local, multicast, reserved, documentation addresses, and IPv6 addresses that embed an IPv4 address (mapped, compatible, 6to4, Teredo, NAT64). Conditional headers are not forwarded to another host. It caps the decompressed size (5 MB for pages and feeds, 10 MB for images) and the total time (20 seconds), sends no cookies, ignores proxy variables, and sends browser-like headers, because many publishers answer 403 to unknown agents. Page text is decoded with the charset from the header or the page's meta tag. `DOPPIO_ALLOW_PRIVATE_NETWORK=1` lifts only the address check.
+Every outbound request goes through one fetcher. It allows only http and https, without credentials in the address, and any port. It resolves the name once, refuses if any address is not public, connects to the address it checked, and repeats this for each of up to five redirects, which it follows itself. Not public means private, loopback, link-local, shared address space (100.64.0.0/10, which includes Tailscale), unique local, multicast, reserved, documentation addresses, and IPv6 addresses that embed an IPv4 address (mapped, compatible, 6to4, Teredo, NAT64). Conditional headers are not forwarded to another host. It caps the decompressed size (5 MB for pages and feeds, 10 MB for images, 50 MB for a PDF or an EPUB behind a saved address) and the total time (20 seconds, or 60 for a saved address), sends no cookies, ignores proxy variables, and sends browser-like headers, because many publishers answer 403 to unknown agents. Page text is decoded with the charset from the header or the page's meta tag. `DOPPIO_ALLOW_PRIVATE_NETWORK=1` lifts only the address check.
 
 The guard does not cover devices at home that have public IPv6 addresses, because those addresses count as public.
 
@@ -161,6 +172,9 @@ All paths are under `/api/v1`. Times are integer milliseconds since the Unix epo
 | `PUT /documents/{id}` | Save a URL, with optional `html` the client already has |
 | `GET`, `PATCH`, `DELETE /documents/{id}` | One document |
 | `GET /documents/{id}/content` | Sanitized HTML and its `content_id` |
+| `PUT /documents/{id}/file` | Save a PDF or an EPUB of at most 100 MB. The body is the file |
+| `GET /documents/{id}/file` | The file as it was saved |
+| `GET /documents/{id}/pages` | The pages of a PDF, and where its text is on them |
 | `POST /documents/{id}/refetch` | Try extraction again |
 | `POST /documents/seen` | Mark up to 1000 ids seen, or unseen with `seen: false` |
 | `GET /highlights` | List, newest first, with filters |
@@ -171,7 +185,7 @@ All paths are under `/api/v1`. Times are integer milliseconds since the Unix epo
 | `POST /subscriptions/{id}/refresh` | Poll now |
 | `GET /opml`, `POST /opml` | Export, import |
 | `GET /search` | Full text over documents and highlights |
-| `GET /images/{signature}/{url}` | Image proxy |
+| `GET /images/{signature}/{url}` | Image proxy, and pictures out of files |
 
 ## Assistants
 
@@ -224,4 +238,4 @@ Checked by `scripts/bench.sh` against 50,000 documents and 20,000 highlights.
 
 ## Not in the first version
 
-Kindle sync, email newsletters, daily review, and PDF and EPUB. The model already has room for them: newsletters are a new row in `document_sources`.
+Kindle sync, email newsletters and daily review. The model already has room for them: newsletters are a new row in `document_sources`.

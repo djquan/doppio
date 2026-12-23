@@ -2,12 +2,14 @@
 
 use std::time::Duration;
 
+use percent_encoding::percent_decode_str;
 use url::Url;
 
-use super::Work;
+use super::{FileFailure, Work};
 use crate::api::types::Millis;
 use crate::extract::PageAnswer;
-use crate::fetch::{Conditional, Kind, host_of};
+use crate::fetch::{Conditional, Fetched, Kind, host_of};
+use crate::files::{FileKind, KeptFile, original_at};
 use crate::store::{self, PageJob, PageOutcome};
 use doppio_ingest::charset::decode_text;
 
@@ -16,6 +18,13 @@ fn is_readable_type(content_type: Option<&str>) -> bool {
         let kind = kind.to_ascii_lowercase();
         kind.starts_with("text/") || kind.contains("html") || kind.contains("xml")
     })
+}
+
+/// What the last part of an address calls a file.
+fn name_in(url: &Url) -> Option<String> {
+    let last = url.path_segments()?.next_back()?;
+    let name = percent_decode_str(last).decode_utf8().ok()?;
+    (!name.is_empty()).then(|| name.into_owned())
 }
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -32,7 +41,7 @@ impl Work {
                 None => return false,
                 Some(_places) => {
                     match tokio::time::timeout(
-                        self.tuning().poll_timeout,
+                        self.tuning().page_timeout,
                         self.page_outcome(&job, &url, now),
                     )
                     .await
@@ -61,11 +70,14 @@ impl Work {
     }
 
     async fn page_outcome(&self, job: &PageJob, url: &Url, now: Millis) -> PageOutcome {
-        let fetched = match self
-            .fetcher()
-            .get(url, Kind::Page, Conditional::default())
-            .await
-        {
+        if let Some(hash) = original_at(url.as_str()) {
+            return self.stored_outcome(job, hash, now).await;
+        }
+        let kind = match job.document_id {
+            Some(_) => Kind::Saved,
+            None => Kind::Page,
+        };
+        let fetched = match self.fetcher().get(url, kind, Conditional::default()).await {
             Ok(fetched) => fetched,
             Err(err) => return self.retry_or_fail(job, None, err.is_transient(), now),
         };
@@ -76,6 +88,9 @@ impl Work {
             }
             _ => return self.retry_or_fail(job, None, false, now),
         }
+        if kind == Kind::Saved && FileKind::of(&fetched.body).is_some() {
+            return self.fetched_file(job, &fetched, now).await;
+        }
         if !is_readable_type(fetched.content_type.as_deref()) {
             return self.retry_or_fail(job, None, false, now);
         }
@@ -84,6 +99,63 @@ impl Work {
             PageAnswer::Article(body) => PageOutcome::Fetched(body),
             PageAnswer::NoArticle => self.retry_or_fail(job, None, false, now),
             PageAnswer::NoAnswer => self.retry_or_fail(job, None, true, now),
+        }
+    }
+
+    /// The address leads to a PDF or an EPUB.
+    async fn fetched_file(&self, job: &PageJob, fetched: &Fetched, now: Millis) -> PageOutcome {
+        let kept = async {
+            let mut incoming = self.files().incoming().await?;
+            incoming.write(&fetched.body).await?;
+            self.files().keep(incoming).await
+        };
+        match kept.await {
+            Ok(Some(file)) => {
+                self.file_outcome(job, file, name_in(&fetched.url), now)
+                    .await
+            }
+            Ok(None) => self.retry_or_fail(job, None, false, now),
+            Err(err) => {
+                tracing::error!(%err, "a fetched file could not be stored");
+                self.retry_or_fail(job, None, true, now)
+            }
+        }
+    }
+
+    /// Reads again the file that a document was read from.
+    async fn stored_outcome(&self, job: &PageJob, hash: &str, now: Millis) -> PageOutcome {
+        let Some(document) = job.document_id else {
+            return self.retry_or_fail(job, None, false, now);
+        };
+        let wanted = hash.to_owned();
+        let found = self
+            .0
+            .store
+            .read(move |conn| store::file_of(conn, document))
+            .await;
+        match found {
+            Ok(Some((file, name))) if file.sha256 == wanted => {
+                self.file_outcome(job, file, name, now).await
+            }
+            Ok(_) => self.retry_or_fail(job, None, false, now),
+            Err(_) => self.retry_or_fail(job, None, true, now),
+        }
+    }
+
+    async fn file_outcome(
+        &self,
+        job: &PageJob,
+        file: KeptFile,
+        name: Option<String>,
+        now: Millis,
+    ) -> PageOutcome {
+        match self.read_file(file, name).await {
+            Ok(file) => PageOutcome::File(Box::new(file)),
+            Err(FileFailure::Problem(problem)) => {
+                tracing::info!(?problem, "a file could not be read");
+                self.retry_or_fail(job, None, false, now)
+            }
+            Err(FileFailure::NoAnswer) => self.retry_or_fail(job, None, true, now),
         }
     }
 

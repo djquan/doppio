@@ -4,6 +4,7 @@ mod accounts;
 mod crash;
 mod documents;
 mod fetch;
+mod files;
 mod fixtures;
 mod highlights;
 mod isolation;

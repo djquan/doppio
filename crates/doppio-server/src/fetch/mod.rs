@@ -19,6 +19,7 @@ use reqwest::header::{
 };
 use url::{Host, Url};
 
+use crate::files::FileKind;
 pub use address::is_public;
 pub use normalize::{normalize_url, origin_of, page_url};
 
@@ -33,6 +34,9 @@ pub struct FetchLimits {
     /// Decompressed size of a page or a feed.
     pub page_bytes: usize,
     pub image_bytes: usize,
+    /// A PDF or an EPUB behind a saved address, and the time to fetch it.
+    pub file_bytes: usize,
+    pub file_timeout: Duration,
     /// Everything, from the first connection to the last byte.
     pub timeout: Duration,
     pub max_redirects: usize,
@@ -43,6 +47,8 @@ impl Default for FetchLimits {
         Self {
             page_bytes: 5 * 1024 * 1024,
             image_bytes: 10 * 1024 * 1024,
+            file_bytes: 50 * 1024 * 1024,
+            file_timeout: Duration::from_secs(60),
             timeout: Duration::from_secs(20),
             max_redirects: 5,
         }
@@ -75,6 +81,8 @@ impl AddressPolicy {
 pub enum Kind {
     /// A page or a feed.
     Page,
+    /// What a person saved. It may be a file, and then it may be larger.
+    Saved,
     Image,
 }
 
@@ -230,7 +238,11 @@ impl Fetcher {
         kind: Kind,
         conditional: Conditional<'_>,
     ) -> Result<Fetched, FetchError> {
-        tokio::time::timeout(self.limits.timeout, self.get_inner(url, kind, conditional))
+        let time = match kind {
+            Kind::Page | Kind::Image => self.limits.timeout,
+            Kind::Saved => self.limits.file_timeout,
+        };
+        tokio::time::timeout(time, self.get_inner(url, kind, conditional))
             .await
             .map_err(|_| FetchError::Timeout)?
     }
@@ -262,11 +274,15 @@ impl Fetcher {
         conditional: Conditional<'_>,
     ) -> Result<Fetched, FetchError> {
         let cap = match kind {
-            Kind::Page => self.limits.page_bytes,
-            Kind::Image => self.limits.image_bytes,
+            Kind::Page => Cap::one(self.limits.page_bytes),
+            Kind::Image => Cap::one(self.limits.image_bytes),
+            Kind::Saved => Cap {
+                other: self.limits.page_bytes,
+                file: self.limits.file_bytes,
+            },
         };
         let accept = match kind {
-            Kind::Page => ACCEPT_PAGE,
+            Kind::Page | Kind::Saved => ACCEPT_PAGE,
             Kind::Image => ACCEPT_IMAGE,
         };
         let origin = origin_of(url);
@@ -305,11 +321,34 @@ impl Fetcher {
     }
 }
 
+/// The most bytes to read, for a PDF or an EPUB and for anything else.
+#[derive(Clone, Copy)]
+struct Cap {
+    other: usize,
+    file: usize,
+}
+
+impl Cap {
+    fn one(bytes: usize) -> Self {
+        Self {
+            other: bytes,
+            file: bytes,
+        }
+    }
+
+    fn for_body(self, start: &[u8]) -> usize {
+        match FileKind::of(start) {
+            Some(_) => self.file,
+            None => self.other,
+        }
+    }
+}
+
 async fn finish(
     response: reqwest::Response,
     url: Url,
     moved_to: Option<Url>,
-    cap: usize,
+    cap: Cap,
 ) -> Result<Fetched, FetchError> {
     let status = response.status().as_u16();
     let headers = response.headers().clone();
@@ -337,17 +376,17 @@ async fn finish(
     if plain
         && response
             .content_length()
-            .is_some_and(|length| length > cap as u64)
+            .is_some_and(|length| length > cap.file as u64)
     {
         return Err(FetchError::TooLarge);
     }
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|err| classify_body(err, plain))?;
-        if fetched.body.len() + chunk.len() > cap {
+        fetched.body.extend_from_slice(&chunk);
+        if fetched.body.len() > cap.for_body(&fetched.body) {
             return Err(FetchError::TooLarge);
         }
-        fetched.body.extend_from_slice(&chunk);
     }
     Ok(fetched)
 }

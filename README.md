@@ -110,6 +110,7 @@ DOPPIO_WEB_DIR=web/dist DOPPIO_DATA_DIR=data target/debug/doppio serve
 | Server | `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` |
 | Web logic and types | `npm --prefix web test`, `npm --prefix web run check` |
 | The app in a browser, against the real server | `cargo build --examples --bins`, `npm --prefix web run build`, `npm --prefix web run e2e` |
+| The Android app | See [android/README.md](android/README.md) |
 | Speed, against the budgets | `scripts/bench.sh` |
 | The container image | `scripts/test-image.sh` |
 

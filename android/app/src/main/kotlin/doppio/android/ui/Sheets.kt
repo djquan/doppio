@@ -15,12 +15,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.InputChip
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -51,6 +53,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import doppio.android.DoppioApp
 import doppio.android.api.Location
@@ -323,7 +326,7 @@ fun <T> Choices(options: List<T>, value: T, label: (T) -> String, modifier: Modi
     SingleChoiceSegmentedButtonRow(modifier) {
         options.forEachIndexed { at, option ->
             SegmentedButton(option == value, { onPick(option) }, SegmentedButtonDefaults.itemShape(at, options.size), contentPadding = PaddingValues(horizontal = 6.dp), icon = {}) {
-                Text(label(option), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(label(option), maxLines = 1, autoSize = TextAutoSize.StepBased(10.sp, LocalTextStyle.current.fontSize))
             }
         }
     }

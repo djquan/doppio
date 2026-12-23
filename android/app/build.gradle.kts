@@ -24,6 +24,16 @@ android {
     // What the server and the web app are tested with too, so all three count text the same way.
     sourceSets.getByName("androidTest").assets.directories.add("../../crates/doppio-ingest/tests/fixtures/bodies")
 
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            // The key of this machine, so the app can be installed. A store would need one of its own.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

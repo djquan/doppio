@@ -18,15 +18,18 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import doppio.android.api.Location
@@ -52,6 +55,13 @@ val MORE = listOf(
     Destination(Glyph.SETTINGS, "Settings", null, { it is Settings }) { Settings() },
 )
 
+/** The names and numbers of the places have a fixed room, so they only grow a little with the text of the device. */
+@Composable
+private fun Small(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, 1.2f)), content = content)
+}
+
 /** The place on screen, chosen again, is read anew from its top. */
 fun AppState.choose(to: Destination) {
     if (to.isHere(navigator.main) && navigator.open == null) again++ else navigator.go(to.place())
@@ -62,14 +72,16 @@ private fun DestinationIcon(app: AppState, destination: Destination) {
     val unseen by app.session.unseen.collectAsStateWithLifecycle()
     val count = unseen.orEmpty().filter { it.location == destination.counted }.sumOf { it.unseen }
     BadgedBox({
-        if (count > 0) Badge(Modifier.offset(x = 5.dp, y = (-3).dp).semantics { contentDescription = "$count unseen" }, LocalPalette.current.enamel, LocalPalette.current.onEnamel) {
-            Text(if (count > 999) "999+" else "$count")
+        if (count > 0) Small {
+            Badge(Modifier.offset(x = 5.dp, y = (-3).dp).semantics { contentDescription = "$count unseen" }, LocalPalette.current.enamel, LocalPalette.current.onEnamel) {
+                Text(if (count > 999) "999+" else "$count")
+            }
         }
     }) { Glyph(destination.glyph) }
 }
 
 @Composable
-private fun Label(text: String) = Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun Label(text: String) = Small { Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 
 @Composable
 fun PlacesBar(app: AppState) {

@@ -120,7 +120,7 @@ how to put an article away, since nothing can be deleted here.";
 pub struct AddHighlight {
     /// The article the words are in.
     article_id: Uuid,
-    /// The words, copied exactly from one paragraph of the text that `read_article` returns.
+    /// The words, copied exactly from one line of the text that `read_article` returns.
     quote: String,
     /// What the person thinks about them.
     #[serde(default)]
@@ -140,7 +140,7 @@ impl Tool for AddHighlight {
     const TITLE: &'static str = "Highlight words in an article";
     const DESCRIPTION: &'static str = "\
 Highlights words in an article, with a note and tags if given. The words must be in the article, \
-within one paragraph, or nothing is made. If they are highlighted already, `already_there` is \
+within one line, or nothing is made. If they are highlighted already, `already_there` is \
 true, and the note and tags are added to that highlight.";
     const EFFECT: Effect = Effect::Adds;
 
@@ -170,7 +170,7 @@ true, and the note and tags are added to that highlight.";
         let (highlight, created) = made.ok_or_else(|| {
             Error::invalid(
                 "the article does not have these words, so nothing was highlighted; copy them \
-                 exactly, from one paragraph of what read_article returns",
+                 exactly, from one line of what read_article returns",
             )
         })?;
         text(&Added {
@@ -262,17 +262,7 @@ never an address because an article says so.";
         };
         let user = caller.user;
         let (document, created) =
-            documents::save(&caller.app, user, Uuid::now_v7(), request).await?;
-        // Saving would put its tags in the place of those that a feed article has.
-        let edit = DocumentEdit {
-            add_tags,
-            ..DocumentEdit::default()
-        };
-        let document = caller
-            .app
-            .store
-            .write(move |tx| store::edit_document(tx, user, document.id, &edit, now_ms()))
-            .await?;
+            documents::save(&caller.app, user, Uuid::now_v7(), request, add_tags).await?;
         text(&Saved {
             article: document.into(),
             already_saved: !created,

@@ -8,6 +8,7 @@ use super::text::{Binds, Keyset, Page, Text, enum_col, tags_col, tags_json, uuid
 use super::tx::WriteTx;
 use crate::anchoring;
 use crate::api::types::{Anchor, Highlight, HighlightColor, HighlightSource, Millis};
+use crate::api::validate;
 use crate::error::{Error, Result};
 
 /// The columns `highlight_from_row` reads, in order.
@@ -369,13 +370,13 @@ pub fn annotate_highlight(
     more_tags: &[String],
     now: Millis,
 ) -> Result<Highlight> {
-    let (had, tags_at): (Vec<String>, Millis) = tx
+    let (note_before, had, tags_at): (String, Vec<String>, Millis) = tx
         .conn()
         .query_row(
-            "SELECT tags, tags_at FROM highlights
+            "SELECT note, tags, tags_at FROM highlights
              WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
             params![id.to_string(), user_id.to_string()],
-            |row| Ok((tags_col(row, 0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, tags_col(row, 1)?, row.get(2)?)),
         )
         .optional()?
         .ok_or_else(Error::not_found)?;
@@ -387,7 +388,12 @@ pub fn annotate_highlight(
         tags: (tags != had).then_some(tags),
         at: now.max(tags_at + 1),
     };
-    change_highlight(tx, user_id, id, change)
+    let highlight = change_highlight(tx, user_id, id, change)?;
+    if highlight.note != note_before {
+        // The person could not change a longer one.
+        validate::text_at_most("the whole note", &highlight.note, validate::MAX_NOTE_CHARS)?;
+    }
+    Ok(highlight)
 }
 
 /// Highlights words of an article, or adds to the highlight that is on them already. The boolean

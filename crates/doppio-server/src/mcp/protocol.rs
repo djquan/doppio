@@ -204,7 +204,12 @@ pub fn read(headers: &HeaderMap, body: &[u8]) -> Result<Message, Refusal> {
         }
     };
     let id = match message.remove("id") {
-        None => return Ok(Message::Notification),
+        None => {
+            return match header(headers, VERSION_HEADER) {
+                Some(asked) if !VERSIONS.contains(&asked) => Err(Refusal::unsupported(asked)),
+                _ => Ok(Message::Notification),
+            };
+        }
         Some(id) if id.is_string() || id.is_i64() || id.is_u64() => id,
         Some(_) => {
             return Err(Refusal::new(

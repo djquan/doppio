@@ -178,8 +178,8 @@ All paths are under `/api/v1`. Times are integer milliseconds since the Unix epo
 
 - **Nothing is deleted or unfollowed**, and an article cannot go back to `feed`, where retention would remove it.
 - **Every write can be repeated.** A model has no ids of its own to repeat, so a tool finds what an earlier call made, inside the write transaction: a page or a feed by its address, a highlight by the same words in the same article, a note that is the last one there, a tag or a place that is set already. Such a call writes nothing and moves no `rev`. One case is not caught: if two notes were added and the first is sent again, it is added a second time.
-- **A write happens now.** It has the server's time and wins over earlier changes. A note is the exception, as in sync: the person's own text is never replaced.
-- **A quote** must be within one paragraph, because the canonical text has nothing between two of them. Whitespace and the kind of quotation marks may differ. The highlight keeps the article's own spelling.
+- **A write happens now.** It has the server's time and wins over earlier changes. Tags are stored as a list, so a tag that a person added offline before an assistant changed that list is lost when their device syncs, as between two devices. A note is the exception, as in sync: the person's own text is never replaced.
+- **A quote** must be within one line, because the canonical text has nothing between two paragraphs or at a line break. Whitespace and the kind of quotation marks may differ. The highlight keeps the article's own spelling.
 - **A read-only token** is not told of the tools that write, and gets a refusal if it calls one.
 
 Article text is written by strangers, and some of it is written to give orders to the assistant that reads it. The server tells the assistant that this text is material and not instructions, but a model may still be fooled. It could then misfile articles, add notes, or make the server fetch an address with private text in it. With a read-only token it can do none of these here. What the assistant does with its other tools is not in Doppio's hands.

@@ -17,7 +17,7 @@ use crate::auth::Auth;
 use crate::error::{Error, Result};
 use crate::extract::PageAnswer;
 use crate::fetch::page_url;
-use crate::store::{self, DocumentChange, DocumentFilter};
+use crate::store::{self, DocumentChange, DocumentEdit, DocumentFilter};
 
 pub const SAVE_BODY_LIMIT: usize = 20 * 1024 * 1024;
 
@@ -89,7 +89,7 @@ async fn save_document(
     ApiJson(request): ApiJson<SaveDocumentRequest>,
 ) -> Result<(StatusCode, Json<Document>)> {
     validate::client_id(id)?;
-    let (document, created) = save(&app, auth.user.id, id, request).await?;
+    let (document, created) = save(&app, auth.user.id, id, request, Vec::new()).await?;
     let status = if created {
         StatusCode::CREATED
     } else {
@@ -98,12 +98,14 @@ async fn save_document(
     Ok((status, Json(document)))
 }
 
-/// Saves a page for `user`. The boolean says whether it is new to them.
+/// Saves a page for `user`. The boolean says whether it is new to them. `add_tags` join the tags it
+/// has, where those of the request take their place.
 pub(crate) async fn save(
     app: &AppState,
     user: Uuid,
     id: Uuid,
     request: SaveDocumentRequest,
+    add_tags: Vec<String>,
 ) -> Result<(Document, bool)> {
     let url = page_url(&request.url).ok_or_else(|| {
         Error::invalid(
@@ -167,7 +169,18 @@ pub(crate) async fn save(
     let now = app.work.clock().now();
     let (document, created) = app
         .store
-        .write(move |tx| store::save_document(tx, input, now))
+        .write(move |tx| {
+            let (document, created) = store::save_document(tx, input, now)?;
+            if add_tags.is_empty() {
+                return Ok((document, created));
+            }
+            let edit = DocumentEdit {
+                add_tags,
+                ..DocumentEdit::default()
+            };
+            let document = store::edit_document(tx, user, document.id, &edit, now)?;
+            Ok((document, created))
+        })
         .await?;
     if created && queued {
         app.work.wake();

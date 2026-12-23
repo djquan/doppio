@@ -21,10 +21,11 @@ pub fn router(dir: &Path) -> Router {
 }
 
 /// A path that is not a file is a screen of the app, so it gets `index.html`, unless it looks
-/// like a file (a missing script must not come back as HTML) or belongs to the API.
+/// like a file (a missing script must not come back as HTML), belongs to the API, or is where other
+/// programs ask what this server offers.
 async fn serve(request: Request, next: Next) -> Response {
     let path = request.uri().path().to_owned();
-    if path == "/api" || path.starts_with("/api/") {
+    if path == "/api" || path.starts_with("/api/") || path.starts_with("/.well-known/") {
         return Error::not_found().into_response();
     }
     let looks_like_file = path

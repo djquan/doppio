@@ -119,9 +119,15 @@ async fn a_missing_file_is_a_404_not_the_app_and_a_missing_asset_is_never_cached
 }
 
 #[tokio::test]
-async fn an_unknown_api_path_is_a_json_404_and_never_the_app() {
+async fn a_path_for_programs_is_a_json_404_and_never_the_app() {
     let site = site().await;
-    for path in ["/api/v1/nothing", "/api/other", "/api"] {
+    for path in [
+        "/api/v1/nothing",
+        "/api/other",
+        "/api",
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-protected-resource/mcp",
+    ] {
         let response = get(&site, path).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
         let body: serde_json::Value = response.json().await.unwrap();

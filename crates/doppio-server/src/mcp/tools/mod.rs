@@ -21,6 +21,9 @@ const MAX_RESULT_BYTES: usize = 40_000;
 /// Room for what a result has besides its rows.
 const ENVELOPE_BYTES: usize = 500;
 
+/// What is wrong with the arguments repeats them, whatever their length.
+const MISTAKE_CHARS: usize = 500;
+
 /// Whose library a call is about.
 pub struct Caller {
     pub app: AppState,
@@ -74,8 +77,10 @@ impl Entry {
             },
             run: |caller, arguments| {
                 Box::pin(async move {
-                    let tool: T = serde_json::from_value(arguments)
-                        .map_err(|err| Error::invalid(format!("the arguments are wrong: {err}")))?;
+                    let tool: T = serde_json::from_value(arguments).map_err(|err| {
+                        let what = cut(&err.to_string(), MISTAKE_CHARS);
+                        Error::invalid(format!("the arguments are wrong: {what}"))
+                    })?;
                     tool.run(caller).await
                 })
             },

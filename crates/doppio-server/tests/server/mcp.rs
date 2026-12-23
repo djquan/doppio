@@ -219,6 +219,8 @@ async fn a_client_of_the_older_generation_shakes_hands_and_then_uses_the_tools()
         assert!(body["result"].get("resultType").is_none());
 
         let done = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+        let unknown = post(Some("1999-01-01"), done.clone());
+        assert_eq!(answer(unknown).await.0, StatusCode::BAD_REQUEST);
         let response = post(Some(version), done).send().await.unwrap();
         assert_eq!(response.status(), StatusCode::ACCEPTED);
         assert!(response.headers().get("mcp-session-id").is_none());
@@ -683,6 +685,28 @@ async fn every_feed_is_listed_with_what_is_wrong_with_it() {
     assert_eq!(broken[0]["problem"], "gone");
 }
 
+#[tokio::test]
+async fn a_result_stays_within_its_limit_whatever_is_in_it() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let assistant = Assistant::of(&server, &alice);
+    let article = Uuid::now_v7();
+    let tags: Vec<String> = (0..50)
+        .map(|n| format!("{n:02}{}", "\u{1f600}".repeat(62)))
+        .collect();
+    let page = json!({"url": format!("https://a.test/{}", "x".repeat(1_980)), "tags": tags,
+        "title": "\"".repeat(300), "html": article_page("Quotes", "words"), "at": now_ms()});
+    alice.put(&format!("/documents/{article}"), &page).await;
+    replace_body(&server, article, &format!("<p>{}</p>", "\"".repeat(60_000)));
+    let read = json!({"article_id": article});
+    let read = assistant.call("read_article", read).await;
+    assert_eq!(read["tags"].as_array().unwrap().len(), 50);
+    assert!(text_of(&read, "text").len() > 5_000);
+    let odd = json!({"location": "x".repeat(900_000)});
+    let told = assistant.refusal("list_articles", odd).await;
+    assert!(told.contains("more characters"), "{}", told.len());
+}
+
 // Changing
 
 #[tokio::test]
@@ -748,6 +772,23 @@ async fn saving_what_is_in_the_library_keeps_its_text_its_place_and_its_tags() {
     }
     let after = alice.get(&format!("/documents/{mine}/content")).await.json;
     assert_eq!(before, after);
+}
+
+#[tokio::test]
+async fn a_save_whose_tags_are_refused_saves_nothing() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let assistant = Assistant::of(&server, &alice);
+    let feed = follow_feed(&server.store(), alice.id, "https://a.test/f", "A").await;
+    let news = arrived(&server, &alice, &feed, "News").await;
+    let full: Vec<String> = (0..49).map(|n| format!("tag{n:02}")).collect();
+    changed(&alice, news, json!({"tags": full})).await;
+    let path = format!("/documents/{news}");
+    let before = alice.get(&path).await.json;
+    let asked = json!({"url": before["url"], "tags": ["x", "y"]});
+    let told = assistant.refusal("save_article", asked).await;
+    assert!(told.contains("at most 50 tags"), "{told}");
+    assert_eq!(before, alice.get(&path).await.json, "it stayed in the feed");
 }
 
 #[tokio::test]
@@ -991,6 +1032,44 @@ async fn what_an_assistant_adds_to_a_highlight_goes_below_what_the_person_wrote(
     let stored = alice.get("/highlights").await.json;
     assert_eq!(stored["highlights"].as_array().unwrap().len(), 1);
     assert_eq!(stored["highlights"][0]["color"], "blue");
+}
+
+#[tokio::test]
+async fn an_assistant_cannot_make_a_note_too_long_for_its_owner_to_change() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let assistant = Assistant::of(&server, &alice);
+    let article = saved(&server, &alice, "Grinders", "Grind finer.").await;
+    let made = json!({"article_id": article, "quote": "Grind finer.", "note": "a".repeat(15_000)});
+    let id = assistant.call("add_highlight", made).await["highlight_id"].clone();
+    let before = revision(&alice).await;
+    let more = json!({"highlight_id": id, "add_note": "b".repeat(15_000), "add_tags": ["x"]});
+    let told = assistant.refusal("annotate_highlight", more).await;
+    assert!(told.contains("at most 20000 characters"), "{told}");
+    assert_eq!(before, revision(&alice).await, "not even the tag was added");
+    let tag = json!({"highlight_id": id, "add_tags": ["x"]});
+    let tagged = assistant.call("annotate_highlight", tag).await;
+    assert_eq!(tagged["tags"], json!(["x"]));
+}
+
+#[tokio::test]
+async fn words_on_both_sides_of_a_line_break_are_refused_and_told_why() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let assistant = Assistant::of(&server, &alice);
+    let article = Uuid::now_v7();
+    let page = json!({"url": "https://a.test/poem", "at": now_ms(),
+        "html": article_page("Poem", "roses are red<br>violets are blue")});
+    alice.put(&format!("/documents/{article}"), &page).await;
+    let read = json!({"article_id": article});
+    let read = assistant.call("read_article", read).await;
+    assert!(text_of(&read, "text").contains("red\nviolets"), "{read}");
+    let quote = |quote: &str| json!({"article_id": article, "quote": quote});
+    let told = assistant
+        .refusal("add_highlight", quote("are red\nviolets"))
+        .await;
+    assert!(told.contains("from one line"), "{told}");
+    assistant.call("add_highlight", quote("violets are")).await;
 }
 
 /// Arguments for each tool that writes, in the library of `repeatable_library`.

@@ -9,7 +9,28 @@
         android:name=".DoppioApp"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction"
+        android:icon="@mipmap/ic_launcher"
         android:label="Doppio"
         android:networkSecurityConfig="@xml/network_security"
-        android:supportsRtl="false" />
+        android:supportsRtl="false"
+        android:theme="@style/Doppio">
+
+        <!-- Compose and the article page follow every change of size by themselves, so folding never starts the activity anew. -->
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale|uiMode|keyboard|keyboardHidden|navigation|touchscreen"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+    </application>
 </manifest>

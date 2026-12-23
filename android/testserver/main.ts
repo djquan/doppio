@@ -10,6 +10,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { Doppio, type Way } from './doppio.ts';
+import { seed } from './seed.ts';
 import { startSite } from './site.ts';
 
 const CONTROL = 8099;
@@ -26,6 +27,7 @@ const actions: Record<string, (server: Doppio, body: string) => unknown> = {
   backup: (server) => server.backUp(),
   restore: (server) => server.restore(),
   sql: (server, body) => server.sql(body),
+  seed: (server) => seed(server, site),
   requests: (server) => server.requests,
   close: (server) => (servers.delete(new URL(server.url).port), server.close()),
 };

@@ -1,0 +1,221 @@
+package doppio.android
+
+import android.webkit.WebView
+import androidx.activity.ComponentActivity
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import doppio.android.api.Anchor
+import doppio.android.api.Ink
+import doppio.android.api.WireJson
+import doppio.android.session.Session
+import doppio.android.sync.Body
+import doppio.android.ui.Line
+import doppio.android.ui.Look
+import doppio.android.ui.Page
+import doppio.android.ui.PageBody
+import doppio.android.ui.PageEvent
+import doppio.android.ui.PageMark
+import doppio.android.ui.PageState
+import doppio.android.ui.Picked
+import doppio.android.ui.Start
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.random.Random
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+
+/** The article page in the WebView of the device, with the bodies the server is tested with. */
+class PageTest {
+    @get:Rule val server = TestServer()
+    private lateinit var scenario: ActivityScenario<ComponentActivity>
+    private lateinit var session: Session
+    private lateinit var page: Page
+    /** What the newest page said. An older one may still have something to say. */
+    private var heard = CopyOnWriteArrayList<PageEvent>()
+    private val fixtures = InstrumentationRegistry.getInstrumentation().context.assets
+
+    @Before fun open() {
+        session = runBlocking { server.admin().session() }
+        scenario = ActivityScenario.launch(ComponentActivity::class.java)
+    }
+
+    @After fun close() = scenario.close()
+
+    private fun fixture(name: String) = fixtures.open(name).use { it.readBytes().decodeToString() }
+
+    private inline fun <reified T : PageEvent> last() = heard.filterIsInstance<T>().lastOrNull()
+
+    private fun load() {
+        val said = CopyOnWriteArrayList<PageEvent>()
+        heard = said
+        scenario.onActivity {
+            page = Page(it, session.images, browse = {}, gone = {}) { event -> said += event }
+            it.setContentView(page)
+        }
+        until("the page is ready") { last<PageEvent.Ready>() != null }
+    }
+
+    private fun show(html: String, marks: List<PageMark> = emptyList(), start: Start = Start(), contentId: Long = 1, top: Float = 0f) = scenario.onActivity {
+        val state = PageState(
+            title = "Title", byline = emptyList(), feed = null, tags = emptyList(), notice = null, body = PageBody("d", contentId), highlights = marks,
+            next = null, archivable = false, look = Look("light", "m", "m", 1f, top, 0f), start = start,
+        )
+        page.show(state, Body.Ready(contentId, html))
+    }
+
+    private fun begin(html: String, marks: List<PageMark> = emptyList(), start: Start = Start(), contentId: Long = 1) {
+        load()
+        show(html, marks, start, contentId)
+        until("the text is there") { last<PageEvent.Started>() != null }
+    }
+
+    private fun select(from: Int, to: Int, quote: String): Picked {
+        page.ask(
+            """(() => {
+                const walk = document.createTreeWalker(document.getElementById('body'), NodeFilter.SHOW_TEXT);
+                const range = document.createRange();
+                let at = 0, begun = false;
+                while (walk.nextNode()) {
+                    const next = at + walk.currentNode.data.length;
+                    if (!begun && $from < next) { range.setStart(walk.currentNode, $from - at); begun = true; }
+                    if (begun && $to <= next) { range.setEnd(walk.currentNode, $to - at); break; }
+                    at = next;
+                }
+                getSelection().removeAllRanges();
+                getSelection().addRange(range);
+            })()""",
+        )
+        until("$from to $to is selected: $quote") { last<PageEvent.Selection>()?.picked?.quote?.trim() == quote }
+        return last<PageEvent.Selection>()!!.picked!!
+    }
+
+    private val text get() = page.string("document.getElementById('body').textContent")
+    private fun marked(id: String) = page.string("[...document.querySelectorAll('mark[data-hid=\"$id\"]')].map(m => m.textContent).join('')")
+
+    @Test fun countsTextAsTheServerDoes() {
+        val names = fixtures.list("")!!.filter { it.endsWith(".html") }
+        assertTrue("the fixtures are there", names.size >= 14)
+        for (name in names) {
+            val expected = fixture(name.replace(".html", ".txt"))
+            begin(fixture(name))
+            assertEquals(name, expected, text)
+        }
+    }
+
+    @Test fun aSelectionBecomesTheSameTextAgainInEveryBody() {
+        val random = Random(8)
+        for (name in fixtures.list("")!!.filter { it.endsWith(".html") }) {
+            val expected = fixture(name.replace(".html", ".txt"))
+            if (expected.isBlank()) continue
+            begin(fixture(name))
+            repeat(6) { round ->
+                val from = whole(expected, random.nextInt(expected.length))
+                val to = whole(expected, random.nextInt(from, expected.length) + 1)
+                if (expected.substring(from, to).isBlank()) return@repeat
+                val told = "$name $from to $to: ${expected.substring(from, to)}"
+                val picked = select(from, to, expected.substring(from, to).trim())
+                val anchor = picked.anchor
+                assertEquals(told, expected.substring(anchor.start, anchor.end), picked.quote)
+                show(fixture(name), listOf(PageMark("m$round", picked.quote, anchor, Ink.BLUE)))
+                until("$told is marked") { marked("m$round") == picked.quote }
+                assertEquals("$told, and the text is the same", expected, text)
+            }
+        }
+    }
+
+    /** Never cut a pair of surrogates, as no person can. */
+    private fun whole(text: String, at: Int) = if (at in 1 until text.length && text[at].isLowSurrogate()) at + 1 else at
+
+    @Test fun findsAHighlightAgainInANewerTextAndTellsWhatIsLost() {
+        val marks = listOf(
+            PageMark("moved", "two spouts", Anchor(1, 0, 10, "", " and"), Ink.PINK),
+            PageMark("lost", "three spouts", Anchor(1, 20, 32, "", ""), Ink.PINK),
+        )
+        begin("<p>One basket, <em>two</em> spouts and a cup.</p>", marks, contentId = 2)
+        assertEquals("two spouts", marked("moved"))
+        assertEquals(setOf("lost"), last<PageEvent.Unplaced>()!!.ids)
+    }
+
+    @Test fun quickChangesNeverLoseAMark() {
+        load()
+        val html = "<p>One basket, two spouts and a cup.</p>"
+        val mark = PageMark("m", "two spouts", Anchor(1, 12, 22, "", ""), Ink.GREEN)
+        repeat(20) { show(html, if (it < 10) emptyList() else listOf(mark), top = it.toFloat()) }
+        until("the text is there") { last<PageEvent.Started>() != null }
+        Thread.sleep(300)
+        assertEquals("two spouts", marked("m"))
+    }
+
+    @Test fun startsAtTheLineAtTheHighlightOrAtTheProgress() {
+        val html = (1..80).joinToString("") { "<p>Paragraph $it of a long text that is here to have a place to keep in it.</p>" }
+        val text = (1..80).joinToString("") { "Paragraph $it of a long text that is here to have a place to keep in it." }
+        val at = text.indexOf("Paragraph 40 ")
+        begin(html, start = Start(line = Line(at, 0f)))
+        assertEquals("the line is a third down the screen", 0.0, topOf(39) - page.number("innerHeight") / 3, 3.0)
+
+        begin(html, listOf(PageMark("m", "Paragraph 60 ", Anchor(1, text.indexOf("Paragraph 60 "), text.indexOf("Paragraph 60 ") + 13, "", ""), Ink.BLUE)), Start(highlight = "m"))
+        assertTrue(topOf(59) in 0.0..page.number("innerHeight"))
+
+        begin(html, start = Start(progress = 0.5))
+        assertEquals(0.5, page.number("scrollY / (document.documentElement.scrollHeight - innerHeight)"), 0.02)
+    }
+
+    private fun topOf(paragraph: Int) = page.number("document.querySelectorAll('#body p')[$paragraph].getBoundingClientRect().top")
+
+    @Test fun keepsTheLineWhenItsWidthChanges() {
+        val html = (1..80).joinToString("") { "<p>Paragraph $it of a long text, with enough in it that it runs over more than a single line on any phone there is.</p>" }
+        begin(html, start = Start(progress = 0.4))
+        page.ask("scrollBy(0, 1)")
+        until("the line is known") { last<PageEvent.At>()?.line != null }
+        val line = last<PageEvent.At>()!!.line!!
+        val before = topAt(line.offset)
+        for (width in listOf(500, 1100, 700)) {
+            scenario.onActivity { page.layoutParams = page.layoutParams.apply { this.width = width } }
+            until("it is $width wide") { page.number("innerWidth * devicePixelRatio").toInt() in width - 3..width + 3 }
+            until("the line is back where it was") { kotlin.math.abs(topAt(line.offset) - before) < 3 }
+        }
+    }
+
+    private fun topAt(offset: Int) = page.number(
+        """(() => {
+            const walk = document.createTreeWalker(document.getElementById('body'), NodeFilter.SHOW_TEXT);
+            let left = $offset;
+            while (walk.nextNode()) {
+                if (left < walk.currentNode.data.length) {
+                    const range = document.createRange();
+                    range.setStart(walk.currentNode, left);
+                    range.setEnd(walk.currentNode, left + 1);
+                    return range.getBoundingClientRect().top;
+                }
+                left -= walk.currentNode.data.length;
+            }
+        })()""",
+    )
+
+    @Test fun reachesNothingButThisDevice() {
+        val outside = server.url
+        begin("""<p>Text</p><img src="$outside/api/v1/health"><img src="/api/v1/images/none/none.png">""")
+        page.ask("window.answered = 'waiting'; fetch('$outside/api/v1/health', { mode: 'no-cors' }).then(() => answered = 'yes', () => answered = 'no')")
+        until("the request ended") { page.string("answered") == "no" }
+        assertTrue(server.requests().toString(), server.requests().none { "health" in it })
+    }
+}
+
+private fun until(what: String, met: () -> Boolean) = runBlocking { eventually(what, 15) { met() } }
+
+private fun WebView.ask(script: String): String {
+    val answered = CountDownLatch(1)
+    var answer = ""
+    post { evaluateJavascript(script) { answer = it; answered.countDown() } }
+    check(answered.await(10, TimeUnit.SECONDS)) { "the page did not answer" }
+    return answer
+}
+
+fun WebView.string(script: String): String = WireJson.decodeFromString(ask(script))
+fun WebView.number(script: String): Double = ask(script).toDouble()

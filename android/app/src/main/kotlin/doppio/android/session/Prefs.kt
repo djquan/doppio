@@ -7,8 +7,8 @@ import doppio.android.api.Ink
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 
 enum class Theme(val label: String) { SYSTEM("Device"), LIGHT("Light"), DARK("Dark") }

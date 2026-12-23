@@ -1,0 +1,348 @@
+package doppio.android.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import doppio.android.DoppioApp
+import doppio.android.api.Location
+import doppio.android.api.WireJson
+import doppio.android.session.Action
+import doppio.android.session.LineLength
+import doppio.android.session.ListSpec
+import doppio.android.session.TextSize
+import doppio.android.session.Theme
+import doppio.android.text.Limit
+import doppio.android.text.PageAddress
+import doppio.android.text.foldersOf
+import doppio.android.text.name
+import doppio.android.text.pageAddress
+import doppio.android.text.plural
+import doppio.android.text.tooLong
+import java.util.Locale
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+
+/** What is open on top of a screen. */
+@Serializable
+sealed interface Sheet {
+    @Serializable data class Save(val url: String = "", val title: String? = null, val shared: Boolean = false) : Sheet
+    @Serializable data object More : Sheet
+    @Serializable data object PickFeed : Sheet
+    @Serializable data class EditFeed(val id: String) : Sheet
+    @Serializable data class EditHighlight(val id: String, val note: Boolean = false) : Sheet
+    @Serializable data class DocumentTags(val id: String) : Sheet
+    @Serializable data class Marks(val document: String, val unplaced: Set<String>) : Sheet
+    @Serializable data object Appearance : Sheet
+    @Serializable data object SignOut : Sheet
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Sheets(app: AppState) {
+    val open = app.sheet ?: return
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = open !is Sheet.PickFeed && open !is Sheet.Marks)
+    val scope = rememberCoroutineScope()
+    val close: () -> Unit = {
+        scope.launch { state.hide() }.invokeOnCompletion { if (app.sheet == open) app.sheet = null }
+    }
+    ModalBottomSheet({ app.sheet = null }, sheetState = state, containerColor = MaterialTheme.colorScheme.surfaceContainerLow, contentColor = MaterialTheme.colorScheme.onSurface) {
+        when (open) {
+            is Sheet.Save -> SaveForm(app, open, close)
+            Sheet.More -> SheetColumn { for (to in MORE) Option(to.glyph, to.label, chosen = to.isHere(app.navigator.main)) { close(); app.choose(to) } }
+            Sheet.PickFeed -> FeedPicker(app, close)
+            is Sheet.EditFeed -> FeedForm(app, open.id, close)
+            is Sheet.EditHighlight -> HighlightEditor(app, open, close)
+            is Sheet.DocumentTags -> DocumentTags(app, open.id)
+            is Sheet.Marks -> Marks(app, open, close)
+            Sheet.Appearance -> Appearance(app)
+            Sheet.SignOut -> SignOutForm(app, close)
+        }
+    }
+}
+
+@Composable
+fun SheetColumn(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
+    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp), content = content)
+
+@Composable
+private fun SheetForm(title: String, content: @Composable ColumnScope.() -> Unit) =
+    SheetColumn {
+        Column(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(12.dp)) {
+            SheetTitle(title)
+            content()
+        }
+    }
+
+@Composable
+fun SheetTitle(text: String) = Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SaveForm(app: AppState, sheet: Sheet.Save, onClose: () -> Unit) {
+    var url by rememberSaveable { mutableStateOf(sheet.url) }
+    var problem by remember { mutableStateOf("There was no web address in what you shared.".takeIf { sheet.shared && sheet.url.isEmpty() }) }
+    val title = sheet.title.takeIf { url == sheet.url }
+    val session = app.session
+    val scope = rememberCoroutineScope()
+
+    fun save(to: Location) {
+        when (val address = pageAddress(url)) {
+            is PageAddress.Bad -> problem = address.problem
+            is PageAddress.Good -> scope.launch {
+                problem = session.triage.change { saveUrl(address.url, title, to) }
+                if (problem != null) return@launch
+                onClose()
+                session.messages.say(
+                    if (to == Location.LATER) "Saved for later." else "Saved to your inbox.",
+                    Action.Run("Go there") { app.navigator.go(visiting(ListSpec(to))) },
+                )
+            }
+        }
+    }
+    SheetForm("Save a link") {
+        if (title != null) Text(title)
+        OutlinedTextField(
+            url, { url = it; problem = null }, Modifier.fillMaxWidth(), label = { Text("Web address") }, placeholder = { Text("https://") }, singleLine = true,
+            keyboardOptions = exactText(KeyboardType.Uri).copy(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { save(Location.INBOX) }),
+        )
+        problem?.let { Problem(it) }
+        Quiet("The page is fetched and cleaned up in the background. It shows up in your list straight away.")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button({ save(Location.INBOX) }) { Text("Save to inbox") }
+            OutlinedButton({ save(Location.LATER) }) { Text("Save for later") }
+        }
+    }
+}
+
+@Composable
+fun Quiet(text: String, modifier: Modifier = Modifier) =
+    Text(text, modifier, LocalPalette.current.steel, style = MaterialTheme.typography.bodyMedium)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FeedForm(app: AppState, id: String, onClose: () -> Unit) {
+    val feeds by app.session.feeds.collectAsStateWithLifecycle()
+    val feed = feeds?.find { it.id == id } ?: return
+    val known = feed.name
+    var title by rememberSaveable(id) { mutableStateOf(known) }
+    var folder by rememberSaveable(id) { mutableStateOf(feed.folder.orEmpty()) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var sure by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    SheetForm("Edit $known") {
+        OutlinedTextField(title, { title = it; problem = null }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
+        OutlinedTextField(folder, { folder = it; problem = null }, Modifier.fillMaxWidth(), label = { Text("Folder") }, placeholder = { Text("None") }, singleLine = true)
+        val folders = foldersOf(feeds.orEmpty()).filter { it != folder.trim() }
+        if (folders.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (name in folders) AssistChip({ folder = name }, { Text(name) })
+        }
+        problem?.let { Problem(it) }
+        Quiet(feed.feedUrl)
+        Button({
+            val named = title.trim().takeIf { it.isNotEmpty() && it != known }
+            val into = folder.trim().takeIf { it != feed.folder.orEmpty() }
+            scope.launch {
+                if (named != null || into != null) problem = app.session.triage.change { editSubscription(id, named, into) }
+                if (problem == null) onClose()
+            }
+        }) { Text("Save") }
+        HorizontalDivider()
+        if (sure) {
+            Quiet("New articles stop. What you moved, tagged or highlighted stays.")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button({
+                    scope.launch {
+                        if (!app.session.triage.changeAndSay("Unfollowed $known.") { unfollow(id) }) return@launch
+                        onClose()
+                        if ((app.navigator.main as? Articles)?.list?.subscription == id) app.navigator.go(visiting(FEED))
+                    }
+                }) { Text("Unfollow $known") }
+                TextButton({ sure = false }) { Text("Keep following") }
+            }
+        } else {
+            TextButton({ sure = true }) { Text("Unfollow") }
+        }
+    }
+}
+
+@Composable
+private fun DocumentTags(app: AppState, id: String) {
+    val session = app.session
+    val doc by remember(id) { session.db.documents().watch(id) }.collectAsStateWithLifecycle(null)
+    val lists by remember { session.db.documents().tagLists() }.collectAsStateWithLifecycle(emptyList())
+    val here = doc ?: return
+    SheetForm("Article tags") {
+        TagEditor(here.tags, tagsIn(lists)) { tags -> session.triage.change { setDocumentTags(id, tags) } }
+    }
+}
+
+/** Each tag once, in order, from the stored lists of them. */
+fun tagsIn(lists: List<String>): List<String> =
+    lists.flatMap { WireJson.decodeFromString<List<String>>(it) }.distinct().sorted()
+
+private val SPACES = Regex("""\s+""")
+private fun tagIn(text: String) = text.trim().lowercase(Locale.ROOT).replace(SPACES, "-")
+
+/** Each change is stored at once. `onChange` returns why it was not, in words for the person. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TagEditor(tags: List<String>, suggestions: List<String>, onChange: suspend (List<String>) -> String?) {
+    var typed by rememberSaveable { mutableStateOf("") }
+    var failed by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    fun store(next: List<String>) = scope.launch { failed = onChange(next) }
+    fun add(text: String) {
+        val tag = tagIn(text)
+        if (tooLong(Limit.TAG, tag) != null) return
+        if (tag.isNotEmpty() && tag !in tags) store(tags + tag)
+        typed = ""
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (tags.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (tag in tags) InputChip(
+                true, { store(tags - tag) }, { Text(tag) }, Modifier.semantics { contentDescription = "Remove tag $tag" },
+                trailingIcon = { Glyph(Glyph.CLOSE, size = 14.dp) },
+            )
+        }
+        OutlinedTextField(
+            typed, { text -> failed = null; if (text.endsWith(',')) add(text.dropLast(1)) else typed = text }, Modifier.fillMaxWidth(),
+            label = { Text("Add a tag") }, singleLine = true, keyboardOptions = exactText().copy(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { add(typed) }),
+            trailingIcon = if (typed.isBlank()) null else { { GlyphButton(Glyph.PLUS, "Add this tag", { add(typed) }) } },
+        )
+        (tooLong(Limit.TAG, tagIn(typed)) ?: failed)?.let { Problem(it) }
+        val near = suggestions.filter { it !in tags && it.contains(tagIn(typed)) }.take(12)
+        if (near.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (tag in near) AssistChip({ add(tag) }, { Text(tag) })
+        }
+    }
+}
+
+/** The highlights of the open article. */
+@Composable
+private fun Marks(app: AppState, sheet: Sheet.Marks, onClose: () -> Unit) {
+    val highlights by remember(sheet.document) { app.session.db.highlights().of(sheet.document) }.collectAsStateWithLifecycle(emptyList())
+    val palette = LocalPalette.current
+    LazyColumn(Modifier.fillMaxWidth()) {
+        item { Box(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) { SheetTitle("Highlights") } }
+        if (highlights.isEmpty()) item {
+            Quiet("Select text in the article to highlight it. Your highlights collect here.", Modifier.padding(20.dp))
+        }
+        items(highlights.sortedBy { it.anchor?.start ?: Int.MAX_VALUE }, key = { it.id }) { highlight ->
+            val lost = highlight.id in sheet.unplaced
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(onClickLabel = if (lost) "Edit" else "Go to it") {
+                        if (lost) app.sheet = Sheet.EditHighlight(highlight.id) else { onClose(); app.jump = highlight.id }
+                    }
+                    .drawBehind { drawRect(palette.solidMarks.getValue(highlight.color), size = Size(4.dp.toPx(), size.height)) }
+                    .padding(start = 20.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(highlight.quote, fontFamily = Literata, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    if (highlight.note.isNotEmpty()) Quiet(highlight.note)
+                    if (lost) Quiet("Not found in the text")
+                }
+                GlyphButton(Glyph.NOTE, "Edit highlight", { app.sheet = Sheet.EditHighlight(highlight.id) }, size = 20.dp)
+            }
+            HorizontalDivider(color = palette.rule)
+        }
+    }
+}
+
+@Composable
+private fun Appearance(app: AppState) {
+    val reading by app.prefs.reading.collectAsStateWithLifecycle()
+    SheetForm("Appearance") {
+        Text("Text size")
+        Choices(TextSize.entries, reading.size, { it.label }) { size -> app.prefs.change { it.copy(size = size) } }
+        if (app.layout.rail) {
+            Text("Line length")
+            Choices(LineLength.entries, reading.width, { it.label }) { width -> app.prefs.change { it.copy(width = width) } }
+        }
+        Text("Theme")
+        Choices(Theme.entries, reading.theme, { it.label }) { theme -> app.prefs.change { it.copy(theme = theme) } }
+    }
+}
+
+@Composable
+fun <T> Choices(options: List<T>, value: T, label: (T) -> String, modifier: Modifier = Modifier.fillMaxWidth(), onPick: (T) -> Unit) =
+    SingleChoiceSegmentedButtonRow(modifier) {
+        options.forEachIndexed { at, option ->
+            SegmentedButton(option == value, { onPick(option) }, SegmentedButtonDefaults.itemShape(at, options.size), contentPadding = PaddingValues(horizontal = 6.dp), icon = {}) {
+                Text(label(option), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SignOutForm(app: AppState, onClose: () -> Unit) {
+    val doppio = LocalContext.current.applicationContext as DoppioApp
+    val status by app.session.status.collectAsStateWithLifecycle()
+    var unsent by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(status) { unsent = doppio.accounts.unsent() }
+    val count = unsent ?: return
+    SheetForm("Sign out") {
+        Text("Signing out removes your articles and highlights from this device. They stay on the server.")
+        if (count > 0) {
+            val (have, them) = if (count == 1) "has" to "it" else "have" to "them"
+            Problem("${plural(count, "change")} $have not been sent yet. Signing out now discards $them.")
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button({ doppio.signOut(count) }) { Text(if (count > 0) "Discard and sign out" else "Sign out") }
+            TextButton(onClose) { Text("Stay signed in") }
+        }
+    }
+}

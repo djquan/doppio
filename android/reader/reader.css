@@ -1,0 +1,39 @@
+@import '../../web/src/styles/tokens.css';
+@import '../../web/src/styles/prose.css';
+
+@font-face { font-family: 'Literata Variable'; src: url('/font/literata.ttf'); font-weight: 200 900; }
+@font-face { font-family: 'Literata Variable'; src: url('/font/literata_italic.ttf'); font-weight: 200 900; font-style: italic; }
+@font-face { font-family: 'Schibsted Grotesk Variable'; src: url('/font/schibsted_grotesk.ttf'); font-weight: 400 900; }
+
+*, ::before, ::after { box-sizing: border-box; margin: 0; padding: 0; }
+html { font-size: calc(16px * var(--font-scale, 1)); background: var(--ground); -webkit-text-size-adjust: none; -webkit-tap-highlight-color: transparent; }
+body { container-type: inline-size; color: var(--ink); font-family: var(--font-ui); line-height: 1.5; overflow-wrap: anywhere; }
+[hidden] { display: none !important; }
+
+main {
+  max-width: calc(var(--read-size) * var(--measure) + 2.5rem);
+  margin-inline: auto;
+  padding: calc(var(--top, 0px) + 1.2rem) 1.25rem calc(var(--bottom, 0px) + 2.5rem);
+}
+header { margin-bottom: 1.8rem; }
+#title { font-size: clamp(1.5rem, 1.2rem + 1.6cqi, 2.2rem); font-weight: 700; line-height: 1.18; letter-spacing: -0.02em; text-wrap: balance; }
+#byline { display: flex; flex-wrap: wrap; align-items: center; gap: 0.1rem 0.9rem; margin-top: 0.7rem; color: var(--steel); font-size: 0.9rem; }
+#tags { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.5rem; }
+button { font: inherit; color: inherit; background: none; border: 0; }
+#byline button { color: var(--enamel); text-decoration: underline; text-decoration-thickness: 1px; min-height: 2rem; }
+#tags button { min-height: 2.25rem; padding: 0 0.75rem; font-size: 0.85rem; color: var(--steel); border: 1px solid var(--rule); border-radius: 0.45rem; }
+#notice { margin-bottom: 1.6rem; padding: 0.9rem 1rem; background: var(--surface); border: 1px solid var(--rule); border-radius: 0.5rem; }
+#notice .hint { color: var(--steel); font-size: 0.9rem; margin-top: 0.3rem; }
+#notice button, #end button { min-height: 3rem; margin: 0.7rem 0.6rem 0 0; padding: 0.55rem 1rem; font-weight: 600; text-align: left; background: var(--raise); border: 1px solid var(--rule); border-radius: 0.5rem; }
+#end { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
+#end small { display: block; color: var(--steel); font-weight: 400; }
+
+/* Wide things scroll by themselves, so the page never moves sideways. */
+.prose pre, .prose table { max-width: 100%; }
+.prose pre, .prose code { overflow-wrap: normal; }
+::selection { background: color-mix(in srgb, var(--enamel) 30%, transparent); }
+[data-ink='yellow'] { --ink-bg: var(--ink-yellow); }
+[data-ink='green'] { --ink-bg: var(--ink-green); }
+[data-ink='blue'] { --ink-bg: var(--ink-blue); }
+[data-ink='pink'] { --ink-bg: var(--ink-pink); }
+@media (prefers-reduced-motion: reduce) { .prose mark.hl[data-flash] { animation: none; outline: 2px solid var(--enamel); } }

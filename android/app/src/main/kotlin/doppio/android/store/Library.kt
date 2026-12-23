@@ -113,6 +113,12 @@ interface Highlights {
     @Query("SELECT * FROM highlights ORDER BY highlightedAt DESC, id DESC")
     fun newestFirst(): Flow<List<Highlight>>
 
+    @Query("SELECT tags FROM highlights WHERE tags != '[]'")
+    fun tagLists(): Flow<List<String>>
+
+    @Query("SELECT * FROM highlights WHERE id = :id")
+    fun watch(id: String): Flow<Highlight?>
+
     @Query("SELECT * FROM highlights WHERE id = :id")
     suspend fun get(id: String): Highlight?
 

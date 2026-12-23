@@ -1,0 +1,135 @@
+package doppio.android.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.toClipEntry
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import doppio.android.api.Document
+import doppio.android.api.Highlight
+import doppio.android.api.Location
+import doppio.android.session.ListSpec
+import doppio.android.text.age
+import doppio.android.text.plural
+import doppio.android.text.site
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+private class Group(val document: Document?, val id: String, val highlights: List<Highlight>)
+
+private class Collected(val count: Int, val tags: List<String>, val groups: List<Group>)
+
+/** By article, the one that was highlighted last first, and in each in the order of the text. */
+private fun collect(all: List<Highlight>, documents: Map<String, Document>, tag: String?): Collected {
+    val shown = if (tag == null) all else all.filter { tag in it.tags }
+    // The newest highlight comes first, so its article does too.
+    val groups = shown.groupBy { it.documentId }.map { (id, marks) ->
+        Group(documents[id], id, marks.sortedBy { it.anchor?.start?.toLong() ?: it.position ?: it.highlightedAt })
+    }
+    return Collected(shown.size, all.flatMap { it.tags }.distinct().sorted(), groups)
+}
+
+@Composable
+fun HighlightsScreen(app: AppState, place: Highlights) {
+    val db = app.session.db
+    val found by remember(place.tag) {
+        db.highlights().newestFirst().map { all ->
+            val ids = all.map { it.documentId }.distinct()
+            collect(all, ids.chunked(500).flatMap { db.documents().get(it) }.associateBy { it.id }, place.tag)
+        }.flowOn(Dispatchers.Default)
+    }.collectAsStateWithLifecycle(null)
+    val here = found ?: return
+    val show = { tag: String? -> app.navigator.swap(Highlights(tag)) }
+
+    Column(Modifier.fillMaxSize()) {
+        Head("Highlights", plural(here.count, "highlight"))
+        if (here.tags.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), Arrangement.spacedBy(8.dp)) {
+                FilterChip(place.tag == null, { show(null) }, { Text("All") })
+                for (tag in here.tags) FilterChip(tag == place.tag, { show(tag) }, { Text(tag) })
+            }
+        }
+        when {
+            here.count > 0 -> LazyColumn(Modifier.fillMaxSize()) {
+                for (group in here.groups) {
+                    item(group.id) { GroupHead(group) { app.navigator.read(group.id) } }
+                    items(group.highlights, key = { it.id }) { HighlightCard(app, it, onTag = show) }
+                }
+                item { BottomRoom() }
+            }
+            place.tag != null -> Empty("No highlights are tagged ${place.tag}.") {
+                OutlinedButton({ show(null) }) { Text("Show all highlights") }
+            }
+            else -> Empty("No highlights yet. Open an article, select a passage, and pick a color. What you keep collects here.") {
+                Button({ app.navigator.go(visiting(ListSpec(Location.INBOX))) }) { Text("Go to the inbox") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupHead(group: Group, onOpen: () -> Unit) = Column(
+    Modifier.fillMaxWidth().clickable(onClickLabel = "Open the article", onClick = onOpen).padding(start = 18.dp, end = 18.dp, top = 22.dp, bottom = 6.dp),
+) {
+    Text(group.document?.title ?: "Untitled", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+    group.document?.site?.takeIf { it.isNotEmpty() }?.let { Quiet(it) }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HighlightCard(app: AppState, highlight: Highlight, onTag: (String) -> Unit) {
+    val palette = LocalPalette.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClickLabel = "Go to it in the article") { app.readHighlight(highlight.documentId, highlight.id) }
+            .background(palette.ground)
+            .drawBehind { drawRect(palette.solidMarks.getValue(highlight.color), Offset(18.dp.toPx(), 8.dp.toPx()), Size(3.dp.toPx(), size.height - 16.dp.toPx())) }
+            .padding(start = 32.dp, end = 6.dp, top = 8.dp),
+    ) {
+        Text(highlight.quote, Modifier.padding(end = 12.dp), fontFamily = Literata)
+        if (highlight.note.isNotEmpty()) Text(highlight.note, Modifier.padding(top = 6.dp, end = 12.dp), style = MaterialTheme.typography.bodyMedium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(Modifier.weight(1f), Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                Quiet(age(highlight.highlightedAt))
+                for (tag in highlight.tags) SuggestionChip({ onTag(tag) }, { Text(tag) })
+            }
+            GlyphButton(Glyph.NOTE, "Edit highlight", { app.sheet = Sheet.EditHighlight(highlight.id) }, size = 20.dp)
+            GlyphButton(Glyph.COPY, "Copy", { scope.launch { clipboard.setClipEntry(highlight.toCopy().toClipEntry()) } }, size = 20.dp)
+        }
+    }
+}

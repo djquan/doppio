@@ -1,0 +1,130 @@
+package doppio.android.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import doppio.android.api.Reply
+import doppio.android.api.SearchHit
+import doppio.android.api.SearchResults
+import doppio.android.session.Session
+import doppio.android.text.age
+import doppio.android.text.scanLocal
+import doppio.android.text.site
+import java.net.URLEncoder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+/** `offline` says that only what is on this device was looked at. */
+data class Results(val query: String, val hits: List<SearchHit>, val offline: Boolean)
+
+suspend fun Session.search(query: String): Results {
+    val path = "/search?q=${URLEncoder.encode(query, "UTF-8")}&limit=30"
+    return when (val reply = api.get(path, SearchResults.serializer())) {
+        is Reply.Ok -> Results(query, reply.data.hits, offline = false)
+        is Reply.Failed -> withContext(Dispatchers.Default) { Results(query, scanLocal(db.documents().all(), db.highlights().all(), query), offline = true) }
+    }
+}
+
+@Composable
+fun SearchScreen(app: AppState) {
+    var text by rememberSaveable { mutableStateOf("") }
+    val results = app.results?.takeIf { text.isNotBlank() }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) { if (text.isEmpty() && app.navigator.open == null) focus.requestFocus() }
+    LaunchedEffect(text) {
+        if (text.isBlank() || app.results?.query == text) return@LaunchedEffect
+        delay(200)
+        app.results = app.session.search(text)
+    }
+    Column(Modifier.fillMaxSize().imePadding()) {
+        Head("Search")
+        OutlinedTextField(
+            text, { text = it }, Modifier.fillMaxWidth().padding(horizontal = 18.dp).focusRequester(focus),
+            placeholder = { Text("Articles and highlights") }, singleLine = true, shape = MaterialTheme.shapes.large,
+            leadingIcon = { Glyph(Glyph.SEARCH) },
+            trailingIcon = if (text.isEmpty()) null else { { GlyphButton(Glyph.CLOSE, "Clear", { text = "" }, size = 18.dp) } },
+            keyboardOptions = exactText().copy(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+        )
+        if (results?.offline == true) {
+            Quiet(
+                "You are offline, so this only looks at titles, excerpts and highlights stored on this device.",
+                Modifier.padding(horizontal = 18.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+        when {
+            text.isBlank() -> Empty("Type a few words. Every word has to match, and the last one can be the start of a word.")
+            results == null -> {}
+            results.hits.isEmpty() -> if (results.query == text) Empty("Nothing matches $text. Try fewer words, or the start of a word.")
+            else -> LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp)) {
+                items(results.hits) { Hit(app, it) }
+                item { BottomRoom() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Hit(app: AppState, hit: SearchHit) {
+    val palette = LocalPalette.current
+    val document = when (hit) {
+        is SearchHit.Doc -> hit.document.id
+        is SearchHit.Mark -> hit.highlight.documentId
+    }
+    val mark = (hit as? SearchHit.Mark)?.highlight
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClickLabel = "Open") { if (mark == null) app.navigator.read(document) else app.readHighlight(document, mark.id) }
+            .background(if (app.navigator.open?.id == document) palette.enamelSoft else palette.ground)
+            .drawBehind { if (mark != null) drawRect(palette.solidMarks.getValue(mark.color), size = Size(4.dp.toPx(), size.height)) }
+            .padding(horizontal = 18.dp, vertical = 11.dp),
+    ) {
+        Text(if (hit is SearchHit.Doc) hit.document.title else (hit as SearchHit.Mark).documentTitle, fontWeight = FontWeight.SemiBold)
+        Text(
+            buildAnnotatedString { for (part in hit.snippet) if (part.matched) withStyle(MATCH) { append(part.text) } else append(part.text) },
+            Modifier.padding(vertical = 3.dp), palette.steel, fontFamily = if (mark == null) null else Literata, style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            if (hit is SearchHit.Doc) "${hit.document.site}  ${age(hit.document.sortAt)}".trim() else "Highlight",
+            color = palette.steel, style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    HorizontalDivider(color = palette.rule)
+}
+
+private val MATCH = SpanStyle(fontWeight = FontWeight.Bold)

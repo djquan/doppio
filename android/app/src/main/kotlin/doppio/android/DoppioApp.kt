@@ -29,6 +29,14 @@ class DoppioApp : Application() {
         syncWhileOpen()
     }
 
+    /** `agreed` is how many unsent changes the person was told they lose. With more of them by now, they are asked again. */
+    fun signOut(agreed: Int) {
+        ProcessLifecycleOwner.get().lifecycleScope.launch {
+            if (accounts.unsent() > agreed) return@launch
+            if (!accounts.signOut()) Background.soon(this@DoppioApp)
+        }
+    }
+
     private fun syncWhileOpen() {
         val process = ProcessLifecycleOwner.get()
         process.lifecycleScope.launch {

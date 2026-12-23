@@ -1,0 +1,354 @@
+package doppio.android.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import doppio.android.api.ContentState
+import doppio.android.api.Document
+import doppio.android.api.Ink
+import doppio.android.api.Location
+import doppio.android.session.Neighbours
+import doppio.android.session.StoredJson
+import doppio.android.session.TextSize
+import doppio.android.session.neighbours
+import doppio.android.store.currentId
+import doppio.android.sync.Body
+import doppio.android.sync.Phase
+import doppio.android.text.ago
+import doppio.android.text.name
+import doppio.android.text.noticeFor
+import doppio.android.text.plural
+import doppio.android.text.readingTime
+import doppio.android.text.site
+import kotlin.math.round
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+private val BAR = 56.dp
+
+private sealed interface Found {
+    data object Asking : Found
+    data object Nowhere : Found
+    data class Here(val document: Document) : Found
+}
+
+private val LineSaver = Saver<Line?, String>(save = { StoredJson.encodeToString(it) }, restore = { StoredJson.decodeFromString<Line?>(it) })
+
+@Composable
+fun ReaderScreen(app: AppState, place: Read, beside: Boolean) {
+    val session = app.session
+    val found by remember(place.id) { session.db.documents().watch(place.id).map { if (it == null) Found.Nowhere else Found.Here(it) } }.collectAsStateWithLifecycle(Found.Asking)
+    val doc = (found as? Found.Here)?.document
+    LaunchedEffect(place.id, found) {
+        if (found != Found.Nowhere) return@LaunchedEffect
+        val now = session.db.currentId(place.id)
+        if (now != place.id) app.navigator.renamed(place, now)
+    }
+    when {
+        doc != null -> Article(app, place, doc, beside)
+        found == Found.Nowhere -> Column(Modifier.fillMaxSize()) {
+            TopBar(app, null, beside, past = false)
+            Empty("This article is not in your library. It may have been deleted, or it belongs to someone else.") {
+                OutlinedButton({ app.navigator.back() }) { Text("Go back") }
+            }
+        }
+        else -> Box(Modifier.fillMaxSize())
+    }
+}
+
+@Composable
+private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) {
+    val session = app.session
+    val palette = LocalPalette.current
+    val marks by remember(doc.id) { session.db.highlights().of(doc.id) }.collectAsStateWithLifecycle(null)
+    val feeds by session.feeds.collectAsStateWithLifecycle()
+    val status by session.status.collectAsStateWithLifecycle()
+    val reading by app.prefs.reading.collectAsStateWithLifecycle()
+    val feed = feeds?.find { it.id == doc.subscriptionId }
+    val near = rememberNeighbours(app, place)
+
+    var body by remember(doc.id) { mutableStateOf<Body?>(null) }
+    LaunchedEffect(doc.id, doc.contentId, doc.contentState, if (body == Body.Offline) status.lastSyncedAt else null) {
+        if (doc.contentState == ContentState.NONE) return@LaunchedEffect
+        val got = session.offline.open(doc)
+        if (got is Body.Ready || body !is Body.Ready) body = got
+    }
+    LaunchedEffect(doc.id) {
+        place.visit?.let { session.queues.find(it) }?.open(doc.id)
+        if (!doc.seen) session.triage.change { setSeen(listOf(doc.id), true) }
+    }
+    LaunchedEffect(near?.next, body is Body.Ready) {
+        // Have the next article here before it is asked for.
+        val next = near?.next?.let { session.db.documents().get(it) } ?: return@LaunchedEffect
+        if (body is Body.Ready && next.contentState != ContentState.NONE) session.offline.open(next)
+    }
+
+    var line by rememberSaveable(doc.id, stateSaver = LineSaver) { mutableStateOf(null) }
+    var pages by remember { mutableIntStateOf(0) }
+    val begin = remember(doc.id, pages) { Start(place.highlight.takeIf { line == null }, line, doc.progress) }
+    var scroll by remember(doc.id) { mutableStateOf(PageEvent.Scroll(0.0, tucked = false, past = false)) }
+    var picked by remember(doc.id) { mutableStateOf<Picked?>(null) }
+    var unplaced by remember(doc.id) { mutableStateOf(emptySet<String>()) }
+    var ready by remember(doc.id, pages) { mutableStateOf(false) }
+    var started by remember(doc.id, pages) { mutableStateOf(false) }
+    val progress = remember(doc.id) { Progress(doc) { session.triage.change { setProgress(doc.id, it) } } }
+    LaunchedEffect(scroll.progress, started) {
+        if (!started) return@LaunchedEffect
+        progress.reach(scroll.progress)
+        delay(1_500)
+        progress.save()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { session.scope.launch { progress.save() } }
+    DisposableEffect(progress) { onDispose { session.scope.launch { progress.save() } } }
+
+    val tucked = scroll.tucked && picked == null
+    val highlight = { color: Ink, withNote: Boolean ->
+        val chosen = picked
+        if (chosen != null) {
+            session.scope.launch {
+                var made = ""
+                if (!session.triage.changeAndSay { made = createHighlight(doc.id, chosen.quote, chosen.anchor, color) }) return@launch
+                app.prefs.change { it.copy(ink = color) }
+                app.deselect()
+                if (withNote) app.sheet = Sheet.EditHighlight(made, note = true)
+            }
+        }
+    }
+    val hear by rememberUpdatedState { event: PageEvent ->
+        when (event) {
+            PageEvent.Ready -> ready = true
+            PageEvent.Started -> started = true
+            is PageEvent.Scroll -> scroll = event
+            is PageEvent.At -> line = event.line
+            is PageEvent.Selection -> picked = event.picked
+            is PageEvent.Mark -> app.sheet = Sheet.EditHighlight(event.id)
+            is PageEvent.Unplaced -> unplaced = event.ids
+            PageEvent.Feed -> feed?.let { app.navigator.go(visiting(FEED.copy(subscription = it.id))) } ?: Unit
+            PageEvent.Tags -> app.sheet = Sheet.DocumentTags(doc.id)
+            PageEvent.Refetch -> app.refetch(doc)
+            PageEvent.Original -> app.browse(doc.url!!)
+            PageEvent.Archive -> app.move(doc, Location.ARCHIVE)
+            PageEvent.Next, PageEvent.End -> app.step(1)
+        }
+    }
+
+    val density = LocalDensity.current
+    val above = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+    val under = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val nextTitle by remember(near?.next) { near?.next?.let { session.db.documents().watch(it) } ?: flowOf(null) }.collectAsStateWithLifecycle(null)
+    val state = marks?.let { all ->
+        PageState(
+            title = doc.title,
+            byline = listOfNotNull(
+                doc.author, doc.site.takeIf { feed == null }, doc.publishedAt?.let { ago(it) }, readingTime(doc.wordCount),
+            ).filter { it.isNotEmpty() },
+            feed = feed?.name,
+            tags = doc.tags,
+            notice = noticeFor(doc, body, status.phase == Phase.OFFLINE)?.let { PageNotice(it.text, it.hint, it.failed) },
+            body = (body as? Body.Ready)?.let { PageBody(doc.id, it.contentId) },
+            highlights = all.map { PageMark(it.id, it.quote, it.anchor, it.color) },
+            next = nextTitle?.title,
+            archivable = doc.location != Location.ARCHIVE,
+            look = Look(
+                if (palette.dark) "dark" else "light", SIZES.getValue(reading.size), reading.width.name.lowercase(),
+                density.fontScale, (above + BAR).value, (under + BAR).value,
+            ),
+            start = begin,
+        )
+    }
+
+    Box(Modifier.fillMaxSize().background(palette.ground).semantics { paneTitle = doc.title }) {
+        val context = LocalContext.current
+        val page = remember(doc.id, pages) { Page(context, session.images, app::browse, gone = { pages++ }) { hear(it) } }
+        page.setBackgroundColor(palette.ground.toArgb())
+        LaunchedEffect(page, ready, state) { if (ready && state != null) page.show(state, body as? Body.Ready) }
+        LaunchedEffect(page, started, app.jump) {
+            val to = app.jump ?: return@LaunchedEffect
+            if (!started) return@LaunchedEffect
+            page.jump(to)
+            app.jump = null
+        }
+        DisposableEffect(page) {
+            app.page = page
+            onDispose { if (app.page == page) app.page = null }
+        }
+        key(page) { AndroidView({ page }, Modifier.fillMaxSize(), onRelease = { it.destroy() }) }
+
+        Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+            Spacer(Modifier.fillMaxWidth().height(above).background(palette.ground))
+            AnimatedVisibility(!tucked, enter = expandVertically(), exit = shrinkVertically()) { TopBar(app, doc, beside, scroll.past, inset = false) }
+            LinearProgressIndicator({ scroll.progress.toFloat() }, Modifier.fillMaxWidth().height(2.dp).clearAndSetSemantics {}, trackColor = palette.ground, drawStopIndicator = {})
+        }
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+            val chosen = picked
+            if (chosen != null) SelectionBar(reading.ink, highlight) { app.deselect() }
+            else AnimatedVisibility(!tucked, enter = expandVertically(), exit = shrinkVertically()) { BottomBar(app, doc, near, marks.orEmpty().size, unplaced) }
+            Spacer(Modifier.fillMaxWidth().height(under).background(palette.ground))
+        }
+    }
+}
+
+private val SIZES = TextSize.entries.zip(listOf("s", "m", "l", "xl")).toMap()
+
+/** The furthest point a person got to. It never goes back, and small steps are not worth a request. */
+private class Progress(document: Document, private val store: suspend (Double) -> Unit) {
+    private var saved = document.progress
+    private var furthest = 0.0
+
+    fun reach(to: Double) {
+        furthest = maxOf(furthest, to)
+    }
+
+    suspend fun save() {
+        val now = round(furthest * 100) / 100
+        if (now <= saved || (now - saved < 0.02 && now < 0.98)) return
+        saved = now
+        store(now)
+    }
+}
+
+@Composable
+private fun rememberNeighbours(app: AppState, place: Read): Neighbours? {
+    val queue = remember(place.visit) { place.visit?.let { app.session.queues.find(it) } } ?: return null
+    val state by queue.state.collectAsStateWithLifecycle()
+    val members by app.session.documentsAt(queue.spec.location).collectAsStateWithLifecycle()
+    return remember(place.id, state, members) { app.session.neighbours(queue, place.id) }
+}
+
+@Composable
+private fun TopBar(app: AppState, doc: Document?, beside: Boolean, past: Boolean, inset: Boolean = true) {
+    val palette = LocalPalette.current
+    val above = if (inset) WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding() else 0.dp
+    Row(Modifier.fillMaxWidth().background(palette.ground).padding(top = above).height(BAR).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        GlyphButton(if (beside) Glyph.CLOSE else Glyph.BACK, if (beside) "Close the article" else "Back to the list", { app.navigator.back() })
+        if (doc == null) return@Row
+        if (app.layout.twoPanes) {
+            GlyphButton(Glyph.LIST, if (beside) "Hide the list" else "Show the list", { app.prefs.change { it.copy(beside = !it.beside) } })
+        }
+        Text(
+            if (past) doc.title else "", Modifier.weight(1f).padding(horizontal = 8.dp).clearAndSetSemantics {},
+            palette.steel, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
+        )
+        GlyphButton(Glyph.TEXT, "Appearance", { app.sheet = Sheet.Appearance })
+        if (doc.url != null) GlyphButton(Glyph.OPEN, "Open original", { app.browse(doc.url) })
+    }
+}
+
+@Composable
+private fun BottomBar(app: AppState, doc: Document, near: Neighbours?, highlights: Int, unplaced: Set<String>) {
+    val palette = LocalPalette.current
+    Column(Modifier.fillMaxWidth().background(palette.ground)) {
+        HorizontalDivider(color = palette.rule)
+        Row(Modifier.fillMaxWidth().height(BAR).padding(horizontal = 4.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+            if (near != null) GlyphButton(Glyph.UP, "Previous article", { app.step(-1) }, enabled = near.previous != null)
+            for ((to, glyph, label) in PLACES) {
+                val here = doc.location == to
+                GlyphButton(
+                    glyph, label, { app.move(doc, to) }, Modifier.semantics { selected = here },
+                    colors = IconButtonDefaults.iconButtonColors(
+                        containerColor = if (here) palette.enamelSoft else palette.ground,
+                        contentColor = if (here) palette.enamel else palette.steel,
+                    ),
+                )
+            }
+            BadgedBox({ if (highlights > 0) Badge(Modifier.clearAndSetSemantics {}, palette.enamel, palette.onEnamel) { Text("$highlights") } }) {
+                GlyphButton(Glyph.HIGHLIGHTS, if (highlights == 0) "No highlights" else plural(highlights, "highlight"), { app.sheet = Sheet.Marks(doc.id, unplaced) })
+            }
+            if (near != null) GlyphButton(Glyph.DOWN, "Next article", { app.step(1) }, enabled = near.next != null)
+        }
+    }
+}
+
+private val PLACES = listOf(
+    Triple(Location.INBOX, Glyph.INBOX, "Inbox"),
+    Triple(Location.LATER, Glyph.LATER, "Later"),
+    Triple(Location.ARCHIVE, Glyph.ARCHIVE, "Archive"),
+)
+
+/** At the bottom, out of the way of the menu that Android shows at the selection itself. */
+@Composable
+private fun SelectionBar(last: Ink, onPick: (Ink, Boolean) -> Unit, onDismiss: () -> Unit) {
+    val palette = LocalPalette.current
+    Surface(Modifier.fillMaxWidth(), color = palette.raise, shadowElevation = 8.dp) {
+        Row(Modifier.height(BAR).padding(horizontal = 6.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+            for (ink in Ink.entries) Swatch(ink, chosen = false, "Highlight ${ink.name.lowercase()}") { onPick(ink, false) }
+            TextButton({ onPick(last, true) }) {
+                Glyph(Glyph.NOTE, size = 20.dp)
+                Text("Note", Modifier.padding(start = 6.dp))
+            }
+            GlyphButton(Glyph.CLOSE, "Dismiss", onDismiss, size = 18.dp)
+        }
+    }
+}
+
+@Composable
+fun Swatch(ink: Ink, chosen: Boolean, label: String, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    Surface(
+        onClick, Modifier.size(48.dp).semantics { contentDescription = label; selected = chosen }, shape = CircleShape,
+        color = if (chosen) palette.enamelSoft else palette.raise,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Box(Modifier.size(if (chosen) 32.dp else 28.dp).background(palette.solidMarks.getValue(ink), CircleShape), Alignment.Center) {
+                if (chosen) Glyph(Glyph.CHECK, size = 18.dp, tint = if (palette.dark || ink == Ink.YELLOW) Color.Black else Color.White)
+            }
+        }
+    }
+}

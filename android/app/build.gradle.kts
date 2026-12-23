@@ -21,6 +21,9 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // What the server and the web app are tested with too, so all three count text the same way.
+    sourceSets.getByName("androidTest").assets.directories.add("../../crates/doppio-ingest/tests/fixtures/bodies")
+
     buildFeatures {
         compose = true
         buildConfig = true
@@ -31,6 +34,36 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
+
+/** Builds the page that shows articles, from `reader` and the web app's own anchor code and styles. */
+abstract class ReaderPage @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sources: ConfigurableFileCollection
+    @get:Internal abstract val vite: RegularFileProperty
+    @get:Internal abstract val reader: DirectoryProperty
+    @get:OutputDirectory abstract val out: DirectoryProperty
+
+    @TaskAction
+    fun build() {
+        val command = vite.get().asFile
+        check(command.exists()) { "The web app's tools are missing. Run `npm ci` in web/ first." }
+        val folder = out.dir("reader").get().asFile
+        val from = reader.get().asFile
+        exec.exec {
+            environment("VITE_CONFIG_NATIVE_IGNORE_WARNING", "true")
+            commandLine(command.path, "build", "--config", from.resolve("vite.config.mts").path, "--outDir", folder.path, "--logLevel", "error")
+        }
+        from.resolve("index.html").copyTo(folder.resolve("index.html"), overwrite = true)
+    }
+}
+
+val readerPage = tasks.register<ReaderPage>("readerPage") {
+    val web = rootProject.layout.projectDirectory.dir("../web")
+    reader = rootProject.layout.projectDirectory.dir("reader")
+    vite = web.file("node_modules/.bin/vite")
+    sources.from(reader, web.file("src/reader/anchor.ts"), web.file("src/styles/tokens.css"), web.file("src/styles/prose.css"), web.file("package-lock.json"))
+}
+
+androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(readerPage, ReaderPage::out) }
 
 room3 {
     schemaDirectory("$projectDir/schemas")

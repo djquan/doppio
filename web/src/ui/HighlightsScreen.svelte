@@ -1,11 +1,17 @@
+<script lang="ts" module>
+  const PAGE = 60;
+  /** How many highlights were drawn at each place in the history, for the way back. */
+  const drawnAt = new Map<string, number>();
+</script>
+
 <script lang="ts">
   import type { Document, Highlight } from '../api/types.ts';
   import { live } from '../app/live.svelte.ts';
   import { fromStore } from 'svelte/store';
-  import { hrefFor, route } from '../app/router.ts';
+  import { hrefFor, route, spot } from '../app/router.ts';
   import { toast } from '../app/toasts.ts';
   import { age, host, plural } from '../lib/format.ts';
-  import { allHighlights, allTags, findDocuments } from '../replica/queries.ts';
+  import { allHighlights, findDocuments } from '../replica/queries.ts';
   import ScreenHead from './ScreenHead.svelte';
 
   let { tag }: { tag?: string } = $props();
@@ -14,22 +20,59 @@
   const at = fromStore(route);
   const open = $derived(at.current.name === 'read' ? hrefFor(at.current) : '');
 
-  const all = live(() => 0, (r) => allHighlights(r.db), [] as Highlight[]);
-  const tags = live(() => 0, (r) => allTags(r.db), [] as string[]);
-  const filtered = $derived(tag ? all.value.filter((h) => h.tags.includes(tag)) : all.value);
-  const docIds = $derived([...new Set(filtered.map((h) => h.document_id))]);
-  const docs = live(() => docIds.join(','), (r) => findDocuments(r.db, docIds), [] as Document[]);
+  // Together, because a title that comes later moves everything below it.
+  const found = live(
+    () => 0,
+    async (r) => {
+      const highlights = await allHighlights(r.db);
+      const docs = await findDocuments(r.db, [...new Set(highlights.map((h) => h.document_id))]);
+      return { highlights, docs: new Map(docs.map((d) => [d.id, d])) };
+    },
+    { highlights: [] as Highlight[], docs: new Map<string, Document>() },
+  );
+  const tags = $derived([...new Set(found.value.highlights.flatMap((h) => h.tags))].sort((a, b) => a.localeCompare(b)));
+  const filtered = $derived(tag ? found.value.highlights.filter((h) => h.tags.includes(tag)) : found.value.highlights);
 
+  /** The article with the newest highlight comes first, as the highlights do. */
   const groups = $derived.by(() => {
     const byDoc = new Map<string, Highlight[]>();
-    for (const h of filtered) byDoc.set(h.document_id, [...(byDoc.get(h.document_id) ?? []), h]);
-    const byId = new Map(docs.value.map((d) => [d.id, d]));
-    return [...byDoc.entries()].map(([id, hs]) => ({
-      doc: byId.get(id),
+    for (const h of filtered) {
+      const group = byDoc.get(h.document_id);
+      if (group) group.push(h);
+      else byDoc.set(h.document_id, [h]);
+    }
+    return [...byDoc].map(([id, hs]) => ({
+      doc: found.value.docs.get(id),
       id,
       items: hs.sort((a, b) => (a.anchor?.start ?? a.position ?? a.highlighted_at) - (b.anchor?.start ?? b.position ?? b.highlighted_at)),
-      latest: Math.max(...hs.map((h) => h.highlighted_at)),
-    })).sort((a, b) => b.latest - a.latest);
+    }));
+  });
+
+  let limit = $state(PAGE);
+  const drawn = $derived.by(() => {
+    let room = limit;
+    return groups.flatMap((g) => {
+      if (room <= 0) return [];
+      const items = g.items.slice(0, room);
+      room -= items.length;
+      return [{ ...g, items }];
+    });
+  });
+  // While an article is open beside it, the screen has no place of its own in the history.
+  $effect.pre(() => {
+    if (at.current.name !== 'highlights') return;
+    const { name, again } = spot();
+    limit = Math.max(limit, (again && drawnAt.get(name)) || 0);
+    drawnAt.set(name, limit);
+  });
+
+  let end = $state<HTMLElement>();
+  $effect(() => {
+    if (limit >= filtered.length) return;
+    // Beside an article the screen scrolls by itself. A new observer also tells when the end is still near.
+    const more = new IntersectionObserver((seen) => seen.some((s) => s.isIntersecting) && (limit += PAGE), { root: open ? end!.closest('[data-pane]') : null, rootMargin: '1200px' });
+    more.observe(end!);
+    return () => more.disconnect();
   });
 
   async function copy(h: Highlight) {
@@ -42,19 +85,19 @@
   }
 </script>
 
-<ScreenHead title="Highlights" note={all.ready ? plural(filtered.length, 'highlight') : ''} showSave={false} />
+<ScreenHead title="Highlights" note={found.ready ? plural(filtered.length, 'highlight') : ''} showSave={false} />
 
-{#if tags.value.length}
+{#if tags.length}
   <nav class="filters" aria-label="Filter by tag">
     <a href="#/highlights" aria-current={!tag ? 'true' : undefined}>All</a>
-    {#each tags.value as t (t)}
+    {#each tags as t (t)}
       <a href={`#/highlights?tag=${encodeURIComponent(t)}`} aria-current={tag === t ? 'true' : undefined}>{t}</a>
     {/each}
   </nav>
 {/if}
 
 <div class="wrap">
-  {#each groups as g (g.id)}
+  {#each drawn as g (g.id)}
     <section class="doc">
       <header>
         <h2><a href={`#/read/${g.id}`}>{g.doc?.title ?? 'Untitled'}</a></h2>
@@ -76,7 +119,7 @@
       </ul>
     </section>
   {:else}
-    {#if all.ready}
+    {#if found.ready}
       <div class="empty">
         {#if tag}
           <p>No highlights are tagged {tag}.</p>
@@ -88,6 +131,7 @@
       </div>
     {/if}
   {/each}
+  <div bind:this={end}></div>
 </div>
 
 <style>

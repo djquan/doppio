@@ -446,6 +446,8 @@ test('going back to the highlights or the results goes back to the same place', 
   for (const [hash, item] of [['#/highlights', '.quote'], ['#/search?q=the', '.hits a']] as const) {
     await page.goto(`${fx.url}/${hash}`);
     const last = page.locator(item).nth(6);
+    await expect(last).toBeAttached();
+    await expect(page.getByText('Untitled')).toHaveCount(0);
     await last.scrollIntoViewIfNeeded();
     await page.evaluate(() => scrollBy(0, 40));
     const y = await page.evaluate(() => scrollY);
@@ -453,7 +455,7 @@ test('going back to the highlights or the results goes back to the same place', 
     await last.click();
     await expect(page.locator('.title h1')).toBeVisible();
     await page.goBack();
-    await expect.poll(() => page.evaluate(() => scrollY)).toBeCloseTo(await page.evaluate((v) => Math.min(v, document.documentElement.scrollHeight - innerHeight), y), -1);
+    await expect.poll(() => page.evaluate(() => scrollY)).toBeCloseTo(y, -1);
   }
   await page.context().close();
 });

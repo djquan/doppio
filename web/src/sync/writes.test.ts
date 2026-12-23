@@ -1,4 +1,5 @@
 import { afterEach, expect, it } from 'vitest';
+import type { Scope } from '../replica/events.ts';
 import { countIdb } from '../testing/idb-count.ts';
 import { newClient, replicaSnapshot, type Client } from './testing/harness.ts';
 import { SimServer } from './testing/sim-server.ts';
@@ -67,4 +68,21 @@ it('puts a read mark for many articles back on the one that changed elsewhere', 
   server.external.patchDocument('d1', { tags: ['laptop'] });
   await c.engine.cycle({ force: true });
   expect(await c.r.db.get('documents', 'd1')).toMatchObject({ seen: true, tags: ['laptop'] });
+});
+
+it('does not tell readers about rows that say what they said before', async () => {
+  const { server, c } = await library(2);
+  await c.m.moveDocument('d0', 'later');
+  const highlight = await c.m.createHighlight({ documentId: 'd0', quote: 'q', anchor: null, color: 'pink' });
+  await c.m.editNote(highlight, '', 'n');
+  const told: Scope[] = [];
+  c.r.bus.listen((scopes) => void told.push(...scopes));
+  await c.engine.cycle({ force: true });
+  expect(server.highlights.get(highlight)!.value.note).toBe('n');
+  expect(new Set(told)).toEqual(new Set(['outbox']));
+
+  server.external.patchDocument('d1', { tags: ['laptop'] });
+  await c.engine.cycle({ force: true });
+  expect(told).toContain('documents');
+  expect(await c.r.db.get('documents', 'd1')).toMatchObject({ tags: ['laptop'] });
 });

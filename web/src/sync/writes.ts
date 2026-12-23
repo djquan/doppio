@@ -1,5 +1,6 @@
 import type { Change, Document, Highlight, Subscription } from '../api/types.ts';
 import { mergeNote } from '../lib/notes.ts';
+import { same } from '../lib/same.ts';
 import { currentId, REFETCH, replacedBy, type Db, type OutboxEntry } from '../replica/db.ts';
 import type { Scope } from '../replica/events.ts';
 import type { Replica } from '../replica/replica.ts';
@@ -62,7 +63,7 @@ async function persist(tx: Tx, before: Rows, after: Rows): Promise<Set<Scope>> {
       put(v: T): Promise<unknown>;
       delete(id: string): Promise<unknown>;
     };
-    const changed = [...a].filter(([id, row]) => b.get(id) !== row);
+    const changed = [...a].filter(([id, row]) => !same(b.get(id), row));
     const gone = [...b.keys()].filter((id) => !a.has(id));
     if (changed.length || gone.length) scopes.add(scope);
     await Promise.all([...changed.map(([, row]) => os.put(row)), ...gone.map((id) => os.delete(id))]);

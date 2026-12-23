@@ -245,14 +245,35 @@ async function keepTyped(tx: Tx, changes: Change[]): Promise<void> {
   }
 }
 
-/** Replace rows by the server's, then put every pending request back on top of them. */
+/**
+ * The requests that say something about the rows the server sent, in order, and the rows it takes to
+ * apply them again. All others are left alone, or sending a queue would get slower with its square.
+ */
+function waitingOn(changes: Change[], pending: Op[]): { ops: Op[]; keys: Key[] } {
+  const keys = changes.map(keyOf);
+  const ids = new Set(keys.map((k) => k.id));
+  const articles = new Set(changes.flatMap((c) => (c.type === 'highlight' ? [c.highlight.document_id] : [])));
+  const ops = pending.filter((op) => {
+    if (op.type === 'deleteDocument' && articles.has(op.id)) return true;
+    if (!touchesOf(op).some((k) => ids.has(k.id))) return false;
+    if (op.type === 'putHighlight') {
+      // It may appear only now that its article is here, and then its edits belong on it.
+      ids.add(op.id);
+      keys.push(...touchesOf(op));
+    }
+    return true;
+  });
+  return { ops, keys };
+}
+
+/** Replace rows by the server's, then put the requests that wait on them back on top. */
 async function takeRows(tx: Tx, changes: Change[]): Promise<Set<Scope>> {
   await keepTyped(tx, changes);
-  const pending = (await pendingOps(tx)).map((e) => e.op);
-  const before = await loadRows(tx, [...changes.map(keyOf), ...pending.flatMap(touchesOf)]);
+  const { ops, keys } = waitingOn(changes, (await pendingOps(tx)).map((e) => e.op));
+  const before = await loadRows(tx, keys);
   const after = cloneRows(before);
   for (const c of changes) applyChange(after, c);
-  reapply(after, pending, changes.flatMap((c) => (c.type === 'highlight' ? [c.highlight.id] : [])));
+  reapply(after, ops, changes.flatMap((c) => (c.type === 'highlight' ? [c.highlight.id] : [])));
   return persist(tx, before, after);
 }
 
@@ -342,13 +363,14 @@ export async function adoptExisting(r: Replica, finished: OutboxEntry | null, te
       if (op !== e.op) await outbox.put({ ...e, op, rev: e.rev + 1 });
       pending.push(op);
     }
-    const before = await loadRows(tx, [{ kind: real.kind, id: tempId }, real, ...pending.flatMap(touchesOf)]);
+    const { ops, keys } = waitingOn([existing], pending);
+    const before = await loadRows(tx, [{ kind: real.kind, id: tempId }, ...keys]);
     const after = cloneRows(before);
     for (const [id, h] of after.highlights) if (h.document_id === tempId) after.highlights.set(id, { ...h, document_id: real.id });
     after.documents.delete(tempId);
     after.subscriptions.delete(tempId);
     applyChange(after, existing);
-    reapply(after, pending);
+    reapply(after, ops);
     return persist(tx, before, after);
   });
   r.bus.emit([...scopes, 'outbox']);

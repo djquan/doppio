@@ -804,6 +804,69 @@ describe('a change the server keeps failing on', () => {
     expect(await c.r.db.count('outbox')).toBe(30);
   });
 
+  /** Moves of five articles that the server fails on, and whatever `then` queues behind them. */
+  async function fiveFailing(then: (c: Client) => Promise<unknown>) {
+    const server = new SimServer();
+    for (let i = 0; i < 7; i++) server.external.saveDocument(`d${i}`, `https://a.test/${i}`);
+    const c = await connect(server);
+    await c.engine.cycle({ force: true });
+    for (let i = 0; i < 5; i++) await c.m.moveDocument(`d${i}`, 'later');
+    await then(c);
+    server.fault = ({ method, path }) => (method === 'PATCH' && /d[0-4]$/.test(path) ? 'server-error' : 'none');
+    server.requests.length = 0;
+    const attempt = async () => {
+      const before = server.requests.length;
+      await c.engine.cycle({ force: true });
+      return server.requests.slice(before).filter((r) => !r.startsWith('GET'));
+    };
+    return { server, c, attempt };
+  }
+
+  it('does not hold up a later change for ever when five of them come first', async () => {
+    const { server, c, attempt } = await fiveFailing((c) => c.m.moveDocument('d5', 'archive'));
+    const failing = [0, 1, 2, 3, 4].map((i) => `PATCH /documents/d${i}`);
+    expect(await attempt()).toEqual(failing);
+    expect(await attempt()).toEqual(['PATCH /documents/d5', ...failing]);
+    expect(server.documents.get('d5')!.value.location).toBe('archive');
+    await c.m.moveDocument('d6', 'archive');
+    expect(await attempt()).toEqual(['PATCH /documents/d6', ...failing]);
+    expect(await c.r.db.count('outbox')).toBe(5);
+
+    server.fault = () => 'none';
+    expect(await attempt()).toEqual(failing);
+    expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+  });
+
+  it('still goes before every later change to the same rows', async () => {
+    let highlight = '';
+    const { server, c, attempt } = await fiveFailing(async (c) => {
+      await c.m.moveDocument('d5', 'archive');
+      highlight = await c.m.createHighlight({ documentId: 'd0', quote: 'q', anchor: null, color: 'pink' });
+      await c.m.editNote(highlight, '', 'n');
+    });
+    await attempt();
+    await attempt();
+    expect(server.documents.get('d5')!.value.location).toBe('archive');
+    expect(server.highlights.size).toBe(0);
+
+    server.fault = () => 'none';
+    const sameRows = ['PATCH /documents/d0', `PUT /highlights/${highlight}`, `PATCH /highlights/${highlight}`];
+    expect((await attempt()).filter((r) => sameRows.includes(r))).toEqual(sameRows);
+    expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+  });
+
+  it('comes round again when more of them fail than one attempt takes', async () => {
+    const server = new SimServer();
+    const c = await connect(server);
+    await c.engine.cycle({ force: true });
+    for (let i = 0; i < 12; i++) await c.m.saveUrl(`https://a.test/${i}`);
+    const queued = (await c.r.db.getAll('outbox')).map((e) => `PUT /documents/${(e.op as { id: string }).id}`);
+    server.fault = ({ method }) => (method === 'GET' ? 'none' : 'server-error');
+    server.requests.length = 0;
+    for (let i = 0; i < 3; i++) await c.engine.cycle({ force: true });
+    expect(server.requests.filter((r) => r.startsWith('PUT'))).toEqual([...queued, ...queued.slice(0, 3)]);
+  });
+
   it('keeps an article that was deleted and then saved again, although the save overtook the deletion', async () => {
     const server = new SimServer();
     server.external.saveDocument('d1', 'https://a.test/1');

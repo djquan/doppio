@@ -278,30 +278,43 @@ export function createEngine(deps: EngineDeps): Engine {
 
   type Flow = 'done' | 'paused' | 'retry' | 'offline';
 
-  /** The first request after `seq` that touches none of the rows in `held`. */
-  async function nextAfter(seq: number, held: Set<string>): Promise<OutboxEntry | undefined> {
-    for (const entry of await r.db.getAll('outbox', IDBKeyRange.lowerBound(seq, true))) {
+  /** Where the last attempt broke off because too many requests failed. The next one starts behind it. */
+  let brokeOffAt = 0;
+
+  /**
+   * The first request behind `seq` that may go now, or else the first of all. One that `failed`
+   * may not, and neither may any that has an earlier one on the same row in front of it.
+   */
+  async function nextAfter(seq: number, failed: ReadonlySet<number>): Promise<OutboxEntry | undefined> {
+    if (seq === 0 && !failed.size) return (await r.db.getAll('outbox', undefined, 1))[0];
+    const earlier = new Set<string>();
+    let first: OutboxEntry | undefined;
+    for (const entry of await r.db.getAll('outbox')) {
       const ids = touchesOf(entry.op).map((k) => k.id);
-      if (!ids.some((id) => held.has(id))) return entry;
-      for (const id of ids) held.add(id);
+      if (!failed.has(entry.seq!) && !ids.some((id) => earlier.has(id))) {
+        if (entry.seq! > seq) return entry;
+        first ??= entry;
+      }
+      for (const id of ids) earlier.add(id);
     }
-    return undefined;
+    return first;
   }
 
   /**
    * Send the outbox in order. A change that Doppio fails on is never dropped. It stays queued, along
    * with every later change to the same rows, and the changes to other rows go ahead. When several
-   * in a row fail, the trouble is the server and not a change, so the rest waits.
+   * in a row fail, the trouble may be the server and not a change, so the rest waits. The next
+   * attempt starts with that rest, or a few bad changes in front would block it for ever.
    */
   async function flush(): Promise<Flow> {
-    const held = new Set<string>();
+    const failed = new Set<number>();
     /** Articles that were saved again, and whether the server has or had them. */
     const savedAgain = new Map<string, boolean>();
-    let after = 0;
+    let after = brokeOffAt;
     let failures = 0;
     let retryAfterMs: number | undefined;
     while (failures < FAILURES) {
-      const entry = held.size ? await nextAfter(after, held) : (await r.db.getAll('outbox', undefined, 1))[0];
+      const entry = await nextAfter(after, failed);
       if (!entry) break;
       const answer = await send(entry.op);
       if (stopped) return 'paused';
@@ -347,11 +360,12 @@ export function createEngine(deps: EngineDeps): Engine {
           failures += 1;
           retryAfterMs = Math.max(retryAfterMs ?? 0, verdict.afterMs ?? 0);
           after = entry.seq!;
-          for (const k of touchesOf(entry.op)) held.add(k.id);
+          failed.add(after);
         }
       }
     }
-    if (!held.size) return 'done';
+    brokeOffAt = failures < FAILURES ? 0 : after;
+    if (!failed.size) return 'done';
     status.update((s) => ({ ...s, phase: 'retrying' }));
     scheduleRetry(retryAfterMs);
     return 'retry';

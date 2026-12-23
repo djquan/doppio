@@ -10,7 +10,7 @@ use reqwest::{Method, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::fixtures::{Item, date, rss, words};
+use crate::fixtures::{Item, article_page, date, rss, words};
 use crate::origin::{Origin, Route};
 
 const MODERN: &str = "2026-07-28";
@@ -398,6 +398,10 @@ fn probes(alices: &Alices) -> Vec<(&'static str, Value)> {
             "annotate_highlight",
             json!({"highlight_id": highlight, "add_note": "x", "add_tags": ["x"]}),
         ),
+        (
+            "save_article",
+            json!({"url": "https://example.test/post", "tags": ["x"]}),
+        ),
         // Last, because what a feed publishes is for everyone who follows it.
         ("follow_feed", json!({"url": "https://a.test/feed"})),
     ]
@@ -681,6 +685,71 @@ async fn every_feed_is_listed_with_what_is_wrong_with_it() {
 // Changing
 
 #[tokio::test]
+async fn a_page_is_saved_by_its_address_and_can_be_read_once_it_is_fetched() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let assistant = Assistant::of(&server, &alice);
+    let site = Origin::start().await;
+    site.set("/a", Route::html(article_page("On Grinders", "burrs")));
+    let url = site.url("/a");
+
+    let asked = json!({"url": format!("{url}?utm_source=x#top"), "tags": ["coffee"]});
+    let saved = assistant.call("save_article", asked).await;
+    assert_eq!(saved["already_saved"], false);
+    assert_eq!(saved["url"], url);
+    assert_eq!(saved["location"], "inbox");
+    assert_eq!(saved["tags"], json!(["coffee"]));
+    let read = json!({"article_id": saved["article_id"]});
+    let early = assistant.call("read_article", read.clone()).await;
+    assert_eq!(early["text_is"], "still being fetched");
+    server.settle().await;
+    let article = assistant.call("read_article", read).await;
+    assert_eq!(article["title"], "On Grinders");
+    assert_eq!(article["text_is"], Value::Null);
+    assert!(text_of(&article, "text").contains("burrs"), "{article}");
+
+    let route = format!("{url}#/notes/7");
+    let other = assistant.call("save_article", json!({"url": route})).await;
+    assert_eq!(other["already_saved"], false, "a route is its own page");
+    assert_eq!(other["url"], route);
+    for url in ["ftp://a.test/x", "https://name:secret@a.test/x", ""] {
+        assistant.refusal("save_article", json!({"url": url})).await;
+    }
+    let feed = json!({"url": url, "location": "feed"});
+    assistant.refusal("save_article", feed).await;
+}
+
+#[tokio::test]
+async fn saving_what_is_in_the_library_keeps_its_text_its_place_and_its_tags() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let assistant = Assistant::of(&server, &alice);
+    let page = json!({"url": "https://a.test/mine", "html": article_page("Mine", "as I saw it"),
+        "location": "archive", "tags": ["mine"], "at": now_ms()});
+    let mine = Uuid::now_v7();
+    alice.put(&format!("/documents/{mine}"), &page).await;
+    let before = alice.get(&format!("/documents/{mine}/content")).await.json;
+    let feed = follow_feed(&server.store(), alice.id, "https://a.test/f", "A").await;
+    let news = arrived(&server, &alice, &feed, "News").await;
+    changed(&alice, news, json!({"tags": ["mine"]})).await;
+    let news_url = alice.get(&format!("/documents/{news}")).await.json["url"].clone();
+
+    for (id, url, location) in [
+        (mine, json!("https://a.test/mine"), "archive"),
+        (news, news_url, "later"),
+    ] {
+        let asked = json!({"url": url, "location": "later", "tags": ["theirs"]});
+        let saved = assistant.call("save_article", asked).await;
+        assert_eq!(saved["article_id"], json!(id));
+        assert_eq!(saved["already_saved"], true);
+        assert_eq!(saved["location"], location);
+        assert_eq!(saved["tags"], json!(["mine", "theirs"]));
+    }
+    let after = alice.get(&format!("/documents/{mine}/content")).await.json;
+    assert_eq!(before, after);
+}
+
+#[tokio::test]
 async fn a_feed_is_followed_by_its_address_or_by_that_of_its_site() {
     let server = TestServer::start().await;
     let alice = server.admin("alice").await;
@@ -940,6 +1009,10 @@ fn writes(site: &Origin, article: Uuid, highlight: Uuid) -> Vec<(&'static str, V
             json!({"highlight_id": highlight, "add_note": "n", "add_tags": ["t"]}),
         ),
         (
+            "save_article",
+            json!({"url": site.url("/page"), "location": "later", "tags": ["t"]}),
+        ),
+        (
             "follow_feed",
             json!({"url": site.url("/feed"), "folder": "News"}),
         ),
@@ -1020,6 +1093,9 @@ async fn the_same_write_many_times_at_once_is_done_once() {
     let highlights = alice.get("/highlights").await.json["highlights"].clone();
     let highlights = highlights.as_array().unwrap();
     assert_eq!(highlights.len(), 2);
+    let path = "/documents?location=later";
+    let later = alice.get(path).await.json["documents"].clone();
+    assert_eq!(later.as_array().unwrap().len(), 1);
     let feeds = alice.get("/subscriptions").await.json;
     assert_eq!(feeds.as_array().unwrap().len(), 1);
     let notes: BTreeSet<&str> = highlights.iter().map(|h| text_of(h, "note")).collect();

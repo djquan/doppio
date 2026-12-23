@@ -173,10 +173,11 @@ All paths are under `/api/v1`. Times are integer milliseconds since the Unix epo
 | `update_articles` | Moves up to 50 articles to `inbox`, `later` or `archive`, marks them seen or not, adds and removes tags |
 | `add_highlight` | Highlights words of an article, with a note and tags |
 | `annotate_highlight` | Adds a note and tags to a highlight, below what is there |
+| `save_article` | Saves the page at an address, as the app does. It never replaces a copy that is there |
 | `follow_feed` | Follows the feed at an address or of a site. If a site has several, it lists them and follows none |
 
 - **Nothing is deleted or unfollowed**, and an article cannot go back to `feed`, where retention would remove it.
-- **Every write can be repeated.** A model has no ids of its own to repeat, so a tool finds what an earlier call made, inside the write transaction: a feed by its address, a highlight by the same words in the same article, a note that is the last one there, a tag or a place that is set already. Such a call writes nothing and moves no `rev`. One case is not caught: if two notes were added and the first is sent again, it is added a second time.
+- **Every write can be repeated.** A model has no ids of its own to repeat, so a tool finds what an earlier call made, inside the write transaction: a page or a feed by its address, a highlight by the same words in the same article, a note that is the last one there, a tag or a place that is set already. Such a call writes nothing and moves no `rev`. One case is not caught: if two notes were added and the first is sent again, it is added a second time.
 - **A write happens now.** It has the server's time and wins over earlier changes. A note is the exception, as in sync: the person's own text is never replaced.
 - **A quote** must be within one paragraph, because the canonical text has nothing between two of them. Whitespace and the kind of quotation marks may differ. The highlight keeps the article's own spelling.
 - **A read-only token** is not told of the tools that write, and gets a refusal if it calls one.

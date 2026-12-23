@@ -6,6 +6,7 @@ A double shot: a feed reader and a highlight manager in one cup. Self-hosted, fo
 - Save the page you are on from Chrome, also when it is behind a login.
 - Highlight and annotate while you read.
 - Everything the web app does goes through a documented API.
+- Let an AI assistant such as Claude search, read and file your library.
 
 [docs/architecture.md](docs/architecture.md) explains how it is built, and [AGENTS.md](AGENTS.md) how to work on it.
 
@@ -37,6 +38,24 @@ Phones install the app and work offline only over HTTPS, because browsers requir
 Your Doppio serves the extension that fits it, for Chrome on a computer. Settings, Account has the download, the steps to load it, and the API token it needs. Chrome does not update an extension that is loaded this way. To update it, replace the folder's contents and press the reload button in `chrome://extensions`. The connection stays, because Chrome knows the extension by its folder.
 
 One press of the button, or Alt+Shift+D, saves the page as you see it to your inbox. A page that is in Doppio already keeps the copy you sent before, until you press Replace copy. The extension can read a page only at that moment, and asks Chrome for lasting access to one place, your Doppio. It cannot save the pictures that need your login, or what a page keeps inside frames and web components.
+
+## AI assistants
+
+An assistant that speaks MCP over HTTP can use your library at `/mcp`. It must run on a device that can open your Doppio, such as Claude Code or Codex on your laptop. The connectors of claude.ai call from outside and cannot reach a private server.
+
+Create a token in Settings, Account. A read-only one can search and read. One with full access can also save pages, follow feeds, move and tag articles, and highlight. No tool deletes anything. For Claude Code, with the token in the variable `DOPPIO_TOKEN`:
+
+```sh
+claude mcp add --scope user --transport http doppio https://doppio.example.net/mcp --header "Authorization: Bearer $DOPPIO_TOKEN"
+```
+
+For Codex, which reads the variable each time it starts:
+
+```sh
+codex mcp add doppio --url https://doppio.example.net/mcp --bearer-token-env-var DOPPIO_TOKEN
+```
+
+What the assistant reads goes to the company that runs its model. Articles are written by strangers, and one may try to give your assistant orders. A read-only token keeps such an article from changing your library or sending anything out through Doppio.
 
 ## Back up and restore
 

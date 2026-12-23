@@ -132,6 +132,7 @@ const TOOLS: &[Entry] = &[
     Entry::of::<changes::UpdateArticles>(),
     Entry::of::<changes::AddHighlight>(),
     Entry::of::<changes::AnnotateHighlight>(),
+    Entry::of::<changes::SaveArticle>(),
     Entry::of::<changes::FollowFeed>(),
 ];
 

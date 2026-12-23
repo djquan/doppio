@@ -89,6 +89,22 @@ async fn save_document(
     ApiJson(request): ApiJson<SaveDocumentRequest>,
 ) -> Result<(StatusCode, Json<Document>)> {
     validate::client_id(id)?;
+    let (document, created) = save(&app, auth.user.id, id, request).await?;
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(document)))
+}
+
+/// Saves a page for `user`. The boolean says whether it is new to them.
+pub(crate) async fn save(
+    app: &AppState,
+    user: Uuid,
+    id: Uuid,
+    request: SaveDocumentRequest,
+) -> Result<(Document, bool)> {
     let url = page_url(&request.url).ok_or_else(|| {
         Error::invalid(
             "the address must be a web address (http or https) without a username or password",
@@ -105,7 +121,6 @@ async fn save_document(
         validate::text_at_most("the title", title, 500)?;
     }
     let tags = validate::tags(request.tags.unwrap_or_default())?;
-    let user = auth.user.id;
     let address = url.to_string();
 
     let replace = request.replace.unwrap_or(false);
@@ -157,12 +172,7 @@ async fn save_document(
     if created && queued {
         app.work.wake();
     }
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
-    Ok((status, Json(document)))
+    Ok((document, created))
 }
 
 #[utoipa::path(

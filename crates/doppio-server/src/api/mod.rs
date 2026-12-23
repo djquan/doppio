@@ -4,7 +4,7 @@ pub mod types;
 pub mod validate;
 
 mod accounts;
-mod documents;
+pub(crate) mod documents;
 mod highlights;
 mod images;
 mod search;

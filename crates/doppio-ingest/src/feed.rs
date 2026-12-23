@@ -276,11 +276,21 @@ pub fn parse_headlines(bytes: &[u8], feed_url: &Url) -> Result<Feed, FeedError> 
     read(bytes, feed_url, false)
 }
 
+/// The bytes from the first brace, if this is JSON. Its parser takes no byte order mark.
+fn as_json(bytes: &[u8]) -> Option<&[u8]> {
+    let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    Some(text.trim_ascii_start()).filter(|text| text.starts_with(b"{"))
+}
+
 fn read(bytes: &[u8], feed_url: &Url, bodies: bool) -> Result<Feed, FeedError> {
-    if looks_like_html(bytes) {
+    let json = as_json(bytes);
+    let bytes = json.unwrap_or(bytes);
+    // Tags in JSON are in the text of entries and say nothing about the feed.
+    let is_xml = json.is_none();
+    if is_xml && looks_like_html(bytes) {
         return Err(FeedError::IsHtml);
     }
-    if nests_too_deeply(bytes) {
+    if is_xml && nests_too_deeply(bytes) {
         return Err(FeedError::Malformed("the document nests too deeply".into()));
     }
     let parsed = run_parser(bytes, feed_url).or_else(|first| {
@@ -294,7 +304,7 @@ fn read(bytes: &[u8], feed_url: &Url, bodies: bool) -> Result<Feed, FeedError> {
     });
     match parsed {
         Ok(feed) => Ok(convert(feed, feed_url, bodies)),
-        Err(_) if bytes.windows(5).any(|w| w.eq_ignore_ascii_case(b"<html")) => {
+        Err(_) if is_xml && bytes.windows(5).any(|w| w.eq_ignore_ascii_case(b"<html")) => {
             Err(FeedError::IsHtml)
         }
         Err(e) => Err(FeedError::Malformed(e.to_string())),

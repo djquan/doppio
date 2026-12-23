@@ -305,6 +305,36 @@ fn json_feed_text_only_items_become_paragraphs_and_get_a_derived_title() {
 }
 
 #[test]
+fn markup_in_the_text_of_a_json_feed_says_nothing_about_the_feed() {
+    let item = |id: usize, html: &str| format!(r#"{{"id":"{id}","content_html":"{html}"}}"#);
+    let breaks = (0..300).map(|n| item(n, "one<br>two")).collect::<Vec<_>>();
+    let php = (0..300)
+        .map(|n| item(n, r"<p>one<\/p>"))
+        .collect::<Vec<_>>();
+    let header = [item(1, "<header><h1>Hello</h1></header><p>one</p>")];
+    for (items, entries) in [(&breaks[..], 200), (&php[..], 200), (&header[..], 1)] {
+        for start in ["", " \n", "\u{feff}", "\u{feff}\n"] {
+            let feed = format!(
+                r#"{start}{{"version":"https://jsonfeed.org/version/1.1","title":"t","items":[{}]}}"#,
+                items.join(",")
+            );
+            assert_eq!(
+                feed_at(&feed).entries.len(),
+                entries,
+                "{start:?} {}",
+                items[0]
+            );
+        }
+    }
+}
+
+#[test]
+fn something_in_braces_that_is_no_feed_is_malformed_even_if_it_has_a_page_in_it() {
+    let err = parse(br#"{"a":"<html>"}"#, &url("https://x.test/")).unwrap_err();
+    assert!(matches!(err, FeedError::Malformed(_)), "{err}");
+}
+
+#[test]
 fn a_web_page_is_reported_as_html_not_as_a_broken_feed() {
     let err = parse(&fixture("html_page.html"), &url("https://x.test/")).unwrap_err();
     assert!(matches!(err, FeedError::IsHtml), "{err}");

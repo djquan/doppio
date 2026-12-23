@@ -1,7 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
+mod support;
+
 use doppio_ingest::feed::{FeedError, discover, parse};
 use url::Url;
+
+use support::CpuTime;
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = format!("{}/tests/fixtures/feeds/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -679,7 +683,7 @@ fn a_five_megabyte_feed_parses_in_reasonable_time() {
             )
         })
         .collect();
-    let started = std::time::Instant::now();
+    let started = CpuTime::start();
     let feed = feed_at(&rss(&items));
     assert_eq!(feed.entries.len(), 200);
     assert!(
@@ -761,7 +765,7 @@ fn discovery_survives_five_megabytes_of_nesting() {
         "<div>".repeat(500_000),
         r#"<link rel="alternate" type="application/rss+xml" href="/f">"#
     );
-    let started = std::time::Instant::now();
+    let started = CpuTime::start();
     let found = discover(&html, &url("https://s.test/"));
     assert_eq!(found.len(), 1);
     assert!(

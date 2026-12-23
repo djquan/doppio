@@ -1,10 +1,14 @@
 #![allow(clippy::unwrap_used)]
 
+mod support;
+
 use std::cell::RefCell;
 
 use dom_query::Document;
 use doppio_ingest::article::{Body, ImageRewriter, excerpt, excerpt_of, extract, sanitize};
 use url::Url;
+
+use support::CpuTime;
 
 struct Proxy {
     seen: RefCell<Vec<String>>,
@@ -903,7 +907,7 @@ fn deeply_nested_markup_is_flattened_not_overflowed() {
         "<section><p>",
     ] {
         let html = format!("{}core text{}", open.repeat(400_000 / open.len()), "");
-        let started = std::time::Instant::now();
+        let started = CpuTime::start();
         let body = clean(&html);
         assert!(body.text.contains("core text"), "{open}");
         assert!(
@@ -935,7 +939,7 @@ fn a_five_megabyte_pathological_document_is_processed_in_linear_time() {
     std::thread::scope(|threads| {
         for html in &shapes {
             threads.spawn(move || {
-                let started = std::time::Instant::now();
+                let started = CpuTime::start();
                 let body = clean(html);
                 assert_eq!(body.text, text_content(&body.html));
                 assert!(
@@ -955,7 +959,7 @@ fn a_page_with_hundreds_of_thousands_of_elements_is_extracted_or_declined_withou
         "<html><body><article>{}</article></body></html>",
         "<p>Some words in a paragraph here.</p>".repeat(140_000)
     );
-    let started = std::time::Instant::now();
+    let started = CpuTime::start();
     let _ = extract(&page, &base(), &Proxy::new());
     assert!(
         started.elapsed().as_secs() < 60,

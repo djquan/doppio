@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
+mod support;
+
 use std::io::{Cursor, Write};
 
 use dom_query::Document;
@@ -8,6 +10,8 @@ use doppio_ingest::epub::{Book, EpubError, picture, read};
 use url::Url;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
+
+use support::CpuTime;
 
 struct Shown;
 
@@ -423,7 +427,7 @@ fn a_long_book_is_read_within_a_few_seconds() {
     );
     let bodies = vec![body.as_str(); 100];
     let bytes = Draft::new(&bodies).bytes();
-    let start = std::time::Instant::now();
+    let start = CpuTime::start();
     let book = read(&bytes, &Shown).unwrap();
     assert!(book.body.word_count > 500_000);
     let limit = if cfg!(debug_assertions) { 40 } else { 5 };

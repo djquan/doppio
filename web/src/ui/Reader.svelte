@@ -17,7 +17,7 @@
   import { settle } from '../api/client.ts';
   import { ensureContent, ensurePages } from '../sync/content.ts';
   import { noticeFor, type Download } from '../reader/notice.ts';
-  import { anchorFor, blockAt, blocksOf, paintMarks, rangeAt, resolveSpan, spanOfRange, type Placement, type Span } from '../reader/anchor.ts';
+  import { anchorFor, blockOf, blockSpan, blocksOf, paintMarks, rangeAt, resolveSpan, spanOfRange, type Placement, type Span } from '../reader/anchor.ts';
   import { headingAt, headingsOf, type Heading } from '../reader/contents.ts';
   import { change, changeAndSay } from './change.ts';
   import { neighbours, type Neighbours, type Queue } from './queue.svelte.ts';
@@ -331,7 +331,7 @@
   /** The noted place as a position in the text, or null at the very top. */
   function placeInText(): number | null {
     if (paged) return onPage;
-    const span = line && renderedIn && blockAt(renderedIn, line.block)?.span;
+    const span = line && renderedIn && blockSpan(renderedIn, line.block);
     return span ? Math.min(span.end - 1, Math.round(span.start + (span.end - span.start) * line!.part)) : null;
   }
   function hereInText(): number | null {
@@ -417,7 +417,8 @@
     if (p > furthest) furthest = p;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(saveProgress, 1500);
-    if (sel) readSelection();
+    const picked = getSelection();
+    if (sel && picked?.rangeCount) sel = { ...sel, rect: picked.getRangeAt(0).getBoundingClientRect() };
   }
   function saveProgress() {
     if (!d || !restored || detour || (byText && furthest === 0)) return;
@@ -558,7 +559,7 @@
   }
   function onBodyOver(e: PointerEvent) {
     if (e.pointerType !== 'mouse' || !bodyEl) return;
-    const block = blockAt(bodyEl, e.target as Node)?.el ?? null;
+    const block = blockOf(bodyEl, e.target as Node);
     if (block !== focusedBlock) setBlock(block, 'mouse');
   }
 
@@ -588,18 +589,18 @@
       toast(paged ? 'Select some text on the page first.' : 'Select some text first, or press ↓ to pick a paragraph.');
       return;
     }
-    const block = blockAt(bodyEl, focusedBlock);
-    if (!block) return;
+    const span = blockSpan(bodyEl, focusedBlock);
+    if (!span) return;
     const same = hls.value.find((h) => {
       const s = resolveSpan(text, h, row.content_id);
-      return s && s.start === block.span.start && s.end === block.span.end;
+      return s && s.start === span.start && s.end === span.end;
     });
     if (same && !withNote) {
       await changeAndSay((m) => m.deleteHighlight(same.id), 'Highlight removed.');
       return;
     }
     if (same) return openEditor(same.id);
-    await createFrom({ span: block.span, rect: focusedBlock.getBoundingClientRect() }, color, withNote);
+    await createFrom({ span, rect: focusedBlock.getBoundingClientRect() }, color, withNote);
   }
 
   /**

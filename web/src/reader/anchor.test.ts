@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   anchorFor,
+  blockOf,
+  blockSpan,
   clearMarks,
   layoutMargin,
   paintMarks,
@@ -184,6 +186,24 @@ describe('paintMarks', () => {
       clearMarks(el);
       expect(el.textContent).toBe(text);
       expect(el.querySelectorAll('mark').length).toBe(0);
+    }
+  });
+});
+
+describe('the block around a node', () => {
+  const el = body('<h2>Title</h2><ul><li>One <b>bold</b></li><li><p> Two </p></li></ul><p> </p>loose');
+
+  it('is the innermost one, with its words as a span of the text', () => {
+    expect(blockOf(el, el.querySelector('b')!.firstChild)).toBe(el.querySelector('li'));
+    expect(blockOf(el, el.querySelector('li p'))).toBe(el.querySelector('li p'));
+    const { start, end } = blockSpan(el, el.querySelector('li p'))!;
+    expect(el.textContent!.slice(start, end)).toBe('Two');
+  });
+
+  it('is nothing when it has no words, when there is none, and outside of the text', () => {
+    for (const from of [el.lastElementChild, el.lastChild, el, document.body, null]) {
+      expect(blockOf(el, from)).toBeNull();
+      expect(blockSpan(el, from)).toBeNull();
     }
   });
 });

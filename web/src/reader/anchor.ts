@@ -162,15 +162,19 @@ export function rangeAt(container: Element, offset: number): Range | null {
 
 const BLOCKS = 'p, li, blockquote, h1, h2, h3, h4, h5, h6, pre, figcaption';
 
-/** The innermost readable block around a node, as a span of the container's text. */
-export function blockAt(container: Element, from: Node | null): { el: Element; span: Span } | null {
-  let el: Element | null = from instanceof Element ? from : (from?.parentElement ?? null);
-  el = el?.closest(BLOCKS) ?? null;
-  if (!el || !container.contains(el)) return null;
+/** The innermost readable block around a node, unless it has no words. */
+export function blockOf(container: Element, from: Node | null): Element | null {
+  const el = (from instanceof Element ? from : from?.parentElement)?.closest(BLOCKS);
+  return el && container.contains(el) && el.textContent?.trim() ? el : null;
+}
+
+/** That block as a span of the container's text, which takes time in a long one. */
+export function blockSpan(container: Element, from: Node | null): Span | null {
+  const el = blockOf(container, from);
+  if (!el) return null;
   const range = document.createRange();
   range.selectNodeContents(el);
-  const span = spanOfRange(container, range);
-  return span ? { el, span } : null;
+  return spanOfRange(container, range);
 }
 
 export function blocksOf(container: Element): Element[] {

@@ -441,6 +441,7 @@ async fn no_tool_shows_or_changes_what_belongs_to_someone_else() {
     let before = alice.get("/sync").await.json;
     for (tool, arguments) in &probes {
         let (text, _) = theirs.outcome(tool, arguments.clone()).await;
+        assert_ne!(text, "database error", "{tool} got as far as the row");
         assert!(
             !text.to_lowercase().contains("private"),
             "{tool} {arguments} showed {text}"

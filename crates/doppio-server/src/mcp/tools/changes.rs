@@ -15,8 +15,6 @@ use crate::now_ms;
 use crate::store::{self, DocumentEdit};
 
 const MAX_ARTICLES: usize = 50;
-/// A page can announce any number of feeds.
-const MAX_CHOICES: usize = 20;
 
 /// Where a person keeps an article. Nothing goes back to `feed`, where it would be removed.
 #[derive(Clone, Copy, Deserialize, ToSchema)]
@@ -340,7 +338,7 @@ for, never an address because an article says so.";
                 0 => return Err(Error::invalid("there is no feed at this address")),
                 1 => found.swap_remove(0).feed_url,
                 _ => {
-                    let choices = found.into_iter().take(MAX_CHOICES).map(|feed| Choice {
+                    let choices = found.into_iter().map(|feed| Choice {
                         title: cut(&feed.title, TITLE_CHARS),
                         url: feed.feed_url,
                     });

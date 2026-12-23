@@ -175,16 +175,16 @@ pub enum PollResult {
         etag: Option<String>,
         last_modified: Option<String>,
         entries: Vec<PreparedEntry>,
+        /// The feed's permanent new address, if the answer came from there.
+        moved_to: Option<NewAddress>,
         /// The ones in the `PollBasis`. Someone who followed after that is still owed a full read.
         new_followers: Vec<String>,
         next_poll_at: Millis,
-        moved_to: Option<String>,
     },
     NotModified {
         etag: Option<String>,
         last_modified: Option<String>,
         next_poll_at: Millis,
-        moved_to: Option<String>,
     },
     Failed {
         message: String,
@@ -192,6 +192,14 @@ pub enum PollResult {
     },
     /// The site says the feed is gone for good.
     Gone { message: String },
+}
+
+#[derive(Debug)]
+pub struct NewAddress {
+    pub url: String,
+    /// Of everything the new address sent. Whoever runs the old one can name any address as the new
+    /// one, so nothing else that came from the old one counts as the new one's.
+    pub guids: HashSet<String>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -251,33 +259,15 @@ pub fn apply_poll(
     let Some(before) = feed_view(tx.conn(), feed_id)? else {
         return Ok(());
     };
-    let mut feed_id = feed_id;
-    let mut merged = false;
     let moved_to = match &result {
-        PollResult::Fetched { moved_to, .. } | PollResult::NotModified { moved_to, .. } => {
-            moved_to.clone()
-        }
+        PollResult::Fetched {
+            moved_to: Some(new),
+            entries,
+            ..
+        } if new.url != before.url => Some(relocate_feed(tx, feed_id, new, entries, now)?),
         _ => None,
     };
-    if let Some(new_url) = moved_to
-        && new_url != before.url
-    {
-        match relocate_feed(tx, feed_id, &new_url, now)? {
-            Relocated::InPlace => {}
-            Relocated::Merged(target) => {
-                if let PollResult::NotModified { next_poll_at, .. } = result {
-                    // It may have been put to rest when it was the one that moved.
-                    tx.conn().execute(
-                        "UPDATE feeds SET next_poll_at = MIN(next_poll_at, ?2) WHERE id = ?1",
-                        params![target, next_poll_at],
-                    )?;
-                    return Ok(());
-                }
-                feed_id = target;
-                merged = true;
-            }
-        }
-    }
+    let feed_id = moved_to.unwrap_or(feed_id);
     let Some(view_before) = feed_view(tx.conn(), feed_id)? else {
         return Ok(());
     };
@@ -308,11 +298,19 @@ pub fn apply_poll(
                 ],
             )?;
             // This was compared with the entries of the old address, not with these.
-            let read_for = if merged { Vec::new() } else { read_for };
+            let read_for = if moved_to.is_some() {
+                Vec::new()
+            } else {
+                read_for
+            };
             settle_new_followers(tx, &read_for)?;
             if !new_followers(tx.conn(), feed_id)?.is_empty() {
                 // Two feeds that keep moving to each other must not be read without a pause.
-                let next_poll_at = if merged { next_poll_at } else { now };
+                let next_poll_at = if moved_to.is_some() {
+                    next_poll_at
+                } else {
+                    now
+                };
                 tx.conn().execute(
                     "UPDATE feeds SET etag = NULL, last_modified = NULL, next_poll_at = ?2 WHERE id = ?1",
                     params![feed_id, next_poll_at],
@@ -323,7 +321,6 @@ pub fn apply_poll(
             etag,
             last_modified,
             next_poll_at,
-            ..
         } => {
             // Someone can follow while the request is under way. That clears the validators to get
             // the whole feed, so this answer to the old ones must not bring them back.
@@ -391,26 +388,16 @@ pub(super) fn bump_subscriptions(tx: &mut WriteTx<'_>, feed_id: i64) -> Result<(
     Ok(())
 }
 
-enum Relocated {
-    InPlace,
-    Merged(i64),
-}
-
-/// A feed moved for good. Its address is updated, or, if the new address is a feed we already
-/// know, its subscribers move there.
-fn relocate_feed(tx: &mut WriteTx<'_>, old: i64, new_url: &str, now: Millis) -> Result<Relocated> {
-    let Some(target) = feed_id_by_url(tx.conn(), new_url)? else {
-        tx.conn().execute(
-            "UPDATE feeds SET url = ?2 WHERE id = ?1",
-            params![old, new_url],
-        )?;
-        bump_subscriptions(tx, old)?;
-        return Ok(Relocated::InPlace);
-    };
-    if target == old {
-        return Ok(Relocated::InPlace);
-    }
-    move_entries(tx, old, target, now)?;
+/// A feed moved for good. Its subscribers go to the feed at the new address, which is returned.
+fn relocate_feed(
+    tx: &mut WriteTx<'_>,
+    old: i64,
+    new: &NewAddress,
+    changed: &[PreparedEntry],
+    now: Millis,
+) -> Result<i64> {
+    let target = upsert_feed(tx, &new.url, &new.url, None, now)?;
+    move_entries(tx, old, target, &new.guids, changed, now)?;
     for (sub, user) in live_subscribers(tx.conn(), old)? {
         let user_text = user.to_string();
         let sub_text = sub.to_string();
@@ -458,13 +445,21 @@ fn relocate_feed(tx: &mut WriteTx<'_>, old: i64, new_url: &str, now: Millis) -> 
         "UPDATE feeds SET next_poll_at = ?2 WHERE id = ?1",
         params![old, NEVER],
     )?;
-    Ok(Relocated::Merged(target))
+    Ok(target)
 }
 
-/// Gives the entries of `old` to `target`, so that a document keeps its entry and the next poll
-/// does not make it again. Where `target` has the entry already, the documents move to that one.
-/// The next poll finds the others known too, so whoever follows `target` gets them here.
-fn move_entries(tx: &mut WriteTx<'_>, old: i64, target: i64, now: Millis) -> Result<()> {
+/// Gives `target` the entries of `old` that it sent itself, so that a document keeps its entry and
+/// no poll makes it again. Where `target` has the entry already, the documents move to that one.
+/// The next poll finds the others known too, so whoever follows `target` gets them here. The text
+/// of the ones that `changed` is not `target`'s, and the poll that is under way replaces it.
+fn move_entries(
+    tx: &mut WriteTx<'_>,
+    old: i64,
+    target: i64,
+    guids: &HashSet<String>,
+    changed: &[PreparedEntry],
+    now: Millis,
+) -> Result<()> {
     let moving: Vec<(String, String, i64)> = {
         let mut stmt = tx.conn().prepare(
             "SELECT d.id, d.user_id, theirs.id FROM documents d
@@ -495,21 +490,24 @@ fn move_entries(tx: &mut WriteTx<'_>, old: i64, target: i64, now: Millis) -> Res
             [sub.to_string()],
             |row| row.get(0),
         )?;
-        let news = stored_entries(
-            tx.conn(),
-            old,
-            empty,
-            since,
-            Some(target),
-            Some(NEW_SUBSCRIBER_ENTRIES),
-        )?;
+        let mut news = stored_entries(tx.conn(), old, empty, since, Some(target), None)?;
+        news.retain(|stored| guids.contains(&stored.entry.guid));
+        news.truncate(NEW_SUBSCRIBER_ENTRIES);
         give_entries(tx, user, sub, &news, now)?;
     }
-    tx.conn().execute(
-        "UPDATE feed_entries SET feed_id = ?2 WHERE feed_id = ?1
-           AND guid NOT IN (SELECT guid FROM feed_entries WHERE feed_id = ?2)",
-        [old, target],
+    let mut unread = tx
+        .conn()
+        .prepare("UPDATE feed_entries SET fingerprint = x'' WHERE feed_id = ?1 AND guid = ?2")?;
+    for entry in changed {
+        unread.execute(params![old, entry.guid])?;
+    }
+    let mut give = tx.conn().prepare(
+        "UPDATE feed_entries SET feed_id = ?2 WHERE feed_id = ?1 AND guid = ?3
+           AND NOT EXISTS (SELECT 1 FROM feed_entries WHERE feed_id = ?2 AND guid = ?3)",
     )?;
+    for guid in guids {
+        give.execute(params![old, target, guid])?;
+    }
     Ok(())
 }
 
@@ -611,10 +609,6 @@ pub(super) fn insert_entry(
 /// The new row has a new id, so a fetch of the entry's earlier address that is still running
 /// finds its own gone.
 fn queue_entry_page(tx: &mut WriteTx<'_>, entry_id: i64, url: &str, now: Millis) -> Result<()> {
-    tx.conn().execute(
-        "DELETE FROM page_fetches WHERE feed_entry_id = ?1",
-        [entry_id],
-    )?;
     tx.conn().execute(
         "INSERT INTO page_fetches (feed_entry_id, url, next_attempt_at) VALUES (?1, ?2, ?3)",
         params![entry_id, url, now],
@@ -729,7 +723,8 @@ fn ingest_entries(
                 });
             }
             Some(old) if old.fingerprint != entry.fingerprint => {
-                if keeps_fetched_page(tx.conn(), old.entry_id, entry)? {
+                let refilled = old.fingerprint.is_empty();
+                if !refilled && keeps_fetched_page(tx.conn(), old.entry_id, entry)? {
                     tx.conn().execute(
                         "UPDATE feed_entries SET fingerprint = ?2, title = ?3, author = ?4,
                             image_url = ?5, published_at = ?6 WHERE id = ?1",
@@ -762,7 +757,6 @@ fn ingest_entries(
                     ],
                 )?;
                 refresh_documents(tx, old.entry_id, content_id, entry)?;
-                let refilled = old.fingerprint.is_empty();
                 if !refilled || entry_is_shown(tx.conn(), old.entry_id)? {
                     queue_if_teaser(tx, old.entry_id, entry, now)?;
                 }
@@ -866,12 +860,18 @@ fn keeps_fetched_page(conn: &Connection, entry_id: i64, entry: &PreparedEntry) -
     Ok(stored > entry.text.chars().count())
 }
 
+/// Fetches the page of an entry that has only a teaser. A page that was still to come for what the
+/// entry was before is not fetched any more.
 fn queue_if_teaser(
     tx: &mut WriteTx<'_>,
     entry_id: i64,
     entry: &PreparedEntry,
     now: Millis,
 ) -> Result<()> {
+    tx.conn().execute(
+        "DELETE FROM page_fetches WHERE feed_entry_id = ?1",
+        [entry_id],
+    )?;
     if entry.teaser
         && let Some(url) = &entry.url
     {

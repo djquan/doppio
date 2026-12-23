@@ -1,7 +1,7 @@
 //! Everything fetched is untrusted. This turns it into sanitized bodies, a few at a time, each
 //! in a process of its own.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -163,6 +163,8 @@ pub struct PreparedFeed {
     pub complete: bool,
     pub title: Option<String>,
     pub site_url: Option<String>,
+    /// Of every entry the feed has, unlike `entries`, which leaves out unchanged ones.
+    pub guids: HashSet<String>,
     pub entries: Vec<PreparedEntry>,
 }
 
@@ -529,6 +531,7 @@ fn prepare_feed(
         complete: bodies,
         title: feed.title,
         site_url: feed.site_url.map(String::from),
+        guids: feed.entries.into_iter().map(|entry| entry.guid).collect(),
         entries,
     })
 }

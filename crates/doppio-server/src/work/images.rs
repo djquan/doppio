@@ -27,6 +27,11 @@ pub enum ImageError {
     Upstream,
 }
 
+/// Many more overall than for one host, so that a few hosts that never answer leave places for the
+/// others. An image is 10 MB at most, which bounds the memory.
+const PLACES: usize = 24;
+const PLACES_PER_HOST: usize = 4;
+
 type Pending = Shared<BoxFuture<'static, std::result::Result<Arc<Image>, ImageError>>>;
 
 struct Shelf {
@@ -112,7 +117,7 @@ impl ImageCache {
             cap,
             total: Mutex::new(total),
             fetcher,
-            limiter: Limiter::new(8, 4),
+            limiter: Limiter::new(PLACES, PLACES_PER_HOST),
             pending: Mutex::new(HashMap::new()),
         })))
     }

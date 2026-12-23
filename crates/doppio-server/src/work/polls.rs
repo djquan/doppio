@@ -8,7 +8,7 @@ use super::{DAY_MS, Work};
 use crate::api::types::Millis;
 use crate::extract::NotAFeed;
 use crate::fetch::{Conditional, FetchError, Kind, host_of, normalize_url};
-use crate::store::{self, DueFeed, PollResult};
+use crate::store::{self, DueFeed, NewAddress, PollResult};
 
 /// What a person can do about a fetch that failed, in words that hold no address.
 pub fn describe(err: FetchError) -> &'static str {
@@ -149,7 +149,15 @@ impl Work {
             etag: feed.etag.as_deref(),
             last_modified: feed.last_modified.as_deref(),
         };
-        let fetched = match self.fetcher().get(url, Kind::Page, conditional).await {
+        let ask = |conditional| self.fetcher().get(url, Kind::Page, conditional);
+        let answer = match ask(conditional).await {
+            // The old address's validators mean nothing at the new one.
+            Ok(answer) if answer.status == 304 && answer.moved_to.is_some() => {
+                ask(Conditional::default()).await
+            }
+            answer => answer,
+        };
+        let fetched = match answer {
             Ok(fetched) => fetched,
             Err(err) => return self.failed(feed, describe(err), None, now),
         };
@@ -163,7 +171,6 @@ impl Work {
                 etag: fetched.etag,
                 last_modified: fetched.last_modified,
                 next_poll_at: self.next_after_success(now, fetched.max_age, fetched.retry_after),
-                moved_to,
             },
             200..=299 => {
                 let id = feed.id;
@@ -215,9 +222,12 @@ impl Work {
                     etag,
                     last_modified,
                     entries: parsed.entries,
+                    // Until its articles can be read, the feed stays where it was.
+                    moved_to: moved_to
+                        .filter(|_| parsed.complete)
+                        .map(|url| NewAddress { url, guids: parsed.guids }),
                     new_followers: stored.new_followers,
                     next_poll_at,
-                    moved_to,
                 }
             }
             410 => PollResult::Gone {

@@ -131,9 +131,18 @@ impl Drop for Origin {
 
 impl Origin {
     pub async fn start() -> Self {
+        Self::start_at("127.0.0.1").await
+    }
+
+    /// An origin whose host is another one than that of `start`.
+    pub async fn start_elsewhere() -> Self {
+        Self::start_at("127.0.0.2").await
+    }
+
+    async fn start_at(host: &str) -> Self {
         let state = Arc::new(Hits::default());
         let app = Router::new().fallback(serve).with_state(Arc::clone(&state));
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = TcpListener::bind((host, 0)).await.unwrap();
         let addr = listener.local_addr().unwrap();
         let task = tokio::spawn(async move {
             axum::serve(listener, app).await.ok();

@@ -1524,6 +1524,37 @@ async fn a_highlight_on_a_page_that_is_still_pending_does_not_keep_the_page_empt
     assert!(kept["highlights"][0]["anchor"].is_null());
 }
 
+/// Saves a page with these images and returns the paths they are read by.
+async fn images_of_a_page(account: &Account, tags: &str) -> Vec<String> {
+    let page = format!(
+        "<html><head><title>Many</title></head><body><article><p>{}</p>{tags}</article></body></html>",
+        crate::fixtures::words("many", 200)
+    );
+    let path = format!("/documents/{}", Uuid::now_v7());
+    let save = json!({"url": "https://many.test/a", "html": page, "at": 1});
+    account.put(&path, &save).await;
+    let content = account.get(&format!("{path}/content")).await.json;
+    image_urls(content["html"].as_str().unwrap())
+        .iter()
+        .map(|url| url.trim_start_matches("/api/v1").to_owned())
+        .collect()
+}
+
+async fn ask_and_give_up(server: &TestServer, account: &Account, paths: &[String]) {
+    let impatient = reqwest::Client::builder()
+        .timeout(Duration::from_millis(50))
+        .build()
+        .unwrap();
+    for path in paths {
+        let outcome = impatient
+            .get(format!("{}/api/v1{path}", server.base()))
+            .bearer_auth(&account.token)
+            .send()
+            .await;
+        assert!(outcome.is_err(), "the client gave up");
+    }
+}
+
 #[tokio::test]
 async fn images_asked_for_and_abandoned_do_not_use_up_the_places_for_the_next_image() {
     let server = TestServer::start().await;
@@ -1539,39 +1570,9 @@ async fn images_asked_for_and_abandoned_do_not_use_up_the_places_for_the_next_im
     }
     origin.set("/fast.png", Route::image(crate::fixtures::PNG));
     tags += &format!("<img src=\"{}\">", origin.url("/fast.png"));
-    let page = format!(
-        "<html><head><title>Many</title></head><body><article><p>{}</p>{tags}</article></body></html>",
-        crate::fixtures::words("many", 200)
-    );
-    let id = Uuid::now_v7();
-    alice
-        .put(
-            &format!("/documents/{id}"),
-            &json!({"url": "https://many.test/a", "html": page, "at": 1}),
-        )
-        .await;
-    let html = alice.get(&format!("/documents/{id}/content")).await.json["html"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let paths: Vec<String> = image_urls(&html)
-        .iter()
-        .map(|url| url.trim_start_matches("/api/v1").to_owned())
-        .collect();
+    let paths = images_of_a_page(&alice, &tags).await;
     assert_eq!(paths.len(), 13);
-
-    let impatient = reqwest::Client::builder()
-        .timeout(Duration::from_millis(50))
-        .build()
-        .unwrap();
-    for path in &paths[..12] {
-        let outcome = impatient
-            .get(format!("{}/api/v1{path}", server.base()))
-            .bearer_auth(&alice.token)
-            .send()
-            .await;
-        assert!(outcome.is_err(), "the client gave up");
-    }
+    ask_and_give_up(&server, &alice, &paths[..12]).await;
     let patient = tokio::time::timeout(Duration::from_secs(5), alice.get(&paths[12]))
         .await
         .expect("the next image is not stuck behind abandoned ones");
@@ -2013,6 +2014,120 @@ async fn work_goes_on_after_a_clock_that_was_ahead_is_corrected() {
         .filter(|file| file.file_name().to_string_lossy().starts_with("doppio-"))
         .count();
     assert_eq!(copies, 2, "one from before and one with the right date");
+}
+
+fn article<'a>(guid: &'a str, title: &'a str, html: &'a str, link: &'a str) -> Item<'a> {
+    Item {
+        guid,
+        title,
+        link,
+        html,
+        date: "Mon, 07 Dec 2026 10:00:00 GMT",
+    }
+}
+
+async fn titles(account: &Account) -> Vec<String> {
+    let mut titles: Vec<String> = documents(account, "?location=feed")
+        .await
+        .iter()
+        .map(|doc| doc["title"].as_str().unwrap().to_owned())
+        .collect();
+    titles.sort();
+    titles
+}
+
+#[tokio::test]
+async fn a_feed_that_claims_to_have_moved_puts_nothing_into_the_feed_it_names() {
+    let server = TestServer::start().await;
+    let (evil, trusted) = (Origin::start().await, Origin::start().await);
+    let mallory = server.admin("mallory").await;
+    let bob = server.member(&mallory, "bob").await;
+    let carol = server.member(&mallory, "carol").await;
+    let body = long_body();
+    let forged = format!("<p>{}</p>", crate::fixtures::words("forged", 300));
+    let link = trusted.url("/two");
+    trusted.set("/two", Route::html(article_page("Two", "kettles")));
+    let one = article("one", "One", &body, "");
+    trusted.set("/feed", Route::feed(rss("Trusted", &[one])));
+    subscribe(&bob, &trusted.url("/feed")).await;
+    server.advance(1);
+    // It knows which articles come next, and what the trusted feed's validator is.
+    let theirs = [
+        article("evil", "Evil", &forged, ""),
+        article("two", "Forged", &forged, &link),
+    ];
+    evil.set("/feed", Route::feed(rss("Evil", &theirs)).etag("\"v2\""));
+    subscribe(&mallory, &evil.url("/feed")).await;
+
+    let own = [
+        article("one", "One", &body, ""),
+        article("two", "Two", "A short start…", &link),
+    ];
+    trusted.set("/feed", Route::feed(rss("Trusted", &own)).etag("\"v2\""));
+    evil.set("/feed", Route::redirect(301, &trusted.url("/feed")));
+    server.advance(2 * HOUR);
+    server.sql(&format!(
+        "UPDATE feeds SET next_poll_at = {} WHERE url = '{}'",
+        server.clock.now() + HOUR,
+        trusted.url("/feed")
+    ));
+    server.settle().await;
+    subscribe(&carol, &trusted.url("/feed")).await;
+    assert_eq!(titles(&mallory).await, ["Evil", "One", "Two"]);
+    for account in [&bob, &carol] {
+        assert_eq!(titles(account).await, ["One", "Two"]);
+        for doc in documents(account, "").await {
+            let text = body_of(account, doc["id"].as_str().unwrap()).await;
+            assert!(!text.contains("forged"), "{}", doc["title"]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_feed_that_claims_an_address_nobody_follows_yet_puts_nothing_there() {
+    let server = TestServer::start().await;
+    let (evil, trusted) = (Origin::start().await, Origin::start().await);
+    let mallory = server.admin("mallory").await;
+    let bob = server.member(&mallory, "bob").await;
+    evil.set(
+        "/feed",
+        Route::feed(feed_xml("Evil", "evil", 3, &long_body())),
+    );
+    trusted.set(
+        "/feed",
+        Route::feed(feed_xml("Good", "good", 1, &long_body())),
+    );
+    subscribe(&mallory, &evil.url("/feed")).await;
+    evil.set("/feed", Route::redirect(301, &trusted.url("/feed")));
+    server.advance(2 * HOUR);
+    server.settle().await;
+    subscribe(&bob, &trusted.url("/feed")).await;
+    assert_eq!(titles(&bob).await, ["good title 0"]);
+    assert_eq!(bob.get("/subscriptions").await.json[0]["title"], "Good");
+    assert_eq!(titles(&mallory).await.len(), 4, "what it had stays");
+}
+
+#[tokio::test]
+async fn a_feed_that_moves_and_answers_not_modified_gives_nobody_an_article_twice() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    let feed = Route::feed(feed_xml("Mover", "m", 3, &long_body())).etag("\"v1\"");
+    origin.set("/old", feed.clone());
+    origin.set("/new", feed);
+    subscribe(&alice, &origin.url("/old")).await;
+    let before = documents(&alice, "").await;
+    origin.set("/old", Route::redirect(301, "/new"));
+    for _ in 0..3 {
+        server.advance(2 * HOUR);
+        server.settle().await;
+    }
+    assert_eq!(
+        alice.get("/subscriptions").await.json[0]["feed_url"],
+        origin.url("/new")
+    );
+    let ids = |docs: &[Value]| -> Vec<Value> { docs.iter().map(|d| d["id"].clone()).collect() };
+    assert_eq!(ids(&documents(&alice, "").await), ids(&before));
 }
 
 #[tokio::test]
@@ -2757,4 +2872,64 @@ async fn a_client_sending_the_page_rescues_a_pending_or_failed_save() {
         .unwrap()
         .to_owned();
     assert!(body.contains("sentbody"));
+}
+
+#[tokio::test]
+async fn a_backlog_on_one_slow_site_does_not_hold_up_a_page_on_another() {
+    let server = TestServer::start().await;
+    let (slow, good) = (Origin::start().await, Origin::start_elsewhere().await);
+    let alice = server.admin("alice").await;
+    let bob = server.member(&alice, "bob").await;
+    slow.set("/s", Route::html("x").hang());
+    good.set("/page", Route::html(article_page("Good", "kettles")));
+    let bobs = Uuid::now_v7();
+    for path in ["/one", "/two", "/three"] {
+        slow.set(path, Route::feed(feed_xml("Many", "m", 200, &long_body())));
+        subscribe(&alice, &slow.url(path)).await;
+    }
+    server.sql(&format!(
+        "INSERT INTO page_fetches (feed_entry_id, url, next_attempt_at)
+             SELECT id, '{}', 1 FROM feed_entries;",
+        slow.url("/s")
+    ));
+    let store = server.store();
+    let waiting = store.read(|conn| store::due_page_fetches(conn, 1, 1000));
+    assert_eq!(waiting.await.unwrap().len(), 600);
+    let save = json!({"url": good.url("/page"), "at": 1});
+    bob.put(&format!("/documents/{bobs}"), &save).await;
+    let work = server.server().work.clone();
+    for _ in 0..2 {
+        work.start_due().await.unwrap();
+    }
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while good.hit_count("/page") == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("bob's page is asked for");
+}
+
+#[tokio::test]
+async fn images_on_two_sites_that_never_answer_leave_places_for_other_images() {
+    let server = TestServer::start().await;
+    let (slow, good) = (Origin::start().await, Origin::start_elsewhere().await);
+    let alice = server.admin("alice").await;
+    slow.set("/x.png", Route::image(crate::fixtures::PNG).hang());
+    good.set("/ok.png", Route::image(crate::fixtures::PNG));
+    let images: String = (0..12)
+        .flat_map(|n| {
+            let path = format!("/x.png?{n}");
+            [slow.url(&path), slow.localhost_url(&path)]
+        })
+        .chain([good.url("/ok.png")])
+        .map(|url| format!("<img src=\"{url}\">"))
+        .collect();
+    let paths = images_of_a_page(&alice, &images).await;
+    assert_eq!(paths.len(), 25);
+    ask_and_give_up(&server, &alice, &paths[..24]).await;
+    let other = tokio::time::timeout(Duration::from_secs(5), alice.get(&paths[24]))
+        .await
+        .expect("a place is free");
+    assert_eq!(other.status, StatusCode::OK);
 }

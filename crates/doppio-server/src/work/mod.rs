@@ -37,7 +37,7 @@ use crate::parser::Parser;
 use crate::store::{self, Store};
 
 const DAY_MS: Millis = 24 * 60 * 60 * 1000;
-/// How many due items one pass starts at most.
+/// How many due items of a kind one pass starts at least, if there are that many.
 const PASS: usize = 500;
 
 #[derive(Debug, Clone)]
@@ -280,14 +280,19 @@ impl Work {
             return Ok(0);
         }
         let now = self.0.clock.now();
+        // What runs is due until it is done, and must not hide what is not started yet.
+        let limit = PASS + {
+            let running = self.running();
+            running.active.len() + running.held.len()
+        };
         let (feeds, pages, mailboxes) = self
             .0
             .store
             .read(move |conn| {
                 Ok((
-                    store::due_feeds(conn, now, PASS)?,
-                    store::due_page_fetches(conn, now, PASS)?,
-                    store::due_mailboxes(conn, now, PASS)?,
+                    store::due_feeds(conn, now, limit)?,
+                    store::due_page_fetches(conn, now, limit)?,
+                    store::due_mailboxes(conn, now, limit)?,
                 ))
             })
             .await?;

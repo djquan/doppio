@@ -701,6 +701,13 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "seen": {
+            "description": "`false` marks them unseen. Without it they are marked seen.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -1345,7 +1352,7 @@
             "bearer": []
           }
         ],
-        "summary": "Marks documents seen. Ids that are not the caller's are ignored, whoever owns them.",
+        "summary": "Marks documents seen or unseen. Ids that are not the caller's are ignored, whoever owns them.",
         "tags": [
           "documents"
         ]

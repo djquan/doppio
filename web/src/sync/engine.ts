@@ -241,7 +241,7 @@ export function createEngine(deps: EngineDeps): Engine {
 
   /** A note wins over the deletion of its highlight elsewhere. Returns whether there is something else to send. */
   async function returnTyped({ op, seq, ifDeleted }: OutboxEntry): Promise<boolean> {
-    if (op.type === 'patchHighlight') return returnHighlight(r, op.id, Date.now());
+    if (op.type === 'patchHighlight') return returnHighlight(r, op.id);
     if (op.type !== 'putHighlight' || ifDeleted !== 'returns') return false;
     await renewHighlight(r, seq!, uuidv7(Date.now()));
     return true;
@@ -396,7 +396,7 @@ export function createEngine(deps: EngineDeps): Engine {
       noteUnfetched(page.changes);
       cursor = page.cursor;
       if (last) {
-        if (boot && (await sweepMissing(r, boot, cursor, Date.now()))) again = true;
+        if (boot && (await sweepMissing(r, boot, cursor))) again = true;
         if (boot) r.bus.emit(['first-sync']);
         return 'done';
       }

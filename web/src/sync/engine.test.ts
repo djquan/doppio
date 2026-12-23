@@ -727,7 +727,7 @@ describe('a create that finds the row already there', () => {
     };
     const seen: Scope[] = [];
     c.r.bus.listen((s) => void seen.push(...s));
-    await c.r.db.put('content', { document_id: tempId, content_id: 0, html: '', images: [], fetched_at: 0, opened_at: 0 });
+    await c.r.db.put('content', { document_id: tempId, content_id: 0, html: '', images: [], opened_at: 0 });
     await c.engine.cycle({ force: true });
     expect(whileSending).toMatchObject({ location: 'later', tags: ['x'] });
     expect(seen).toContain('content');

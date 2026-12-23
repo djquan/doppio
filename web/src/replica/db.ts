@@ -7,7 +7,6 @@ export interface OutboxEntry {
   op: Op;
   /** Bumped when a later edit is folded into this entry, so an in-flight send does not delete it. */
   rev: number;
-  queuedAt: number;
   /**
    * Set when this makes a highlight that the server had before, in case it answers that the highlight
    * was deleted. `stays` accepts that. `returns` makes it under a new id, because a note was typed since.
@@ -23,7 +22,6 @@ export interface ContentRow {
   images: string[];
   /** The pages of a PDF, once a person looked at them. */
   pages?: FilePage[];
-  fetched_at: number;
   opened_at: number;
 }
 

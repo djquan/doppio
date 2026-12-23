@@ -104,7 +104,7 @@ async function aimed(tx: Tx, op: Op): Promise<Op> {
   return out;
 }
 
-async function queue(tx: Tx, asked: Op[], now: number): Promise<Set<Scope>> {
+async function queue(tx: Tx, asked: Op[]): Promise<Set<Scope>> {
   const ops: Op[] = [];
   for (const op of asked) ops.push(await aimed(tx, op));
   const before = await loadRows(tx, ops.flatMap(touchesOf));
@@ -116,7 +116,7 @@ async function queue(tx: Tx, asked: Op[], now: number): Promise<Set<Scope>> {
     if (last && isProgressOnly(op) && isProgressOnly(last.op) && last.op.id === op.id) {
       await outbox.put({ ...last, op: { ...last.op, body: { ...last.op.body, ...op.body } }, rev: last.rev + 1 });
     } else {
-      await outbox.add({ op, rev: 0, queuedAt: now });
+      await outbox.add({ op, rev: 0 });
     }
   }
   const scopes = await persist(tx, before, after);
@@ -128,9 +128,9 @@ async function queue(tx: Tx, asked: Op[], now: number): Promise<Set<Scope>> {
  * Show the change now and queue its request, in one transaction. A crash cannot leave one
  * without the other.
  */
-export async function enqueue(r: Replica, asked: Op[], now: number = Date.now()): Promise<void> {
+export async function enqueue(r: Replica, asked: Op[]): Promise<void> {
   if (asked.length === 0) return;
-  const scopes = await inTx(r.db, (tx) => queue(tx, asked, now));
+  const scopes = await inTx(r.db, (tx) => queue(tx, asked));
   r.bus.emit([...scopes]);
 }
 
@@ -143,7 +143,7 @@ export async function enqueueNote(r: Replica, id: string, was: string, typed: st
     const row = await tx.objectStore('highlights').get(await currentIdIn(tx, id));
     const note = row && mergeNote(row.note, was, typed);
     if (!row || note === row.note) return { note, scopes: new Set<Scope>() };
-    return { note, scopes: await queue(tx, [{ type: 'patchHighlight', id: row.id, body: { note: typed, note_was: was, at: now } }], now) };
+    return { note, scopes: await queue(tx, [{ type: 'patchHighlight', id: row.id, body: { note: typed, note_was: was, at: now } }]) };
   });
   if (scopes.size) r.bus.emit([...scopes]);
   return note;
@@ -161,7 +161,7 @@ export async function addNote(r: Replica, id: string, note: string, now: number)
       await tx.objectStore('outbox').put({ ...e, op, rev: e.rev + 1 });
       return new Set<Scope>(['outbox']);
     }
-    return queue(tx, [{ type: 'patchHighlight', id, body: { note, note_was: '', at: now } }], now);
+    return queue(tx, [{ type: 'patchHighlight', id, body: { note, note_was: '', at: now } }]);
   });
   r.bus.emit([...scopes]);
 }
@@ -174,12 +174,12 @@ const typedOn = (h: Highlight, waiting: OutboxEntry[]): boolean =>
  * Make this highlight again as this device shows it. The create replaces the queued edits, which
  * the row already holds.
  */
-async function createAgain(tx: Tx, h: Highlight, waiting: OutboxEntry[], now: number): Promise<void> {
+async function createAgain(tx: Tx, h: Highlight, waiting: OutboxEntry[]): Promise<void> {
   const outbox = tx.objectStore('outbox');
   for (const e of waiting) if (e.op.type === 'patchHighlight' && e.op.id === h.id) await outbox.delete(e.seq!);
   const { document_id, quote, anchor, note, color, tags, highlighted_at: at } = h;
   const op: Op = { type: 'putHighlight', id: h.id, body: { document_id, quote, anchor, note, color, tags, at } };
-  await outbox.add({ op, rev: 0, queuedAt: now, ifDeleted: typedOn(h, waiting) ? 'returns' : 'stays' });
+  await outbox.add({ op, rev: 0, ifDeleted: typedOn(h, waiting) ? 'returns' : 'stays' });
 }
 
 const createdBy = (waiting: OutboxEntry[]): Set<string> =>
@@ -189,12 +189,12 @@ const createdBy = (waiting: OutboxEntry[]): Set<string> =>
  * The server does not have this highlight. If a note was typed on it here, queue it as a create.
  * Returns whether it was.
  */
-export async function returnHighlight(r: Replica, id: string, now: number): Promise<boolean> {
+export async function returnHighlight(r: Replica, id: string): Promise<boolean> {
   const made = await inTx(r.db, async (tx) => {
     const h = await tx.objectStore('highlights').get(id);
     const waiting = await pendingOps(tx);
     if (!h || !typedOn(h, waiting)) return false;
-    await createAgain(tx, h, waiting, now);
+    await createAgain(tx, h, waiting);
     return true;
   });
   if (made) r.bus.emit(['outbox']);
@@ -242,7 +242,7 @@ async function keepTyped(tx: Tx, changes: Change[]): Promise<void> {
   for (const id of edited) {
     const h = await tx.objectStore('highlights').get(id);
     if (!h || created.has(id) || !typedOn(h, waiting)) continue;
-    if (gone.has(id) || gone.has(h.document_id)) await createAgain(tx, h, waiting, Date.now());
+    if (gone.has(id) || gone.has(h.document_id)) await createAgain(tx, h, waiting);
   }
 }
 
@@ -387,13 +387,12 @@ export async function sweepMissing(
   r: Replica,
   keep: { documents: Set<string>; highlights: Set<string>; subscriptions: Set<string> },
   cursor: number,
-  now: number,
 ): Promise<boolean> {
   const { scopes, again } = await inTx(r.db, async (tx) => {
     const waiting = await pendingOps(tx);
     const created = createdBy(waiting);
     const missing = (await tx.objectStore('highlights').getAll()).filter((h) => !keep.highlights.has(h.id) && !created.has(h.id));
-    for (const h of missing) await createAgain(tx, h, waiting, now);
+    for (const h of missing) await createAgain(tx, h, waiting);
     const pending = (await pendingOps(tx)).flatMap((e) => touchesOf(e.op));
     for (const k of pending) {
       if (k.kind === 'document') keep.documents.add(k.id);

@@ -7,7 +7,6 @@ export type Highlight = S['Highlight'];
 export type Subscription = S['Subscription'];
 export type Anchor = S['Anchor'];
 export type Change = S['Change'];
-export type SyncPage = S['SyncPage'];
 export type Location = S['Location'];
 export type HighlightColor = S['HighlightColor'];
 export type User = S['User'];

@@ -52,7 +52,7 @@ export interface Mutations {
 /** Every change a person makes goes through here: shown at once, queued in the same transaction. */
 export function createMutations(r: Replica, afterWrite: () => void, now: () => number = Date.now): Mutations {
   const run = async (ops: Op[]) => {
-    await enqueue(r, ops, now());
+    await enqueue(r, ops);
     afterWrite();
   };
   return {

@@ -68,7 +68,6 @@ export interface ImageDeps {
 
 export interface ContentDeps extends ImageDeps {
   budget: number;
-  now?: () => number;
   online?: () => boolean;
 }
 
@@ -118,7 +117,7 @@ export async function sweepImages(storage: CacheStorage | undefined): Promise<vo
 /** Why there is no body: no answer from the server, or it has none. */
 export type NoBody = 'offline' | 'missing';
 
-async function store(r: Replica, api: Api, id: string, now: number): Promise<ContentRow | NoBody> {
+async function store(r: Replica, api: Api, id: string): Promise<ContentRow | NoBody> {
   const res = await settle<{ document_id: string; content_id: number; html: string }>(
     api.GET('/api/v1/documents/{id}/content', { params: { path: { id } } }),
     { content_id: 'number', html: 'string' },
@@ -129,7 +128,6 @@ async function store(r: Replica, api: Api, id: string, now: number): Promise<Con
     content_id: res.data.content_id,
     html: res.data.html,
     images: imagesIn(res.data.html),
-    fetched_at: now,
     opened_at: 0,
   };
   const old = await r.db.get('content', id);
@@ -140,14 +138,14 @@ async function store(r: Replica, api: Api, id: string, now: number): Promise<Con
 }
 
 /** The body of a document, from the replica when it has it, otherwise from the server. */
-export async function ensureContent(r: Replica, api: Api, doc: Document, deps: Pick<ContentDeps, 'now' | 'fetchImage'> = {}): Promise<ContentRow | NoBody> {
-  const now = (deps.now ?? Date.now)();
+export async function ensureContent(r: Replica, api: Api, doc: Document, deps: Pick<ContentDeps, 'fetchImage'> = {}): Promise<ContentRow | NoBody> {
+  const now = Date.now();
   const have = await r.db.get('content', doc.id);
   if (have && have.content_id === doc.content_id) {
     await r.db.put('content', { ...have, opened_at: now });
     return { ...have, opened_at: now };
   }
-  const got = await store(r, api, doc.id, now);
+  const got = await store(r, api, doc.id);
   if (typeof got === 'string') return have ?? got;
   got.opened_at = now;
   void keepImages(got.images, { fetchImage: deps.fetchImage, caches: globalThis.caches });
@@ -172,7 +170,7 @@ export async function ensurePages(r: Replica, api: Api, body: ContentRow): Promi
 
 /** Keep the offline set current: download what is missing and drop what no longer fits. */
 export async function syncContent(r: Replica, api: Api, deps: ContentDeps): Promise<Plan> {
-  const now = (deps.now ?? Date.now)();
+  const now = Date.now();
   const wanted = wantedOffline(await r.db.getAll('documents'));
   const cachedRows = await r.db.getAll('content');
   const plan = planContent({
@@ -186,7 +184,7 @@ export async function syncContent(r: Replica, api: Api, deps: ContentDeps): Prom
   const worker = async () => {
     for (let id = queue.shift(); id; id = queue.shift()) {
       if (deps.online && !deps.online()) return;
-      if ((await store(r, api, id, now)) === 'offline') return;
+      if ((await store(r, api, id)) === 'offline') return;
     }
   };
   await Promise.all([worker(), worker(), worker()]);

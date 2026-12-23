@@ -126,7 +126,12 @@ pub enum PageOutcome {
     },
 }
 
-fn set_state(tx: &mut WriteTx<'_>, user: &str, doc: &str, state: ContentState) -> Result<()> {
+pub(super) fn set_state(
+    tx: &mut WriteTx<'_>,
+    user: &str,
+    doc: &str,
+    state: ContentState,
+) -> Result<()> {
     let current: Option<String> = tx
         .conn()
         .query_row(

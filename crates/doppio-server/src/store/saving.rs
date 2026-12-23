@@ -7,8 +7,8 @@ use super::contents::{NewContent, empty_content, insert_content};
 use super::documents::{DocumentChange, NewDocument, change_document, insert_document};
 use super::feeds::body_is_highlighted;
 use super::feeds::{fan_out_existing, upsert_feed};
-use super::files::{FileBody, document_with, set_file};
-use super::pages::{BodyFrom, PageBody, queue_document_page, replace_body};
+use super::files::{FileBody, document_with, hash_of, set_file};
+use super::pages::{BodyFrom, PageBody, queue_document_page, replace_body, set_state};
 use super::subscriptions::{NewSubscription, get_subscription, insert_subscription};
 use super::text::Text;
 use super::tx::WriteTx;
@@ -16,6 +16,7 @@ use crate::api::types::{
     ContentState, Document, DocumentKind, DocumentSource, Location, Millis, Subscription,
 };
 use crate::error::{Error, Result};
+use crate::files::original_address;
 
 pub struct SaveInput {
     pub id: Uuid,
@@ -196,16 +197,29 @@ pub fn document_for_file(
     }
 }
 
-/// Returns the document a file went to, and takes it out of the feed.
+/// Returns the document a file went to, and takes it out of the feed. If the document has lost its
+/// body, or never got one from this file, the file is read for it.
 pub fn reuse_document(
     tx: &mut WriteTx<'_>,
     user: Uuid,
     id: Uuid,
     location: Location,
     at: Millis,
+    sha256: &str,
+    now: Millis,
 ) -> Result<Document> {
-    let from = existing(tx, user, id)?.location.as_str();
-    take_out_of_feed(tx, user, id, from, location, None, at)
+    let known = existing(tx, user, id)?;
+    let whole = known.content_state == ContentState::Ready;
+    if !whole && hash_of(tx.conn(), &id.to_string())?.as_deref() == Some(sha256) {
+        queue_document_page(tx, id, &original_address(sha256), now)?;
+        set_state(
+            tx,
+            &user.to_string(),
+            &id.to_string(),
+            ContentState::Pending,
+        )?;
+    }
+    take_out_of_feed(tx, user, id, known.location.as_str(), location, None, at)
 }
 
 /// Saves a file, or returns the document that already is that file. The boolean says which.
@@ -218,7 +232,9 @@ pub fn save_file(tx: &mut WriteTx<'_>, input: FileInput, now: Millis) -> Result<
         file,
     } = input;
     if let Some(known) = document_for_file(tx.conn(), user, id, &file.file.sha256)? {
-        return Ok((reuse_document(tx, user, known, location, at)?, false));
+        let sha256 = &file.file.sha256;
+        let document = reuse_document(tx, user, known, location, at, sha256, now)?;
+        return Ok((document, false));
     }
     let body = &file.body;
     let title = body.title.as_deref().unwrap_or("Untitled");

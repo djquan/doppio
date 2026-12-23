@@ -301,6 +301,7 @@
   let ended = false;
   let onPage: number | null = null;
   function notePlace() {
+    if (paged && !pagesView) return;
     noteLine();
     ended = scrollY >= document.documentElement.scrollHeight - innerHeight - 2;
     onPage = paged && scrollY > 0 ? (pagesView?.offsetAt(innerHeight / 3) ?? null) : null;
@@ -323,11 +324,12 @@
 
   async function togglePages() {
     if (d?.kind !== 'pdf' || scan) return;
-    const at = hereInText();
+    const at = paged && !pagesView ? awaited : hereInText();
+    saveProgress();
     rememberAsPages(id, !asPages);
     detour = null;
     setBlock(null, 'mouse');
-    awaited = at;
+    awaited = onPage = at;
     asPages = !asPages;
     await tick();
     arrive();
@@ -336,6 +338,7 @@
   let awaited: number | null = null;
   function arrive() {
     if (awaited === null || (paged && !pagesView)) return;
+    if (byText) saved = awaited / text.length;
     showInText(awaited, innerHeight / 3);
     awaited = null;
     measure();
@@ -350,12 +353,14 @@
     void rendered;
     if (!rendered || restored || !d || (paged && !pagesView)) return;
     restored = true;
-    void tick().then(() => {
+    void tick().then(async () => {
       const { progress } = d!;
-      if (focusHighlight && placements.some((p) => p.id === focusHighlight)) void jump(focusHighlight, 'instant');
-      else if (progress > stepOf(d!) && progress < 0.97) {
-        if (byText) showInText(Math.floor(progress * text.length), innerHeight / 3);
-        else scrollTo(0, progress * (document.documentElement.scrollHeight - innerHeight));
+      if (focusHighlight && placements.some((p) => p.id === focusHighlight)) await jump(focusHighlight, 'instant');
+      else if (byText && progress > stepOf(d!) && progress < 1) showInText(Math.floor(progress * text.length), innerHeight / 3);
+      else if (!byText && progress > stepOf(d!) && progress < 0.97) scrollTo(0, progress * (document.documentElement.scrollHeight - innerHeight));
+      if (byText) {
+        notePlace();
+        saved = placeNow();
       }
     });
   });
@@ -376,9 +381,12 @@
   /** Progress that is worth saving: a fiftieth, or in something long about a minute of reading. */
   const stepOf = (doc: Document) => Math.min(0.02, 200 / Math.max(1, doc.word_count));
   let furthest = 0;
+  /** What was saved last. In a book it starts as the place where the book opened. */
   let saved = -1;
+  const placeNow = () => (ended ? 1 : (placeInText() ?? 0) / text.length);
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   function onScroll() {
+    if (paged && !pagesView) return;
     notePlace();
     const max = document.documentElement.scrollHeight - innerHeight;
     if (detour && Math.abs(scrollY - detour.landed) > 2 * innerHeight) detour = null;
@@ -391,10 +399,11 @@
   }
   function saveProgress() {
     if (!d || !restored || detour || (byText && furthest === 0)) return;
-    const now = byText ? (ended ? 1 : (placeInText() ?? 0) / text.length) : furthest;
-    const rounded = Math.round(now * 1e5) / 1e5;
-    if (rounded === saved || rounded === d.progress || (!byText && rounded < d.progress)) return;
-    if (Math.abs(rounded - Math.max(saved, d.progress)) < stepOf(d) && rounded < 0.98) return;
+    const rounded = Math.round((byText ? placeNow() : furthest) * 1e5) / 1e5;
+    // Another device may have read on since this one was looked at, so a book counts from `saved`.
+    const [before, done] = byText ? [saved, 1] : [Math.max(saved, d.progress), 0.98];
+    if (rounded === before || rounded === d.progress || (!byText && rounded < before)) return;
+    if (Math.abs(rounded - before) < stepOf(d) && rounded < done) return;
     saved = rounded;
     const read = d.id;
     void change((m) => m.setProgress(read, rounded));
@@ -508,6 +517,7 @@
       const target = bodyEl?.querySelector(`[id="${CSS.escape(link.getAttribute('href')!.slice(1))}"]`);
       if (!target) return;
       if (detour && target.contains(detour.link)) return comeBack();
+      saveProgress();
       const from = detour ?? { link: link as HTMLElement, top: link.getBoundingClientRect().top };
       scrollBy({ top: target.getBoundingClientRect().top - TOP, behavior: 'instant' });
       detour = { ...from, landed: scrollY };

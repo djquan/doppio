@@ -26,7 +26,7 @@ export function sharedPage(search: string): SharedPage | null {
 /** Where public/share.js, which runs in the service worker, leaves files that were shared. */
 const SHARED = 'doppio-shared';
 
-/** The files that a share left here, or null if this was no share of files. */
+/** The files that a share left here, or null if this was no share of files. None are left if it did not arrive. */
 export async function sharedFiles(search: string): Promise<File[] | null> {
   if (!new URLSearchParams(search).has('files')) return null;
   try {

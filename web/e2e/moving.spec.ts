@@ -2,7 +2,7 @@ import { chromium, type Page } from '@playwright/test';
 import type { Fixture } from './support/fixture.ts';
 import { addFeedItems } from './support/library.ts';
 import { launchOptions } from '../playwright.config.ts';
-import { expect, signInThroughTheUi, swipeOver, test } from './support/test.ts';
+import { expect, installApp, signInThroughTheUi, swipeOver, test } from './support/test.ts';
 
 /** The unseen articles of the feed, newest first. */
 const FEED = ['What a commonplace book gets right', 'A better way to cut a dovetail', 'The case against the unread count', 'Water is an ingredient', 'Why my shop smells like linseed'];
@@ -292,6 +292,7 @@ test('the reader works on after the browser refused to go any faster', async ({ 
 
 test('a page saved again offline keeps its neighbours when it turns out to be here already', async ({ page, fx }) => {
   await openFeed(page, fx);
+  await installApp(page);
   await page.goto(`${fx.url}/#/later`);
   await expect(rows(page, 'Later').first()).toBeVisible();
   const below = (await rows(page, 'Later').first().locator('.title').textContent())!;

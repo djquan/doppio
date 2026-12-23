@@ -68,6 +68,14 @@ fn on_disk(server: &TestServer) -> (usize, usize) {
     )
 }
 
+/// Lets the server see that a file is not needed, and then lets the time pass that it is kept.
+async fn outlast_the_files(server: &TestServer) {
+    for days in [1, 15] {
+        server.advance(days * DAY);
+        server.settle().await;
+    }
+}
+
 fn image_addresses(html: &str) -> Vec<String> {
     html.split("src=\"")
         .skip(1)
@@ -278,9 +286,8 @@ async fn a_file_that_cannot_be_read_is_refused_in_words_and_leaves_no_document()
     assert!(list["documents"].as_array().unwrap().is_empty());
     assert!(stored(&server.dir.join("files/arriving")).is_empty());
 
-    server.advance(2 * DAY);
-    server.settle().await;
-    assert_eq!(on_disk(&server), (0, 0), "what was refused is not kept");
+    outlast_the_files(&server).await;
+    assert_eq!(on_disk(&server), (0, 0), "what was refused goes too");
 }
 
 #[tokio::test]
@@ -474,47 +481,48 @@ async fn a_long_web_page_is_still_refused_where_a_long_file_is_not() {
 }
 
 #[tokio::test]
-async fn an_address_can_change_between_a_page_and_a_file() {
+async fn an_address_can_go_from_a_page_to_a_file_but_a_page_does_not_replace_a_file() {
     let server = TestServer::start().await;
     let origin = Origin::start().await;
     let alice = server.admin("alice").await;
+    origin.set("/a", Route::html(article_page("As a page", "kettles")));
+    let id = Uuid::now_v7();
+    let path = format!("/documents/{id}");
+    alice
+        .put(&path, &json!({"url": origin.url("/a"), "at": 1}))
+        .await;
+    server.settle().await;
+    assert_eq!(alice.get(&path).await.json["kind"], "article");
+
     origin.set(
         "/a",
         Route::new(200, "application/pdf", pdf("As a file.", "")),
     );
-    let id = Uuid::now_v7();
-    alice
-        .put(
-            &format!("/documents/{id}"),
-            &json!({"url": origin.url("/a"), "at": 1}),
-        )
-        .await;
-    server.settle().await;
-    let path = format!("/documents/{id}");
-    assert_eq!(alice.get(&path).await.json["kind"], "pdf");
-
-    origin.set("/a", Route::html(article_page("As a page", "kettles")));
     alice.post(&format!("{path}/refetch"), &json!({})).await;
     server.settle().await;
-    let page = alice.get(&path).await.json;
-    assert_eq!(page["kind"], "article");
-    assert_eq!(page["content_state"], "ready");
+    let file = alice.get(&path).await.json;
     assert_eq!(
-        alice.get(&format!("{path}/pages")).await.status,
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        alice.get(&format!("{path}/file")).await.status,
-        StatusCode::NOT_FOUND
+        (&file["kind"], &file["content_state"]),
+        (&json!("pdf"), &json!("ready"))
     );
 
     origin.set(
         "/a",
-        Route::new(200, "application/pdf", pdf("A file again.", "")),
+        Route::html(article_page("Please sign in", "sessions")),
     );
     alice.post(&format!("{path}/refetch"), &json!({})).await;
     server.settle().await;
-    assert_eq!(alice.get(&path).await.json["kind"], "pdf");
+    let kept = alice.get(&path).await.json;
+    assert_eq!(
+        (&kept["kind"], &kept["content_state"]),
+        (&json!("pdf"), &json!("failed"))
+    );
+    let content = alice.get(&format!("{path}/content")).await.json;
+    assert!(content["html"].as_str().unwrap().contains("As a file."));
+    assert_eq!(
+        alice.get(&format!("{path}/file")).await.status,
+        StatusCode::OK
+    );
 }
 
 #[tokio::test]
@@ -670,10 +678,12 @@ async fn files_are_copied_to_the_backups_and_go_two_weeks_after_the_last_documen
         })
         .await
         .unwrap();
-    server.advance(13 * DAY);
-    server.settle().await;
-    assert_eq!(on_disk(&server), (1, 1), "a backup may need it");
-    server.advance(3 * DAY);
+    for days in [1, 14] {
+        server.advance(days * DAY);
+        server.settle().await;
+        assert_eq!(on_disk(&server), (1, 1), "a backup may need it");
+    }
+    server.advance(DAY);
     server.settle().await;
     assert_eq!(on_disk(&server), (0, 0));
 }
@@ -713,4 +723,247 @@ async fn a_file_that_arrives_goes_where_it_is_asked_to() {
         )
         .await;
     assert_eq!(feed.status, StatusCode::BAD_REQUEST);
+}
+
+fn copy_of(server: &TestServer) -> PathBuf {
+    stored(&server.dir.join("backups"))
+        .into_iter()
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("doppio-")
+        })
+        .unwrap()
+}
+
+fn put_back(server: &TestServer, copy: &Path) {
+    let db = server.dir.join("doppio.db");
+    for end in ["-wal", "-shm"] {
+        std::fs::remove_file(server.dir.join(format!("doppio.db{end}"))).ok();
+    }
+    std::fs::copy(copy, db).unwrap();
+}
+
+#[tokio::test]
+async fn restoring_an_older_backup_keeps_the_files_added_since() {
+    let mut server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    server.settle().await;
+    let older = copy_of(&server);
+    send(&alice, "a.pdf", &pdf("Added after the copy.", "")).await;
+    server.advance(2 * DAY);
+    server.settle().await;
+    assert_eq!(on_disk(&server), (1, 1), "in use and copied");
+    server.stop().await;
+    put_back(&server, &older);
+    server.restart().await;
+    server.settle().await;
+    assert_eq!(on_disk(&server), (1, 1), "nobody deleted a document");
+}
+
+#[tokio::test]
+async fn starting_with_an_empty_database_keeps_the_files() {
+    let mut server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    send(&alice, "a.pdf", &pdf("The database went missing.", "")).await;
+    server.advance(2 * DAY);
+    server.settle().await;
+    assert_eq!(on_disk(&server), (1, 1));
+    server.stop().await;
+    for end in ["", "-wal", "-shm"] {
+        std::fs::remove_file(server.dir.join(format!("doppio.db{end}"))).ok();
+    }
+    server.restart().await;
+    server.settle().await;
+    assert_eq!(on_disk(&server), (1, 1));
+}
+
+#[tokio::test]
+async fn a_refetch_that_gets_a_page_keeps_the_file_for_15_days() {
+    let mut server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set(
+        "/a",
+        Route::new(200, "application/pdf", pdf("As a file.", "")),
+    );
+    let id = Uuid::now_v7();
+    alice
+        .put(
+            &format!("/documents/{id}"),
+            &json!({"url": origin.url("/a"), "at": 1}),
+        )
+        .await;
+    server.settle().await;
+    server.advance(DAY);
+    server.settle().await;
+    let copies = stored(&server.dir.join("backups"));
+    let with_file = copies.last().unwrap().clone();
+    assert_eq!(on_disk(&server), (1, 1));
+    origin.set(
+        "/a",
+        Route::html(article_page("Please sign in", "session expired")),
+    );
+    alice
+        .post(&format!("/documents/{id}/refetch"), &json!({}))
+        .await;
+    server.settle().await;
+    server.advance(DAY + 1000);
+    server.settle().await;
+    let kept = on_disk(&server);
+    server.stop().await;
+    put_back(&server, &with_file);
+    server.restart().await;
+    let file = alice_after(&server, &alice, &format!("/documents/{id}/file")).await;
+    assert_eq!(
+        (kept, file.0),
+        ((1, 1), StatusCode::OK),
+        "a two day old backup needs it"
+    );
+}
+
+async fn alice_after(server: &TestServer, alice: &Account, path: &str) -> (StatusCode, String) {
+    let reply = server
+        .client
+        .get(server.api(path))
+        .bearer_auth(&alice.token)
+        .send()
+        .await
+        .unwrap();
+    (
+        reply.status(),
+        String::from_utf8_lossy(&reply.bytes().await.unwrap()).into_owned(),
+    )
+}
+
+#[tokio::test]
+async fn sending_a_file_again_mends_a_document_that_lost_its_body() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let bytes = pdf("Keep this line.", "");
+    let sent = send(&alice, "a.pdf", &bytes).await;
+    let id = id_of(&sent.json);
+    alice.delete(&format!("/documents/{id}")).await;
+    outlast_the_files(&server).await;
+    assert_eq!(on_disk(&server), (0, 0));
+    alice
+        .put(
+            &format!("/highlights/{}", Uuid::now_v7()),
+            &json!({"document_id": id, "quote": "Keep this", "at": 10}),
+        )
+        .await;
+    for _ in 0..6 {
+        server.settle().await;
+        server.advance(DAY);
+    }
+    let back = alice.get(&format!("/documents/{id}")).await.json;
+    assert_eq!(back["content_state"], "failed");
+    let again = send(&alice, "a.pdf", &bytes).await;
+    assert_eq!(again.status, StatusCode::OK);
+    server.settle().await;
+    let content = alice.get(&format!("/documents/{id}/content")).await.json;
+    let state = alice.get(&format!("/documents/{id}")).await.json["content_state"].clone();
+    assert!(
+        content["html"]
+            .as_str()
+            .unwrap()
+            .contains("Keep this line."),
+        "answered 200, but the document is {state} with {content}"
+    );
+}
+
+#[tokio::test]
+async fn a_saved_pdf_that_was_swept_is_fetched_from_its_address() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set(
+        "/a",
+        Route::new(200, "application/pdf", pdf("On the web.", "")),
+    );
+    let id = Uuid::now_v7();
+    alice
+        .put(
+            &format!("/documents/{id}"),
+            &json!({"url": origin.url("/a"), "at": 1}),
+        )
+        .await;
+    server.settle().await;
+    alice.delete(&format!("/documents/{id}")).await;
+    outlast_the_files(&server).await;
+    assert_eq!(on_disk(&server), (0, 0));
+    alice
+        .put(
+            &format!("/highlights/{}", Uuid::now_v7()),
+            &json!({"document_id": id, "quote": "On the", "at": 10}),
+        )
+        .await;
+    for _ in 0..6 {
+        server.settle().await;
+        server.advance(DAY);
+    }
+    let back = alice.get(&format!("/documents/{id}")).await.json;
+    assert_eq!(
+        (&back["content_state"], origin.hit_count("/a")),
+        (&json!("ready"), 2)
+    );
+}
+
+#[tokio::test]
+async fn a_page_about_pdf_files_is_still_a_page() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set(
+        "/a",
+        Route::html(article_page("What the %PDF-1.7 header means", "kettles")),
+    );
+    let id = Uuid::now_v7();
+    alice
+        .put(
+            &format!("/documents/{id}"),
+            &json!({"url": origin.url("/a"), "at": 1}),
+        )
+        .await;
+    server.settle().await;
+    let back = alice.get(&format!("/documents/{id}")).await.json;
+    assert_eq!(back["content_state"], "ready");
+}
+
+#[tokio::test]
+async fn a_file_that_is_sent_again_starts_its_time_anew() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let bytes = pdf("Back and forth.", "");
+    for _ in 0..2 {
+        let id = id_of(&send(&alice, "a.pdf", &bytes).await.json);
+        alice.delete(&format!("/documents/{id}")).await;
+        for days in [1, 10] {
+            server.advance(days * DAY);
+            server.settle().await;
+            assert_eq!(on_disk(&server), (1, 1));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_copied_does_not_keep_others_from_the_backups() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    for words in ["One.", "Two.", "Three."] {
+        send(&alice, "a.pdf", &pdf(words, "")).await;
+    }
+    let files = stored(&server.dir.join("files"));
+    // A directory is in the way of the first copy.
+    let name = files[0].file_name().unwrap().to_str().unwrap();
+    let in_the_way = server
+        .dir
+        .join("backups/files")
+        .join(format!("{name}.part"));
+    std::fs::create_dir_all(&in_the_way).unwrap();
+    server.advance(DAY);
+    server.settle().await;
+    assert_eq!(on_disk(&server), (3, 2));
 }

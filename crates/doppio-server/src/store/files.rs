@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::pages::PageBody;
 use super::text::Text;
 use super::tx::WriteTx;
-use crate::api::types::{DocumentKind, Millis};
+use crate::api::types::DocumentKind;
 use crate::error::{Error, Result};
 use crate::files::{FileKind, KeptFile};
 
@@ -130,12 +130,12 @@ pub(super) fn set_file(
     Ok(())
 }
 
-/// The files that a document needs, or did until `cutoff`.
-pub fn wanted_files(conn: &Connection, cutoff: Millis) -> Result<HashSet<String>> {
+/// The files that a document needs, whoever's it is.
+pub fn needed_files(conn: &Connection) -> Result<HashSet<String>> {
     let mut stmt = conn.prepare(
         "SELECT DISTINCT f.sha256 FROM files f JOIN documents d ON d.id = f.document_id
-         WHERE d.deleted_at IS NULL OR d.deleted_at >= ?1",
+         WHERE d.deleted_at IS NULL",
     )?;
-    let rows = stmt.query_map([cutoff], |row| row.get(0))?;
+    let rows = stmt.query_map([], |row| row.get(0))?;
     Ok(rows.collect::<std::result::Result<_, _>>()?)
 }

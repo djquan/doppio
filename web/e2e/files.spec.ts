@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { authed, signIn } from './support/api.ts';
 import { book, dropFiles, paper, saveFiles, scan } from './support/files.ts';
-import { expect, installApp, setupThroughTheUi, test } from './support/test.ts';
+import { expect, installApp, setupThroughTheUi, signInThroughTheUi, test } from './support/test.ts';
 
 const PAPER = 'Reading Pages in Order';
 const BOOK = 'The Mill at the Bend';
@@ -48,6 +48,21 @@ const storedProgress = async (server: { url: string }, title: string) => {
   const api = authed(server.url, await signIn(server.url, 'dan'));
   return (await api.get('/documents')).documents.find((d: { title: string }) => d.title === title).progress as number;
 };
+/** What this device has stored, when the server cannot be asked. */
+const progressHere = (page: Page, title: string) =>
+  page.evaluate(async (t) => {
+    const { name } = (await indexedDB.databases()).find((d) => d.name!.startsWith('doppio-'))!;
+    return new Promise<number>((ok) => {
+      const opening = indexedDB.open(name!);
+      opening.onsuccess = () => {
+        const all = opening.result.transaction('documents').objectStore('documents').getAll();
+        all.onsuccess = () => {
+          opening.result.close();
+          ok(all.result.find((d: { title: string }) => d.title === t).progress);
+        };
+      };
+    });
+  }, title);
 
 test('a PDF is read as text and as its pages, and a highlight is the same in both', async ({ page, doppio }) => {
   await setupThroughTheUi(page, doppio);
@@ -113,10 +128,11 @@ test('a book opens where the person stopped, also after they went back to an ear
     await expect.poll(() => topOf(page, '.prose h1, .prose h2, .prose h3', name)).toBeLessThan(120);
   };
   for (const chapter of ['Chapter 5', 'Chapter 3']) {
+    const stored = await storedProgress(doppio, BOOK);
     await pick(chapter);
     await page.evaluate(() => scrollBy(0, 200));
     const before = await topOf(page, '.prose p', `This is where ${chapter.toLowerCase()} begins.`);
-    await expect.poll(() => storedProgress(doppio, BOOK), { timeout: 10_000 }).toBeGreaterThan(0);
+    await expect.poll(() => storedProgress(doppio, BOOK), { timeout: 10_000 }).not.toBe(stored);
     const now = await storedProgress(doppio, BOOK);
     await page.waitForTimeout(1700);
     await page.goto(`${doppio.url}/#/inbox`);
@@ -126,6 +142,105 @@ test('a book opens where the person stopped, also after they went back to an ear
   await showBars(page);
   await page.getByRole('button', { name: 'Contents' }).click();
   await expect(page.getByRole('dialog', { name: 'Contents' }).getByRole('button', { name: 'Chapter 3' })).toHaveAttribute('aria-current', 'location');
+});
+
+/** Scroll to this part of the page, and wait until the place is saved here and on the server. */
+async function readTo(page: Page, server: { url: string }, title: string, part: number): Promise<number> {
+  const before = await storedProgress(server, title);
+  await page.evaluate((p) => scrollTo(0, p * (document.documentElement.scrollHeight - innerHeight)), part);
+  await expect.poll(() => storedProgress(server, title), { timeout: 10_000 }).not.toBe(before);
+  return storedProgress(server, title);
+}
+/** The system hides the app, which is when it saves the place, and shows it again. */
+const glance = (page: Page) =>
+  page.evaluate(async () => {
+    for (const state of ['hidden', 'visible']) {
+      Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      await new Promise((ok) => setTimeout(ok, 300));
+    }
+    dispatchEvent(new Event('focus'));
+  });
+
+test('a device that only lay there does not undo the reading on another', async ({ page, doppio, browser }) => {
+  await setupThroughTheUi(page, doppio);
+  await saveFiles(page, book());
+  await open(page, BOOK);
+  await readTo(page, doppio, BOOK, 0.2);
+  await page.goto(`${doppio.url}/#/inbox`);
+  await open(page, BOOK);
+
+  const other = await (await browser.newContext()).newPage();
+  await signInThroughTheUi(other, doppio, 'dan');
+  await open(other, BOOK);
+  const further = await readTo(other, doppio, BOOK, 0.6);
+  await other.context().close();
+
+  const synced = page.waitForResponse((r) => r.url().includes('/api/v1/sync'));
+  await glance(page);
+  await synced;
+  await page.waitForTimeout(300);
+  await glance(page);
+  await page.waitForTimeout(700);
+  expect(await storedProgress(doppio, BOOK)).toBe(further);
+  expect(await readTo(page, doppio, BOOK, 0.3)).toBeLessThan(further);
+});
+
+test('the last pages of a book are found again, and a book that was read to its end opens at the start', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await saveFiles(page, book(40, 14));
+  await open(page, BOOK);
+  const near = await readTo(page, doppio, BOOK, 0.985);
+  expect(near).toBeGreaterThan(0.97);
+  expect(near).toBeLessThan(1);
+  const at = await scrolled(page);
+  await page.goto(`${doppio.url}/#/inbox`);
+  await open(page, BOOK);
+  await expect.poll(async () => Math.abs((await scrolled(page)) - at)).toBeLessThan(60);
+  expect(await readTo(page, doppio, BOOK, 1)).toBe(1);
+  await page.goto(`${doppio.url}/#/inbox`);
+  await open(page, BOOK);
+  await page.waitForTimeout(500);
+  expect(await scrolled(page)).toBe(0);
+  await page.goto(`${doppio.url}/#/inbox`);
+  await page.waitForTimeout(500);
+  expect(await storedProgress(doppio, BOOK)).toBe(1);
+});
+
+test('asking for pages that are not on this device keeps the place', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await saveFiles(page, paper());
+  await expect(page.getByText('Saved to your inbox.')).toBeVisible();
+  await installApp(page);
+  await open(page, PAPER);
+  const before = await readTo(page, doppio, PAPER, 0.5);
+  await doppio.stop();
+  await showBars(page);
+  const at = await scrolled(page);
+  await pagesButton(page).click();
+  await expect(page.getByTestId('body-notice')).toContainText('The original pages are not saved on this device.');
+  await page.waitForTimeout(1800);
+  await pagesButton(page).click();
+  await expect.poll(async () => Math.abs((await scrolled(page)) - at)).toBeLessThan(60);
+  await showBars(page);
+  await pagesButton(page).click();
+  await page.goto(`${doppio.url}/#/inbox`);
+  await page.waitForTimeout(500);
+  expect(Math.abs((await progressHere(page, PAPER)) - before)).toBeLessThan(0.05);
+});
+
+test('a note that is opened right after scrolling does not lose the place before it', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await saveFiles(page, book());
+  await open(page, BOOK);
+  const note = page.locator('.prose a', { hasText: /^1$/ });
+  await note.evaluate((n) => n.scrollIntoView({ block: 'center' }));
+  await page.waitForTimeout(200);
+  await note.click();
+  await page.waitForTimeout(200);
+  await page.goto(`${doppio.url}/#/inbox`);
+  await expect.poll(() => storedProgress(doppio, BOOK)).toBeGreaterThan(0.05);
+  expect(await storedProgress(doppio, BOOK)).toBeLessThan(0.9);
 });
 
 test('a note at the end of a book leads back to where the person was, and does not count as reading', async ({ page, doppio }) => {

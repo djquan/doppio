@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { setupAdmin } from './support/api.ts';
 import { paper, type FileToGive } from './support/files.ts';
-import { expect, installApp, PASSWORD, signInThroughTheUi, test } from './support/test.ts';
+import { expect, installApp, PASSWORD, setupThroughTheUi, signInThroughTheUi, test } from './support/test.ts';
 
 interface Shared { title?: string; text?: string; url?: string; files?: FileToGive[] }
 
@@ -111,4 +111,18 @@ test('an address shared the way an older install does it still opens the dialog'
   await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
   await page.goto(`${fx.url}/?text=${encodeURIComponent('https://example.org/older')}`);
   await expect(address(page)).toHaveValue('https://example.org/older');
+});
+
+test.describe('without a service worker', () => {
+  test.use({ serviceWorkers: 'block' });
+  test('a share says that it did not arrive, once', async ({ page, doppio }) => {
+    await setupThroughTheUi(page, doppio);
+    await share(page, { text: 'https://example.org/lost' });
+    await expect(dialog(page).getByRole('alert')).toHaveText('What you shared did not arrive. Share it once more, or add it here.');
+    await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(page).toHaveURL(/\/#\/inbox$/);
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+    await expect(dialog(page)).toHaveCount(0);
+  });
 });

@@ -11,8 +11,6 @@ use crate::store::{self, FileBody};
 
 /// As long as daily backups are kept. Until then an older database may need the file.
 const KEPT_MS: Millis = 15 * DAY_MS;
-/// A file is on the shelf for a while before a row says who needs it.
-const NEW_MS: Millis = DAY_MS;
 const BACKUP_EVERY_MS: Millis = 60 * 60 * 1000;
 
 /// Why a file did not become a document.
@@ -93,12 +91,8 @@ impl Work {
     pub(super) async fn sweep_files(&self, now: Millis) -> usize {
         let files = self.files().clone();
         let swept = async {
-            let wanted = self
-                .0
-                .store
-                .read(move |conn| store::wanted_files(conn, now - KEPT_MS))
-                .await?;
-            blocking(move || files.sweep(&wanted, now - NEW_MS)).await
+            let needed = self.0.store.read(store::needed_files).await?;
+            blocking(move || files.sweep(&needed, now, KEPT_MS)).await
         };
         swept.await.unwrap_or_else(|err| {
             tracing::error!(%err, "removing old files failed");

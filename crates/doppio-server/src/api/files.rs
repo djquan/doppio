@@ -90,11 +90,15 @@ async fn save_file(
         .store
         .read(move |conn| store::document_for_file(conn, user, id, &sha256))
         .await?;
+    let now = app.work.clock().now();
     if let Some(known) = known {
         let document = app
             .store
-            .write(move |tx| store::reuse_document(tx, user, known, location, at))
+            .write(move |tx| {
+                store::reuse_document(tx, user, known, location, at, &kept.sha256, now)
+            })
             .await?;
+        app.work.wake();
         return Ok((StatusCode::OK, Json(document)));
     }
     let file = app
@@ -113,7 +117,6 @@ async fn save_file(
             }
             FileFailure::NoAnswer => Error::invalid("Reading this file took too long."),
         })?;
-    let now = app.work.clock().now();
     let input = store::FileInput {
         id,
         user,

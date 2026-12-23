@@ -7,7 +7,8 @@ use axum::extract::Request;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::{Next, from_fn};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::routing::post;
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::error::Error;
@@ -17,7 +18,17 @@ const REVALIDATE: &str = "no-cache";
 
 pub fn router(dir: &Path) -> Router {
     let files = ServeDir::new(dir).not_found_service(ServeFile::new(dir.join("index.html")));
-    Router::new().fallback_service(files).layer(from_fn(serve))
+    Router::new()
+        .fallback_service(files)
+        .layer(from_fn(serve))
+        .route("/share", post(share_too_early))
+}
+
+/// The service worker of the installed app takes what other apps share. A share gets here when
+/// there is none, which is after a browser forgot the app's data. The app then finds no files
+/// where the service worker leaves them, and says so.
+async fn share_too_early() -> Redirect {
+    Redirect::to("/?files")
 }
 
 /// A path that is not a file is a screen of the app, so it gets `index.html`, unless it looks

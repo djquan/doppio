@@ -20,6 +20,15 @@ fn is_readable_type(content_type: Option<&str>) -> bool {
     })
 }
 
+/// Whether an answer is a PDF or an EPUB. What calls itself text and only has the mark of a PDF
+/// somewhere in it is about such a file.
+fn is_file(fetched: &Fetched) -> bool {
+    let says_text =
+        fetched.content_type.is_some() && is_readable_type(fetched.content_type.as_deref());
+    let marked = fetched.body.starts_with(b"%PDF-") || fetched.body.starts_with(b"PK\x03\x04");
+    FileKind::of(&fetched.body).is_some() && (marked || !says_text)
+}
+
 /// What the last part of an address calls a file.
 fn name_in(url: &Url) -> Option<String> {
     let last = url.path_segments()?.next_back()?;
@@ -31,8 +40,11 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 impl Work {
     /// Fetches one page and records the result. False if it could not be recorded.
-    pub(super) async fn fetch_page(&self, job: PageJob) -> bool {
+    pub(super) async fn fetch_page(&self, mut job: PageJob) -> bool {
         let now = self.clock().now();
+        if let Some(address) = self.address_of_lost_file(&job).await {
+            job.url = address;
+        }
         let host = Url::parse(&job.url)
             .map(|url| host_of(&url))
             .unwrap_or_default();
@@ -88,7 +100,7 @@ impl Work {
             }
             _ => return self.retry_or_fail(job, None, false, now),
         }
-        if kind == Kind::Saved && FileKind::of(&fetched.body).is_some() {
+        if kind == Kind::Saved && is_file(&fetched) {
             return self.fetched_file(job, &fetched, now).await;
         }
         if !is_readable_type(fetched.content_type.as_deref()) {
@@ -96,10 +108,43 @@ impl Work {
         }
         let html = decode_text(&fetched.body, fetched.content_type.as_deref());
         match self.extractor().page(&html, fetched.url.clone()).await {
+            PageAnswer::Article(_) if self.has_file(job).await => {
+                self.retry_or_fail(job, None, false, now)
+            }
             PageAnswer::Article(body) => PageOutcome::Fetched(body),
             PageAnswer::NoArticle => self.retry_or_fail(job, None, false, now),
             PageAnswer::NoAnswer => self.retry_or_fail(job, None, true, now),
         }
+    }
+
+    /// Where to get a file again that was removed while its document was deleted.
+    async fn address_of_lost_file(&self, job: &PageJob) -> Option<String> {
+        let hash = original_at(&job.url)?;
+        if self.files().has(hash) {
+            return None;
+        }
+        let document = job.document_id?;
+        self.0
+            .store
+            .read(move |conn| store::document_address(conn, document))
+            .await
+            .ok()?
+    }
+
+    /// Whether the document of this job has its file. A sign in page that the address leads to by
+    /// now must not take the place of it.
+    async fn has_file(&self, job: &PageJob) -> bool {
+        let Some(document) = job.document_id else {
+            return false;
+        };
+        let found = self
+            .0
+            .store
+            .read(move |conn| store::file_of(conn, document))
+            .await;
+        found.map_or(true, |found| {
+            found.is_some_and(|(file, _)| self.files().has(&file.sha256))
+        })
     }
 
     /// The address leads to a PDF or an EPUB.
@@ -134,7 +179,7 @@ impl Work {
             .read(move |conn| store::file_of(conn, document))
             .await;
         match found {
-            Ok(Some((file, name))) if file.sha256 == wanted => {
+            Ok(Some((file, name))) if file.sha256 == wanted && self.files().has(&wanted) => {
                 self.file_outcome(job, file, name, now).await
             }
             Ok(_) => self.retry_or_fail(job, None, false, now),

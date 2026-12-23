@@ -519,6 +519,18 @@ pub(super) fn restore_document(
     Ok(id)
 }
 
+/// The web address of a live document, whoever's it is.
+pub fn document_address(conn: &Connection, id: Uuid) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT url FROM documents WHERE id = ?1 AND deleted_at IS NULL",
+            [id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
 /// Whether `id` is a live document of this user.
 pub fn owns_document(conn: &Connection, user_id: Uuid, id: Uuid) -> Result<bool> {
     Ok(get_document(conn, user_id, id)?.is_some())

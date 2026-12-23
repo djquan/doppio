@@ -1,8 +1,9 @@
 //! The PDF and EPUB files people add, as they were sent.
 //!
 //! A file is stored under the hash of its bytes, so it never changes and is stored once, whoever
-//! adds it. It is on disk before a row refers to it, and it goes some time after the last row
-//! that did.
+//! adds it. It is on disk before a row refers to it. Since when nobody needs a file is noted beside
+//! the files and not in the database, because a database that was restored knows nothing about
+//! what came after it.
 
 use std::collections::HashSet;
 use std::fs;
@@ -10,7 +11,6 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime};
 
 use doppio_ingest::article::BOOK_SCHEME;
 use doppio_ingest::pdf::FigurePlace;
@@ -24,6 +24,8 @@ use crate::error::{Error, Result};
 
 /// Enough of a file to tell what it is. A PDF may have some other bytes before its mark.
 const HEAD: usize = 1024;
+/// Holds a note for each file that nobody needs, with the time that was first seen.
+const IDLE: &str = "idle";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FileKind {
@@ -32,10 +34,14 @@ pub enum FileKind {
 }
 
 impl FileKind {
-    /// What a file is by its first bytes. Whether a ZIP file is a book shows when it is read.
+    /// What a file is by its first bytes. Whether a ZIP file is a book shows when it is read. A web
+    /// page may write about PDF files at its start.
     pub fn of(head: &[u8]) -> Option<Self> {
         let head = &head[..head.len().min(HEAD)];
-        if head.windows(5).any(|window| window == b"%PDF-") {
+        let text = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head);
+        if text.trim_ascii_start().starts_with(b"<") {
+            None
+        } else if head.windows(5).any(|window| window == b"%PDF-") {
             Some(Self::Pdf)
         } else if head.starts_with(b"PK\x03\x04") {
             Some(Self::Epub)
@@ -122,7 +128,9 @@ impl FileShelf {
     pub fn open(dir: PathBuf, backups: PathBuf) -> Result<Self> {
         let arriving = dir.join("arriving");
         fs::remove_dir_all(&arriving).ok();
-        private_dir(&arriving).map_err(|err| io_error("prepare the files directory", &err))?;
+        for dir in [&arriving, &dir.join(IDLE)] {
+            private_dir(dir).map_err(|err| io_error("prepare the files directory", &err))?;
+        }
         Ok(Self(Arc::new(Shelf {
             dir,
             backups,
@@ -133,6 +141,10 @@ impl FileShelf {
 
     pub fn path(&self, sha256: &str) -> PathBuf {
         self.0.dir.join(sha256)
+    }
+
+    pub fn has(&self, sha256: &str) -> bool {
+        self.path(sha256).is_file()
     }
 
     pub async fn incoming(&self) -> Result<Incoming> {
@@ -167,14 +179,15 @@ impl FileShelf {
             sha256: hex(&incoming.hash.finalize_reset()),
             size: i64::try_from(incoming.size).unwrap_or(i64::MAX),
         };
-        let to = self.path(&kept.sha256);
+        let (to, sha256) = (self.path(&kept.sha256), kept.sha256.clone());
         let shelf = Arc::clone(&self.0);
         let placed = async {
             incoming.file.flush().await?;
             incoming.file.sync_all().await?;
             tokio::task::spawn_blocking(move || {
                 let _placing = shelf.placing.lock().unwrap_or_else(PoisonError::into_inner);
-                // A copy that is here already is replaced too, which makes it new to `sweep`.
+                // No row refers to it yet, so `sweep` must not count the days before.
+                shelf.set_needed(&sha256)?;
                 fs::rename(&incoming.path, &to)?;
                 fs::File::open(&shelf.dir)?.sync_all()
             })
@@ -185,32 +198,34 @@ impl FileShelf {
         Ok(Some(kept))
     }
 
-    /// Copies the files that have no copy yet to the backups. Returns how many.
+    /// Copies the files that have no copy yet to the backups. Returns how many. One that cannot
+    /// be copied does not keep the others from it.
     pub fn back_up(&self) -> Result<usize> {
-        let mut made = 0;
+        let (mut made, mut failed) = (0, None);
         for name in names(&self.0.dir).map_err(|err| io_error("list the files", &err))? {
             if self.copied().contains(&name) {
                 continue;
             }
             let to = self.0.backups.join(&name);
             if !to.is_file() {
-                copy(&self.path(&name), &to).map_err(|err| io_error("back up a file", &err))?;
+                if let Err(err) = copy(&self.path(&name), &to) {
+                    failed = Some(io_error("back up a file", &err));
+                    continue;
+                }
                 made += 1;
             }
             self.copied().insert(name);
         }
-        Ok(made)
+        failed.map_or(Ok(made), Err)
     }
 
     fn copied(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
         self.0.copied.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Removes the files that are not `wanted` and were there before `before`, with their copies.
-    /// A copy whose file is gone for another reason stays. It may be all there is.
-    pub fn sweep(&self, wanted: &HashSet<String>, before: Millis) -> Result<usize> {
-        let before = SystemTime::UNIX_EPOCH
-            + Duration::from_millis(u64::try_from(before).unwrap_or_default());
+    /// Notes which files are not `needed`, and removes those that were not for `keep_ms`, with
+    /// their copies. A copy whose file is gone for another reason stays. It may be all there is.
+    pub fn sweep(&self, needed: &HashSet<String>, now: Millis, keep_ms: Millis) -> Result<usize> {
         let _placing = self
             .0
             .placing
@@ -218,15 +233,21 @@ impl FileShelf {
             .unwrap_or_else(PoisonError::into_inner);
         let mut removed = 0;
         for name in names(&self.0.dir).map_err(|err| io_error("list the files", &err))? {
-            let path = self.path(&name);
-            let old = path
-                .metadata()
-                .and_then(|meta| meta.modified())
-                .is_ok_and(|modified| modified < before);
-            if wanted.contains(&name) || !old {
+            if needed.contains(&name) {
+                self.0
+                    .set_needed(&name)
+                    .map_err(|err| io_error("note that a file is needed", &err))?;
                 continue;
             }
-            fs::remove_file(&path).map_err(|err| io_error("remove an old file", &err))?;
+            let since = self
+                .0
+                .idle_since(&name, now)
+                .map_err(|err| io_error("note that a file is not needed", &err))?;
+            if now - since < keep_ms {
+                continue;
+            }
+            fs::remove_file(self.path(&name))
+                .map_err(|err| io_error("remove an old file", &err))?;
             match fs::remove_file(self.0.backups.join(&name)) {
                 Err(err) if err.kind() != io::ErrorKind::NotFound => {
                     tracing::warn!(%err, "the copy of an old file could not be removed");
@@ -234,9 +255,36 @@ impl FileShelf {
                 _ => {}
             }
             self.copied().remove(&name);
+            let _ = self.0.set_needed(&name);
             removed += 1;
         }
         Ok(removed)
+    }
+}
+
+impl Shelf {
+    fn note(&self, sha256: &str) -> PathBuf {
+        self.dir.join(IDLE).join(sha256)
+    }
+
+    fn set_needed(&self, sha256: &str) -> io::Result<()> {
+        match fs::remove_file(self.note(sha256)) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
+            _ => Ok(()),
+        }
+    }
+
+    /// Since when nobody needs this file, which is `now` if it was not noted before.
+    fn idle_since(&self, sha256: &str, now: Millis) -> io::Result<Millis> {
+        let note = self.note(sha256);
+        if let Some(since) = fs::read_to_string(&note)
+            .ok()
+            .and_then(|text| text.parse().ok())
+        {
+            return Ok(since);
+        }
+        fs::write(note, now.to_string())?;
+        Ok(now)
     }
 }
 
@@ -412,7 +460,10 @@ mod tests {
         assert_eq!(FileKind::of(b"%PDF-1.7\n"), Some(FileKind::Pdf));
         assert_eq!(FileKind::of(b"\x00\x00junk%PDF-1.4"), Some(FileKind::Pdf));
         assert_eq!(FileKind::of(b"PK\x03\x04rest"), Some(FileKind::Epub));
-        assert_eq!(FileKind::of(b"<!doctype html>%PDF"), None);
+        assert_eq!(
+            FileKind::of(b"\xEF\xBB\xBF\n<title>The %PDF-1.7 mark"),
+            None
+        );
         assert_eq!(FileKind::of(b""), None);
     }
 

@@ -38,7 +38,7 @@
     const { open, files, shared } = dlg.current;
     if (open && !dialog?.open) {
       url = dlg.current.url;
-      problem = files?.length === 0 ? 'What you shared could not be kept on this device. Choose the file here instead.' : shared && !files && !url ? 'There was no web address in what you shared.' : '';
+      problem = files?.length === 0 ? 'What you shared did not arrive. Share it once more, or add it here.' : shared && !files && !url ? 'There was no web address in what you shared.' : '';
       dialog?.showModal();
       queueMicrotask(() => input?.select());
     }

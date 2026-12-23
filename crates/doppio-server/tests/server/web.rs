@@ -273,3 +273,21 @@ async fn stopping_the_server_finishes_cleanly_and_frees_the_port() {
     server.server.take().unwrap().stop().await.unwrap();
     assert!(tokio::net::TcpStream::connect(addr).await.is_err());
 }
+
+#[tokio::test]
+async fn a_share_that_no_service_worker_took_opens_the_app() {
+    let site = site().await;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let shared = client
+        .post(format!("{}/share", site.server.base()))
+        .header("content-type", "multipart/form-data; boundary=x")
+        .body("--x\r\ncontent-disposition: form-data; name=\"text\"\r\n\r\nhttps://a.test\r\n--x--\r\n")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(shared.status(), StatusCode::SEE_OTHER);
+    assert_eq!(header(&shared, "location"), "/?files");
+}

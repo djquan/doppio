@@ -130,6 +130,17 @@ fn whitespace_runs_in_the_text_match_single_spaces_in_the_quote() {
 }
 
 #[test]
+fn the_words_around_it_beat_an_exact_match_elsewhere() {
+    let text = "Take the kettle home. Then the\n  kettle broke. Take the kettle back.";
+    let found = locate(text, "the kettle", "home. Then ", " broke. Take").unwrap();
+    assert_eq!(slice(text, found), Some("the\n  kettle"));
+    let found = locate(text, "the kettle", "broke. Take ", " back.").unwrap();
+    assert_eq!(found.start, 52);
+    assert_eq!(locate(text, "the kettle", "", ""), Some(span(5, 15)));
+    assert_eq!(locate(text, "the kettle", "zzz", "zzz"), Some(span(5, 15)));
+}
+
+#[test]
 fn whitespace_runs_in_the_quote_match_single_spaces_in_the_text() {
     let text = "hello big world";
     let found = locate(text, "hello \n\n big   world", "", "").unwrap();

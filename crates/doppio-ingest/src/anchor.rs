@@ -39,17 +39,27 @@ pub fn slice(text: &str, span: Span) -> Option<&str> {
     Some(&text[start..end])
 }
 
-/// Where `quote` is in `text`. Exact matches win, and `prefix` and `suffix` choose between several.
-/// Otherwise runs of whitespace count as equal, as do curly and straight quotes, because a quote
-/// from another service was normalized on the way.
+/// Where `quote` is in `text`. `prefix` and `suffix` choose between several places. An exact match
+/// wins, unless the words around another place fit better when runs of whitespace count as equal, as
+/// do curly and straight quotes. A quote from another service or a web page was normalized on the way.
 pub fn locate(text: &str, quote: &str, prefix: &str, suffix: &str) -> Option<Span> {
     if quote.is_empty() {
         return None;
     }
-    if let Some((start, end)) = best_match(text, quote, prefix, suffix) {
+    let around = |context: &str| context.chars().take(SCORE_CHARS).count();
+    let exact = best_match(text, quote, prefix, suffix);
+    if let Some((start, end, score)) = exact
+        && score == around(prefix) + around(suffix)
+    {
         return Some(span_of_bytes(text, start, end));
     }
-    locate_normalized(text, quote, prefix, suffix)
+    let found = locate_normalized(text, quote, prefix, suffix);
+    match exact {
+        Some((start, end, score)) if found.is_none_or(|(_, better)| better <= score) => {
+            Some(span_of_bytes(text, start, end))
+        }
+        _ => found.map(|(span, _)| span),
+    }
 }
 
 fn span_of_bytes(text: &str, start: usize, end: usize) -> Span {
@@ -78,8 +88,13 @@ fn score(text: &str, start: usize, end: usize, prefix: &str, suffix: &str) -> us
     behind + ahead
 }
 
-/// The best occurrence of `needle` in `hay` as byte offsets, counting overlapping ones.
-fn best_match(hay: &str, needle: &str, prefix: &str, suffix: &str) -> Option<(usize, usize)> {
+/// The best occurrence of `needle` in `hay` as byte offsets, counting overlapping ones, and its score.
+fn best_match(
+    hay: &str,
+    needle: &str,
+    prefix: &str,
+    suffix: &str,
+) -> Option<(usize, usize, usize)> {
     let mut best: Option<(usize, usize, usize)> = None;
     let mut from = 0;
     for _ in 0..MAX_CANDIDATES {
@@ -94,7 +109,7 @@ fn best_match(hay: &str, needle: &str, prefix: &str, suffix: &str) -> Option<(us
         }
         from = start + hay[start..].chars().next().map_or(1, char::len_utf8);
     }
-    best.map(|(s, e, _)| (s, e))
+    best
 }
 
 fn fold(ch: char) -> char {
@@ -136,7 +151,7 @@ fn normalize(text: &str) -> Normalized {
     Normalized { text: out, chars }
 }
 
-fn locate_normalized(text: &str, quote: &str, prefix: &str, suffix: &str) -> Option<Span> {
+fn locate_normalized(text: &str, quote: &str, prefix: &str, suffix: &str) -> Option<(Span, usize)> {
     if text.len() >= u32::MAX as usize {
         return None;
     }
@@ -146,7 +161,7 @@ fn locate_normalized(text: &str, quote: &str, prefix: &str, suffix: &str) -> Opt
         return None;
     }
     let hay = normalize(text);
-    let (start, end) = best_match(
+    let (start, end, score) = best_match(
         &hay.text,
         needle,
         &normalize(prefix).text,
@@ -160,11 +175,12 @@ fn locate_normalized(text: &str, quote: &str, prefix: &str, suffix: &str) -> Opt
         .chars
         .partition_point(|c| (c.0 as usize) < end)
         .checked_sub(1)?;
-    Some(span_of_bytes(
+    let span = span_of_bytes(
         text,
         hay.chars[first].1 as usize,
         hay.chars[last].2 as usize,
-    ))
+    );
+    Some((span, score))
 }
 
 /// Up to 32 code units on each side of `span`, never splitting a surrogate pair.

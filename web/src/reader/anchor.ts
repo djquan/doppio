@@ -47,6 +47,8 @@ export function anchorFor(text: string, span: Span, contentId: number): { quote:
   };
 }
 
+const collapsed = (text: string) => text.trim().replace(/\s+/g, ' ');
+
 /** Where a highlight sits in this text, or null when it cannot be placed. */
 export function resolveSpan(
   text: string,
@@ -55,7 +57,8 @@ export function resolveSpan(
 ): Span | null {
   const { quote, anchor } = h;
   if (!quote) return null;
-  if (anchor && anchor.content_id === contentId && text.slice(anchor.start, anchor.end) === quote) {
+  // A quote that was taken from the web page itself has its whitespace collapsed.
+  if (anchor && anchor.content_id === contentId && collapsed(text.slice(anchor.start, anchor.end)) === collapsed(quote)) {
     return { start: anchor.start, end: anchor.end };
   }
   const hits: number[] = [];

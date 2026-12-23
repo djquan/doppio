@@ -83,6 +83,10 @@ describe('resolveSpan', () => {
     expect(moved.slice(got.start, got.end)).toBe('The cat');
     expect(got.start).toBe(26 + 11);
   });
+  it('keeps to its own place when the same words come earlier with other whitespace', () => {
+    const anchor = { content_id: 1, start: 9, end: 16, prefix: 'cat ran. ', suffix: ' sat.' };
+    expect(resolveSpan('the cat. the\ncat sat.', { quote: 'the cat', anchor }, 1)).toEqual({ start: 9, end: 16 });
+  });
   it('matches across changed whitespace', () => {
     expect(resolveSpan('one   two\nthree', { quote: 'one two three', anchor: null }, 1)).toEqual({ start: 0, end: 15 });
   });

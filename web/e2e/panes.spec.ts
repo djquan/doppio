@@ -372,13 +372,13 @@ test('a phone that folds: one pane with tabs when closed, two panes with a rail 
   const p = page.locator('.body p', { hasText: 'By the end I had stopped' }).first();
   await p.evaluate((el) => scrollBy(0, el.getBoundingClientRect().top - innerHeight / 3 + 20));
   await expect(p).toBeInViewport();
-  await page.waitForTimeout(100);
+  await page.waitForTimeout(400);
 
   await page.setViewportSize({ width: 932, height: 650 });
   await expect(link(page, 'Streaming prices')).toHaveAttribute('aria-current', 'true');
   await expect(page.locator('html')).toHaveAttribute('data-nav', 'rail');
   await expect(p).toBeInViewport();
-  expect(Math.abs((await p.boundingBox())!.y - 650 / 3)).toBeLessThan(60);
+  expect(Math.abs((await p.boundingBox())!.y - (640 / 3 - 20))).toBeLessThan(6);
 
   await page.setViewportSize({ width: 440, height: 640 });
   await expect(pane(page)).toHaveCount(0);

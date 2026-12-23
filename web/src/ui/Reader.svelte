@@ -271,16 +271,17 @@
   }
 
   onMount(() => scrollTo(0, 0));
+  /** The layout that `line` was noted in. */
   let columnWidth = 0;
   let textSize = '';
+  const layoutChanged = (column: HTMLElement, body: HTMLElement) => columnWidth > 0 && (columnWidth !== column.clientWidth || textSize !== getComputedStyle(body).fontSize);
   $effect(() => {
     const [reader, column, body] = [root, columnEl, bodyEl];
     if (!reader || !column || !body) return;
     const ro = new ResizeObserver(() => {
-      const size = getComputedStyle(body).fontSize;
-      const changed = columnWidth > 0 && (columnWidth !== column.clientWidth || textSize !== size);
+      const changed = layoutChanged(column, body);
       columnWidth = column.clientWidth;
-      textSize = size;
+      textSize = getComputedStyle(body).fontSize;
       narrow = reader.clientWidth < 520;
       margins = (reader.clientWidth - column.clientWidth) / 2 >= 224;
       if (changed) keepLine();
@@ -302,6 +303,8 @@
   let onPage: number | null = null;
   function notePlace() {
     if (paged && !pagesView) return;
+    // The browser scrolls by itself while every line moves. The place from before is still to be restored.
+    if (columnEl && bodyEl && layoutChanged(columnEl, bodyEl)) return;
     noteLine();
     ended = scrollY >= document.documentElement.scrollHeight - innerHeight - 2;
     onPage = paged && scrollY > 0 ? (pagesView?.offsetAt(innerHeight / 3) ?? null) : null;

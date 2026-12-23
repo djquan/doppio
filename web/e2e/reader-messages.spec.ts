@@ -85,7 +85,6 @@ test('a page saved while offline says it waits for the server', async ({ page, f
   await page.getByRole('button', { name: 'Save a link' }).click();
   await page.getByPlaceholder('https://').fill('https://example.org/on-a-train');
   await page.getByRole('button', { name: 'Save to inbox' }).click();
-  await page.getByRole('button', { name: /new item/ }).click();
   await page.getByRole('link', { name: 'https://example.org/on-a-train' }).click();
   await expect(notice(page)).toHaveText('This page has not been fetched yet. That happens when Doppio can reach the server.');
   await fx.up();

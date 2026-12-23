@@ -1,0 +1,65 @@
+import type { Page } from '@playwright/test';
+import { changeDocument } from './support/library.ts';
+import { expect, signInThroughTheUi, test } from './support/test.ts';
+
+const titles = (page: Page) => page.locator('main li .title');
+const toast = (page: Page, text: string) => page.locator('.toast').filter({ hasText: text });
+async function save(page: Page, url: string, button = 'Save to inbox') {
+  await page.getByRole('button', { name: 'Save a link' }).first().click();
+  await page.getByPlaceholder('https://').fill(url);
+  await page.getByRole('button', { name: button }).click();
+}
+
+test('a link saved from the inbox is on top at once, while what arrives by itself still waits', async ({ page, fx }) => {
+  await signInThroughTheUi(page, fx, 'dan');
+  await expect(titles(page)).toHaveCount(3);
+  const before = await titles(page).allTextContents();
+  const other = [...fx.library.sim.documents.values()].find((d) => d.value.location === 'archive')!.value;
+  changeDocument(fx.library, other.id, { location: 'inbox', sort_at: Date.now() });
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(page.getByRole('button', { name: '1 new item. Show' })).toBeVisible();
+
+  await fx.down();
+  await save(page, 'https://example.org/mine');
+  await expect(titles(page)).toHaveText(['https://example.org/mine', ...before]);
+  await expect(page.getByRole('button', { name: '1 new item. Show' })).toBeVisible();
+  await expect(toast(page, 'Saved to your inbox.')).toBeVisible();
+  await expect(toast(page, 'Saved to your inbox.').getByRole('button', { name: /Go there|Show/ })).toHaveCount(0);
+  await fx.up();
+});
+
+test('a link saved from further down the list offers the way up', async ({ page, fx }) => {
+  await page.setViewportSize({ width: 390, height: 300 });
+  await signInThroughTheUi(page, fx, 'dan');
+  await expect(titles(page)).toHaveCount(3);
+  await page.evaluate(() => scrollTo(0, 1000));
+  const scrolled = await page.evaluate(() => scrollY);
+  expect(scrolled).toBeGreaterThan(40);
+  await fx.down();
+  await save(page, 'https://example.org/mine');
+  await expect(titles(page)).toHaveCount(4);
+  await toast(page, 'Saved to your inbox.').getByRole('button', { name: 'Show' }).click();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+  await expect(titles(page).first()).toBeInViewport();
+  await fx.up();
+});
+
+test('a link saved for another list offers the way there', async ({ page, fx }) => {
+  await signInThroughTheUi(page, fx, 'dan');
+  await expect(titles(page)).toHaveCount(3);
+  await save(page, 'https://example.org/mine', 'Save for later');
+  await expect(titles(page)).toHaveCount(3);
+  await toast(page, 'Saved for later.').getByRole('button', { name: 'Go there' }).click();
+  await expect(page.getByRole('heading', { name: 'Later' })).toBeVisible();
+  await expect(titles(page).first()).toBeVisible();
+  await expect(page).toHaveURL(/#\/later$/);
+});
+
+test('saving a page that is in the list brings it up, once', async ({ page, fx }) => {
+  await signInThroughTheUi(page, fx, 'dan');
+  await expect(titles(page)).toHaveCount(3);
+  const [first, second, third] = await titles(page).allTextContents();
+  const known = [...fx.library.sim.documents.values()].find((d) => d.value.title === third!.trim())!.value;
+  await save(page, known.url!);
+  await expect(titles(page)).toHaveText([third!, first!, second!]);
+});

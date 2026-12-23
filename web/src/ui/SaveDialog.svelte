@@ -1,11 +1,12 @@
 <script lang="ts">
   import { fromStore } from 'svelte/store';
-  import { go } from '../app/router.ts';
+  import { go, route } from '../app/router.ts';
   import { closeSave, saveDialog } from '../app/dialogs.ts';
   import { toast } from '../app/toasts.ts';
   import type { Location } from '../api/types.ts';
   import { pageAddress } from '../lib/limits.ts';
   import { change } from './change.ts';
+  import { addSaved, listTop } from './queue.svelte.ts';
 
   const dlg = fromStore(saveDialog);
   let dialog = $state<HTMLDialogElement>();
@@ -29,10 +30,13 @@
   async function save(e: SubmitEvent | Event, location: Location = 'inbox') {
     e.preventDefault();
     const address = pageAddress(url);
-    problem = 'problem' in address ? address.problem : await change((m) => m.saveUrl(address.href, { location, title }));
+    problem = 'problem' in address ? address.problem : await change(async (m) => addSaved(await m.saveUrl(address.href, { location, title }), location));
     if (problem) return;
     closeSave();
-    toast(location === 'later' ? 'Saved for later.' : 'Saved to your inbox.', { label: 'Go there', run: () => go(`#/${location}`) });
+    const at = route.get();
+    const here = at.name === 'list' && at.place === location;
+    const way = here ? { label: 'Show', run: listTop.go } : { label: 'Go there', run: () => go(`#/${location}`) };
+    toast(location === 'later' ? 'Saved for later.' : 'Saved to your inbox.', here && listTop.reached() ? undefined : way);
   }
 </script>
 

@@ -147,11 +147,22 @@ export async function neighbours(db: Db, queue: Queue, id: string): Promise<Neig
   return { previous, next };
 }
 
+const scroller = () => document.querySelector('[data-pane]') ?? document.scrollingElement!;
+export const listTop = {
+  reached: () => scroller().scrollTop < 40,
+  go: () => scroller().scrollTo(0, 0),
+};
+
+/** What a person saves themself goes on top at once, if they are working through that list. */
+export function addSaved(id: string, location: Location): void {
+  if (current?.place === location && current.order) current.add([id]);
+}
+
 let refresher: (() => void) | null = null;
 /** Read the list on screen again and go to its top. */
 export function refreshList(): void {
   refresher?.();
-  (document.querySelector('[data-pane]') ?? window).scrollTo(0, 0);
+  listTop.go();
 }
 
 export interface QueueRows {

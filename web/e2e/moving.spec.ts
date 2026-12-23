@@ -300,7 +300,7 @@ test('a page saved again offline keeps its neighbours when it turns out to be he
   await page.getByRole('button', { name: 'Save a link' }).first().click();
   await page.getByPlaceholder('https://').fill(known.url!);
   await page.getByRole('button', { name: 'Save for later' }).click();
-  await page.getByRole('button', { name: '1 new item. Show' }).click();
+  await expect(rows(page, 'Later').first().locator('.title')).toHaveText(known.url!);
   await rows(page, 'Later').first().getByRole('link').click();
   await expect(page.locator('.reader h1')).toBeVisible();
   await fx.up();

@@ -36,7 +36,6 @@ test('the reader follows a page saved offline to the copy that was already there
   await page.getByRole('button', { name: 'Save a link' }).click();
   await page.getByPlaceholder('https://').fill('https://notes.example.com/marginalia');
   await page.getByRole('button', { name: 'Save to inbox' }).click();
-  await page.getByRole('button', { name: /new item/ }).click();
   await page.getByRole('link', { name: 'https://notes.example.com/marginalia' }).click();
   await expect(page.getByTestId('body-notice')).toContainText('This page has not been fetched yet.');
   await fx.up();

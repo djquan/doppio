@@ -187,6 +187,31 @@ test('it does not connect with a wrong token or address, and can be disconnected
   await expect(page.getByLabel('API token')).toBeVisible();
 });
 
+test('a failed or a moved connection leaves permission for the right Doppio', async ({ ext, doppio, line, dan }) => {
+  const options = await ext.context.newPage();
+  await options.goto(ext.options);
+  const stored = { server: doppio.url, token: 'dpt_revoked', username: 'dan' };
+  await options.evaluate((connection) => (globalThis as any).chrome.storage.local.set({ connection }), stored);
+  const forgottenBy = async (server: string, token: string, answer: string) => {
+    await options.reload();
+    await expect(options.getByRole('alert')).toContainText('does not accept the token any more');
+    await options.evaluate(() => {
+      const page = globalThis as any;
+      const remove = page.chrome.permissions.remove.bind(page.chrome.permissions);
+      page.forgotten = [];
+      page.chrome.permissions.remove = (what: { origins: string[] }) => (page.forgotten.push(...what.origins), remove(what));
+    });
+    await options.getByLabel('Address of your Doppio').fill(server);
+    await options.getByLabel('API token').fill(token);
+    await options.getByRole('button', { name: 'Connect' }).click();
+    await expect(options.getByText(answer)).toBeVisible();
+    return options.evaluate(() => (globalThis as any).forgotten);
+  };
+  expect(await forgottenBy(doppio.url, 'dpt_mistyped', 'does not know this token')).toEqual([]);
+  expect(await forgottenBy(line.url, 'dpt_mistyped', 'does not know this token')).toEqual([`${line.url}/*`]);
+  expect(await forgottenBy(line.url, dan.token, 'Connected as dan')).toEqual([`${doppio.url}/*`]);
+});
+
 test('a read-only token is refused when connecting, and one that got in says what to do', async ({ ext, doppio, site, dan }) => {
   const api = authed(doppio.url, dan);
   const { secret } = await api.post('/tokens', { name: 'assistant', read_only: true });

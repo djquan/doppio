@@ -59,10 +59,13 @@ export async function check(to: Pick<Connection, 'server' | 'token'>): Promise<R
   return write.ok || write.failure.status === 404 ? who : write;
 }
 
+/** Leaves permission for one Doppio at most: the new one, or the one before if this fails. */
 export async function connect(server: string, token: string): Promise<Result<User>> {
+  const before = await connection();
   const who = await check({ server, token });
-  if (!who.ok) await forget(server);
-  else await chrome.storage.local.set({ [KEY]: { server, token, username: who.data.username } satisfies Connection });
+  if (who.ok) await chrome.storage.local.set({ [KEY]: { server, token, username: who.data.username } satisfies Connection });
+  const unused = who.ok ? before?.server : server;
+  if (unused && unused !== (who.ok ? server : before?.server)) await forget(unused);
   return who;
 }
 

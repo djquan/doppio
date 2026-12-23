@@ -1,0 +1,381 @@
+package doppio.android
+
+import doppio.android.api.Change
+import doppio.android.api.ContentState
+import doppio.android.api.CreateHighlight
+import doppio.android.api.Ink
+import doppio.android.api.Location
+import doppio.android.api.PatchDocument
+import doppio.android.api.PatchHighlight
+import doppio.android.api.Subscribe
+import doppio.android.session.Session
+import doppio.android.store.currentId
+import doppio.android.sync.Body
+import doppio.android.sync.Mutations
+import doppio.android.sync.Op
+import doppio.android.sync.Phase
+import doppio.android.sync.Refused
+import doppio.android.text.uuidv7
+import kotlin.random.Random
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+/** The app's library on this device against a real server, through the cases of web/src/sync. */
+class SyncTest {
+    @get:Rule val server = TestServer()
+
+    private lateinit var me: TestServer.Person
+    private lateinit var app: Session
+
+    private fun test(work: suspend () -> Unit) = runBlocking {
+        me = server.admin()
+        app = me.session()
+        work()
+    }
+
+    private suspend fun assertSynced() {
+        assertEquals("nothing waits", emptyList<Op>(), app.queued())
+        // The server may still be fetching a page that was saved a moment ago.
+        eventually("the server has fetched everything") { me.library().first.values.none { it.contentState == ContentState.PENDING } }
+        app.sync()
+        assertEquals(me.library(), app.library())
+    }
+
+    private fun messages() = app.messages.shown.value.map { it.text }
+    private suspend fun documentHere(id: String) = app.db.documents().get(app.db.currentId(id))
+    private suspend fun highlightHere(id: String) = app.db.highlights().get(app.db.currentId(id))
+    private suspend fun Mutations.mark(document: String, note: String? = null) = createHighlight(document, "q", null, Ink.PINK, note)
+    private suspend fun elsewhere(op: Op) = op.send(me.api).data
+    private fun soon() = System.currentTimeMillis() + 1
+
+    @Test fun downloadsEverythingAndShowsIt() = test {
+        assertFalse(app.status.value.ready)
+        repeat(3) { me.save("/p/$it") }
+        app.sync()
+        eventually("ready") { app.status.value.ready }
+        assertEquals(3, app.library().first.size)
+        assertSynced()
+    }
+
+    @Test fun showsAMoveAtOnceAndSendsItLater() = test {
+        val id = me.save("/long").id
+        app.sync()
+        server.way(Way.REFUSE)
+        app.mutations.moveDocument(id, Location.ARCHIVE)
+        assertEquals(Location.ARCHIVE, documentHere(id)!!.location)
+        app.sync()
+        eventually("offline") { app.status.value.run { phase == Phase.OFFLINE && pending == 1 } }
+        server.way(Way.OPEN)
+        assertEquals(Location.INBOX, me.api.document(id).data.location)
+        app.sync()
+        assertEquals(Location.ARCHIVE, me.api.document(id).data.location)
+        assertSynced()
+    }
+
+    @Test fun keepsAStuckChangeOnTopAndLetsTheOthersPass() = test {
+        val (stuck, free) = listOf(me.save("/a").id, me.save("/b").id)
+        app.sync()
+        server.breakRow("documents", stuck)
+        app.mutations.moveDocument(stuck, Location.LATER)
+        app.mutations.setProgress(stuck, 0.4)
+        app.mutations.moveDocument(free, Location.LATER)
+        app.sync()
+        assertEquals(Location.INBOX, me.api.document(stuck).data.location)
+        assertEquals(Location.LATER, me.api.document(free).data.location)
+        assertEquals("later changes to the same article wait behind it", 2, app.queued().size)
+        assertEquals(Location.LATER, documentHere(stuck)!!.location)
+        assertEquals(Phase.RETRYING, app.engine.phase)
+        server.mendRows()
+        app.sync()
+        assertEquals(0.4, me.api.document(stuck).data.progress, 0.0)
+        assertSynced()
+    }
+
+    @Test fun joinsAPageThatWasSavedBefore() = test {
+        val there = me.save("/long").id
+        val temporary = app.mutations.saveUrl(server.site.url + "/long")
+        app.mutations.moveDocument(temporary, Location.LATER)
+        app.mutations.mark(temporary)
+        app.sync()
+        app.mutations.setProgress(temporary, 0.5)
+        app.sync()
+        assertEquals(setOf(there), app.library().first.keys)
+        assertEquals(0.5, documentHere(temporary)!!.progress, 0.0)
+        assertEquals(Location.LATER, me.api.document(there).data.location)
+        assertEquals(listOf(there), me.library().second.values.map { it.documentId })
+        assertSynced()
+    }
+
+    @Test fun savingAgainAfterArchivingBringsThePageBack() = test {
+        val id = me.save("/long").id
+        app.sync()
+        app.mutations.moveDocument(id, Location.ARCHIVE)
+        app.sync()
+        app.mutations.saveUrl(server.site.url + "/long?utm_source=x", location = Location.LATER)
+        app.sync()
+        assertEquals(mapOf(id to Location.LATER), app.library().first.mapValues { it.value.location })
+    }
+
+    @Test fun aDeletedSaveLeavesTheArticleThatWasThereAlone() = test {
+        val there = me.save("/long").id
+        val temporary = app.mutations.saveUrl(server.site.url + "/long")
+        app.mutations.mark(temporary)
+        app.mutations.deleteDocument(temporary)
+        app.sync()
+        assertEquals(setOf(there), me.library().first.keys)
+        assertEquals(emptySet<String>(), me.library().second.keys)
+        assertSynced()
+    }
+
+    @Test fun showsASavedPageOnceItWasFetched() = test {
+        val id = app.mutations.saveUrl(server.site.url + "/long")
+        assertEquals(ContentState.PENDING, documentHere(id)!!.contentState)
+        eventually("fetched") { documentHere(id)!!.contentState == ContentState.READY }
+        assertEquals("A long article", documentHere(id)!!.title)
+    }
+
+    @Test fun waitsForASignInWithoutLosingAnything() = test {
+        val id = me.save("/long").id
+        app.sync()
+        val token = app.token
+        app.token = "dpt_wrong"
+        app.mutations.moveDocument(id, Location.LATER)
+        app.sync()
+        assertEquals(Phase.SIGNED_OUT, app.engine.phase)
+        assertEquals(1, app.queued().size)
+        app.token = token
+        app.sync()
+        assertEquals(Phase.IDLE, app.engine.phase)
+        assertSynced()
+    }
+
+    @Test fun dropsWhatCanNeverSucceedAndShowsTheTruth() = test {
+        val id = me.save("/long").id
+        app.sync()
+        app.mutations.moveDocument(id, Location.LATER)
+        elsewhere(Op.DeleteDoc(id))
+        app.sync()
+        assertEquals(listOf("The server refused a change to an article, so it was undone."), messages())
+        assertSynced()
+    }
+
+    @Test fun saysWhenAFeedCannotBeReached() = test {
+        app.sync()
+        app.mutations.follow("http://127.0.0.1:1/feed.xml")
+        assertEquals(1, app.library().third.size)
+        app.sync()
+        assertEquals(listOf("That feed could not be reached, so it was not followed."), messages())
+        assertSynced()
+    }
+
+    @Test fun joinsAFeedThatWasFollowedBefore() = test {
+        val address = server.site.feeds.first().url
+        val there = (elsewhere(Op.Follow(uuidv7(), 1, Subscribe(address))) as Change.Feed).subscription.id
+        val temporary = app.mutations.follow(address)
+        app.mutations.editSubscription(temporary, folder = "News")
+        app.sync()
+        assertEquals(mapOf(there to "News"), me.library().third.mapValues { it.value.folder })
+        assertSynced()
+    }
+
+    @Test fun aHighlightBringsAnArticleBackThatWasDeletedElsewhere() = test {
+        val id = me.save("/long").id
+        app.sync()
+        val mark = app.mutations.mark(id, "a thought")
+        elsewhere(Op.DeleteDoc(id))
+        app.sync()
+        assertEquals("a thought", me.library().second[app.db.currentId(mark)]?.note)
+        assertSynced()
+    }
+
+    @Test fun aTypedNoteOutlivesTheDeletionOfItsHighlight() = test {
+        val id = me.save("/long").id
+        app.sync()
+        val (noted, colored) = listOf(app.mutations.mark(id), app.mutations.mark(id))
+        app.sync()
+        app.mutations.editNote(noted, "", "a long thought")
+        app.mutations.editHighlight(colored, color = Ink.BLUE)
+        elsewhere(Op.DeleteMark(noted))
+        elsewhere(Op.DeleteMark(colored))
+        app.sync()
+        app.sync()
+        assertEquals(listOf("a long thought"), me.library().second.values.map { it.note })
+        assertNull(highlightHere(colored))
+        assertSynced()
+    }
+
+    @Test fun givesARestoredServerTheHighlightsItLost() = test {
+        val old = me.save("/long").id
+        app.sync()
+        server.backUp()
+        val new = app.mutations.saveUrl(server.site.url + "/newer")
+        val marks = listOf(app.mutations.mark(old, "one"), app.mutations.mark(new, "two"))
+        app.sync()
+        assertEquals(marks.toSet(), me.library().second.keys)
+        server.restore()
+        assertEquals(emptySet<String>(), me.library().second.keys)
+        repeat(3) { app.sync() }
+        assertEquals(setOf("one", "two"), me.library().second.values.map { it.note }.toSet())
+        assertEquals(emptyList<String>(), messages())
+        assertSynced()
+    }
+
+    @Test fun foldsProgressIntoOneRequest() = test {
+        val id = me.save("/long").id
+        app.sync()
+        for (i in 1..9) app.mutations.setProgress(id, i / 10.0)
+        assertEquals(1, app.queued().size)
+        app.sync()
+        assertEquals(0.9, me.api.document(id).data.progress, 0.0)
+        assertSynced()
+    }
+
+    @Test fun aPageOfTheNetworkIsNoAnswer() = test {
+        val id = me.save("/long").id
+        app.sync()
+        server.way(Way.PORTAL)
+        val mark = app.mutations.mark(id, "a long thought")
+        app.mutations.moveDocument(id, Location.LATER)
+        repeat(3) { app.sync() }
+        assertEquals(Phase.OFFLINE, app.engine.phase)
+        assertEquals(2, app.queued().size)
+        assertEquals("a long thought", highlightHere(mark)!!.note)
+        assertEquals(emptyList<String>(), messages())
+        val never = documentHere(id)!!.copy(id = uuidv7())
+        assertEquals(Body.Offline, app.offline.open(never))
+        server.way(Way.OPEN)
+        app.sync()
+        assertEquals("a long thought", me.library().second[mark]!!.note)
+        assertSynced()
+    }
+
+    @Test fun aLostAnswerRepeatsNothing() = test {
+        val id = me.save("/long").id
+        app.sync()
+        val mark = app.mutations.mark(id)
+        app.sync()
+        elsewhere(Op.PatchMark(mark, PatchHighlight(soon(), note = "theirs", noteWas = "")))
+        app.mutations.editNote(mark, "", "mine")
+        val saved = app.mutations.saveUrl(server.site.url + "/other")
+        server.way(Way.LOSE)
+        repeat(3) { app.sync() }
+        server.way(Way.OPEN)
+        app.sync()
+        assertEquals("theirs\n\nmine", me.library().second[mark]!!.note)
+        assertEquals(setOf(id, saved), me.library().first.keys)
+        assertSynced()
+    }
+
+    @Test fun keepsBothNotesWhereverTheyWereWritten() = test {
+        val id = me.save("/long").id
+        app.sync()
+        val mark = app.mutations.mark(id)
+        app.sync()
+        elsewhere(Op.PatchMark(mark, PatchHighlight(soon(), note = "theirs", noteWas = "")))
+        app.mutations.editNote(mark, "", "mine")
+        app.mutations.editNote(mark, "mine", "mine, longer")
+        app.sync()
+        assertEquals("theirs\n\nmine, longer", me.library().second[mark]!!.note)
+        assertSynced()
+        assertEquals("theirs\n\nmine, longer\n\nstale", app.mutations.editNote(mark, "", "stale"))
+    }
+
+    @Test fun twoEditsOfANoteAtOnceKeepBoth() = test {
+        val id = me.save("/long").id
+        app.sync()
+        val mark = app.mutations.mark(id)
+        coroutineScope { listOf("one", "two").map { async { app.mutations.editNote(mark, "", it) } }.awaitAll() }
+        assertEquals(setOf("one", "two"), highlightHere(mark)!!.note.split("\n\n").toSet())
+    }
+
+    @Test fun refusesWhatTheServerWouldRefuse() = test {
+        val id = me.save("/long").id
+        app.sync()
+        val mark = app.mutations.mark(id)
+        app.sync()
+        val long = "x".repeat(201)
+        suspend fun refused(what: String, write: suspend Mutations.() -> Unit) {
+            val message = try { app.mutations.write(); null } catch (e: Refused) { e.message }
+            assertTrue("$message", message.orEmpty().contains(what))
+        }
+        refused("at most 64") { setDocumentTags(id, listOf(long)) }
+        refused("at most 64") { editHighlight(mark, tags = listOf(long)) }
+        refused("A feed name can have at most 200") { editSubscription("s", title = long) }
+        refused("A folder name can have at most 200") { editSubscription("s", folder = long) }
+        refused("A highlight can have at most 20,000") { createHighlight(id, "x".repeat(20_001), null, Ink.BLUE) }
+        refused("A note can have at most 20,000") { editNote(mark, "", "x".repeat(20_001)) }
+        refused("This highlight was deleted.") { editNote("missing", "", "mine") }
+        assertEquals(emptyList<Op>(), app.queued())
+    }
+
+    @Test fun takesAMarkOnManyArticlesInAFewRequests() = test {
+        val ids = (1..12).map { me.save("/p/$it").id }
+        app.sync()
+        app.mutations.setSeen(ids + List(1000) { uuidv7() }, true)
+        assertEquals(2, app.queued().size)
+        app.sync()
+        assertTrue(me.library().first.values.all { it.seen })
+        assertSynced()
+    }
+
+    @Test fun keepsArticlesToReadOffline() = test {
+        val page = server.site.saved.first()
+        val later = app.mutations.saveUrl(page.url, location = Location.LATER)
+        eventually("fetched") { documentHere(later)!!.contentState == ContentState.READY }
+        eventually("stored") { app.offline.stored() == 1 }
+        server.way(Way.REFUSE)
+        val body = app.offline.open(documentHere(later)!!) as Body.Ready
+        assertTrue(body.html, body.html.contains("The wait is a choice"))
+    }
+
+    @Test fun keepsThePicturesOfAnArticle() = test {
+        app.mutations.follow(server.site.feeds.last().url)
+        eventually("pictures", 40) {
+            app.sync()
+            val (_, images) = app.db.contents().all().run { size to flatMap { it.images } }
+            images.isNotEmpty() && images.all { app.images.has(it) }
+        }
+    }
+
+    /** Whatever happens in between, in the end this device and the server agree, and no highlight is lost. */
+    @Test fun agreesInTheEnd() = test {
+        val random = Random(20261222)
+        val ids = (1..4).map { me.save("/p/$it").id }.toMutableList()
+        app.sync()
+        val made = mutableSetOf<String>()
+        repeat(120) { step ->
+            val id = ids.random(random)
+            val here = app.library()
+            when (random.nextInt(12)) {
+                0 -> app.mutations.moveDocument(id, Location.entries.filter { it != Location.FEED }.random(random))
+                1 -> app.mutations.setProgress(id, random.nextDouble())
+                2 -> app.mutations.setSeen(ids.shuffled(random).take(2), random.nextBoolean())
+                3 -> if (documentHere(id) != null) made += app.mutations.mark(id, "note $step")
+                4 -> here.second.values.randomOrNull(random)?.let { app.mutations.editNote(it.id, it.note, "${it.note} $step") }
+                5 -> ids += app.mutations.saveUrl("${server.site.url}/p/${random.nextInt(8)}")
+                6 -> elsewhere(Op.PatchDoc(me.library().first.keys.random(random), PatchDocument(System.currentTimeMillis(), Location.LATER)))
+                7 -> elsewhere(Op.PutMark(uuidv7(), CreateHighlight(me.library().first.keys.random(random), "theirs", System.currentTimeMillis())))
+                8 -> me.library().second.values.randomOrNull(random)?.let {
+                    elsewhere(Op.PatchMark(it.id, PatchHighlight(System.currentTimeMillis(), note = "theirs $step", noteWas = "")))
+                }
+                else -> {
+                    server.way(Way.entries.random(random))
+                    app.sync()
+                    server.way(Way.OPEN)
+                }
+            }
+        }
+        repeat(3) { app.sync() }
+        assertSynced()
+        val notes = me.library().second
+        for (id in made) assertTrue("a highlight was lost", app.db.currentId(id) in notes)
+    }
+}

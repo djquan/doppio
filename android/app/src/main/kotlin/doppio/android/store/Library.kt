@@ -1,0 +1,258 @@
+package doppio.android.store
+
+import android.content.Context
+import androidx.room3.Dao
+import androidx.room3.Database
+import androidx.room3.Entity
+import androidx.room3.PrimaryKey
+import androidx.room3.Query
+import androidx.room3.Room
+import androidx.room3.RoomDatabase
+import androidx.room3.ColumnTypeConverter
+import androidx.room3.ColumnTypeConverters
+import androidx.room3.Upsert
+import androidx.sqlite.driver.AndroidSQLiteDriver
+import doppio.android.api.Anchor
+import doppio.android.api.Document
+import doppio.android.api.Highlight
+import doppio.android.api.Location
+import doppio.android.api.Subscription
+import doppio.android.api.WireJson
+import doppio.android.sync.Op
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+
+enum class IfDeleted { STAYS, RETURNS }
+
+@Entity(tableName = "outbox")
+data class OutboxEntry(
+    @PrimaryKey(autoGenerate = true) val seq: Long = 0,
+    val op: Op,
+    /** Raised when a later edit is folded into this entry, so a send under way does not delete it. */
+    val rev: Int = 0,
+    val queuedAt: Long,
+    /**
+     * Set when this makes a highlight that the server had before, in case it answers that the
+     * highlight was deleted. `STAYS` accepts that. `RETURNS` makes it under a new id, because a note
+     * was typed since.
+     */
+    val ifDeleted: IfDeleted? = null,
+)
+
+/** An article text kept on this device. The text itself is a file, see `Texts`. */
+@Entity(tableName = "content")
+data class Content(
+    @PrimaryKey val documentId: String,
+    val contentId: Long,
+    val images: List<String>,
+    val openedAt: Long,
+)
+
+@Entity(tableName = "meta")
+data class Meta(@PrimaryKey val name: String, val value: String)
+
+data class SavedAddress(val url: String, val location: Location)
+
+data class SeenCount(val location: Location, val subscriptionId: String?, val unseen: Int)
+
+class Converters {
+    @ColumnTypeConverter fun tags(value: List<String>): String = WireJson.encodeToString(value)
+    @ColumnTypeConverter fun tags(value: String): List<String> = WireJson.decodeFromString(value)
+    @ColumnTypeConverter fun anchor(value: Anchor?): String? = value?.let { WireJson.encodeToString(it) }
+    @ColumnTypeConverter fun anchor(value: String?): Anchor? = value?.let { WireJson.decodeFromString(it) }
+    @ColumnTypeConverter fun op(value: Op): String = WireJson.encodeToString(Op.serializer(), value)
+    @ColumnTypeConverter fun op(value: String): Op = WireJson.decodeFromString(Op.serializer(), value)
+}
+
+@Dao
+interface Documents {
+    @Query("SELECT * FROM documents WHERE location = :location ORDER BY sortAt DESC, id DESC")
+    fun at(location: Location): Flow<List<Document>>
+
+    @Query("SELECT * FROM documents WHERE id = :id")
+    fun watch(id: String): Flow<Document?>
+
+    @Query("SELECT * FROM documents WHERE id = :id")
+    suspend fun get(id: String): Document?
+
+    @Query("SELECT * FROM documents WHERE id IN (:ids)")
+    suspend fun get(ids: Collection<String>): List<Document>
+
+    @Query("SELECT * FROM documents WHERE id IN (:ids)")
+    fun watch(ids: Collection<String>): Flow<List<Document>>
+
+    @Query("SELECT * FROM documents")
+    suspend fun all(): List<Document>
+
+    @Query("SELECT id FROM documents")
+    suspend fun ids(): List<String>
+
+    @Query("SELECT url, location FROM documents WHERE url IS NOT NULL")
+    suspend fun addresses(): List<SavedAddress>
+
+    @Query(
+        """SELECT location, subscriptionId, COUNT(*) AS unseen FROM documents
+           WHERE NOT seen AND kind != 'BOOK' GROUP BY location, subscriptionId""",
+    )
+    fun unseen(): Flow<List<SeenCount>>
+
+    @Query("SELECT tags FROM documents WHERE tags != '[]'")
+    fun tagLists(): Flow<List<String>>
+
+    @Upsert suspend fun put(rows: Collection<Document>)
+
+    @Query("DELETE FROM documents WHERE id IN (:ids)")
+    suspend fun delete(ids: Collection<String>)
+}
+
+@Dao
+interface Highlights {
+    @Query("SELECT * FROM highlights WHERE documentId = :documentId ORDER BY highlightedAt, id")
+    fun of(documentId: String): Flow<List<Highlight>>
+
+    @Query("SELECT * FROM highlights ORDER BY highlightedAt DESC, id DESC")
+    fun newestFirst(): Flow<List<Highlight>>
+
+    @Query("SELECT * FROM highlights WHERE id = :id")
+    suspend fun get(id: String): Highlight?
+
+    @Query("SELECT * FROM highlights WHERE id IN (:ids)")
+    suspend fun get(ids: Collection<String>): List<Highlight>
+
+    @Query("SELECT * FROM highlights WHERE documentId IN (:documentIds)")
+    suspend fun onDocuments(documentIds: Collection<String>): List<Highlight>
+
+    @Query("SELECT * FROM highlights")
+    suspend fun all(): List<Highlight>
+
+    @Upsert suspend fun put(rows: Collection<Highlight>)
+
+    @Query("DELETE FROM highlights WHERE id IN (:ids)")
+    suspend fun delete(ids: Collection<String>)
+}
+
+@Dao
+interface Subscriptions {
+    @Query("SELECT * FROM subscriptions")
+    fun watch(): Flow<List<Subscription>>
+
+    @Query("SELECT * FROM subscriptions WHERE id IN (:ids)")
+    suspend fun get(ids: Collection<String>): List<Subscription>
+
+    @Query("SELECT id FROM subscriptions")
+    suspend fun ids(): List<String>
+
+    @Upsert suspend fun put(rows: Collection<Subscription>)
+
+    @Query("DELETE FROM subscriptions WHERE id IN (:ids)")
+    suspend fun delete(ids: Collection<String>)
+}
+
+@Dao
+interface Contents {
+    @Query("SELECT * FROM content WHERE documentId = :documentId")
+    suspend fun get(documentId: String): Content?
+
+    @Query("SELECT * FROM content")
+    suspend fun all(): List<Content>
+
+    @Upsert suspend fun put(row: Content)
+
+    @Query("UPDATE content SET openedAt = :at WHERE documentId = :documentId")
+    suspend fun opened(documentId: String, at: Long)
+
+    @Query("DELETE FROM content WHERE documentId IN (:documentIds)")
+    suspend fun delete(documentIds: Collection<String>)
+}
+
+@Dao
+interface Outbox {
+    @Query("SELECT * FROM outbox ORDER BY seq")
+    suspend fun all(): List<OutboxEntry>
+
+    @Query("SELECT * FROM outbox WHERE seq > :seq ORDER BY seq")
+    suspend fun after(seq: Long): List<OutboxEntry>
+
+    @Query("SELECT * FROM outbox ORDER BY seq LIMIT 1")
+    suspend fun first(): OutboxEntry?
+
+    @Query("SELECT * FROM outbox ORDER BY seq DESC LIMIT 1")
+    suspend fun last(): OutboxEntry?
+
+    @Query("SELECT * FROM outbox WHERE seq = :seq")
+    suspend fun get(seq: Long): OutboxEntry?
+
+    @Query("SELECT COUNT(*) FROM outbox")
+    fun count(): Flow<Int>
+
+    @Upsert suspend fun put(entry: OutboxEntry)
+
+    @Query("DELETE FROM outbox WHERE seq = :seq")
+    suspend fun delete(seq: Long)
+}
+
+@Dao
+interface Metas {
+    @Query("SELECT value FROM meta WHERE name = :name")
+    suspend fun get(name: String): String?
+
+    @Query("SELECT value FROM meta WHERE name = :name")
+    fun watch(name: String): Flow<String?>
+
+    @Upsert suspend fun put(row: Meta)
+
+    @Query("DELETE FROM meta WHERE name = :name")
+    suspend fun delete(name: String)
+}
+
+/**
+ * One signed-in person's copy of the library.
+ *
+ * Raise the version when a table changes, and also when the app starts to use a field or a kind of
+ * change that the last version passed over. Every migration must set the `cursor` in `meta` to 0,
+ * which reads the whole library again.
+ */
+@Database(
+    entities = [Document::class, Highlight::class, Subscription::class, Content::class, OutboxEntry::class, Meta::class],
+    version = 1,
+)
+@ColumnTypeConverters(Converters::class)
+abstract class Library : RoomDatabase() {
+    abstract fun documents(): Documents
+    abstract fun highlights(): Highlights
+    abstract fun subscriptions(): Subscriptions
+    abstract fun contents(): Contents
+    abstract fun outbox(): Outbox
+    abstract fun meta(): Metas
+
+    companion object {
+        const val CURSOR = "cursor"
+        /** Rows whose request was dropped or may have lost, to be read again. */
+        const val REFETCH = "refetch"
+
+        private fun nameFor(userId: String) = "doppio-$userId.db"
+
+        fun open(context: Context, userId: String): Library =
+            Room.databaseBuilder<Library>(context, context.getDatabasePath(nameFor(userId)).path)
+                .setDriver(AndroidSQLiteDriver())
+                .setQueryCoroutineContext(Dispatchers.IO)
+                .build()
+
+        fun delete(context: Context, userId: String) {
+            context.deleteDatabase(nameFor(userId))
+        }
+    }
+}
+
+private fun replacedBy(id: String) = "replaced:$id"
+
+/** A save or a follow that finds the row already there gets another id. This is that id, or the same one. */
+suspend fun Library.currentId(id: String): String {
+    var current = id
+    while (true) current = meta().get(replacedBy(current)) ?: return current
+}
+
+suspend fun Library.replace(old: String, new: String) {
+    meta().put(Meta(replacedBy(old), new))
+    meta().delete(replacedBy(new))
+}

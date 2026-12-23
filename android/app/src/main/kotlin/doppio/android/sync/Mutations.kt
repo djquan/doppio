@@ -1,0 +1,122 @@
+package doppio.android.sync
+
+import doppio.android.api.Anchor
+import doppio.android.api.CreateHighlight
+import doppio.android.api.Ink
+import doppio.android.api.Location
+import doppio.android.api.MarkSeen
+import doppio.android.api.PatchDocument
+import doppio.android.api.PatchHighlight
+import doppio.android.api.PatchSubscription
+import doppio.android.api.SaveDocument
+import doppio.android.api.Subscribe
+import doppio.android.store.Library
+import doppio.android.text.Limit
+import doppio.android.text.badTags
+import doppio.android.text.clip
+import doppio.android.text.pageKey
+import doppio.android.text.tooLong
+import doppio.android.text.uuidv7
+
+/** The change was not made. The message is for the person. */
+open class Refused(override val message: String) : Exception(message)
+
+/** The highlight a note belongs to is not in the library any more. */
+class HighlightGone : Refused("This highlight was deleted.")
+
+/**
+ * Every change a person makes goes through here. It is shown at once and queued in the same
+ * transaction. Each function returns once the change is stored on this device, and throws if
+ * nothing was stored.
+ */
+class Mutations(private val db: Library, private val writes: Writes, private val afterWrite: () -> Unit) {
+    private fun now() = System.currentTimeMillis()
+
+    private suspend fun run(vararg ops: Op) = run(ops.asList())
+
+    private suspend fun run(ops: List<Op>) {
+        writes.enqueue(ops, now())
+        afterWrite()
+    }
+
+    private fun accept(problem: String?) {
+        if (problem != null) throw Refused(problem)
+    }
+
+    /** A page that is already saved moves to the location too. */
+    suspend fun saveUrl(url: String, title: String? = null, location: Location = Location.INBOX): String {
+        val at = now()
+        val id = uuidv7(at)
+        val save = Op.SaveDoc(id, SaveDocument(url, at, title?.let { clip(it, Limit.SAVE_TITLE) }, location))
+        // The server leaves a page it already has where it is, so ask for the move as well.
+        val page = pageKey(url)
+        val had = db.documents().addresses().find { pageKey(it.url) == page }
+        val move = Op.PatchDoc(id, PatchDocument(at, location)).takeIf { had != null && had.location != location }
+        run(listOfNotNull(save, move))
+        return id
+    }
+
+    /** Moving an article also marks it seen. */
+    suspend fun moveDocument(id: String, location: Location) = run(Op.PatchDoc(id, PatchDocument(now(), location, seen = true)))
+
+    suspend fun undoMove(id: String, location: Location, seen: Boolean?) = run(Op.PatchDoc(id, PatchDocument(now(), location, seen)))
+
+    suspend fun setSeen(ids: List<String>, seen: Boolean) {
+        val at = now()
+        run(ids.chunked(SEEN_CHUNK).map { Op.SetSeen(MarkSeen(it, seen, at)) })
+    }
+
+    suspend fun setProgress(id: String, progress: Double) = run(Op.PatchDoc(id, PatchDocument(now(), progress = progress)))
+
+    suspend fun setDocumentTags(id: String, tags: List<String>) {
+        accept(badTags(tags))
+        run(Op.PatchDoc(id, PatchDocument(now(), tags = tags)))
+    }
+
+    suspend fun deleteDocument(id: String) = run(Op.DeleteDoc(id))
+
+    suspend fun createHighlight(documentId: String, quote: String, anchor: Anchor?, color: Ink, note: String? = null): String {
+        accept(tooLong(Limit.QUOTE, quote) ?: tooLong(Limit.NOTE, note.orEmpty()))
+        val at = now()
+        val id = uuidv7(at)
+        run(Op.PutMark(id, CreateHighlight(documentId, quote, at, anchor, color, note)))
+        return id
+    }
+
+    suspend fun editHighlight(id: String, color: Ink? = null, tags: List<String>? = null) {
+        accept(badTags(tags.orEmpty()))
+        run(Op.PatchMark(id, PatchHighlight(now(), color = color, tags = tags)))
+    }
+
+    /**
+     * Replace the text the person started from. If another device changed the note since, the result
+     * holds both texts. Returns the note as stored.
+     */
+    suspend fun editNote(id: String, from: String, to: String): String {
+        accept(tooLong(Limit.NOTE, to))
+        val stored = writes.enqueueNote(id, from, to, now()) ?: throw HighlightGone()
+        afterWrite()
+        return stored
+    }
+
+    suspend fun deleteHighlight(id: String) = run(Op.DeleteMark(id))
+
+    /** The feed names itself. A site's label for its feed is often just "Atom". */
+    suspend fun follow(feedUrl: String): String {
+        val at = now()
+        val id = uuidv7(at)
+        run(Op.Follow(id, at, Subscribe(feedUrl)))
+        return id
+    }
+
+    suspend fun editSubscription(id: String, title: String? = null, folder: String? = null) {
+        accept(tooLong(Limit.FEED_NAME, title.orEmpty()) ?: tooLong(Limit.FOLDER, folder.orEmpty()))
+        run(Op.PatchFeed(id, PatchSubscription(title, folder)))
+    }
+
+    suspend fun unfollow(id: String) = run(Op.Unfollow(id))
+
+    private companion object {
+        const val SEEN_CHUNK = 1000
+    }
+}

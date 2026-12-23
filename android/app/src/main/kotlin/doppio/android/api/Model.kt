@@ -1,0 +1,255 @@
+package doppio.android.api
+
+import androidx.room3.Entity
+import androidx.room3.Index
+import androidx.room3.PrimaryKey
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+
+@Serializable
+enum class Location {
+    @SerialName("feed") FEED,
+    @SerialName("inbox") INBOX,
+    @SerialName("later") LATER,
+    @SerialName("archive") ARCHIVE,
+}
+
+@Serializable
+enum class DocumentKind {
+    @SerialName("article") ARTICLE,
+    @SerialName("book") BOOK,
+}
+
+@Serializable
+enum class DocumentSource {
+    @SerialName("feed") FEED,
+    @SerialName("saved") SAVED,
+    @SerialName("kindle") KINDLE,
+}
+
+@Serializable
+enum class ContentState {
+    @SerialName("pending") PENDING,
+    @SerialName("ready") READY,
+    @SerialName("failed") FAILED,
+    @SerialName("none") NONE,
+}
+
+@Serializable
+enum class Ink {
+    @SerialName("yellow") YELLOW,
+    @SerialName("green") GREEN,
+    @SerialName("blue") BLUE,
+    @SerialName("pink") PINK,
+}
+
+@Serializable
+@Entity(
+    tableName = "documents",
+    indices = [Index("location", "sortAt"), Index("subscriptionId", "sortAt")],
+)
+data class Document(
+    @PrimaryKey val id: String,
+    val kind: DocumentKind,
+    val source: DocumentSource,
+    val subscriptionId: String? = null,
+    val url: String? = null,
+    val title: String,
+    val author: String? = null,
+    val siteName: String? = null,
+    val imageUrl: String? = null,
+    val excerpt: String,
+    val wordCount: Long,
+    val publishedAt: Long? = null,
+    val contentId: Long,
+    val contentState: ContentState,
+    val location: Location,
+    val seen: Boolean,
+    val progress: Double,
+    val tags: List<String>,
+    val sortAt: Long,
+)
+
+/** `start` and `end` count UTF-16 units of the canonical text, as `String` indices do. */
+@Serializable
+data class Anchor(
+    val contentId: Long,
+    val start: Int,
+    val end: Int,
+    val prefix: String,
+    val suffix: String,
+)
+
+@Serializable
+@Entity(tableName = "highlights", indices = [Index("documentId"), Index("highlightedAt")])
+data class Highlight(
+    @PrimaryKey val id: String,
+    val documentId: String,
+    val source: String,
+    val quote: String,
+    val note: String,
+    val color: Ink,
+    val tags: List<String>,
+    val anchor: Anchor? = null,
+    val position: Long? = null,
+    val highlightedAt: Long,
+)
+
+@Serializable
+@Entity(tableName = "subscriptions")
+data class Subscription(
+    @PrimaryKey val id: String,
+    val feedUrl: String,
+    val siteUrl: String? = null,
+    val title: String,
+    val folder: String? = null,
+    val problem: String? = null,
+    val createdAt: Long,
+)
+
+@Serializable
+sealed interface Change {
+    @Serializable
+    @SerialName("document")
+    data class Doc(val document: Document) : Change
+
+    @Serializable
+    @SerialName("highlight")
+    data class Mark(val highlight: Highlight) : Change
+
+    @Serializable
+    @SerialName("subscription")
+    data class Feed(val subscription: Subscription) : Change
+
+    @Serializable
+    @SerialName("document_deleted")
+    data class DocGone(val id: String) : Change
+
+    @Serializable
+    @SerialName("highlight_deleted")
+    data class MarkGone(val id: String) : Change
+
+    @Serializable
+    @SerialName("subscription_deleted")
+    data class FeedGone(val id: String) : Change
+}
+
+/** The changes stay raw, so one that this version cannot read does not take the page with it. */
+@Serializable
+data class SyncPage(val changes: List<JsonElement>, val cursor: Long, val hasMore: Boolean)
+
+@Serializable
+data class User(val id: String, val username: String, val isAdmin: Boolean)
+
+@Serializable
+data class Status(val version: String, val setupRequired: Boolean)
+
+@Serializable
+data class DocumentContent(val documentId: String, val contentId: Long, val html: String)
+
+@Serializable
+data class HighlightPage(val highlights: List<Highlight>, val next: String? = null)
+
+@Serializable
+data class FeedCandidate(val feedUrl: String, val title: String)
+
+@Serializable
+data class OpmlResult(val added: Long, val alreadyFollowed: Long, val rejected: List<String>)
+
+@Serializable
+data class ApiToken(val id: String, val name: String, val createdAt: Long, val lastUsedAt: Long? = null)
+
+@Serializable
+data class CreatedToken(val id: String, val name: String, val createdAt: Long, val secret: String)
+
+@Serializable
+data class Invite(val code: String, val expiresAt: Long)
+
+@Serializable
+data class SnippetPart(val text: String, val matched: Boolean)
+
+@Serializable
+sealed interface SearchHit {
+    val snippet: List<SnippetPart>
+
+    @Serializable
+    @SerialName("document")
+    data class Doc(val document: Document, override val snippet: List<SnippetPart>) : SearchHit
+
+    @Serializable
+    @SerialName("highlight")
+    data class Mark(
+        val highlight: Highlight,
+        val documentTitle: String,
+        override val snippet: List<SnippetPart>,
+    ) : SearchHit
+}
+
+@Serializable
+data class SearchResults(val hits: List<SearchHit>)
+
+@Serializable
+data class Login(val username: String, val password: String)
+
+@Serializable
+data class Setup(val setupToken: String, val username: String, val password: String)
+
+@Serializable
+data class AcceptInvite(val code: String, val username: String, val password: String)
+
+@Serializable
+data class ChangePassword(val currentPassword: String, val newPassword: String)
+
+@Serializable
+data class CreateToken(val name: String)
+
+@Serializable
+data class Discover(val url: String)
+
+@Serializable
+data class SaveDocument(
+    val url: String,
+    val at: Long,
+    val title: String? = null,
+    val location: Location? = null,
+    val tags: List<String>? = null,
+)
+
+@Serializable
+data class PatchDocument(
+    val at: Long,
+    val location: Location? = null,
+    val seen: Boolean? = null,
+    val progress: Double? = null,
+    val tags: List<String>? = null,
+)
+
+@Serializable
+data class MarkSeen(val ids: List<String>, val seen: Boolean, val at: Long)
+
+@Serializable
+data class CreateHighlight(
+    val documentId: String,
+    val quote: String,
+    val at: Long,
+    val anchor: Anchor? = null,
+    val color: Ink? = null,
+    val note: String? = null,
+    val tags: List<String>? = null,
+)
+
+@Serializable
+data class PatchHighlight(
+    val at: Long,
+    val color: Ink? = null,
+    val note: String? = null,
+    val noteWas: String? = null,
+    val tags: List<String>? = null,
+)
+
+@Serializable
+data class Subscribe(val feedUrl: String, val title: String? = null, val folder: String? = null)
+
+@Serializable
+data class PatchSubscription(val title: String? = null, val folder: String? = null)

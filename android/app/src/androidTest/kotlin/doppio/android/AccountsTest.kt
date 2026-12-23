@@ -1,0 +1,116 @@
+package doppio.android
+
+import doppio.android.api.ApiToken
+import doppio.android.api.Login
+import doppio.android.api.Reply
+import doppio.android.api.Req
+import doppio.android.api.Setup
+import doppio.android.api.WireJson
+import doppio.android.api.status
+import doppio.android.session.Accounts
+import doppio.android.sync.Phase
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.builtins.ListSerializer
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+class AccountsTest {
+    @get:Rule val server = TestServer()
+    private val app get() = server.context.applicationContext as DoppioApp
+    private val accounts get() = app.accounts
+
+    @After fun leave() = runBlocking<Unit> { accounts.signOut() }
+
+    private suspend fun signIn(name: String = "dan", password: String = PASSWORD) =
+        accounts.signIn(server.url.toHttpUrl(), Req("POST", "/session", WireJson.encodeToString(Login(name, password))))
+
+    private suspend fun tokens(person: TestServer.Person) = person.api.get("/tokens", ListSerializer(ApiToken.serializer())).data
+
+    private fun everythingStored(): String = File(app.dataDir, "shared_prefs").listFiles()!!.joinToString { it.readText() }
+
+    @Test fun setsUpANewServer() = runBlocking {
+        assertTrue(Accounts.status(server.url.toHttpUrl()).data.setupRequired)
+        val setup = Req("POST", "/setup", WireJson.encodeToString(Setup(server.setupToken, "dan", PASSWORD)))
+        accounts.signIn(server.url.toHttpUrl(), setup).data
+        assertFalse(Accounts.status(server.url.toHttpUrl()).data.setupRequired)
+        assertTrue(accounts.session.value!!.account.user.isAdmin)
+    }
+
+    @Test fun keepsOnlyATokenOfItsOwnAndKeepsThatSealed() = runBlocking {
+        val me = server.admin()
+        assertEquals(401, (signIn(password = "not the password") as Reply.Failed).failure.status)
+        assertNull(accounts.session.value)
+        signIn().data
+        val session = accounts.session.value!!
+        assertTrue(tokens(me).any { it.id == session.account.tokenId && it.name.startsWith("Doppio for Android") })
+        assertFalse(everythingStored().contains(session.token))
+        assertFalse(everythingStored().contains(PASSWORD))
+        val again = Accounts(app, app.prefs)
+        assertEquals("a restart opens the same library", session.token, again.session.value!!.token)
+        again.session.value!!.close()
+    }
+
+    @Test fun signsOutEverywhere() = runBlocking {
+        val me = server.admin()
+        signIn().data
+        val id = accounts.session.value!!.account.tokenId
+        assertTrue(accounts.signOut())
+        assertNull(accounts.session.value)
+        assertFalse(tokens(me).any { it.id == id })
+        assertFalse("nothing of the library is left", app.getDatabasePath("doppio-${me.user.id}.db").exists())
+        assertFalse(File(app.filesDir, me.user.id).exists())
+    }
+
+    @Test fun signsOutWithoutAConnectionAndTellsTheServerLater() = runBlocking {
+        val me = server.admin()
+        signIn().data
+        val session = accounts.session.value!!
+        server.way(Way.REFUSE)
+        assertFalse(accounts.signOut())
+        assertNull(accounts.session.value)
+        assertFalse(everythingStored().contains(session.token))
+        server.way(Way.OPEN)
+        assertTrue(tokens(me).any { it.id == session.account.tokenId })
+        assertTrue(accounts.finishSigningOut())
+        assertFalse(tokens(me).any { it.id == session.account.tokenId })
+    }
+
+    @Test fun signsInAgainWithTheLibraryAndTheWaitingChangesInPlace() = runBlocking {
+        val me = server.admin()
+        val article = me.save("/long").id
+        signIn().data
+        val session = accounts.session.value!!
+        session.sync()
+        me.api.tell(Req("DELETE", "/tokens/${session.account.tokenId}")).data
+        session.mutations.setProgress(article, 0.5)
+        session.sync()
+        assertEquals(Phase.SIGNED_OUT, session.engine.phase)
+        assertEquals(1, accounts.unsent())
+        signIn().data
+        assertEquals("the same session goes on", session, accounts.session.value)
+        eventually("sent") { me.api.document(article).data.progress == 0.5 }
+        accounts.signOut()
+        assertFalse("the token of the second sign in is gone too", tokens(me).any { it.name.startsWith("Doppio for Android") })
+    }
+
+    @Test fun keepsPeopleApart() = runBlocking {
+        val dan = server.admin()
+        server.invite(dan, "sam")
+        dan.save("/long")
+        signIn("dan").data
+        accounts.session.value!!.sync()
+        assertEquals(1, accounts.session.value!!.library().first.size)
+        signIn("sam").data
+        val sam = accounts.session.value!!
+        sam.sync()
+        assertEquals("sam", sam.account.user.username)
+        assertEquals(0, sam.library().first.size)
+    }
+}

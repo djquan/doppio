@@ -1,0 +1,174 @@
+package doppio.android
+
+import doppio.android.api.SearchHit
+import doppio.android.text.Limit
+import doppio.android.text.PageAddress
+import doppio.android.text.SharedPage
+import doppio.android.text.age
+import doppio.android.text.ago
+import doppio.android.text.badTags
+import doppio.android.text.byFolder
+import doppio.android.text.clip
+import doppio.android.text.countChars
+import doppio.android.text.foldersOf
+import doppio.android.text.hostOf
+import doppio.android.text.mergeNote
+import doppio.android.text.name
+import doppio.android.text.pageAddress
+import doppio.android.text.pageKey
+import doppio.android.text.plural
+import doppio.android.text.readingTime
+import doppio.android.text.scanLocal
+import doppio.android.text.sharedPage
+import doppio.android.text.snippet
+import doppio.android.text.terms
+import doppio.android.text.tooLong
+import doppio.android.text.uuidv7
+import java.time.Instant
+import java.util.UUID
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+private const val EMOJI = "😀"
+
+/** The cases of web/src/lib and web/src/app/share.test.ts. */
+class TextTest {
+    /** The same cases are in web/src/lib/notes.test.ts and crates/doppio-server/src/store/highlights.rs. */
+    @Test fun `a note keeps texts written apart, also when it is sent twice`() {
+        val cases = listOf(
+            listOf("nothing changed meanwhile", "a", "a", "b", "b"),
+            listOf("the note is cleared", "a", "a", "", ""),
+            listOf("both wrote the same", "b", "a", "b", "b"),
+            listOf("written apart", "theirs", "", "mine", "theirs\n\nmine"),
+            listOf("the same request again", "theirs\n\nmine", "", "mine", "theirs\n\nmine"),
+            listOf("the next edit of a merged note", "theirs\n\nmine", "mine", "more", "theirs\n\nmore"),
+            listOf("my part of a merged note is cleared", "theirs\n\nmine", "mine", "", "theirs"),
+            listOf("clearing loses to a text written apart", "theirs", "old", "", "theirs"),
+            listOf("a text wins over clearing it elsewhere", "", "old", "mine", "mine"),
+            listOf("the end of a word is not my part", "undermine", "mine", "more", "undermine\n\nmore"),
+        )
+        for ((name, stored, was, typed, kept) in cases) {
+            assertEquals(name, kept, mergeNote(stored, was, typed))
+            assertEquals("$name, sent twice", kept, mergeNote(kept, was, typed))
+        }
+    }
+
+    @Test fun `limits count an emoji as one character, as the server does`() {
+        assertEquals(3, countChars("a${EMOJI}b"))
+        assertNull(tooLong(Limit.TAG, EMOJI.repeat(64)))
+        assertEquals("A tag can have at most 64 characters. This one has 65.", tooLong(Limit.TAG, EMOJI.repeat(65)))
+        assertEquals("A note can have at most 20,000 characters. This one has 20,001.", tooLong(Limit.NOTE, "x".repeat(20_001)))
+        assertEquals(EMOJI.repeat(64), clip(EMOJI.repeat(70), Limit.TAG))
+        assertEquals("short", clip("short", Limit.TAG))
+    }
+
+    @Test fun `limits take text of exactly the limit and refuse one more`() {
+        for (limit in Limit.entries) {
+            assertNull(tooLong(limit, "x".repeat(limit.max)))
+            assertNotNull(tooLong(limit, "x".repeat(limit.max + 1)))
+        }
+        assertTrue(badTags(listOf("ok", "x".repeat(65)))!!.contains("at most 64 characters"))
+        assertNull(badTags(List(50) { "t$it" }))
+        assertEquals("There can be at most 50 tags.", badTags(List(51) { "t$it" }))
+    }
+
+    @Test fun `only web addresses can be saved`() {
+        assertEquals(PageAddress.Good("https://a.test/x"), pageAddress(" https://a.test/x "))
+        for (bad in listOf("", "a.test", "ftp://a.test", "javascript:alert(1)", "https://me:pw@a.test", "https://me@a.test")) {
+            assertTrue(bad, pageAddress(bad) is PageAddress.Bad)
+        }
+    }
+
+    @Test fun `a page is the same whatever follows it around`() {
+        val key = pageKey("https://a.test/Post?id=1")
+        assertEquals(key, pageKey("https://A.test/Post?id=1#part"))
+        assertEquals(key, pageKey("https://a.test/Post?utm_source=x&id=1&fbclid=y"))
+        assertEquals(pageKey("https://a.test/Post"), pageKey("https://a.test/Post?utm_source=x"))
+        assertNotEquals(key, pageKey("https://a.test/post?id=1"))
+        assertNotEquals(key, pageKey("https://a.test/Post?id=2"))
+        assertEquals("nonsense", pageKey("nonsense"))
+    }
+
+    @Test fun `hosts are read without www`() {
+        assertEquals("example.com", hostOf("https://www.example.com/a"))
+        assertEquals("", hostOf(null))
+        assertEquals("", hostOf("nonsense"))
+    }
+
+    @Test fun `ages are short, and become dates`() {
+        val now = Instant.parse("2026-12-22T12:00:00Z").toEpochMilli()
+        val hour = 3_600_000L
+        assertEquals("now", age(now - 5_000, now))
+        assertEquals("5 min", age(now - 5 * 60_000, now))
+        assertEquals("3 h", age(now - 3 * hour, now))
+        assertEquals("2 d", age(now - 48 * hour, now))
+        assertEquals("just now", ago(now - 5_000, now))
+        assertEquals("3 h ago", ago(now - 3 * hour, now))
+        assertEquals("29 d ago", ago(now - 29 * 24 * hour, now))
+        assertEquals("Apr 4, 2002", ago(Instant.parse("2002-04-04T12:00:00Z").toEpochMilli(), now))
+    }
+
+    @Test fun `reading time and plurals`() {
+        assertEquals("10 min read", readingTime(2300))
+        assertEquals("1 min read", readingTime(3))
+        assertEquals("", readingTime(0))
+        assertEquals("1 item", plural(1, "item"))
+        assertEquals("3 items", plural(3, "item"))
+    }
+
+    @Test fun `folders and feeds are sorted by name, with feeds outside a folder last`() {
+        val feeds = listOf(feed("Zebra", "News"), feed("Pour"), feed("Apple", "News"), feed("Dovetail", "Making"), feed("Blank", ""))
+        assertEquals(
+            listOf("Making" to listOf("Dovetail"), "News" to listOf("Apple", "Zebra"), null to listOf("Blank", "Pour")),
+            byFolder(feeds).map { folder -> folder.name to folder.feeds.map { it.title } },
+        )
+        assertEquals(listOf("Making", "News"), foldersOf(feeds))
+        assertEquals(emptyList<String>(), foldersOf(emptyList()))
+    }
+
+    @Test fun `the name of a feed is said once`() {
+        assertEquals("The Verge", feed("The Verge - Full RSS for subscribers | The Verge").name)
+        assertEquals("Pour", feed("Pour – all posts – Pour").name)
+        assertEquals("Pour", feed("Pour | Pour").name)
+        for (title in listOf("Bench Notes", "Pour - Coffee | Water", "Rock-and-roll", "A - B", "", " | ")) assertEquals(title, feed(title).name)
+    }
+
+    @Test fun `searching here needs every word, in any order, ignoring case`() {
+        val documents = listOf(document("1", "Espresso machines compared", "Pressure and boilers"), document("2", "Tea", "Leaves"))
+        val highlights = listOf(highlight("h", "2", "A cup of Espresso is small", "note about tea"))
+        assertEquals(listOf("1"), scanLocal(documents, highlights, "COMPARED espresso").map { (it as SearchHit.Doc).document.id })
+        val hits = scanLocal(documents, highlights, "espresso")
+        assertEquals(2, hits.size)
+        assertEquals("Tea", (hits[1] as SearchHit.Mark).documentTitle)
+        assertEquals(1, scanLocal(documents, highlights, "about tea").size)
+        assertEquals(emptyList<SearchHit>(), scanLocal(documents, highlights, "  "))
+    }
+
+    @Test fun `a snippet marks the match and trims long text`() {
+        val parts = snippet("x".repeat(200) + " Needle (1) " + "y".repeat(200), terms("needle (1)"))
+        assertEquals(listOf("Needle", "(1)"), parts.filter { it.matched }.map { it.text })
+        assertEquals("…", parts.first().text)
+        assertEquals("…", parts.last().text)
+    }
+
+    @Test fun `a shared page is found in the text, without the punctuation around it`() {
+        assertEquals(SharedPage("https://a.test/2", "Hello"), sharedPage("Hello", "Read this https://a.test/2 now"))
+        assertEquals("https://a.test/3?x=1&y=2#part", sharedPage(null, "https://a.test/3?x=1&y=2#part")?.url)
+        assertEquals("https://a.test/ink", sharedPage(null, "\"Ink\" (https://a.test/ink).")?.url)
+        assertEquals("https://a.test/Ink_(pen)", sharedPage(null, "See https://a.test/Ink_(pen), please")?.url)
+        assertEquals("https://a.test/q", sharedPage(null, "“https://a.test/q”")?.url)
+        assertEquals(SharedPage("https://a.test/4", null), sharedPage("https://a.test/4", "https://a.test/4"))
+        assertEquals("", sharedPage(null, "just a thought")?.url)
+        assertNull(sharedPage(null, null))
+    }
+
+    @Test fun `ids sort by the time they were made`() {
+        val ids = listOf(1L, 1_700_000_000_000, 1_800_000_000_000).map { uuidv7(it) }
+        assertEquals(ids, ids.sorted())
+        for (id in ids) assertEquals(7 to 2, UUID.fromString(id).run { version() to variant() })
+    }
+}

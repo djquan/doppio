@@ -1,0 +1,265 @@
+package doppio.android.sync
+
+import androidx.room3.withWriteTransaction
+import doppio.android.api.Change
+import doppio.android.api.CreateHighlight
+import doppio.android.api.Highlight
+import doppio.android.api.PatchHighlight
+import doppio.android.api.WireJson
+import doppio.android.store.IfDeleted
+import doppio.android.store.Library
+import doppio.android.store.Meta
+import doppio.android.store.Outbox
+import doppio.android.store.OutboxEntry
+import doppio.android.store.currentId
+import doppio.android.store.replace
+import doppio.android.text.mergeNote
+
+/** Every change to the stored library. Each function does all of its work or none of it. */
+class Writes(private val db: Library) {
+    /** Show the changes now and queue their requests. A crash cannot leave one without the other. */
+    suspend fun enqueue(asked: List<Op>, now: Long) {
+        if (asked.isNotEmpty()) db.withWriteTransaction { queue(asked, now) }
+    }
+
+    /**
+     * Queue an edit of a note, unless it changes nothing. Returns the note as stored, merged with one
+     * that arrived since `was`, or null if the highlight is gone.
+     */
+    suspend fun enqueueNote(id: String, was: String, typed: String, now: Long): String? = db.withWriteTransaction {
+        val row = db.highlights().get(db.currentId(id)) ?: return@withWriteTransaction null
+        val note = mergeNote(row.note, was, typed)
+        if (note != row.note) queue(listOf(Op.PatchMark(row.id, PatchHighlight(at = now, note = typed, noteWas = was))), now)
+        note
+    }
+
+    /**
+     * The server has another note than the one this device made the highlight with. Add this one to
+     * it, or the edit of it that waits already.
+     */
+    suspend fun addNote(id: String, note: String, now: Long) = db.withWriteTransaction {
+        for (entry in db.outbox().all()) {
+            val op = entry.op
+            if (op !is Op.PatchMark || op.id != id || op.body.note == null) continue
+            db.outbox().edit(entry, op.copy(body = op.body.copy(noteWas = "")))
+            return@withWriteTransaction
+        }
+        queue(listOf(Op.PatchMark(id, PatchHighlight(at = now, note = note, noteWas = ""))), now)
+    }
+
+    /**
+     * The server does not have this highlight. If a note was typed on it here, queue it as a create.
+     * Returns whether it was.
+     */
+    suspend fun returnHighlight(id: String, now: Long): Boolean = db.withWriteTransaction {
+        val highlight = db.highlights().get(id)
+        val waiting = db.outbox().all()
+        if (highlight == null || !typedOn(highlight, waiting)) return@withWriteTransaction false
+        createAgain(highlight, waiting, now)
+        true
+    }
+
+    /** The server will not take a deleted id again, so this create and everything behind it get a new one. */
+    suspend fun renewHighlight(seq: Long, id: String) = db.withWriteTransaction {
+        val entry = db.outbox().get(seq)
+        val create = entry?.op as? Op.PutMark ?: return@withWriteTransaction
+        val old = create.id
+        db.outbox().put(entry.copy(op = create.copy(id = id), rev = entry.rev + 1, ifDeleted = null))
+        for (other in db.outbox().all()) db.outbox().edit(other, other.op.rewrite(old, id))
+        db.replace(old, id)
+        val row = db.highlights().get(old) ?: return@withWriteTransaction
+        db.highlights().delete(listOf(old))
+        db.highlights().put(listOf(row.copy(id = id)))
+    }
+
+    /** Take the server's rows. The cursor, if there is one, is stored along with the rows it stands for. */
+    suspend fun applyServer(changes: List<Change>, cursor: Long? = null) = db.withWriteTransaction {
+        takeRows(changes)
+        if (cursor != null) db.meta().put(Meta(Library.CURSOR, cursor.toString()))
+    }
+
+    /**
+     * Take a request off the queue once it was answered, along with the row the server answered with.
+     * That row counts even after a 200, because the change may have lost to a later one. An entry that
+     * was edited meanwhile holds a newer request, so it stays. Returns whether it was unedited.
+     */
+    suspend fun finish(sent: OutboxEntry, row: Change? = null, refetch: List<Key> = emptyList()): Boolean =
+        db.withWriteTransaction {
+            val unedited = db.outbox().get(sent.seq)?.rev == sent.rev
+            if (unedited) {
+                db.outbox().delete(sent.seq)
+                if (refetch.isNotEmpty()) {
+                    db.meta().put(Meta(Library.REFETCH, WireJson.encodeToString(refetches() + refetch)))
+                }
+            }
+            if (row != null) takeRows(listOf(row))
+            unedited
+        }
+
+    suspend fun refetches(): List<Key> =
+        db.meta().get(Library.REFETCH)?.let { WireJson.decodeFromString<List<Key>>(it) }.orEmpty()
+
+    /**
+     * A save or a follow returned a row that already existed. Take the request off the queue if it was
+     * on it, replace the temporary row, repoint the queue, and remember the real id for screens and
+     * edits that still hold the temporary one.
+     */
+    suspend fun adoptExisting(finished: OutboxEntry?, tempId: String, existing: Change) = db.withWriteTransaction {
+        val real = existing.key
+        finished?.let { db.outbox().delete(it.seq) }
+        db.replace(tempId, real.id)
+        val waiting = db.outbox().all()
+        val abandoned = abandonedWith(tempId, waiting.map { it.op })
+        val pending = waiting.mapNotNull { entry ->
+            val op = withoutRows(entry.op, abandoned)?.rewrite(tempId, real.id)
+            if (op == null) db.outbox().delete(entry.seq) else db.outbox().edit(entry, op)
+            op
+        }
+        val before = load(listOf(Key(real.kind, tempId), real) + pending.flatMap { it.touches })
+        val after = before.copy()
+        after.highlights.replaceAll { _, h -> if (h.documentId == tempId) h.copy(documentId = real.id) else h }
+        after.documents.remove(tempId)
+        after.subscriptions.remove(tempId)
+        after.apply(existing)
+        reapply(after, pending)
+        persist(before, after)
+    }
+
+    /**
+     * Finish a first download: delete rows the server no longer has, except ones still waiting to be
+     * created. Highlights are never just deleted. A restored backup may be older than they are, so
+     * they are queued to be made again, and the server knows which ones a person deleted. Returns
+     * whether there are any.
+     */
+    suspend fun sweepMissing(onServer: Set<Key>, cursor: Long, now: Long): Boolean = db.withWriteTransaction {
+        val waiting = db.outbox().all()
+        val created = createdBy(waiting)
+        val missing = db.highlights().all().filter { Key(Kind.HIGHLIGHT, it.id) !in onServer && it.id !in created }
+        for (highlight in missing) createAgain(highlight, waiting, now)
+        val keep = onServer + db.outbox().all().flatMap { it.op.touches }
+        deleteDocuments(db.documents().ids().filter { Key(Kind.DOCUMENT, it) !in keep })
+        db.subscriptions().ids().filter { Key(Kind.SUBSCRIPTION, it) !in keep }.chunked(CHUNK).forEach { db.subscriptions().delete(it) }
+        db.meta().put(Meta(Library.CURSOR, cursor.toString()))
+        missing.isNotEmpty()
+    }
+
+    private suspend fun queue(asked: List<Op>, now: Long) {
+        val ops = asked.map { aimed(it) }
+        val before = load(ops.flatMap { it.touches })
+        val after = before.copy()
+        for (op in ops) {
+            op.effect(after)
+            val last = db.outbox().last()
+            val lastOp = last?.op
+            if (op is Op.PatchDoc && lastOp is Op.PatchDoc && op.id == lastOp.id && op.isProgressOnly && lastOp.isProgressOnly) {
+                db.outbox().edit(last, op)
+            } else {
+                db.outbox().put(OutboxEntry(op = op, queuedAt = now))
+            }
+        }
+        persist(before, after)
+    }
+
+    /** The same request, aimed at the real rows if it names ones that were replaced. */
+    private suspend fun aimed(op: Op): Op = op.touches.fold(op) { aimed, (_, id) ->
+        val real = db.currentId(id)
+        if (real == id) aimed else aimed.rewrite(id, real)
+    }
+
+    /** Replace rows by the server's, then put every pending request back on top of them. */
+    private suspend fun takeRows(changes: List<Change>) {
+        keepTyped(changes)
+        val pending = db.outbox().all().map { it.op }
+        val before = load(changes.map { it.key } + pending.flatMap { it.touches })
+        val after = before.copy()
+        for (change in changes) after.apply(change)
+        reapply(after, pending, changes.filterIsInstance<Change.Mark>().map { it.highlight.id })
+        persist(before, after)
+    }
+
+    /**
+     * A note typed here outlives the deletion of its highlight elsewhere. A highlight that is still to
+     * be created does so anyway.
+     */
+    private suspend fun keepTyped(changes: List<Change>) {
+        val gone = changes.filter { it is Change.MarkGone || it is Change.DocGone }.map { it.key.id }.toSet()
+        if (gone.isEmpty()) return
+        val waiting = db.outbox().all()
+        val edited = waiting.mapNotNull { (it.op as? Op.PatchMark)?.id }.toSet() - createdBy(waiting)
+        for (highlight in db.highlights().get(edited)) {
+            val lost = highlight.id in gone || highlight.documentId in gone
+            if (lost && typedOn(highlight, waiting)) createAgain(highlight, waiting, System.currentTimeMillis())
+        }
+    }
+
+    /**
+     * Make this highlight again as this device shows it. The create replaces the queued edits, which
+     * the row already holds.
+     */
+    private suspend fun createAgain(h: Highlight, waiting: List<OutboxEntry>, now: Long) {
+        for (entry in waiting) if ((entry.op as? Op.PatchMark)?.id == h.id) db.outbox().delete(entry.seq)
+        val body = CreateHighlight(h.documentId, h.quote, h.highlightedAt, h.anchor, h.color, h.note, h.tags)
+        val ifDeleted = if (typedOn(h, waiting)) IfDeleted.RETURNS else IfDeleted.STAYS
+        db.outbox().put(OutboxEntry(op = Op.PutMark(h.id, body), queuedAt = now, ifDeleted = ifDeleted))
+    }
+
+    private suspend fun load(keys: List<Key>): Rows {
+        val rows = Rows()
+        val ids = keys.groupBy({ it.kind }, { it.id }).mapValues { (_, ids) -> ids.distinct().chunked(CHUNK) }
+        for (chunk in ids[Kind.DOCUMENT].orEmpty()) {
+            db.documents().get(chunk).associateByTo(rows.documents) { it.id }
+            db.highlights().onDocuments(chunk).associateByTo(rows.highlights) { it.id }
+        }
+        for (chunk in ids[Kind.HIGHLIGHT].orEmpty()) db.highlights().get(chunk).associateByTo(rows.highlights) { it.id }
+        for (chunk in ids[Kind.SUBSCRIPTION].orEmpty()) db.subscriptions().get(chunk).associateByTo(rows.subscriptions) { it.id }
+        return rows
+    }
+
+    /** Write what differs between two working sets. */
+    private suspend fun persist(before: Rows, after: Rows) {
+        db.documents().put(changed(before.documents, after.documents))
+        db.highlights().put(changed(before.highlights, after.highlights))
+        db.subscriptions().put(changed(before.subscriptions, after.subscriptions))
+        deleteDocuments(before.documents.keys - after.documents.keys)
+        (before.highlights.keys - after.highlights.keys).chunked(CHUNK).forEach { db.highlights().delete(it) }
+        (before.subscriptions.keys - after.subscriptions.keys).chunked(CHUNK).forEach { db.subscriptions().delete(it) }
+    }
+
+    private suspend fun deleteDocuments(ids: Collection<String>) = ids.chunked(CHUNK).forEach {
+        db.documents().delete(it)
+        db.contents().delete(it)
+    }
+
+    private suspend fun Outbox.edit(entry: OutboxEntry, op: Op) {
+        if (op != entry.op) put(entry.copy(op = op, rev = entry.rev + 1))
+    }
+}
+
+/** Below the number of variables that SQLite takes in one statement. */
+private const val CHUNK = 900
+
+private fun <T> changed(before: Map<String, T>, after: Map<String, T>) = after.filter { (id, row) -> before[id] != row }.values
+
+/** Does a note on this highlight wait to be sent? */
+private fun typedOn(h: Highlight, waiting: List<OutboxEntry>) =
+    h.note.isNotEmpty() && waiting.any { (it.op as? Op.PatchMark)?.run { id == h.id && body.note != null } == true }
+
+private fun createdBy(waiting: List<OutboxEntry>) = waiting.mapNotNull { (it.op as? Op.PutMark)?.id }.toSet()
+
+/**
+ * The temporary row and its highlights, if the person deleted it again before it was sent.
+ * They took back their save or follow, so none of it may reach the row that was already there.
+ */
+private fun abandonedWith(tempId: String, waiting: List<Op>): Set<String> {
+    val deleted = waiting.any { it is Op.DeleteDoc && it.id == tempId || it is Op.Unfollow && it.id == tempId }
+    if (!deleted) return emptySet()
+    return waiting.mapNotNullTo(mutableSetOf(tempId)) { op -> (op as? Op.PutMark)?.takeIf { it.body.documentId == tempId }?.id }
+}
+
+/** The request without the parts that name one of these rows, or null if nothing is left. */
+private fun withoutRows(op: Op, ids: Set<String>): Op? {
+    if (op.touches.none { it.id in ids }) return op
+    if (op !is Op.SetSeen) return null
+    val rest = op.body.ids - ids
+    return if (rest.isEmpty()) null else op.copy(body = op.body.copy(ids = rest))
+}

@@ -1,12 +1,13 @@
 import type { Document, Highlight, Location, Subscription } from '../api/types.ts';
 import { replacementOf, type Db } from './db.ts';
 
+/** What there is to read at a place. A book from Kindle has no text, and is among the highlights. */
 export async function listByLocation(db: Db, location: Location): Promise<Document[]> {
   const range = IDBKeyRange.bound([location, 0], [location, Number.MAX_SAFE_INTEGER]);
   const out: Document[] = [];
   let cur = await db.transaction('documents').store.index('by-location').openCursor(range, 'prev');
   while (cur) {
-    out.push(cur.value);
+    if (cur.value.kind !== 'book') out.push(cur.value);
     cur = await cur.continue();
   }
   return out;

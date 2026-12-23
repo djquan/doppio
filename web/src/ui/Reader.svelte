@@ -20,6 +20,7 @@
   import { change, changeAndSay } from './change.ts';
   import { neighbours, type Neighbours, type Queue } from './queue.svelte.ts';
   import { markArticles, moveArticle } from './triage.ts';
+  import BookHighlights from './BookHighlights.svelte';
   import Appearance from './Appearance.svelte';
   import HighlightEditor from './HighlightEditor.svelte';
   import Icon from './Icon.svelte';
@@ -52,6 +53,8 @@
   queue?.open(id);
   const around = live(() => id, async (r, i) => (queue ? neighbours(r.db, queue, i) : null), null as Neighbours | null);
   const near = $derived(queue ? (around.value ?? {}) : null);
+  /** A book from Kindle has highlights and no text. It is not a part of the lists. */
+  const book = $derived(doc.value?.kind === 'book');
   let sheet = $state.raw<DOMRect | null>(null);
   let appearance = $state.raw<DOMRect | null>(null);
   const prefs = fromStore(reading);
@@ -65,11 +68,12 @@
   let margins = $state(false);
   let narrow = $state(false);
   /** The article has its buttons at the bottom, where a thumb is. */
-  const below = $derived(layout.touch || narrow);
+  const below = $derived(!book && (layout.touch || narrow));
   let rendered = $state(0);
   let download = $state<Download>('loading');
   let offline = $state(false);
   let retrying = $state(false);
+  let coverless = $state(false);
   let unplaced = $state(new Set<string>());
   let placedTops = $state<{ highlight: Highlight; top: number }[]>([]);
   let articleHeight = $state(0);
@@ -80,7 +84,7 @@
 
   const d = $derived(doc.value);
   const row = $derived(content.value);
-  const notice = $derived(d ? noticeFor(d, row?.html, download, offline) : null);
+  const notice = $derived(d && !(book && hls.value.length) ? noticeFor(d, row?.html, download, offline) : null);
 
   $effect(() => {
     if (d && !origin) origin = d.location;
@@ -427,6 +431,7 @@
   }
 
   async function highlightHere(withNote: boolean) {
+    if (book) return;
     const color = lastInk();
     if (sel) return createFrom(sel, color, withNote);
     if (!focusedBlock || !bodyEl || !row) {
@@ -496,7 +501,7 @@
   let moving = false;
   async function relocate(to: Location) {
     const cur = d;
-    if (!cur || cur.location === to || moving || left) return;
+    if (!cur || book || cur.location === to || moving || left) return;
     moving = true;
     const { next, previous } = await fresh();
     const moved = await moveArticle(cur, to);
@@ -574,7 +579,7 @@
         <button type="button" class="btn quiet tool" aria-label="Next article" title="Next article (J)" disabled={!near.next} onclick={() => step(1)}><Icon name="down" /></button>
       {/if}
       <p class={['running', past && 'past']} aria-hidden="true">{d.title}</p>
-      {#if !below}
+      {#if !below && !book}
         <div class="places" role="group" aria-label="Where this article lives">
           {#each places as p (p.to)}
             <button type="button" class="place" aria-label={p.label} aria-pressed={d.location === p.to} onclick={() => relocate(p.to)} title={`${p.label} (${p.key})`}>
@@ -604,14 +609,16 @@
   {:else}
     <div class="page"><div class="grid">
       <article class="column" bind:this={columnEl}>
-        <header class="title">
+        <header class={['title', book && 'bound']}>
+          {#if book && d.image_url && !coverless}<img class="cover" src={d.image_url} alt="" onerror={() => (coverless = true)} />{/if}
           <h1 bind:this={titleEl} tabindex="-1">{d.title}</h1>
           <div class="byline">
             {#if d.author}<span>{d.author}</span>{/if}
+            {#if book}<span>{plural(hls.value.length, 'highlight')} from Kindle</span>{/if}
             {#if feed.value}<a href={hrefFor({ name: 'feed', sub: feed.value.id })}>{nameOf(feed.value)}</a>{:else if site}<span>{site}</span>{/if}
             {#if d.published_at}<span title={fullDate(d.published_at)}>{ago(d.published_at)}</span>{/if}
             {#if d.word_count}<span>{readingTime(d.word_count)}</span>{/if}
-            <TagEditor quiet tags={d.tags} suggestions={docTags.value} label="Article tags" onchange={(tags) => change((m) => m.setDocumentTags(d.id, tags))} />
+            <TagEditor quiet tags={d.tags} suggestions={docTags.value} label={book ? 'Book tags' : 'Article tags'} onchange={(tags) => change((m) => m.setDocumentTags(d.id, tags))} />
           </div>
         </header>
 
@@ -628,8 +635,12 @@
           </div>
         {/if}
 
-        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div class="prose body" bind:this={bodyEl} onclick={onBodyClick} onkeydown={onBodyKey} onpointerover={onBodyOver}></div>
+        {#if book}
+          <BookHighlights highlights={hls.value} sought={focusHighlight} onopen={(h, el) => openEditor(h.id, el)} />
+        {:else}
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+          <div class="prose body" bind:this={bodyEl} onclick={onBodyClick} onkeydown={onBodyKey} onpointerover={onBodyOver}></div>
+        {/if}
         <footer class="end">
           {#if d.location !== 'archive'}<button type="button" class="btn" onclick={() => relocate('archive')}><Icon name="archive" size={20} />Archive</button>{/if}
           {#if near?.next}<button type="button" class="btn next" onclick={() => step(1)}><span class="hint">Next</span><span class="t">{near.next.title}</span></button>{/if}
@@ -699,6 +710,9 @@
   .column { grid-column: 2; min-width: 0; }
   .margin { padding: 0 1.2rem 0 1.8rem; }
   .title { display: grid; gap: 0.8rem; margin-bottom: 1.6rem; }
+  .bound:has(.cover) { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 1fr auto; column-gap: clamp(1rem, 4cqi, 1.8rem); }
+  .cover { grid-row: 1 / span 2; width: clamp(5.5rem, 20cqi, 9rem); height: auto; max-height: 14rem; object-fit: contain; border-radius: 0.25rem; border: 1px solid var(--rule); }
+  .bound:has(.cover) h1 { align-self: end; font-size: clamp(1.35rem, 1rem + 2cqi, 2.4rem); }
   h1:focus { outline: none; }
   h1 { font-family: var(--font-read); font-size: clamp(1.55rem, 1.1rem + 2.6cqi, 2.9rem); line-height: 1.14; letter-spacing: -0.014em; font-weight: 700; text-wrap: balance; font-variation-settings: 'opsz' 36; }
   .byline { display: flex; flex-wrap: wrap; align-items: center; gap: 0.1rem 1.1rem; font-size: 0.92rem; color: var(--steel); }

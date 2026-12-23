@@ -12,7 +12,7 @@
   import { fromStore } from 'svelte/store';
   import { go, hrefFor, route } from '../app/router.ts';
   import { app } from '../app/session.svelte.ts';
-  import { age, host } from '../lib/format.ts';
+  import { age, siteOf } from '../lib/format.ts';
   import { scanLocal } from '../lib/search.ts';
   import ScreenHead from './ScreenHead.svelte';
 
@@ -101,7 +101,7 @@
         <a class="hit" {...link(hrefFor({ name: 'read', id: hit.document.id }))}>
           <span class="title">{hit.document.title}</span>
           <span class="snip">{#each hit.snippet as p, k (k)}{#if p.matched}<b>{p.text}</b>{:else}{p.text}{/if}{/each}</span>
-          <span class="meta">{hit.document.site_name || host(hit.document.url)} <span class="num">{age(hit.document.sort_at)}</span></span>
+          <span class="meta">{hit.document.kind === 'book' ? hit.document.author : siteOf(hit.document)} <span class="num">{age(hit.document.sort_at)}</span></span>
         </a>
       {:else}
         <a class="hit mark" data-ink={hit.highlight.color} {...link(hrefFor({ name: 'read', id: hit.highlight.document_id, highlight: hit.highlight.id }))}>

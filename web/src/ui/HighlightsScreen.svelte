@@ -4,7 +4,8 @@
   import { fromStore } from 'svelte/store';
   import { hrefFor, route } from '../app/router.ts';
   import { toast } from '../app/toasts.ts';
-  import { age, host, plural } from '../lib/format.ts';
+  import { age, plural, siteOf } from '../lib/format.ts';
+  import { asText, byPlace, locationOf } from '../lib/highlight.ts';
   import { allHighlights, allTags, findDocuments } from '../replica/queries.ts';
   import ScreenHead from './ScreenHead.svelte';
 
@@ -27,14 +28,14 @@
     return [...byDoc.entries()].map(([id, hs]) => ({
       doc: byId.get(id),
       id,
-      items: hs.sort((a, b) => (a.anchor?.start ?? a.position ?? a.highlighted_at) - (b.anchor?.start ?? b.position ?? b.highlighted_at)),
+      items: hs.sort(byPlace),
       latest: Math.max(...hs.map((h) => h.highlighted_at)),
     })).sort((a, b) => b.latest - a.latest);
   });
 
   async function copy(h: Highlight) {
     try {
-      await navigator.clipboard.writeText(h.note ? `${h.quote}\n\n${h.note}` : h.quote);
+      await navigator.clipboard.writeText(asText(h));
       toast('Copied.');
     } catch {
       toast('Could not copy. Select the text and copy it by hand.');
@@ -56,18 +57,19 @@
 <div class="wrap">
   {#each groups as g (g.id)}
     <section class="doc">
-      <header>
+      <header class={[g.doc?.kind === 'book' && 'book']}>
+        {#if g.doc?.kind === 'book' && g.doc.image_url}<img class="cover" src={g.doc.image_url} alt="" loading="lazy" decoding="async" onerror={(e) => e.currentTarget.remove()} />{/if}
         <h2><a href={`#/read/${g.id}`}>{g.doc?.title ?? 'Untitled'}</a></h2>
-        <p class="meta">{g.doc ? g.doc.site_name || host(g.doc.url) : ''}</p>
+        <p class="meta">{g.doc ? (g.doc.kind === 'book' ? g.doc.author : siteOf(g.doc)) : ''}</p>
       </header>
       <ul>
         {#each g.items as h (h.id)}
           {const href = $derived(hrefFor({ name: 'read', id: g.id, highlight: h.id }))}
           <li data-ink={h.color} class={[href === open && 'open']}>
-            <a class="quote" {href} aria-current={href === open ? 'true' : undefined}>{h.quote}</a>
-            {#if h.note}<p class="note">{h.note}</p>{/if}
+            <a class="quote" {href} aria-current={href === open ? 'true' : undefined}>{h.quote || h.note}</a>
+            {#if h.quote && h.note}<p class="note">{h.note}</p>{/if}
             <p class="foot">
-              <span class="num">{age(h.highlighted_at)}</span>
+              <span class="num">{locationOf(h) || age(h.highlighted_at)}</span>
               {#each h.tags as t (t)}<a class="tag" href={`#/highlights?tag=${encodeURIComponent(t)}`}>{t}</a>{/each}
               <button type="button" class="btn quiet small" onclick={() => copy(h)}>Copy</button>
             </p>
@@ -82,7 +84,7 @@
           <p>No highlights are tagged {tag}.</p>
           <p><a class="btn" href="#/highlights">Show all highlights</a></p>
         {:else}
-          <p>No highlights yet. Open an article, select a passage, and pick a color. What you keep collects here, and in the margin of the article.</p>
+          <p>No highlights yet. Open an article, select a passage, and pick a color. What you keep collects here, and in the margin of the article. The Chrome extension can bring your highlights from Kindle.</p>
           <p><a class="btn primary" href="#/inbox">Go to the inbox</a></p>
         {/if}
       </div>
@@ -103,6 +105,8 @@
     header { position: sticky; top: 5rem; align-self: start; border: 0; padding-top: 0.8rem; }
     ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(24rem, 100%), 1fr)); column-gap: 2rem; align-items: start; }
   }
+  .book:has(.cover) { display: grid; grid-template-columns: 3.2rem minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: 0.9rem; }
+  .cover { grid-row: 1 / span 2; width: 100%; border-radius: 0.2rem; }
   h2 { font-size: 1.1rem; line-height: 1.3; letter-spacing: -0.005em; }
   h2 a { text-decoration: none; }
   h2 a:hover { text-decoration: underline; }

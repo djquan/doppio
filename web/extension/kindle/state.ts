@@ -85,9 +85,11 @@ export async function kindleState(to: Connection): Promise<KindleState | null> {
 export const setKindleState = (state: KindleState) => chrome.storage.local.set({ [KEY]: state });
 export const clearKindleState = () => chrome.storage.local.remove(KEY);
 
-/** Kept in memory only, so it is gone when the browser is. */
+/** Kept in memory only, so it is gone when the browser is. The laptop may have slept since `at`. */
+export const anyKindleReading = async () => ((await chrome.storage.session.get(READING))[READING] as Reading | undefined) ?? null;
+
 export async function kindleReading(): Promise<Reading | null> {
-  const reading = (await chrome.storage.session.get(READING))[READING] as Reading | undefined;
+  const reading = await anyKindleReading();
   return reading && Date.now() - reading.at < SILENT ? reading : null;
 }
 export const setKindleReading = (reading: Reading) => chrome.storage.session.set({ [READING]: reading });

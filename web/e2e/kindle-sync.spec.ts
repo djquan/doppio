@@ -232,7 +232,16 @@ test('one book that cannot be read does not hold up the others, and is tried aga
   await synced(settings, '1 read this time, 3 new highlights');
 });
 
-test('books that cannot be read are tried last, so that they never hold up the others', async ({ site, ext, settings, doppio, dan }) => {
+test('when nothing at all can be read it says that the page has changed, and does not call it synced', async ({ site, ext, settings }) => {
+  site.books = site.books.slice(0, 1);
+  site.oddBooks.add('B0WHALE001');
+  await signIn(ext);
+  await connectKindle(settings);
+  await expect(settings.getByText('The notebook is not as the extension knows it')).toBeVisible({ timeout: 20_000 });
+  await expect(settings.getByText('Not synced yet.')).toBeVisible();
+});
+
+test('books that stay unreadable do not hold up the others', async ({ site, ext, settings, doppio, dan }) => {
   const odd = ['B0ODD00001', 'B0ODD00002', 'B0ODD00003'];
   site.books = [...odd.map((asin) => ({ ...books()[0]!, asin, title: `Odd ${asin.at(-1)}` })), ...site.books];
   for (const asin of odd) site.oddBooks.add(asin);
@@ -243,6 +252,12 @@ test('books that cannot be read are tried last, so that they never hold up the o
   await syncNow(settings);
   await expect.poll(() => quotes(doppio.url, dan), { timeout: 30_000 }).toEqual(ALL);
   await expect(settings.getByText('Could not read Odd 1, Odd 2, Odd 3.')).toBeVisible({ timeout: 30_000 });
+  await expect(settings.getByRole('status')).toContainText('Synced today');
+  await expect(settings.getByRole('status')).toContainText('For whoever repairs it: the rows look different.');
+
+  site.oddBooks.delete('B0ODD00003');
+  await syncNow(settings);
+  await expect(settings.getByText('Could not read Odd 1, Odd 2.')).toBeVisible({ timeout: 30_000 });
 });
 
 test('a sync that never came to its end does not stand in the way of the next', async ({ ext, settings, doppio, dan }) => {
@@ -259,6 +274,21 @@ test('a sync that never came to its end does not stand in the way of the next', 
   await syncNow(settings);
   await synced(settings);
   expect(await quotes(doppio.url, dan)).toEqual(ALL);
+});
+
+test('a sync that slept with the laptop still says how it went', async ({ site, ext, settings }) => {
+  await signIn(ext);
+  await connectKindle(settings);
+  await expect(settings.getByRole('status')).toContainText('Reading “A Whale', { timeout: 20_000 });
+  const nextAt = await ext.inWorker(async () => {
+    const { storage } = (globalThis as any).chrome;
+    const { 'kindle-reading': reading } = await storage.session.get('kindle-reading');
+    await storage.session.set({ 'kindle-reading': { ...reading, at: Date.now() - 10 * 60_000 } });
+    return (await storage.local.get('kindle')).kindle.nextAt - Date.now();
+  });
+  expect(nextAt, 'one that dies is not followed by another at once').toBeGreaterThan(50 * 60_000);
+  await synced(settings);
+  expect(own(site)).toHaveLength(3);
 });
 
 test('a sync that is due runs when the settings are opened', async ({ site, ext, settings }) => {
@@ -301,6 +331,8 @@ test('pages that lead in circles are read once', async ({ site, ext, settings, d
   await connectKindle(settings);
   await synced(settings, '5 new highlights');
   expect(await quotes(doppio.url, dan)).toEqual(ALL);
+  const pages = (asin: string | null) => own(site).filter(({ url }) => url.searchParams.get('asin') === asin).length;
+  expect([pages(null), pages('B0WHALE001'), pages('B0TEAPOT02')]).toEqual([2, 3, 3]);
 });
 
 test('when Amazon is busy or gone it stops and says which', async ({ site, ext, settings }) => {

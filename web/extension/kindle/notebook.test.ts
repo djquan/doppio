@@ -46,7 +46,7 @@ describe('the library', () => {
 
 describe('the notes of a book', () => {
   it('gives quote, note, color and place, and never the customer number', () => {
-    const { highlights, hidden, next } = notes([
+    const { highlights, rows, next } = notes([
       { offset: 4599, quote: 'Call me <Ishmael>.', note: 'one\ntwo', color: 'blue' },
       { offset: 900_000, quote: 'the pequod', color: 'orange' },
     ]);
@@ -54,7 +54,7 @@ describe('the notes of a book', () => {
       { external_id: '4599:HIGHLIGHT:00000000-0000-0000-0000-000000004599', quote: 'Call me <Ishmael>.', truncated: false, note: 'one\ntwo', color: 'blue', position: 31, offset: 4599 },
       { external_id: '900000:HIGHLIGHT:00000000-0000-0000-0000-000000900000', quote: 'the pequod', truncated: false, note: '', color: 'green', position: 6001, offset: 900_000 },
     ]);
-    expect(hidden).toEqual([]);
+    expect(rows.map((row) => row.hidden)).toEqual([false, false]);
     expect(next).toBeNull();
     expect(JSON.stringify(highlights)).not.toContain(ACCOUNT);
   });
@@ -64,13 +64,13 @@ describe('the notes of a book', () => {
   });
 
   it('counts rows that Amazon shows no text of, and keeps the note on one', () => {
-    const { highlights, hidden } = notes([
+    const { highlights, rows } = notes([
       { offset: 1, quote: 'shown' },
       { offset: 2, without: 'limit' },
       { offset: 3, without: 'picture' },
       { offset: 4, without: 'limit', note: 'my own words' },
     ]);
-    expect(hidden).toHaveLength(2);
+    expect(rows.map((row) => row.hidden)).toEqual([false, true, true, false]);
     expect(highlights.map((h) => [h.quote, h.note, h.truncated])).toEqual([
       ['shown', '', false],
       ['', 'my own words', true],
@@ -90,6 +90,12 @@ describe('the notes of a book', () => {
     expect(next).toEqual({ token: 'a+b/c=', limit: 'fixture-limit' });
     expect(Object.fromEntries(new URL(notesPath('B0MOBY', next), 'https://x.test').searchParams)).toEqual({ asin: 'B0MOBY', contentLimitState: 'fixture-limit', token: 'a+b/c=' });
     expect(Object.fromEntries(new URL(libraryPath('a+b'), 'https://x.test').searchParams)).toEqual({ library: 'list', token: 'a+b' });
+  });
+
+  it('takes an empty page for the end, but not when it is the first', () => {
+    const empty = (first: boolean) => page(html([], null, first).replace('class="a-row " id="empty', 'class="a-row aok-hidden" id="empty'));
+    expect(readNotes(empty(false), MOBY.asin, false)).toEqual({ highlights: [], rows: [], next: null });
+    expect(() => readNotes(empty(true), MOBY.asin, true)).toThrow('shows none');
   });
 
   it('reads a book whose notes were all deleted as empty', () => {

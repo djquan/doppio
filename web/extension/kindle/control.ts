@@ -2,6 +2,7 @@ import { connection } from '../connection.ts';
 import { isKindleMessage, type KindleMessage } from './messages.ts';
 import { notebookOf, type Site } from './sites.ts';
 import {
+  anyKindleReading,
   anyKindleState,
   clearKindleReading,
   clearKindleState,
@@ -65,12 +66,12 @@ async function hear(message: KindleMessage, from: string | undefined): Promise<R
   if (message.kindle === 'disconnect') return disconnect();
   if (message.kindle === 'sync') return start(message.everything);
   if (message.kindle === 'opened') return pickUp();
-  const reading = await kindleReading();
+  const reading = await anyKindleReading();
   if (message.kindle === 'ready') return reading;
   if (reading?.id !== message.id) return;
   if (message.kindle === 'progress') return setKindleReading({ ...reading, progress: message.progress, at: Date.now() });
-  await stopReading();
   await record(message.outcome, reading.job.to.token);
+  await stopReading();
 }
 
 async function current(): Promise<KindleState | null> {
@@ -139,6 +140,8 @@ async function start(everything: boolean) {
   const { site, last } = state;
   const nothing = { books: 0, read: 0, added: 0, updated: 0, hidden: 0, failed: last?.failed ?? [] };
   if (!(await chrome.permissions.contains(access(site)))) return record({ ...nothing, at: Date.now(), stop: 'permission' }, to.token);
+  // If this one dies without a word, the next does not follow at once.
+  await setKindleState({ ...state, nextAt: Date.now() + HOUR });
   await sayWhoAsks(site);
   const job = { site, to, everything, failed: nothing.failed };
   await setKindleReading({ id: crypto.randomUUID(), job, progress: { ...nothing, title: '', nth: 0, due: 0 }, at: Date.now() });

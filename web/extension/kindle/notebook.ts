@@ -23,8 +23,8 @@ export interface LibraryPage {
 
 export interface NotesPage {
   highlights: KindleHighlight[];
-  /** The ids of rows without text: over the publisher's limit, or a picture. */
-  hidden: string[];
+  /** Every row, also those without text: over the publisher's limit, a picture, a bookmark. */
+  rows: { id: string; hidden: boolean }[];
   next: NotesAt | null;
 }
 
@@ -81,15 +81,18 @@ export function readNotes(page: Document, asin: string, first: boolean): NotesPa
   // Every row of the page has the same ids inside, so they are looked up row by row.
   const places = [...list.querySelectorAll('[id="kp-annotation-location"]')];
   if (places.length !== list.querySelectorAll('.kp-notebook-row-separator').length) throw new PageChanged('the rows look different');
-  if (!places.length && page.querySelector('#empty-annotations-pane.aok-hidden')) throw new PageChanged('a book with notes shows none');
+  if (first && !places.length && page.querySelector('#empty-annotations-pane.aok-hidden')) throw new PageChanged('a book with notes shows none');
 
   const highlights: KindleHighlight[] = [];
-  const hidden: string[] = [];
+  const rows: NotesPage['rows'] = [];
   for (const place of places) {
     const row = place.closest('.kp-notebook-row-separator')?.parentElement;
     if (!row) throw new PageChanged('a location is outside of its row');
     const name = nameOf(row.id, asin);
-    if (name.type === 'BOOKMARK') continue;
+    if (name.type === 'BOOKMARK') {
+      rows.push({ id: name.id, hidden: false });
+      continue;
+    }
     if (name.type !== 'HIGHLIGHT' && name.type !== 'NOTE') throw new PageChanged(`a row is a ${name.type}`);
     const box = row.querySelector('.kp-notebook-highlight');
     if (name.type === 'HIGHLIGHT' && !box) throw new PageChanged('a highlight has no place for its text');
@@ -97,11 +100,9 @@ export function readNotes(page: Document, asin: string, first: boolean): NotesPa
     if (box && !text && textOf(box) && !box.querySelector('.kp-notebook-highlight-empty-text')) throw new PageChanged('the text of a highlight is somewhere else');
     const quote = textOf(text);
     const note = textOf(need(row, '[id="note"]'));
-    if (!quote && !note) {
-      if (name.type === 'NOTE') throw new PageChanged('a note has no text');
-      hidden.push(name.id);
-      continue;
-    }
+    if (!quote && !note && name.type === 'NOTE') throw new PageChanged('a note has no text');
+    rows.push({ id: name.id, hidden: !quote && !note });
+    if (!quote && !note) continue;
     const location = Number(place.getAttribute('value')?.replace(/\D/g, '') || NaN);
     highlights.push({
       external_id: name.id,
@@ -113,7 +114,7 @@ export function readNotes(page: Document, asin: string, first: boolean): NotesPa
       offset: name.offset,
     });
   }
-  return { highlights, hidden, next: token === null ? null : { token, limit } };
+  return { highlights, rows, next: token === null ? null : { token, limit } };
 }
 
 /**

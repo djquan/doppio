@@ -19,7 +19,7 @@ export interface NotebookSite {
   trouble: null | 'check' | 'busy' | 'down' | 'changed';
   /** The books of which the pages are not as they were. */
   oddBooks: Set<string>;
-  /** Each page has another after it, and the last leads back to the first. */
+  /** Each page has another after it, the last leads back to the first, and no token comes twice. */
   circles: boolean;
   /** Every session ends, as Amazon's do after a while. */
   signOut(): void;
@@ -52,9 +52,9 @@ export async function startNotebookSite(books: NoteBook[]): Promise<NotebookSite
     if (site.trouble === 'changed') return html('<!DOCTYPE html><title>Your notebook, now better</title><main></main>');
 
     const asin = url.searchParams.get('asin');
-    const start = Number(url.searchParams.get('token')?.replace('page-', '') ?? 0);
+    const start = Number(url.searchParams.get('token')?.split('-')[1] ?? 0);
     const end = start + site.perPage;
-    const next = (all: unknown[]) => (end < all.length ? `page-${end}` : site.circles ? 'page-0' : null);
+    const next = (all: unknown[]) => (end < all.length ? `page-${end}-${site.asked.length}` : site.circles ? `page-0-${site.asked.length}` : null);
     const first = !url.searchParams.get('token');
     if (asin === null) return html(libraryPage(site.books.slice(start, end), next(site.books), first));
     const book = site.books.find((b) => b.asin === asin)!;

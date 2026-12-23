@@ -12,7 +12,7 @@ export interface Job {
   to: Connection;
   /** Read books too that have not changed since the last time. */
   everything: boolean;
-  /** Books that could not be read the last time. They go last, so that they cannot hold up the others. */
+  /** Books that could not be read the last time. They are tried again, and do not end the sync. */
   failed: Counts['failed'];
 }
 
@@ -21,6 +21,8 @@ const PAUSE = 2000;
 const PATIENCE = 60_000;
 const PER_REQUEST = 100;
 const TITLE_MAX = 500;
+/** Far more than anyone has. */
+const PAGES_MAX = 300;
 /** This many books in a row that cannot be read mean that the page has changed. */
 const CHANGED = 3;
 
@@ -40,8 +42,7 @@ export async function syncKindle(job: Job, tell: (progress: Progress) => void): 
     return { ...counts, at: Date.now(), stop, detail };
   };
   try {
-    await run(job, progress, tell);
-    return end(null);
+    return end(null, await run(job, progress, tell));
   } catch (e) {
     return e instanceof Stopped ? end(e.why, e.message) : end('page-changed', e instanceof PageChanged ? e.message : String(e));
   }
@@ -49,7 +50,7 @@ export async function syncKindle(job: Job, tell: (progress: Progress) => void): 
 
 type Get = (path: string) => Promise<Document>;
 
-async function run({ site, to, everything }: Job, progress: Progress, tell: (progress: Progress) => void) {
+async function run({ site, to, everything }: Job, progress: Progress, tell: (progress: Progress) => void): Promise<string | undefined> {
   const api = apiOf(to);
   const get: Get = (path) => {
     tell(progress);
@@ -71,12 +72,12 @@ async function run({ site, to, everything }: Job, progress: Progress, tell: (pro
   const failedBefore = new Set(progress.failed.map((book) => book.asin));
   const due = library
     .filter((book) => known.get(book.asin)?.document_id !== null)
-    .filter((book) => everything || failedBefore.has(book.asin) || isDue(book, known.get(book.asin)))
-    .sort((a, b) => Number(failedBefore.has(a.asin)) - Number(failedBefore.has(b.asin)));
+    .filter((book) => everything || failedBefore.has(book.asin) || isDue(book, known.get(book.asin)));
   progress.due = due.length;
 
-  let failures = 0;
   let inRow = 0;
+  let failure: PageChanged | undefined;
+  let isNew = false;
   for (const book of due) {
     progress.title = book.title;
     progress.nth++;
@@ -91,10 +92,15 @@ async function run({ site, to, everything }: Job, progress: Progress, tell: (pro
     } catch (e) {
       if (!(e instanceof PageChanged)) throw e;
       progress.failed = [...others, { asin: book.asin, title: book.title }];
-      failures++;
-      if (++inRow === CHANGED || failures === due.length) throw e;
+      failure = e;
+      // A book that failed before says nothing new about the page.
+      if (failedBefore.has(book.asin)) continue;
+      isNew = true;
+      if (++inRow === CHANGED) throw e;
     }
   }
+  if (failure && isNew && !progress.read) throw failure;
+  return failure?.message;
 
   async function store(book: Book, highlights: KindleHighlight[]) {
     const at = dayOf(book.annotated ?? '');
@@ -122,29 +128,47 @@ async function run({ site, to, everything }: Job, progress: Progress, tell: (pro
   }
 }
 
-async function readWholeLibrary(get: Get): Promise<Book[]> {
-  const books = new Map<string, Book>();
+/** Amazon can send a page again, or lead in circles, also with a new token each time. */
+async function eachPage<At>(read: (at: At | null) => Promise<{ ids: string[]; next: At | null }>) {
   const seen = new Set<string>();
-  for (let token: string | null = null; ; ) {
-    const page = readLibrary(await get(libraryPath(token)), token === null);
-    for (const book of page.books) books.set(book.asin, book);
-    if (!page.next || seen.has(page.next)) return [...books.values()];
-    seen.add((token = page.next));
+  let at: At | null = null;
+  for (let page = 0; page < PAGES_MAX; page++) {
+    const { ids, next } = await read(at);
+    const before = seen.size;
+    for (const id of ids) seen.add(id);
+    if (!next || (ids.length && seen.size === before)) return;
+    at = next;
   }
+  throw new PageChanged('the pages have no end');
 }
 
-/** Amazon can send a page a second time, or go round in circles. Each row counts once. */
+async function readWholeLibrary(get: Get): Promise<Book[]> {
+  const books = new Map<string, Book>();
+  await eachPage<string>(async (token) => {
+    const page = readLibrary(await get(libraryPath(token)), token === null);
+    for (const book of page.books) books.set(book.asin, book);
+    return { ids: page.books.map((book) => book.asin), next: page.next };
+  });
+  return [...books.values()];
+}
+
 async function readWholeBook(get: Get, asin: string): Promise<{ highlights: KindleHighlight[]; hidden: number }> {
   const highlights = new Map<string, KindleHighlight>();
-  const seen = new Set<string>();
   const hidden = new Set<string>();
-  for (let at: NotesAt | null = null; ; ) {
+  await eachPage<NotesAt>(async (at) => {
     const page = readNotes(await get(notesPath(asin, at)), asin, at === null);
-    for (const highlight of page.highlights) highlights.set(highlight.external_id, highlight);
-    for (const id of page.hidden) hidden.add(id);
-    if (!page.next || seen.has(page.next.token)) return { highlights: [...highlights.values()], hidden: hidden.size };
-    seen.add((at = page.next).token);
-  }
+    for (const highlight of page.highlights) highlights.set(highlight.external_id, fuller(highlight, highlights.get(highlight.external_id)));
+    for (const row of page.rows) if (row.hidden) hidden.add(row.id);
+    return { ids: page.rows.map((row) => row.id), next: page.next };
+  });
+  return { highlights: [...highlights.values()], hidden: [...hidden].filter((id) => !highlights.has(id)).length };
+}
+
+/** The same row can come once whole and once cut short. */
+function fuller(a: KindleHighlight, b: KindleHighlight | undefined): KindleHighlight {
+  if (!b) return a;
+  const better = a.truncated === b.truncated ? a.quote.length >= b.quote.length : !a.truncated;
+  return better ? { ...a, note: a.note || b.note } : { ...b, note: b.note || a.note };
 }
 
 let lastRequest = 0;

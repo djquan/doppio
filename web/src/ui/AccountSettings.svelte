@@ -149,7 +149,7 @@
 
 <section>
   <h2>Browser extension</h2>
-  <p class="hint">In Chrome on a computer, one press saves the page you are on, also when it is behind a login. It needs a token from above, not a read-only one.</p>
+  <p class="hint">In Chrome on a computer, one press saves the page you are on, also when it is behind a login, and lets you highlight on it. It needs a token from above, not a read-only one.</p>
   <ol class="steps">
     <li><a href="/doppio-extension.zip" download>Download the extension</a> and unpack it to a folder that stays.</li>
     <li>Open <strong>chrome://extensions</strong> and turn on Developer mode.</li>

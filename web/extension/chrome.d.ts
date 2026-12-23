@@ -6,34 +6,55 @@ declare namespace chrome {
   namespace tabs {
     interface Tab {
       id?: number;
+      index: number;
       url?: string;
       title?: string;
       status?: string;
     }
     function query(q: { active: boolean; currentWindow: boolean }): Promise<Tab[]>;
+    function create(of: { url: string; index: number; openerTabId: number }): Promise<Tab>;
+    function sendMessage<T>(tabId: number, message: unknown, to: { documentId: string } | { frameId: number }): Promise<T>;
   }
   namespace scripting {
-    function executeScript<T>(of: { target: { tabId: number }; func: () => T; injectImmediately?: boolean }): Promise<{ result?: T }[]>;
+    /** `documentIds` are pages as they were loaded, so another page in the same tab is not meant. */
+    type Target = { tabId: number; documentIds?: string[] };
+    function executeScript<T>(of: { target: Target; func: () => T; injectImmediately?: boolean }): Promise<{ result?: T; documentId: string }[]>;
+    function executeScript(of: { target: Target; files: string[]; injectImmediately?: boolean }): Promise<unknown>;
+    function insertCSS(of: { target: Target; files: string[] }): Promise<void>;
   }
   namespace storage {
-    const local: {
-      get(key: string): Promise<Record<string, unknown>>;
+    interface Area {
+      /** Null gets everything. */
+      get(key: string | null): Promise<Record<string, unknown>>;
       set(items: Record<string, unknown>): Promise<void>;
-      remove(key: string): Promise<void>;
+      remove(keys: string | string[]): Promise<void>;
       setAccessLevel(of: { accessLevel: 'TRUSTED_CONTEXTS' }): Promise<void>;
-    };
+    }
+    const local: Area;
+    /** In memory, until the browser closes. */
+    const session: Area;
   }
   namespace permissions {
     function request(of: { origins: string[] }): Promise<boolean>;
     function remove(of: { origins: string[] }): Promise<boolean>;
   }
   namespace runtime {
+    interface Sender {
+      origin?: string;
+      documentId?: string;
+      tab?: tabs.Tab;
+    }
+    const id: string;
     function sendMessage<T>(message: unknown): Promise<T>;
     function openOptionsPage(): Promise<void>;
-    const onMessage: Event<(message: unknown, sender: unknown, reply: (answer: unknown) => void) => boolean | undefined>;
+    const onMessage: Event<(message: unknown, sender: Sender, reply: (answer: unknown) => void) => boolean | undefined>;
     const onInstalled: Event<(details: { reason: string }) => void>;
   }
+  namespace commands {
+    const onCommand: Event<(command: string, tab: tabs.Tab) => void>;
+  }
   namespace action {
+    function openPopup(): Promise<void>;
     function setBadgeText(of: { tabId: number; text: string }): Promise<void>;
   }
 }

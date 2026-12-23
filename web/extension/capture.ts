@@ -36,7 +36,7 @@ export function capture(): Captured {
   const dropped = [
     'script:not([type="application/ld+json"])',
     'style, link, template, svg, canvas, audio, video, object, embed',
-    'input, textarea, select, button',
+    'input, textarea, select, button, doppio-highlighter',
     'meta[name*="csrf" i], meta[name*="token" i]',
   ];
   for (const el of page.querySelectorAll(dropped.join())) el.remove();

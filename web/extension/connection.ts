@@ -14,13 +14,16 @@ export async function connection(): Promise<Connection | null> {
   return ((await chrome.storage.local.get(KEY))[KEY] as Connection | undefined) ?? null;
 }
 
-/** The token is all that says who this is. A cookie from the web app may belong to someone else. */
-export function apiOf({ server, token }: Pick<Connection, 'server' | 'token'>, patience?: Patience): Api {
+/**
+ * The token is all that says who this is. A cookie from the web app may belong to someone else.
+ * With `keepalive` a request goes through although the popup closes, but Chrome limits how much it
+ * holds. The worker does not need it.
+ */
+export function apiOf({ server, token }: Pick<Connection, 'server' | 'token'>, { patience, keepalive }: { patience?: Patience; keepalive?: boolean } = {}): Api {
   const send: typeof fetch = (input, init) => {
     const request = new Request(input, init);
     request.headers.set('authorization', `Bearer ${token}`);
-    // A change goes through although the popup closes. Chrome limits how much such a request holds.
-    return fetch(request, { credentials: 'omit', keepalive: request.method === 'PATCH' || request.method === 'DELETE' });
+    return fetch(request, { credentials: 'omit', keepalive });
   };
   return createApi(withTimeout(send, patience), server);
 }

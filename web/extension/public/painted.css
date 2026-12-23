@@ -1,0 +1,6 @@
+/* The page decides whether it is dark, not the browser. Without its word the light ink has dark text. */
+::highlight(doppio-yellow) { background-color: light-dark(#f2d65e, #6e5b0c); color: light-dark(#0e1f1b, #eef2f0); }
+::highlight(doppio-green) { background-color: light-dark(#bfe3b4, #2f6a3d); color: light-dark(#0e1f1b, #eef2f0); }
+::highlight(doppio-blue) { background-color: light-dark(#bcd8f0, #2b5a8c); color: light-dark(#0e1f1b, #eef2f0); }
+::highlight(doppio-pink) { background-color: light-dark(#f6c5d5, #8d3659); color: light-dark(#0e1f1b, #eef2f0); }
+::highlight(doppio-unsaved) { text-decoration: underline wavy 1px; }

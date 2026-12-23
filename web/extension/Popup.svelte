@@ -7,7 +7,7 @@
   import Icon from '../src/ui/Icon.svelte';
   import TagEditor from '../src/ui/TagEditor.svelte';
   import { apiOf, connection, type Connection } from './connection.ts';
-  import type { Saved, SaveRequest } from './save.ts';
+  import { tell, type Answer, type Saved, type SaveRequest } from './messages.ts';
 
   const PLACES = [['inbox', 'Inbox'], ['later', 'Later'], ['archive', 'Archive']] as const satisfies readonly (readonly [Location, string])[];
 
@@ -22,9 +22,7 @@
 
   async function send(replace: boolean): Promise<Saved> {
     // Chrome can end the worker that saves, and then the message fails.
-    const answer = await chrome.runtime
-      .sendMessage<Saved>({ ...page!, replace } satisfies SaveRequest)
-      .catch((): Saved => ({ ok: false, why: 'refused', message: 'The browser stopped the save before it was done.' }));
+    const answer = await tell<Saved>({ kind: 'save', ...page!, replace }).catch((): Saved => ({ ok: false, why: 'refused', message: 'The browser stopped the save before it was done.' }));
     void chrome.action.setBadgeText({ tabId: page!.tabId, text: '' }).catch(() => {});
     return answer;
   }
@@ -69,7 +67,7 @@
     waiting++;
     lastAt = Math.max(Date.now(), lastAt + 1);
     doc = { ...doc!, ...change } as Document;
-    const res = await settle<Document>(apiOf(to!).PATCH('/api/v1/documents/{id}', { params: params(), body: { ...change, at: lastAt } }));
+    const res = await settle<Document>(apiOf(to!, { keepalive: true }).PATCH('/api/v1/documents/{id}', { params: params(), body: { ...change, at: lastAt } }));
     if (!res.ok) refused = true;
     if (!--waiting && refused) {
       const now = await settle<Document>(apiOf(to!).GET('/api/v1/documents/{id}', { params: params() }));
@@ -80,9 +78,9 @@
   }
   const move = async (location: Location) => void (trouble = await patch({ location }));
   async function remove() {
-    const res = await settle<undefined>(apiOf(to!).DELETE('/api/v1/documents/{id}', { params: params() }), 'nothing');
-    if (res.ok) await say(() => (removed = true));
-    else trouble = res.failure.message;
+    const answer = await tell<Answer<object>>({ kind: 'remove', document: doc!.id });
+    if (answer.ok) await say(() => (removed = true));
+    else trouble = answer.message;
   }
 </script>
 
@@ -100,6 +98,7 @@
       <h1 tabindex="-1" bind:this={heading}><Icon name="check" size={20} />{replaced ? 'Replaced' : saved.isNew ? 'Saved' : 'Already in Doppio'}</h1>
       <p class="name">{doc.title}</p>
       {#if !saved.whole && doc.content_state !== 'ready'}<p class="hint">Only the link was saved. Doppio fetches the page itself, so what is behind a login may be missing.</p>{/if}
+      {#if saved.highlighting}<p class="hint">Select text on the page to highlight it.</p>{/if}
     {:else if !saved.ok}
       {#if saved.why === 'not-connected'}
         <h1>Connect to your Doppio</h1>
@@ -134,7 +133,7 @@
     </footer>
   {:else if removed || (saved && !saved.ok && (saved.why === 'unreachable' || saved.why === 'refused'))}
     <footer><button type="button" class="btn primary" onclick={save}>{removed ? 'Save again' : 'Try again'}</button></footer>
-  {:else if saved && !saved.ok && (saved.why === 'not-connected' || saved.why === 'signed-out')}
+  {:else if saved && !saved.ok && ['not-connected', 'signed-out'].includes(saved.why)}
     <footer><button type="button" class="btn primary" onclick={() => chrome.runtime.openOptionsPage()}>Connect</button></footer>
   {/if}
 </main>

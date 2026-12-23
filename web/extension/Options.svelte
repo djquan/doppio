@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import Brand from '../src/ui/Brand.svelte';
   import { check, connect, connection, disconnect, isOpen, mayReach, serverFrom, type Connection } from './connection.ts';
+  import { tell } from './messages.ts';
 
   let ready = $state(false);
   let to = $state.raw<Connection | null>(null);
@@ -44,6 +45,7 @@
 
   async function leave() {
     await disconnect(to!);
+    await tell({ kind: 'disconnect' });
     to = null;
     await tick();
     first?.focus();
@@ -58,7 +60,8 @@
       <p>{to.server}</p>
     </section>
     <p>Press the Doppio button in the toolbar, or Alt+Shift+D, to save the page you are on. Doppio gets the page as you see it, also when it is behind a login. Chrome keeps new buttons behind the puzzle piece. Pin it there.</p>
-    <p class="hint">The extension reads a page only when you press the button. It cannot save pictures that need your login, or what a page shows inside a frame.</p>
+    <p>Then select text on the page to highlight it. Alt+Shift+H highlights the selection at once, and saves the page first if you have not. It goes on until you leave the page or press Stop. Chrome lists both shortcuts, and lets you change them, under <strong>chrome://extensions/shortcuts</strong>.</p>
+    <p class="hint">The extension reads a page only when you press the button or a shortcut. It cannot save pictures that need your login, or what a page shows inside a frame.</p>
     <p><button type="button" class="btn" onclick={leave}>Disconnect</button></p>
     <p class="hint">The token stays valid in Doppio until you revoke it there.</p>
   {:else if ready}

@@ -40,11 +40,18 @@ flowchart LR
 | `crates/doppio-ingest` | Feed parsing, feed discovery, article extraction, sanitizing, the canonical text, anchoring, OPML. Pure functions | Any IO |
 | `crates/doppio-server` | The `doppio` binary: HTTP API, the tools for assistants, auth, store, fetching, polling, OPML import, the image proxy, serving the built web app | Parsing rules |
 | `web` | The web app: local replica, outbox, sync engine, UI | Any rule the server does not also enforce |
-| `web/extension` | The Chrome extension: takes the open page and saves it with an API token. Built into a zip that the server serves with the web app | Extraction. It sends the page and the server reads it. It has no offline copy and no outbox |
+| `web/extension` | The Chrome extension: takes the open page and saves it with an API token, and lets a person highlight on it. Built into a zip that the server serves with the web app | Extraction. It sends the page and the server reads it. It has no offline copy and no outbox |
 
 The web app has no private endpoints. Anything it can do, an extension or app can do with an API token.
 
 The extension reads a page only when its button is pressed (`activeTab`), and holds a lasting permission for the origin of its own Doppio and no other. Before it sends the page it removes scripts, form fields and what else commonly holds a site's secrets. That is care and no guarantee: what the page shows goes to Doppio, and the server's sanitizer decides what is stored.
+
+Highlighting on a page works in two halves:
+
+- **The highlighter** (`web/extension/page`) is one script that the extension puts into a page after it was saved, or when the highlight shortcut is pressed. It paints with the CSS Custom Highlight API and adds one element, whose closed shadow root holds the bar and the editor, so the page's own elements stay as they are. It knows neither the token nor the server's address nor the document. The page can see what is painted and where. It cannot read a stored note, but a page that listens for keys before anything else can see a note being typed, as it can with any extension that takes text on a page.
+- **The service worker** (`web/extension/pages.ts`) makes every request. It remembers which document belongs to which loaded page and address, in session storage that ends with the browser. It takes the tab and the page from what Chrome says of the sender, and the address from the message. A message from a page or an address without an entry is refused, so an app that moves to another address cannot put a highlight into the wrong document.
+
+A highlight is sent with its quote and the text around it but without offsets, because the page is not Doppio's copy. The server then searches for the quote, and the context decides between several places. The highlighter finds the highlights of a document on the page in the same way. It keeps what the person wants apart from what Doppio confirmed, and sends the difference, so trying again is safe. There is no outbox: what is not saved lives in the page, which says so and has the browser ask before it goes away.
 
 ## Data rules
 

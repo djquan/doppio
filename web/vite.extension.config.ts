@@ -1,11 +1,26 @@
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
-import { defineConfig } from 'vite';
+import { build, defineConfig } from 'vite';
 import { zipOf } from './scripts/zip.ts';
 
 const root = resolve(import.meta.dirname, 'extension');
 const out = resolve(import.meta.dirname, 'dist-extension');
+
+/** Chrome puts this one into a page as it is, so it is one file that imports nothing. */
+const highlighter = () =>
+  build({
+    configFile: false,
+    root,
+    logLevel: 'warn',
+    build: {
+      target: 'chrome144',
+      outDir: out,
+      emptyOutDir: false,
+      copyPublicDir: false,
+      rollupOptions: { input: resolve(root, 'page/highlighter.ts'), output: { format: 'iife', entryFileNames: 'highlighter.js' } },
+    },
+  });
 
 /** The browser extension: a folder to load in Chrome, and the same as a file that Doppio serves. */
 export default defineConfig({
@@ -14,7 +29,13 @@ export default defineConfig({
   base: './',
   plugins: [
     svelte({ configFile: resolve(import.meta.dirname, 'svelte.config.js') }),
-    { name: 'zip', closeBundle: () => writeFileSync(resolve(import.meta.dirname, 'dist/doppio-extension.zip'), zipOf(out, 'doppio-extension')) },
+    {
+      name: 'highlighter-and-zip',
+      async closeBundle() {
+        await highlighter();
+        writeFileSync(resolve(import.meta.dirname, 'dist/doppio-extension.zip'), zipOf(out, 'doppio-extension'));
+      },
+    },
   ],
   build: {
     target: 'chrome144',

@@ -201,6 +201,7 @@ export function createUi(pressed: Pressed) {
     /** This highlight changed. */
     refresh: (mark: Mark) => mark === editing && show(mark),
     closeEditor: () => editor.close(),
+    remove: () => host.remove(),
   };
 }
 

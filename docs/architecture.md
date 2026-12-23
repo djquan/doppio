@@ -61,6 +61,8 @@ A highlight is sent with its quote and the text around it but without offsets, b
 
 When a highlight turns out to be deleted in Doppio, the same rule holds as in the app (see Sync): it is made again, with a new id, only if there is a note that was typed and not stored yet. Otherwise it goes from the page too, and a notice says why. Trying again does not bring back what a person deleted on purpose.
 
+When the extension is updated, the script from before can no longer reach Doppio. The new one tells it so with an event, which only a cut-off script obeys. The old one then leaves the page without a word, unless it holds something that was not saved, which it shows to be copied.
+
 The extension finds out whether its token is read-only by asking to delete a token with a new id. Doppio refuses that with a 403 for a read-only token, and answers 404 to any other.
 
 ## Data rules

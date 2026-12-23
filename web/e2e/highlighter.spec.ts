@@ -331,12 +331,53 @@ test('after an update of the extension it says so, and the button starts the new
   await expect.poll(on.says).toContain('The extension was updated. Press the Doppio button in the toolbar to highlight this page again.');
   expect(await on.barIsOpen()).toBe(false);
   await press(ext, page);
-  await expect.poll(on.says).not.toContain('The extension was updated.');
+  await expect.poll(on.says).not.toContain('The extension was updated');
   await on.select('look at the bubbles');
   await on.press('button', 'Highlight blue');
   await expect.poll(on.painted).toEqual({ blue: ['look at the bubbles'] });
   await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => h.quote)).toEqual(['look at the bubbles']);
   expect(await page.locator('doppio-highlighter').count()).toBe(1);
+});
+
+test('the script from before an update leaves the page to the new one', async ({ ext, doppio, site, dan }) => {
+  const { page, on } = await reading(ext, `${site.url}/kettles`);
+  await on.select('made of glass');
+  await on.press('button', 'Highlight green');
+  await expect.poll(() => highlights(doppio.url, dan)).toHaveLength(1);
+  await ext.reload();
+  await press(ext, page);
+  await expect.poll(on.painted).toEqual({ green: ['made of glass'] });
+  await on.select('look at the bubbles');
+  await on.see('toolbar', 'Highlight the selection');
+  await page.evaluate(() => document.querySelector('p')!.append(' And more.'));
+  await page.waitForTimeout(600);
+  expect(await on.painted()).toEqual({ green: ['made of glass'] });
+  expect(await page.locator('doppio-highlighter').count()).toBe(1);
+  expect(await on.says()).not.toContain('updated');
+  expect(await asksWhenLeft(page, `${site.url}/teapots`)).toBe(false);
+});
+
+test('what an update cut off is still there to copy', async ({ ext, doppio, site, line, dan }) => {
+  const { page, on } = await reading(ext, `${site.url}/kettles`);
+  await on.select('made of glass');
+  await on.press('button', 'Highlight green');
+  await expect.poll(() => highlights(doppio.url, dan)).toHaveLength(1);
+  line.state = 'down';
+  await on.clickOn('made of glass');
+  await on.press('textbox', 'Note');
+  await page.keyboard.type('Copy me');
+  await page.keyboard.press('Escape');
+  await expect.poll(on.says).toContain('The change is not saved.');
+  line.state = 'up';
+  await ext.reload();
+  await press(ext, page);
+  await expect.poll(on.says).toContain('The change is not saved. The extension was updated before that. Copy what you want to keep, and highlight it again.');
+  await on.press('button', 'Show it');
+  expect((await on.see('textbox', 'Note')).value).toBe('Copy me');
+  await page.keyboard.press('Escape');
+  await expect.poll(() => page.locator('doppio-highlighter').count()).toBe(1);
+  await on.clickOn('made of glass');
+  expect((await on.see('textbox', 'Note')).value, 'the new one shows what Doppio has').toBe('');
 });
 
 test.describe('the shortcut', () => {

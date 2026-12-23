@@ -78,7 +78,7 @@ export function wordsFor(refusal: Refusal): string {
     case 'not-a-page':
       return 'Press the Doppio button in the toolbar, and then try again.';
     case 'cut-off':
-      return 'The extension was updated. Copy what you want to keep, and press the Doppio button in the toolbar.';
+      return 'The extension was updated before that.';
     case 'gone':
       return 'It was deleted in Doppio.';
     case 'refused':

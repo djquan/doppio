@@ -13,6 +13,7 @@ const SETTLED = 150;
 const PATIENCE = 2000;
 const MOVED = 'This is another page now. Press the Doppio button in the toolbar to highlight it.';
 const UPDATED = 'The extension was updated. Press the Doppio button in the toolbar to highlight this page again.';
+const REPLACED = 'doppio-replaced';
 const STOPPED = 'Highlighting is off on this page. Press the Doppio button in the toolbar to start it again.';
 
 /** Lets a person highlight what they read on this page. It changes nothing in the page but one element. */
@@ -22,6 +23,10 @@ function createHighlighter() {
   let ink: HighlightColor = 'yellow';
   /** The address that is being highlighted, and what ends that. */
   let on: { address: string; ends: AbortController } | null = null;
+  /** The extension was updated, and its new script has this page now. */
+  let replaced = false;
+  /** What the person looked at since then, to copy it. */
+  let shown: Mark | null = null;
 
   const isHere = (mark: Mark) => !!on && pageKey(mark.address) === pageKey(on.address);
   const isShown = (mark: Mark) => isHere(mark) && mark.fate === 'keep';
@@ -50,6 +55,7 @@ function createHighlighter() {
     leave: (mark) => void save(mark),
     closed(mark) {
       if (place) getSelection()?.collapse(place.startContainer, place.startOffset);
+      if (replaced) return void (mark === shown && letGo(mark));
       if (complaining) complain();
       if (mark.fate === 'keep') void save(mark);
     },
@@ -66,6 +72,7 @@ function createHighlighter() {
 
   /** Chrome paints ranges and the page's own elements stay as they are. The latest mark is on top. */
   function paint() {
+    if (replaced) return;
     const ranges = new Map<string, Range[]>();
     for (const mark of marks) {
       if (!mark.range || !isShown(mark)) continue;
@@ -174,7 +181,7 @@ function createHighlighter() {
   // Saving
 
   async function save(mark: Mark, isNew = false) {
-    if (!marks.includes(mark) || (isStored(mark) && !mark.problem && !mark.merged)) return;
+    if (!marks.includes(mark) || (isStored(mark) && !mark.problem && !mark.merged) || replaced) return;
     // Before the wait: the person may leave during it.
     warn();
     const late = setTimeout(() => {
@@ -186,7 +193,7 @@ function createHighlighter() {
     const saved = await store(mark);
     clearTimeout(late);
     mark.late = false;
-    if (!marks.includes(mark)) return;
+    if (!marks.includes(mark) || replaced) return;
     if (!saved && mark.problem?.why === 'gone') {
       forget(mark);
       ui.say({ text: 'This highlight was deleted in Doppio.', words: mark.range });
@@ -220,7 +227,14 @@ function createHighlighter() {
       ui.say(null);
       for (const mark of failed) void save(mark, !mark.kept);
     };
-    ui.say({ text, words, press: ['Try again', again] });
+    // This script cannot save anything any more, but it still has what was typed.
+    const show = () => {
+      shown = last;
+      edit(last, 'note');
+    };
+    if (last.problem!.why !== 'cut-off') ui.say({ text, words, press: ['Try again', again] });
+    else if (last.fate === 'delete') ui.say({ text, words });
+    else ui.say({ text: `${text} Copy what you want to keep, and highlight it again.`, words, press: ['Show it', show] });
     return true;
   }
 
@@ -323,6 +337,26 @@ function createHighlighter() {
     paint();
   }
 
+  /** End without a word, unless something was not saved. */
+  function giveWay() {
+    if (replaced || chrome.runtime?.id) return;
+    replaced = true;
+    on?.ends.abort();
+    on = null;
+    ui.closeEditor();
+    ui.hideBar();
+    ui.say(null);
+    marks = marks.filter((mark) => mark.fate === 'keep' && !isStored(mark));
+    for (const mark of marks) mark.problem = { ok: false, why: 'cut-off', message: '' };
+    if (!complain()) ui.remove();
+    warn();
+  }
+
+  function letGo(mark: Mark) {
+    forget(mark);
+    if (!complain()) ui.remove();
+  }
+
   /** Begin with this page, or look again at what Doppio has for it. */
   async function start() {
     const address = location.href;
@@ -364,6 +398,7 @@ function createHighlighter() {
     return true;
   }
 
+  document.addEventListener(REPLACED, giveWay);
   return {
     start,
     obey: (order: Order) => (order === 'stop' ? stop() : shortcut()),
@@ -376,8 +411,8 @@ declare global {
 }
 
 if (!globalThis.doppioHighlighter) {
-  // One that an update of the extension cut off can do nothing any more.
-  document.querySelectorAll('doppio-highlighter').forEach((el) => el.remove());
+  // One that an update of the extension cut off can do nothing any more. The page can send this too, but only such a one listens.
+  document.dispatchEvent(new Event(REPLACED));
   const highlighter = createHighlighter();
   globalThis.doppioHighlighter = highlighter;
   chrome.runtime.onMessage.addListener((order, _sender, reply) => {

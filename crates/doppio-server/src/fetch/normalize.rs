@@ -1,14 +1,12 @@
 //! The one place that decides when two addresses are the same page.
 
+use doppio_ingest::article::MAX_ADDRESS_BYTES;
 use url::Url;
 
 const TRACKING_EXACT: &[&str] = &[
     "fbclid", "gclid", "dclid", "msclkid", "yclid", "twclid", "igshid", "mc_cid", "mc_eid",
     "_hsenc", "_hsmi", "mkt_tok", "vero_id",
 ];
-
-/// Servers refuse a longer address, and it would be sent to every device with every list.
-const MAX_ADDRESS_BYTES: usize = 8_000;
 
 fn is_tracking(name: &str) -> bool {
     let name = name.to_ascii_lowercase();

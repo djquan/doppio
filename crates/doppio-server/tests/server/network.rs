@@ -1217,6 +1217,56 @@ async fn hostile_feed_entries_leave_the_server_working_and_their_pages_are_fetch
 }
 
 #[tokio::test]
+async fn short_links_to_a_long_address_do_not_fill_the_database() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    let base = |letter: &str, length| origin.url(&format!("/{}/", letter.repeat(length)));
+    let links = "<a href=x>y</a>".repeat(7_000);
+    let images = "<img src=x>".repeat(7_000);
+    for (path, link, html) in [
+        ("/endless-address", base("a", 60_000), &links),
+        ("/links", base("b", 7_900), &links),
+        ("/images", base("c", 7_900), &images),
+    ] {
+        let item = Item {
+            guid: path,
+            title: path,
+            link: &link,
+            html,
+            date: &date(1),
+        };
+        origin.set(path, Route::feed(rss("Hostile", &[item])));
+        let (status, reply) = subscribe(&alice, &origin.url(path)).await;
+        assert_eq!(status, StatusCode::CREATED, "{path}: {reply:?}");
+    }
+    let article: String = (0..300)
+        .map(|n| format!("<p>Note <a href=\"n/{n}\">number {n}</a></p>"))
+        .collect();
+    let item = Item {
+        guid: "good",
+        title: "Good",
+        link: "https://site.test/dir/post",
+        html: &article,
+        date: &date(1),
+    };
+    origin.set("/good", Route::feed(rss("Good", &[item])));
+    subscribe(&alice, &origin.url("/good")).await;
+
+    let docs = documents(&alice, "?location=feed").await;
+    assert_eq!(docs.len(), 4, "every entry is there");
+    for doc in docs {
+        let html = body_of(&alice, doc["id"].as_str().unwrap()).await;
+        if doc["title"] == "Good" {
+            assert_eq!(html.matches("<a href=").count(), 300);
+            assert!(html.contains("href=\"https://site.test/dir/n/299\""));
+        } else {
+            assert!(html.len() < 1_000_000, "{}: {}", doc["title"], html.len());
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_feed_that_is_too_much_for_a_while_loses_no_article_and_is_read_again_in_full() {
     let server = TestServer::start().await;
     let origin = Origin::start().await;

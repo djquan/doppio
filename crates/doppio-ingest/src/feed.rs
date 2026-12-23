@@ -3,6 +3,7 @@
 use feed_rs::model;
 use url::Url;
 
+use crate::article::MAX_ADDRESS_BYTES;
 use crate::text::{MAX_NAME_CHARS, MAX_TITLE_CHARS, cap_chars, escape, line, words};
 
 const MAX_ENTRIES: usize = 200;
@@ -45,12 +46,12 @@ pub struct FeedLink {
     pub title: Option<String>,
 }
 
-fn is_http(url: &Url) -> bool {
-    matches!(url.scheme(), "http" | "https")
+fn is_usable(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https") && url.as_str().len() <= MAX_ADDRESS_BYTES
 }
 
 fn http_url(base: &Url, href: &str) -> Option<Url> {
-    base.join(href.trim()).ok().filter(is_http)
+    base.join(href.trim()).ok().filter(is_usable)
 }
 
 /// Feed titles are text, but publishers put entities and even tags in them.
@@ -142,7 +143,7 @@ fn entry_image(entry: &model::Entry, base: &Url) -> Option<Url> {
                     .as_ref()
                     .is_none_or(|t| t.as_str().starts_with("image/"))
             })
-            .find_map(|c| c.url.as_ref().filter(|u| is_http(u)).cloned())
+            .find_map(|c| c.url.as_ref().filter(|u| is_usable(u)).cloned())
     })
 }
 
@@ -351,7 +352,7 @@ fn convert_entry(
     let base = entry
         .base
         .as_deref()
-        .and_then(|b| feed_url.join(b).ok())
+        .and_then(|b| http_url(feed_url, b))
         .unwrap_or_else(|| feed_url.clone());
     let url = page_link(&entry.links, &base)
         .or_else(|| http_url(&base, &entry.id).filter(|_| entry.id.contains("://")));
@@ -440,7 +441,7 @@ pub fn discover(page_html: &str, page_url: &Url) -> Vec<FeedLink> {
         .first()
         .and_then(|b| b.attr("href"))
         .and_then(|href| page_url.join(href.trim()).ok())
-        .filter(is_http)
+        .filter(is_usable)
         .unwrap_or_else(|| page_url.clone());
 
     let mut found: Vec<FeedLink> = Vec::new();

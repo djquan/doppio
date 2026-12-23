@@ -27,6 +27,9 @@ use crate::store::{PageBody, PreparedEntry, PreparedMail};
 
 /// Concurrent extractions. Each may use a core and the memory a parser is allowed.
 const EXTRACTORS: usize = 2;
+/// All the sanitized HTML of one page, feed or mail: twice what may be fetched. A short link can
+/// become a long address, so a small document can ask for far more.
+const MAX_HTML_BYTES: usize = 10 * 1024 * 1024;
 /// A feed body shorter than this is a teaser.
 const TEASER_CHARS: usize = 500;
 const TEASER_TAIL_CHARS: usize = 120;
@@ -224,13 +227,22 @@ pub fn answer_one() -> std::io::Result<()> {
         let images = SignedImages::new(order.image_key);
         let html = || String::from_utf8_lossy(input);
         let answer = match order.job {
-            Job::Page { url } => serde_json::to_vec(&page(&html(), &url, &images)),
+            Job::Page { url } => {
+                let page = page(&html(), &url, &images);
+                within_bounds(page.iter().map(|page| &page.html))?;
+                serde_json::to_vec(&page)
+            }
             Job::Fragment { base } => {
-                serde_json::to_vec(&fragment(&html(), base.as_ref(), &images))
+                let body = fragment(&html(), base.as_ref(), &images);
+                within_bounds([&body.html])?;
+                serde_json::to_vec(&body)
             }
             Job::Paragraphs => serde_json::to_vec(&article::paragraphs(&html())),
             Job::Feed { url, known, bodies } => {
-                serde_json::to_vec(&prepare_feed(input, &url, &known, bodies, &images))
+                let feed = prepare_feed(input, &url, &known, bodies, &images);
+                let entries = feed.iter().flat_map(|feed| &feed.entries);
+                within_bounds(entries.map(|entry| &entry.html))?;
+                serde_json::to_vec(&feed)
             }
             Job::FeedTitle { url } => serde_json::to_vec(
                 &feed::parse_headlines(input, &url)
@@ -247,7 +259,11 @@ pub fn answer_one() -> std::io::Result<()> {
                     .collect();
                 serde_json::to_vec(&links)
             }
-            Job::Mail { text_only } => serde_json::to_vec(&prepare_mail(input, text_only, &images)),
+            Job::Mail { text_only } => {
+                let mail = prepare_mail(input, text_only, &images);
+                within_bounds(mail.iter().map(|mail| &mail.entry.html))?;
+                serde_json::to_vec(&mail)
+            }
             Job::File { path, kind, sha256 } => {
                 serde_json::to_vec(&file(&std::fs::read(path)?, kind, &sha256, &images))
             }
@@ -262,6 +278,14 @@ pub fn answer_one() -> std::io::Result<()> {
         };
         Ok(answer?)
     })
+}
+
+fn within_bounds<'a>(bodies: impl IntoIterator<Item = &'a String>) -> std::io::Result<()> {
+    let total: usize = bodies.into_iter().map(String::len).sum();
+    if total > MAX_HTML_BYTES {
+        return Err(std::io::ErrorKind::FileTooLarge.into());
+    }
+    Ok(())
 }
 
 #[derive(Clone)]

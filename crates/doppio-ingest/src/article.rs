@@ -17,6 +17,9 @@ const MAX_IMAGE_DIMENSION: u32 = 20_000;
 /// A page that extracts to less than this is a login wall or an error page, not an article.
 const MIN_TEXT_CHARS: usize = 140;
 
+/// Servers refuse a longer address, and one is stored with every relative link and image of a body.
+pub const MAX_ADDRESS_BYTES: usize = 8_000;
+
 /// Turns the address of an image into the address a client should load.
 pub trait ImageRewriter {
     fn rewrite(&self, image: &Url) -> String;
@@ -320,9 +323,11 @@ fn resolve(base: Option<&Url>, raw: &str) -> Option<Url> {
         return None;
     }
     match base {
-        Some(base) => base.join(raw).ok(),
-        None => Url::parse(raw).ok(),
+        Some(base) => base.join(raw),
+        None => Url::parse(raw),
     }
+    .ok()
+    .filter(|url| url.as_str().len() <= MAX_ADDRESS_BYTES)
 }
 
 fn unwrap_element(node: &NodeRef<'_>) {

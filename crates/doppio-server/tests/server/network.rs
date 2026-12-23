@@ -208,6 +208,70 @@ async fn saving_rejects_addresses_that_are_not_web_pages_and_the_feed_location()
 }
 
 #[tokio::test]
+async fn a_page_sent_by_its_reader_replaces_the_login_page_the_server_got_and_only_once() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set(
+        "/members",
+        Route::html(article_page("Sign in", "passwords")),
+    );
+    let id = Uuid::now_v7().to_string();
+    let url = origin.url("/members");
+    alice
+        .put(
+            &format!("/documents/{id}"),
+            &json!({"url": url, "location": "later", "tags": ["work"], "at": 1}),
+        )
+        .await;
+    server.settle().await;
+    assert!(body_of(&alice, &id).await.contains("passwords"));
+
+    let other = Uuid::now_v7();
+    let page = json!({"url": url, "html": article_page("For Members", "kettles"), "at": 2});
+    let reply = alice.put(&format!("/documents/{other}"), &page).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json);
+    assert_eq!(reply.json["id"], id, "it is the same article");
+    assert_eq!(reply.json["title"], "For Members");
+    assert_eq!(reply.json["location"], "later");
+    assert_eq!(reply.json["tags"], json!(["work"]));
+    let body = body_of(&alice, &id).await;
+    assert!(body.contains("kettles") && !body.contains("passwords"));
+
+    let again = alice.put(&format!("/documents/{other}"), &page).await;
+    assert_eq!(again.status, StatusCode::OK);
+    assert_eq!(again.json, reply.json, "a repeat changes nothing");
+
+    let empty = json!({"url": url, "html": "<html><body></body></html>", "at": 3});
+    let nothing = alice.put(&format!("/documents/{other}"), &empty).await;
+    assert_eq!(nothing.status, StatusCode::OK);
+    assert!(body_of(&alice, &id).await.contains("kettles"));
+}
+
+#[tokio::test]
+async fn a_page_sent_again_does_not_replace_the_text_a_highlight_is_in() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let id = Uuid::now_v7().to_string();
+    let send = |marker: &str| json!({"url": "https://nowhere.invalid/m", "html": article_page("Marked", marker), "at": 1});
+    alice
+        .put(&format!("/documents/{id}"), &send("teapots"))
+        .await;
+    let put = alice
+        .put(
+            &format!("/highlights/{}", Uuid::now_v7()),
+            &json!({"document_id": id, "quote": "article about teapots", "color": "yellow", "at": 2}),
+        )
+        .await;
+    assert!(put.status.is_success(), "{:?}", put.json);
+    let reply = alice
+        .put(&format!("/documents/{id}"), &send("kettles"))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert!(body_of(&alice, &id).await.contains("teapots"));
+}
+
+#[tokio::test]
 async fn a_saved_page_that_cannot_be_fetched_keeps_the_url_and_ends_failed_after_three_retries() {
     let server = TestServer::start().await;
     let origin = Origin::start().await;
@@ -2447,7 +2511,7 @@ async fn a_page_sent_while_it_is_being_fetched_stays_and_the_next_page_is_still_
 }
 
 #[tokio::test]
-async fn a_client_sending_the_page_rescues_a_pending_or_failed_save_and_leaves_a_ready_one_alone() {
+async fn a_client_sending_the_page_rescues_a_pending_or_failed_save() {
     let server = TestServer::start().await;
     let origin = Origin::start().await;
     let alice = server.admin("alice").await;
@@ -2508,23 +2572,4 @@ async fn a_client_sending_the_page_rescues_a_pending_or_failed_save_and_leaves_a
         .unwrap()
         .to_owned();
     assert!(body.contains("sentbody"));
-
-    let again = alice
-        .put(
-            &format!("/documents/{pending}"),
-            &json!({"url": second, "html": article_page("Changed", "ignoredbody"), "at": 5}),
-        )
-        .await;
-    assert_eq!(again.status, StatusCode::OK);
-    let body = alice
-        .get(&format!("/documents/{pending}/content"))
-        .await
-        .json["html"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert!(
-        body.contains("sentbody") && !body.contains("ignoredbody"),
-        "a ready page is left alone"
-    );
 }

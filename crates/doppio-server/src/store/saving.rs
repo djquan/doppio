@@ -244,27 +244,28 @@ pub fn import_feeds(
     Ok((added, already))
 }
 
-/// A page the client sent for a document that is still waiting for its fetch, or whose fetch
-/// failed, becomes its body, unless a highlight is anchored to what is there. This is how a
-/// browser extension rescues a page the server could not reach.
+/// The page as the person sees it, which the client sent, becomes the body of a document they
+/// already have, unless a highlight is anchored to what is there. This is how a browser extension
+/// replaces the login page that the server got.
 fn adopt_body(tx: &mut WriteTx<'_>, input: &SaveInput, id: Uuid, now: Millis) -> Result<()> {
     let Some(body) = &input.body else {
         return Ok(());
     };
     let id_text = id.to_string();
-    let found: Option<(String, String)> = tx
+    let found: Option<(String, String, String, String)> = tx
         .conn()
         .query_row(
-            "SELECT content_state, title FROM documents WHERE id = ?1",
+            "SELECT d.content_state, d.title, d.source, c.html FROM documents d
+             JOIN contents c ON c.id = d.content_id WHERE d.id = ?1",
             [&id_text],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
-    let Some((state, current_title)) = found else {
+    let Some((state, current_title, source, current_html)) = found else {
         return Ok(());
     };
-    if !matches!(state.as_str(), "pending" | "failed") || body_is_highlighted(tx.conn(), &id_text)?
-    {
+    let again = state == "ready" && current_html == body.html;
+    if state == "none" || again || body_is_highlighted(tx.conn(), &id_text)? {
         return Ok(());
     }
     let title = input
@@ -272,9 +273,8 @@ fn adopt_body(tx: &mut WriteTx<'_>, input: &SaveInput, id: Uuid, now: Millis) ->
         .clone()
         .filter(|title| !title.is_empty())
         .or_else(|| body.title.clone());
-    let new_title = (current_title == input.url)
-        .then_some(title.clone())
-        .flatten();
+    // A feed names its own articles. A page fetched without a login may be called "Sign in".
+    let new_title = title.filter(|_| source == "saved" || current_title == input.url);
     let content = insert_content(
         tx,
         &NewContent {

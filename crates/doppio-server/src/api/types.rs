@@ -197,7 +197,8 @@ pub struct DocumentPage {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SaveDocumentRequest {
     pub url: String,
-    /// The page as the client sees it. The server then does not fetch it.
+    /// The page as the client sees it. The server then does not fetch it. It also replaces a copy
+    /// that is here already, unless a highlight is in that copy.
     pub html: Option<String>,
     pub title: Option<String>,
     /// Defaults to `inbox`.

@@ -856,7 +856,7 @@
             "type": "integer"
           },
           "html": {
-            "description": "The page as the client sees it. The server then does not fetch it.",
+            "description": "The page as the client sees it. The server then does not fetch it. It also replaces a copy\nthat is here already, unless a highlight is in that copy.",
             "type": [
               "string",
               "null"

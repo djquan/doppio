@@ -119,12 +119,8 @@ async fn save_document(
             })
             .await?
     };
-    let wants_body = matches!(
-        known,
-        None | Some(ContentState::Pending | ContentState::Failed)
-    );
     let body = match request.html {
-        Some(html) if wants_body && !html.trim().is_empty() => {
+        Some(html) if !html.trim().is_empty() => {
             let extractor = app.work.extractor();
             let page = match extractor.page(&html, url.clone()).await {
                 PageAnswer::Article(page) => Some(page),
@@ -132,10 +128,11 @@ async fn save_document(
                     extractor.fragment(&html, Some(url.clone())).await
                 }
             };
-            Some(
-                page.filter(|page| !page.text.trim().is_empty())
-                    .ok_or_else(|| Error::invalid("the page has no readable text"))?,
-            )
+            let page = page.filter(|page| !page.text.trim().is_empty());
+            if page.is_none() && known != Some(ContentState::Ready) {
+                return Err(Error::invalid("the page has no readable text"));
+            }
+            page
         }
         _ => None,
     };

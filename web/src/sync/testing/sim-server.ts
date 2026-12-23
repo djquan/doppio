@@ -113,7 +113,7 @@ export class SimServer {
   private route(method: string, path: string, q: URLSearchParams, body: any): Response {
     let m: RegExpMatchArray | null;
     if (SimServer.invalid(body)) return this.err(400, 'invalid');
-    if (method === 'GET' && path === '/sync') return this.sync(Number(q.get('cursor') ?? 0), Number(q.get('limit') ?? 200));
+    if (method === 'GET' && path === '/sync') return this.sync(Number(q.get('cursor') ?? 0), Number(q.get('limit') ?? 200), Number(q.get('bootstrap_rev') ?? 0));
     if (method === 'GET' && path === '/subscriptions') return this.json(200, [...this.subscriptions.values()].map((r) => r.value));
     if (method === 'GET' && path === '/highlights') {
       const doc = q.get('document_id');
@@ -297,19 +297,20 @@ export class SimServer {
     return this.json(204);
   }
 
-  private sync(cursor: number, limit: number): Response {
+  private sync(cursor: number, limit: number, bootstrapRev: number): Response {
     if (cursor > this.rev) return this.err(410, 'cursor_gone');
     type Item = { rev: number; change: unknown };
     const items: Item[] = [];
     for (const r of this.documents.values()) if (r.rev > cursor) items.push({ rev: r.rev, change: { type: 'document', document: r.value } });
     for (const r of this.highlights.values()) if (r.rev > cursor) items.push({ rev: r.rev, change: { type: 'highlight', highlight: r.value } });
     for (const r of this.subscriptions.values()) if (r.rev > cursor) items.push({ rev: r.rev, change: { type: 'subscription', subscription: r.value } });
-    if (cursor > 0) for (const t of this.tombs) if (t.rev > cursor) items.push({ rev: t.rev, change: { type: `${t.kind}_deleted`, id: t.id } });
+    const neverHad = cursor === 0 ? this.rev : bootstrapRev;
+    for (const t of this.tombs) if (t.rev > cursor && t.rev > neverHad) items.push({ rev: t.rev, change: { type: `${t.kind}_deleted`, id: t.id } });
     items.sort((a, b) => a.rev - b.rev);
     const page = items.slice(0, limit);
     const has_more = items.length > page.length;
     const last = page.at(-1)?.rev ?? cursor;
-    return this.json(200, { changes: page.map((i) => i.change), cursor: has_more ? last : this.rev, has_more });
+    return this.json(200, { changes: page.map((i) => i.change), cursor: has_more ? last : this.rev, has_more, rev: this.rev });
   }
 
   /** What an honest client should end up holding. */

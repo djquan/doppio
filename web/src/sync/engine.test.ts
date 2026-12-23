@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Change } from '../api/types.ts';
 import type { Scope } from '../replica/events.ts';
 import { findDocument } from '../replica/queries.ts';
 import { openReplica, VERSION } from '../replica/db.ts';
@@ -60,6 +61,28 @@ describe('the engine', () => {
     const troubles: string[] = [];
     await expect(openReplica(c.r.userId, (t) => troubles.push(t))).rejects.toThrow();
     expect(troubles).toEqual(['newer']);
+  });
+
+  it('hears on an empty device only of what was deleted after it began', async () => {
+    const server = new SimServer();
+    for (let i = 0; i < 900; i++) server.external.saveDocument(`d${i}`, `https://a.test/${i}`);
+    for (let i = 0; i < 100; i++) server.external.deleteDocument(`d${i}`);
+    const c = await connect(server);
+    const plain = server.fetch.bind(server);
+    const deleted: string[] = [];
+    let pages = 0;
+    server.fetch = async (...args) => {
+      const res = await plain(...args);
+      if (!new Request(...args).url.includes('/sync')) return res;
+      const page = (await res.clone().json()) as { changes: Change[] };
+      for (const change of page.changes) if (change.type === 'document_deleted') deleted.push(change.id);
+      if (++pages === 1) server.external.deleteDocument('d100');
+      return res;
+    };
+    await c.engine.cycle({ force: true });
+    expect(pages).toBeGreaterThan(1);
+    expect(deleted).toEqual(['d100']);
+    expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
   });
 
   it('pages through a long bootstrap', async () => {

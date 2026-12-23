@@ -28,12 +28,14 @@ async function answered(res: Response) {
   return { status: res.status, body: comparable(text ? JSON.parse(text) : null) };
 }
 
-/** Everything that a device at `from` hears, in pages of two. */
-async function pull(send: Send, from: number) {
+/** Everything that a device at `from` hears, in pages of two. An empty one says when it began. */
+async function pull(send: Send, from: number, empty = false) {
   const changes: Change[] = [];
   let cursor = from;
+  let began = '';
   for (let pages = 1; ; pages++) {
-    const page = (await (await send('GET', `/sync?cursor=${cursor}&limit=2`)).json()) as { changes: Change[]; has_more: boolean; cursor: number };
+    const page = (await (await send('GET', `/sync?cursor=${cursor}&limit=2${began}`)).json()) as { changes: Change[]; has_more: boolean; cursor: number; rev: number };
+    if (empty) began ||= `&bootstrap_rev=${page.rev}`;
     changes.push(...page.changes);
     cursor = page.cursor;
     if (!page.has_more) return { changes, pages, cursor };
@@ -71,8 +73,8 @@ test('the simulator of the sync tests answers as the real server does', async ({
     };
     const cursors = { real: 0, sim: 0 };
 
-    async function expectSameNews(after: string) {
-      const [a, b] = [await pull(real, cursors.real), await pull(simulated, cursors.sim)];
+    async function expectSameNews(after: string, empty = false) {
+      const [a, b] = [await pull(real, cursors.real, empty), await pull(simulated, cursors.sim, empty)];
       [cursors.real, cursors.sim] = [a.cursor, b.cursor];
       const news = (p: typeof a) => comparable({ pages: p.pages, changes: inOrder(p.changes) });
       expect(news(b), `what a device hears after ${after}`).toEqual(news(a));
@@ -166,8 +168,10 @@ test('the simulator of the sync tests answers as the real server does', async ({
     ]);
 
     await expectSameAnswer('GET', `/sync?cursor=${Math.max(cursors.real, cursors.sim) + 1}`);
-    cursors.real = cursors.sim = 0;
-    await expectSameNews('starting anew');
+    for (const empty of [false, true]) {
+      cursors.real = cursors.sim = 0;
+      await expectSameNews(empty ? 'starting empty' : 'starting over', empty);
+    }
   } finally {
     await doppio.stop();
     site.close();

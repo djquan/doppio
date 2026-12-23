@@ -375,13 +375,17 @@ export function createEngine(deps: EngineDeps): Engine {
     let cursor = (await getMeta<number>(r.db, CURSOR)) ?? 0;
     type Seen = { documents: Set<string>; highlights: Set<string>; subscriptions: Set<string> };
     const fresh = (): Seen => ({ documents: new Set(), highlights: new Set(), subscriptions: new Set() });
-    let boot: Seen | null = cursor === 0 ? fresh() : null;
+    const boot: Seen | null = cursor === 0 ? fresh() : null;
+    /** A device that starts over must hear what was deleted meanwhile. An empty one has none of it. */
+    const isEmpty = boot && !(await r.db.count('documents')) && !(await r.db.count('highlights')) && !(await r.db.count('subscriptions'));
+    let bootstrap_rev: number | undefined;
     for (;;) {
-      const res = await settle<{ changes: Change[]; cursor: number; has_more: boolean }>(
-        api.GET('/api/v1/sync', { params: { query: { cursor, limit: PAGE } } }),
+      const res = await settle<{ changes: Change[]; cursor: number; has_more: boolean; rev: number }>(
+        api.GET('/api/v1/sync', { params: { query: { cursor, limit: PAGE, bootstrap_rev } } }),
         { changes: 'list', cursor: 'number', has_more: 'boolean' },
       );
       if (!res.ok) return failedPull(res.failure);
+      if (isEmpty) bootstrap_rev ??= res.data.rev;
       const page = { ...res.data, changes: res.data.changes.filter(isKnown) };
       if (boot) {
         for (const c of page.changes) {

@@ -1507,7 +1507,7 @@
             "bearer": []
           }
         ],
-        "summary": "Gives back a book that this server lost, so that the highlights of a device can follow. The next\nread of the Kindle notebook fills in the rest. A book that is here stays as it is.",
+        "summary": "Gives back a book that this server lost, so that the highlights of a device can follow. The next\nread of the Kindle notebook fills in the rest. A book that is here\nalready takes the tags if nobody changed them here.",
         "tags": [
           "kindle"
         ]

@@ -97,7 +97,7 @@ To restore a backup:
 1. Stop the container.
 2. Delete `doppio.db-wal` and `doppio.db-shm` if they exist. They belong to the old database and can damage the restored one.
 3. Put the backup in place as `doppio.db`, owned by the user the container runs as.
-4. Start the container. Each device notices on its next sync and loads the library again. Changes a device had not sent yet are kept. A device also gives back the highlights it has that the backup does not, with their notes and tags, and saves their articles again. That works only for articles with a web address; for the others, the person is told. Everything else that is newer than the backup is lost, on the devices too. That includes later changes to a note, color or tags if the highlight itself is in the backup.
+4. Start the container. Each device notices on its next sync and loads the library again. Changes a device had not sent yet are kept. A device also gives back the highlights it has that the backup does not, with their notes and tags, and saves their articles again. That works for articles with a web address and for Kindle books; for other articles, the person is told. Everything else that is newer than the backup is lost, on the devices too. That includes later changes to a note, color or tags if the highlight itself is in the backup, except on a Kindle highlight on which the backup has none of your changes.
 
 ## Release, upgrade and go back
 

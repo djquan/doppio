@@ -536,3 +536,59 @@ async fn a_book_that_was_deleted_is_not_given_back() {
         .await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn a_device_that_comes_after_kindle_was_read_again_gives_back_only_what_nobody_touched() {
+    let (_server, alice) = alice().await;
+    let marks = [with(mark(1, "words"), json!({"note": "from Kindle"}))];
+    let book = send(&alice, &marks).await.json["document"].clone();
+    let row = only(&alice).await;
+    let book_path = format!("/books/{}", book["id"].as_str().unwrap());
+    let row_path = format!("/highlights/{}", row["id"].as_str().unwrap());
+    let give = async |note: &str, color: &str, tags: Value| {
+        let body = json!({
+            "document_id": book["id"], "quote": "words", "note": note, "color": color,
+            "tags": tags, "at": row["highlighted_at"],
+        });
+        let reply = alice.put(&row_path, &body).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.json);
+        let shelf = json!({"title": "x", "tags": tags, "at": 1});
+        assert_eq!(alice.put(&book_path, &shelf).await.status, StatusCode::OK);
+        only(&alice).await
+    };
+    assert_eq!(give(" ", "yellow", json!([])).await, row, "nothing to give");
+
+    let mine = give("mine", "pink", json!(["sea"])).await;
+    assert_eq!(mine["note"], "mine");
+    assert_eq!(mine["color"], "pink");
+    assert_eq!(mine["tags"], json!(["sea"]));
+    let listed = alice.get("/documents").await.json["documents"][0].clone();
+    assert_eq!(listed["tags"], json!(["sea"]));
+    assert_eq!(listed["title"], "Moby Dick");
+
+    assert_eq!(give("older", "blue", json!(["old"])).await, mine);
+    assert_eq!(alice.get("/documents").await.json["documents"][0], listed);
+    let blue = [with(marks[0].clone(), json!({"color": "blue"}))];
+    assert_eq!(counts(&send(&alice, &blue).await), [0, 0, 1, 0]);
+    assert_eq!(only(&alice).await, mine);
+}
+
+#[tokio::test]
+async fn tags_and_notes_that_were_cleared_here_are_not_brought_back_by_a_device() {
+    let (_server, alice) = alice().await;
+    let book = send(&alice, &[with(mark(1, "words"), json!({"note": "n"}))])
+        .await
+        .json["document"]
+        .clone();
+    let row = only(&alice).await;
+    edit(&alice, &row, json!({"note": "", "tags": ["a"]})).await;
+    edit(&alice, &row, json!({"tags": []})).await;
+    let body = json!({
+        "document_id": book["id"], "quote": "words", "note": "older", "tags": ["a"], "at": 1,
+    });
+    let path = format!("/highlights/{}", row["id"].as_str().unwrap());
+    alice.put(&path, &body).await;
+    let kept = only(&alice).await;
+    assert_eq!(kept["note"], "");
+    assert_eq!(kept["tags"], json!([]));
+}

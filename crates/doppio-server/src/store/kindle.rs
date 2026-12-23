@@ -6,8 +6,8 @@ use uuid::Uuid;
 
 use super::contents::{NewContent, empty_content, insert_content};
 use super::documents::{NewDocument, get_document, insert_document};
-use super::highlights::merge_note;
-use super::text::{Text, enum_col, opt_uuid_col};
+use super::highlights::{NewHighlight, get_highlight, merge_note};
+use super::text::{Text, enum_col, opt_uuid_col, tags_json};
 use super::tx::WriteTx;
 use crate::api::types::{
     ContentState, Document, DocumentKind, DocumentSource, HighlightColor, HighlightSource,
@@ -228,7 +228,8 @@ pub struct ReturnedBook {
 }
 
 /// Takes back a book that a device still has, after an older backup was restored. The next read of
-/// the notebook knows it by its id. The boolean says whether it was missing.
+/// the notebook knows it by its id. If the notebook was read first, the book takes only the tags, and
+/// only when nobody changed them there. The boolean says whether it was missing.
 /// An id that is someone else's, or was deleted, is not found.
 pub fn return_book(
     tx: &mut WriteTx<'_>,
@@ -252,6 +253,22 @@ pub fn return_book(
             at: book.at,
         };
         insert_book(tx, &new, now)?;
+    } else if !book.tags.is_empty() {
+        let user = book.user.to_string();
+        let untouched: bool = tx.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM documents
+                WHERE id = ?1 AND user_id = ?2 AND source = 'kindle' AND deleted_at IS NULL
+                    AND tags = '[]' AND tags_at = progress_at)",
+            params![book.id.to_string(), user],
+            |row| row.get(0),
+        )?;
+        if untouched {
+            let rev = tx.bump(&user)?.get();
+            tx.conn().execute(
+                "UPDATE documents SET tags = ?2, rev = ?3 WHERE id = ?1",
+                params![book.id.to_string(), tags_json(&book.tags), rev],
+            )?;
+        }
     }
     let document = get_document(tx.conn(), book.user, book.id)?.ok_or_else(Error::not_found)?;
     Ok((document, !known))
@@ -372,6 +389,51 @@ fn put_kindle_highlight(
         ],
     )?;
     Ok(Outcome::Updated)
+}
+
+/// After an older backup was restored, the notebook can be read before a device gives back what the
+/// person did to a highlight. Each of note, color and tags is taken as long as nobody touched it
+/// since Kindle made the row. A second device with older ones then changes nothing.
+pub(super) fn take_back(tx: &mut WriteTx<'_>, user: Uuid, given: &NewHighlight) -> Result<()> {
+    let id = given.id.to_string();
+    let untouched: Option<(bool, bool, bool)> = tx
+        .conn()
+        .query_row(
+            "SELECT note IS kindle_note AND note_at = highlighted_at, color_at = 0,
+                    tags = '[]' AND tags_at = highlighted_at
+             FROM highlights WHERE id = ?1 AND source = 'kindle'",
+            [&id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((note, color, tags)) = untouched else {
+        return Ok(());
+    };
+    let known = get_highlight(tx.conn(), user, given.id)?.ok_or_else(Error::not_found)?;
+    let note = note && !given.note.trim().is_empty() && given.note != known.note;
+    let color = color && given.color != known.color;
+    let tags = tags && !given.tags.is_empty();
+    if !(note || color || tags) {
+        return Ok(());
+    }
+    let rev = tx.bump(&user.to_string())?.get();
+    tx.conn().execute(
+        "UPDATE highlights SET note = iif(?2, ?3, note), color = iif(?4, ?5, color),
+            color_at = iif(?4, max(highlighted_at, 1), color_at), tags = iif(?6, ?7, tags),
+            rev = ?8
+         WHERE id = ?1",
+        params![
+            id,
+            note,
+            given.note,
+            color,
+            given.color.as_str(),
+            tags,
+            tags_json(&given.tags),
+            rev
+        ],
+    )?;
+    Ok(())
 }
 
 /// Takes from Kindle what changed there since it was last read. A page that shows less than before

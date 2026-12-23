@@ -133,6 +133,7 @@ pub struct NewHighlight {
 }
 
 /// Creates a highlight, or returns the one this id already made. The boolean says which.
+/// One that a Kindle made again after a restore takes what the device still has of the person's.
 /// An id that is someone else's, or was deleted, is not found. A deleted document comes back:
 /// the highlight may have been made offline, before the device heard of the deletion.
 pub fn put_highlight(
@@ -152,6 +153,7 @@ pub fn put_highlight(
         .optional()?;
     match existing {
         Some((owner, None)) if owner == user => {
+            super::kindle::take_back(tx, user_id, &new)?;
             let highlight =
                 get_highlight(tx.conn(), user_id, new.id)?.ok_or_else(Error::not_found)?;
             return Ok((highlight, false));

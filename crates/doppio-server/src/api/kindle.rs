@@ -95,7 +95,8 @@ async fn sync_kindle_book(
 }
 
 /// Gives back a book that this server lost, so that the highlights of a device can follow. The next
-/// read of the Kindle notebook fills in the rest. A book that is here stays as it is.
+/// read of the Kindle notebook fills in the rest. A book that is here
+/// already takes the tags if nobody changed them here.
 #[utoipa::path(
     put, path = "/books/{id}", operation_id = "returnBook", tag = "kindle",
     security(("cookie" = []), ("bearer" = [])),

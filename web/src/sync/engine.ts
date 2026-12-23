@@ -8,7 +8,7 @@ import { uuidv7 } from '../lib/uuid.ts';
 import { backoffMs, classify, type Verdict } from './classify.ts';
 import { answerOf, DOCUMENT, requestOf, touchesOf, type Op } from './ops.ts';
 import { isKnown, keyOf, type Key } from './rows.ts';
-import { addNote, adoptExisting, applyServer, finishEntry, renewHighlight, returnHighlight, sweepMissing } from './writes.ts';
+import { addNote, adoptExisting, applyServer, finishEntry, keepOwn, renewHighlight, returnOf, returnHighlight, sweepMissing } from './writes.ts';
 
 export interface SyncStatus {
   phase: 'idle' | 'syncing' | 'offline' | 'retrying' | 'signed-out';
@@ -44,6 +44,8 @@ export interface Engine {
 }
 
 const CURSOR = 'cursor';
+/** The full download follows a restore of the server, not a first start. */
+const RESTORED = 'restored';
 const PAGE = 500;
 const RECHECKS = 6;
 const FAILURES = 5;
@@ -260,11 +262,12 @@ export function createEngine(deps: EngineDeps): Engine {
    * backup was restored. Save the article again by its address, or give a book back. Returns why that
    * failed, or null.
    */
-  async function saveAgain({ id, url, title, author, location, tags, sort_at: at }: Document): Promise<ApiFailure | null> {
+  async function saveAgain(article: Document): Promise<ApiFailure | null> {
+    const { id, url, title, location, tags, sort_at: at } = article;
     const place = location === 'feed' ? undefined : location;
     const save: Op = url
       ? { type: 'saveDocument', id, body: { url, title: clip(title, MAX.saveTitle), location: place, tags, at } }
-      : { type: 'returnBook', id, body: { title, author, tags, at } };
+      : returnOf(article);
     // Its own time, so that the changes still queued are later than it.
     const answer = await send(save);
     if (!answer.ok) return answer.failure;
@@ -360,6 +363,7 @@ export function createEngine(deps: EngineDeps): Engine {
     type Seen = { documents: Set<string>; highlights: Set<string>; subscriptions: Set<string> };
     const fresh = (): Seen => ({ documents: new Set(), highlights: new Set(), subscriptions: new Set() });
     let boot: Seen | null = cursor === 0 ? fresh() : null;
+    const restored = boot !== null && ((await getMeta<boolean>(r.db, RESTORED)) ?? false);
     for (;;) {
       const res = await settle<{ changes: Change[]; cursor: number; has_more: boolean }>(
         api.GET('/api/v1/sync', { params: { query: { cursor, limit: PAGE } } }),
@@ -376,11 +380,13 @@ export function createEngine(deps: EngineDeps): Engine {
       }
       const last = !page.has_more;
       // The cursor is only ever written along with the rows it stands for.
+      if (restored && (await keepOwn(r, page.changes, now()))) again = true;
       await applyServer(r, page.changes, { cursor: boot ? undefined : page.cursor });
       noteUnfetched(page.changes);
       cursor = page.cursor;
       if (last) {
         if (boot && (await sweepMissing(r, boot, cursor, now()))) again = true;
+        if (restored) await r.db.delete('meta', RESTORED);
         if (boot) r.bus.emit(['first-sync']);
         return 'done';
       }
@@ -389,6 +395,7 @@ export function createEngine(deps: EngineDeps): Engine {
 
   async function failedPull(f: ApiFailure): Promise<Flow> {
     if (f.code === 'cursor_gone') {
+      await r.db.put('meta', true, RESTORED);
       await r.db.put('meta', 0, CURSOR);
       return pull();
     }

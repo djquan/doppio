@@ -148,7 +148,10 @@ export class SimServer {
       const id = m[1]!;
       if (method === 'PUT') {
         const have = this.highlights.get(id);
-        if (have) return this.json(200, have.value);
+        if (have) {
+          this.takeBack(have, body);
+          return this.json(200, have.value);
+        }
         const documentId = this.deleted.has(id) ? undefined : this.highlightable(body.document_id);
         if (!documentId) return this.err(404, 'not_found');
         if (!body.quote.trim() && this.documents.get(documentId)!.value.kind !== 'book') return this.err(400, 'invalid');
@@ -222,6 +225,20 @@ export class SimServer {
     return this.err(404, 'not_found');
   }
 
+  /** A row as Kindle made it takes what a device still has of the person's. */
+  private takeBack(row: Row<Highlight>, body: any): void {
+    const { value, clocks } = row;
+    if (value.source !== 'kindle') return;
+    const took: Partial<Highlight> = {};
+    if (clocks.note === value.highlighted_at && body.note?.trim() && body.note !== value.note) took.note = body.note;
+    if (clocks.color === 0 && body.color !== value.color) took.color = body.color;
+    if (clocks.tags === value.highlighted_at && !value.tags.length && body.tags?.length) took.tags = SimServer.tags(body.tags);
+    if (!Object.keys(took).length) return;
+    for (const field in took) clocks[field] = value.highlighted_at + 1;
+    row.value = { ...value, ...took };
+    this.bump(row);
+  }
+
   private saveDocument(id: string, body: any): Response {
     if (String(body.url).includes('bad') || body.title?.trim().length > 500) return this.err(400, 'invalid');
     if (this.deleted.has(id)) return this.err(404, 'not_found');
@@ -266,7 +283,13 @@ export class SimServer {
   private returnBook(id: string, body: any): Response {
     if (this.deleted.has(id)) return this.err(404, 'not_found');
     const known = this.documents.get(id);
-    if (known) return this.json(200, known.value);
+    if (known) {
+      if (!known.value.tags.length && known.clocks.tags === known.value.sort_at && body.tags?.length) {
+        known.value = { ...known.value, tags: SimServer.tags(body.tags) };
+        this.bump(known);
+      }
+      return this.json(200, known.value);
+    }
     const at = this.clamp(body.at);
     const value: Document = {
       id, kind: 'book', source: 'kindle', subscription_id: null, url: null, title: body.title, author: body.author ?? null, site_name: null,
@@ -352,7 +375,13 @@ export class SimServer {
       row.value = { ...row.value, content_state: 'ready' };
       this.bump(row);
     },
-    book: (id: string, title: string) => void this.returnBook(id, { title, tags: ['kept'], at: this.now }),
+    book: (id: string, title: string, tags = ['kept']) => void this.returnBook(id, { title, tags, at: this.now }),
+    fromKindle: (id: string, document_id: string, note = '') => {
+      this.external.highlight(id, document_id, { quote: 'words', note });
+      const row = this.highlights.get(id)!;
+      row.value = { ...row.value, source: 'kindle' };
+      row.clocks.color = 0;
+    },
     highlight: (id: string, document_id: string, body: any = {}) =>
       void this.route('PUT', `/highlights/${id}`, new URLSearchParams(), { document_id, quote: id, at: this.now, ...body }),
   };

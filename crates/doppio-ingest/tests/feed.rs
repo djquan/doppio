@@ -525,6 +525,48 @@ fn a_title_that_is_plainly_less_than_stays() {
 }
 
 #[test]
+fn a_title_keeps_what_only_looks_like_a_tag() {
+    let title = |feed: &str| feed_at(feed).entries[0].title.clone();
+    let expected = "Why Vec<T> beats </T> and Map<K, V> for <my-tag>";
+    let escaped = "Why Vec&lt;T&gt; beats &lt;/T&gt; and Map&lt;K, V&gt; for &lt;my-tag&gt;";
+    assert_eq!(
+        title(&rss(&format!(
+            "<item><title>{escaped}</title><guid>g</guid></item>"
+        ))),
+        expected
+    );
+    assert_eq!(
+        title(&format!(
+            r#"<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>g</id><title type="text">{escaped}</title></entry></feed>"#
+        )),
+        expected
+    );
+    assert_eq!(
+        title(&format!(
+            r#"{{"version":"https://jsonfeed.org/version/1","title":"t","items":[{{"id":"g","title":"{expected}"}}]}}"#
+        )),
+        expected
+    );
+}
+
+#[test]
+fn an_author_loses_the_address_in_angle_brackets() {
+    let xml = rss("<item><guid>g</guid><author>Jane Doe &lt;jane@site.test&gt;</author></item>");
+    assert_eq!(feed_at(&xml).entries[0].author.as_deref(), Some("Jane Doe"));
+}
+
+#[test]
+fn an_item_known_by_its_title_keeps_its_guid_when_the_title_is_read_better() {
+    let guid = |title: &str| {
+        let item = format!(
+            "<item><title>{title}</title><pubDate>Mon, 07 Dec 2026 10:00:00 GMT</pubDate></item>"
+        );
+        feed_at(&rss(&item)).entries[0].guid.clone()
+    };
+    assert_eq!(guid("Why Vec&lt;T&gt; beats"), guid("Why Vec beats"));
+}
+
+#[test]
 fn at_most_200_entries_are_kept_and_they_are_the_newest() {
     let items: String = (0..350)
         .map(|i| {

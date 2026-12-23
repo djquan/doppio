@@ -3,7 +3,7 @@
 use feed_rs::model;
 use url::Url;
 
-use crate::article::MAX_ADDRESS_BYTES;
+use crate::article::{MAX_ADDRESS_BYTES, is_html_tag};
 use crate::text::{MAX_NAME_CHARS, MAX_TITLE_CHARS, cap_chars, escape, line, words};
 
 const MAX_ENTRIES: usize = 200;
@@ -54,7 +54,28 @@ fn http_url(base: &Url, href: &str) -> Option<Url> {
     base.join(href.trim()).ok().filter(is_usable)
 }
 
-/// Feed titles are text, but publishers put entities and even tags in them.
+/// A title is text, but publishers put entities and even tags in it. What only looks like a tag,
+/// as in `Vec<T>`, is part of the title.
+fn title_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(at) = rest.find('<') {
+        let (before, after) = (&rest[..at], &rest[at + 1..]);
+        out.push_str(before);
+        let name = after.strip_prefix('/').unwrap_or(after);
+        let name = name
+            .split(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '<' | '>'))
+            .next()
+            .unwrap_or_default();
+        let is_text = name.starts_with(|c: char| c.is_ascii_alphabetic()) && !is_html_tag(name);
+        out.push_str(if is_text { "&lt;" } else { "<" });
+        rest = after;
+    }
+    out.push_str(rest);
+    plain_text(&out)
+}
+
+/// The text without anything in angle brackets.
 fn plain_text(s: &str) -> String {
     let decoded = if s.contains(['&', '<']) {
         dom_query::Document::fragment(s).text().to_string()
@@ -316,7 +337,7 @@ fn convert(feed: model::Feed, feed_url: &Url, bodies: bool) -> Feed {
     let title = feed
         .title
         .as_ref()
-        .and_then(|t| line(&plain_text(&t.content), MAX_TITLE_CHARS));
+        .and_then(|t| line(&title_text(&t.content), MAX_TITLE_CHARS));
     let feed_author = person_name(&feed.authors);
 
     let mut order: Vec<(usize, Option<i64>)> = feed
@@ -367,19 +388,17 @@ fn convert_entry(
     let url = page_link(&entry.links, &base)
         .or_else(|| http_url(&base, &entry.id).filter(|_| entry.id.contains("://")));
     let html = best_body(entry);
-    let raw_title = entry
-        .title
-        .as_ref()
-        .map(|t| plain_text(&t.content))
-        .unwrap_or_default();
+    let given_title = entry.title.as_ref().map_or("", |t| t.content.as_str());
+    // Entries are stored under this, so it must not change when titles are read better.
+    let title_id = plain_text(given_title);
     let date_text = published_at.map(|t| t.to_string()).unwrap_or_default();
 
     let guid = if !entry.id.trim().is_empty() {
         entry.id.trim().to_string()
     } else if let Some(u) = &url {
         u.to_string()
-    } else if !raw_title.is_empty() || published_at.is_some() {
-        format!("doppio:{}", fnv1a(&[&raw_title, &date_text]))
+    } else if !title_id.is_empty() || published_at.is_some() {
+        format!("doppio:{}", fnv1a(&[&title_id, &date_text]))
     } else if !html.trim().is_empty() {
         format!("doppio:{}", fnv1a(&[&html]))
     } else {
@@ -387,11 +406,8 @@ fn convert_entry(
     };
 
     let html = if bodies { html } else { String::new() };
-    let title = if !raw_title.is_empty() {
-        cap_chars(&raw_title, MAX_TITLE_CHARS).to_owned()
-    } else {
-        derived_title(&html, url.as_ref())
-    };
+    let title = line(&title_text(given_title), MAX_TITLE_CHARS)
+        .unwrap_or_else(|| derived_title(&html, url.as_ref()));
     let author = person_name(&entry.authors)
         .or_else(|| feed_author.map(str::to_string))
         .map(|a| cap_chars(&a, MAX_NAME_CHARS).to_owned());

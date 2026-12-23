@@ -8,7 +8,7 @@ use dom_smoothie::{Config, Readability};
 use jiff::{Timestamp, civil::DateTime, tz::Offset};
 use url::Url;
 
-use crate::depth::tame;
+use crate::depth::{VOID, is_one_of, tame};
 use crate::text::{MAX_NAME_CHARS, MAX_TITLE_CHARS, cap_chars, escape, line, words};
 
 const MAX_ELEMENTS: usize = 150_000;
@@ -280,6 +280,18 @@ const DROP_WITH_CONTENT: &[&str] = &[
     "plaintext",
     "map",
 ];
+
+const OTHER_TAGS: &[&str] = &[
+    "acronym", "big", "blink", "body", "center", "dir", "fieldset", "font", "form", "html",
+    "label", "legend", "listing", "marquee", "menu", "meter", "nav", "nobr", "output", "picture",
+    "progress", "rb", "rtc", "search", "slot",
+];
+
+pub(crate) fn is_html_tag(name: &str) -> bool {
+    [TAGS, DROP_WITH_CONTENT, VOID, OTHER_TAGS]
+        .iter()
+        .any(|tags| is_one_of(name, tags))
+}
 
 static CLEANER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(cleaner);
 

@@ -56,7 +56,11 @@ impl Error {
     }
 
     pub fn too_large() -> Self {
-        Self::new(ErrorCode::TooLarge, "the request body is too large")
+        Self::too_large_with("the request body is too large")
+    }
+
+    pub fn too_large_with(message: impl Into<Cow<'static, str>>) -> Self {
+        Self::new(ErrorCode::TooLarge, message)
     }
 
     pub fn rate_limited(retry_after_secs: u64) -> Self {

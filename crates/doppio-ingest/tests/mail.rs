@@ -278,6 +278,7 @@ fn images_that_count_or_make_space_go_and_real_ones_stay() {
         r#"<img src="https://t.example/wf/open?upn=abc">"#,
         r#"<img src="https://t.example/spacer.gif">"#,
         r#"<img src="cid:logo@x" alt="Logo">"#,
+        r#"<img src="epub:/images/cover.png" width="600">"#,
         r#"<img src="data:image/png;base64,AAAA">"#,
         r#"<img src="icons/x.png">"#,
         r#"<img src="https://t.example/icon.png" width="24" alt="Icon">"#,

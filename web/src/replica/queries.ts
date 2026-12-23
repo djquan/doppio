@@ -32,7 +32,7 @@ export interface Counts {
 export async function unseenCounts(db: Db): Promise<Counts> {
   const counts: Counts = { inbox: 0, later: 0, feed: 0, bySubscription: {} };
   for (const d of await db.getAll('documents')) {
-    if (d.seen || d.kind === 'book') continue;
+    if (d.seen || d.content_state === 'none') continue;
     if (d.location === 'inbox') counts.inbox++;
     else if (d.location === 'later') counts.later++;
     else if (d.location === 'feed') {

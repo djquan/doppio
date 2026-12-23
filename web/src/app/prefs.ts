@@ -53,6 +53,24 @@ export function initPrefs(): void {
   apply(reading.get());
 }
 
+const AS_PAGES = 'doppio.as-pages';
+const PAGED = 200;
+
+/** The PDFs that this person reads page by page and not as text, the last ones first. */
+function paged(): string[] {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(AS_PAGES) ?? '[]');
+    return Array.isArray(ids) ? ids.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+export const readsAsPages = (id: string): boolean => paged().includes(id);
+export function rememberAsPages(id: string, yes: boolean): void {
+  const others = paged().filter((i) => i !== id);
+  localStorage.setItem(AS_PAGES, JSON.stringify((yes ? [id, ...others] : others).slice(0, PAGED)));
+}
+
 const INK = 'doppio.ink';
 export function lastInk(): 'yellow' | 'green' | 'blue' | 'pink' {
   const v = localStorage.getItem(INK);

@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 struct Fixture {
     feed_doc: Uuid,
+    pdf_doc: Uuid,
     highlight: Uuid,
     subscription: Uuid,
     token: Uuid,
@@ -103,6 +104,27 @@ fn table() -> Vec<(&'static str, &'static str, Kind)> {
                     None,
                 )
             }),
+        ),
+        (
+            "PUT",
+            "/api/v1/documents/{id}/file",
+            Id(|f| {
+                (
+                    Method::PUT,
+                    format!("/documents/{}/file?at=1", f.pdf_doc),
+                    None,
+                )
+            }),
+        ),
+        (
+            "GET",
+            "/api/v1/documents/{id}/file",
+            Id(|f| (Method::GET, format!("/documents/{}/file", f.pdf_doc), None)),
+        ),
+        (
+            "GET",
+            "/api/v1/documents/{id}/pages",
+            Id(|f| (Method::GET, format!("/documents/{}/pages", f.pdf_doc), None)),
         ),
         ("GET", "/api/v1/highlights", Collection),
         (
@@ -272,8 +294,20 @@ async fn setup() -> (TestServer, Account, Account, Fixture) {
         Location::Inbox,
     )
     .await;
+    let sent = alice
+        .send(
+            alice
+                .request(
+                    Method::PUT,
+                    &format!("/documents/{}/file?at=1", Uuid::now_v7()),
+                )
+                .body(crate::fixtures::pdf("alice private file", "")),
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::CREATED);
     let fixture = Fixture {
         feed_doc,
+        pdf_doc: sent.json["id"].as_str().unwrap().parse().unwrap(),
         highlight,
         subscription: feed.subscription_id,
         token: token.json["id"].as_str().unwrap().parse().unwrap(),
@@ -304,6 +338,7 @@ async fn a_second_user_cannot_read_or_write_the_first_users_rows_on_any_endpoint
         }
         let nowhere = url
             .replace(&fixture.feed_doc.to_string(), &Uuid::now_v7().to_string())
+            .replace(&fixture.pdf_doc.to_string(), &Uuid::now_v7().to_string())
             .replace(&fixture.highlight.to_string(), &Uuid::now_v7().to_string())
             .replace(
                 &fixture.subscription.to_string(),
@@ -363,6 +398,7 @@ async fn a_second_user_sees_none_of_the_first_users_rows_in_any_collection() {
     let (_server, _alice, bob, fixture) = setup().await;
     let alices: Vec<String> = [
         fixture.feed_doc.to_string(),
+        fixture.pdf_doc.to_string(),
         fixture.highlight.to_string(),
         fixture.subscription.to_string(),
         fixture.token.to_string(),

@@ -7,7 +7,9 @@ export function host(url: string | null | undefined): string {
   }
 }
 
-export const siteOf = (d: { site_name?: string | null; url?: string | null }): string => d.site_name || host(d.url);
+/** Where a document comes from, or what it is when a person sent the file. */
+export const siteOf = (d: { site_name?: string | null; url?: string | null; kind?: string }): string =>
+  d.site_name || host(d.url) || ({ pdf: 'PDF', book: 'Book' }[d.kind ?? ''] ?? '');
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -34,7 +36,7 @@ export function ago(ms: number, now: number = Date.now()): string {
 export function readingTime(words: number): string {
   if (!words) return '';
   const m = Math.max(1, Math.round(words / 230));
-  return `${m} min read`;
+  return m < 100 ? `${m} min read` : `${Math.round(m / 60)} h read`;
 }
 
 export function fullDate(ms: number): string {

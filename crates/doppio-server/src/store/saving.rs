@@ -7,8 +7,10 @@ use super::contents::{NewContent, empty_content, insert_content};
 use super::documents::{DocumentChange, NewDocument, change_document, insert_document};
 use super::feeds::body_is_highlighted;
 use super::feeds::{fan_out_existing, upsert_feed};
-use super::pages::{PageBody, queue_document_page, replace_body};
+use super::files::{FileBody, document_with, set_file};
+use super::pages::{BodyFrom, PageBody, queue_document_page, replace_body};
 use super::subscriptions::{NewSubscription, get_subscription, insert_subscription};
+use super::text::Text;
 use super::tx::WriteTx;
 use crate::api::types::{
     ContentState, Document, DocumentKind, DocumentSource, Location, Millis, Subscription,
@@ -67,17 +69,17 @@ pub fn save_document(
     if let Some((id, location)) = same_page {
         let id = Uuid::parse_str(&id).map_err(|_| Error::internal("a stored id is not a uuid"))?;
         adopt_body(tx, &input, id, now)?;
-        if location == "feed" {
-            let change = DocumentChange {
-                location: Some(input.location),
-                seen: None,
-                progress: None,
-                tags: (!input.tags.is_empty()).then(|| input.tags.clone()),
-                at: input.at,
-            };
-            return Ok((change_document(tx, input.user, id, change)?, false));
-        }
-        return Ok((existing(tx, input.user, id)?, false));
+        let tags = (!input.tags.is_empty()).then(|| input.tags.clone());
+        let here = take_out_of_feed(
+            tx,
+            input.user,
+            id,
+            &location,
+            input.location,
+            tags,
+            input.at,
+        )?;
+        return Ok((here, false));
     }
 
     let title = input
@@ -135,6 +137,131 @@ pub fn save_document(
         queue_document_page(tx, input.id, &input.url, now)?;
     }
     Ok((existing(tx, input.user, input.id)?, true))
+}
+
+/// The person asked for a document they have. One that is still a feed item goes where they want it.
+fn take_out_of_feed(
+    tx: &mut WriteTx<'_>,
+    user: Uuid,
+    id: Uuid,
+    from: &str,
+    to: Location,
+    tags: Option<Vec<String>>,
+    at: Millis,
+) -> Result<Document> {
+    if from != Location::Feed.as_str() {
+        return existing(tx, user, id);
+    }
+    let change = DocumentChange {
+        location: Some(to),
+        seen: None,
+        progress: None,
+        tags,
+        at,
+    };
+    change_document(tx, user, id, change)
+}
+
+pub struct FileInput {
+    pub id: Uuid,
+    pub user: Uuid,
+    pub location: Location,
+    pub at: Millis,
+    pub file: FileBody,
+}
+
+/// The document that a file goes to if the person has it already: the one with this id, or one
+/// that was read from the same file. An id that is someone else's, or was deleted, is not found.
+pub fn document_for_file(
+    conn: &rusqlite::Connection,
+    user: Uuid,
+    id: Uuid,
+    sha256: &str,
+) -> Result<Option<Uuid>> {
+    let by_id: Option<(String, Option<Millis>)> = conn
+        .query_row(
+            "SELECT user_id, deleted_at FROM documents WHERE id = ?1",
+            [id.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    match by_id {
+        Some((owner, None)) if owner == user.to_string() => Ok(Some(id)),
+        Some(_) => Err(Error::not_found()),
+        None => document_with(conn, &user.to_string(), sha256)?
+            .map(|id| {
+                Uuid::parse_str(&id).map_err(|_| Error::internal("a stored id is not a uuid"))
+            })
+            .transpose(),
+    }
+}
+
+/// Returns the document a file went to, and takes it out of the feed.
+pub fn reuse_document(
+    tx: &mut WriteTx<'_>,
+    user: Uuid,
+    id: Uuid,
+    location: Location,
+    at: Millis,
+) -> Result<Document> {
+    let from = existing(tx, user, id)?.location.as_str();
+    take_out_of_feed(tx, user, id, from, location, None, at)
+}
+
+/// Saves a file, or returns the document that already is that file. The boolean says which.
+pub fn save_file(tx: &mut WriteTx<'_>, input: FileInput, now: Millis) -> Result<(Document, bool)> {
+    let FileInput {
+        id,
+        user,
+        location,
+        at,
+        file,
+    } = input;
+    if let Some(known) = document_for_file(tx.conn(), user, id, &file.file.sha256)? {
+        return Ok((reuse_document(tx, user, known, location, at)?, false));
+    }
+    let body = &file.body;
+    let title = body.title.as_deref().unwrap_or("Untitled");
+    let content_id = insert_content(
+        tx,
+        &NewContent {
+            title,
+            html: &body.html,
+            text: &body.text,
+            word_count: body.word_count,
+        },
+        now,
+    )?;
+    insert_document(
+        tx,
+        &NewDocument {
+            id,
+            user_id: user,
+            kind: file.document_kind(),
+            source: DocumentSource::File,
+            external_id: None,
+            subscription_id: None,
+            feed_entry_id: None,
+            url: None,
+            title,
+            author: body.author.as_deref(),
+            site_name: body.site_name.as_deref(),
+            image_url: body.image_url.as_deref(),
+            excerpt: &body.excerpt,
+            word_count: body.word_count,
+            published_at: body.published_at,
+            content_id,
+            content_state: ContentState::Ready,
+            own_body: true,
+            location,
+            tags: &[],
+            sort_at: at,
+            clock: at,
+        },
+        now,
+    )?;
+    set_file(tx, &id.to_string(), content_id, Some(&file))?;
+    Ok((existing(tx, user, id)?, true))
 }
 
 fn existing(tx: &mut WriteTx<'_>, user: Uuid, id: Uuid) -> Result<Document> {
@@ -314,7 +441,7 @@ fn adopt_body(tx: &mut WriteTx<'_>, input: &SaveInput, id: Uuid, now: Millis) ->
         content,
         body,
         new_title.as_deref(),
-        true,
+        BodyFrom::Person,
     )?;
     tx.conn().execute(
         "DELETE FROM page_fetches WHERE document_id = ?1",

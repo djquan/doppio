@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { age, ago, host, plural, readingTime, urlIn } from './format.ts';
+import { age, ago, host, plural, readingTime, siteOf, urlIn } from './format.ts';
 
 describe('format', () => {
   it('names ages briefly', () => {
@@ -22,9 +22,15 @@ describe('format', () => {
     expect(host(null)).toBe('');
     expect(host('nonsense')).toBe('');
   });
+  it('names where a document is from, or else what it is', () => {
+    expect(siteOf({ site_name: 'A Site', url: 'https://b.test/x', kind: 'pdf' })).toBe('A Site');
+    expect(siteOf({ url: 'https://b.test/x.pdf', kind: 'pdf' })).toBe('b.test');
+    expect([siteOf({ kind: 'pdf' }), siteOf({ kind: 'book' }), siteOf({ kind: 'article' })]).toEqual(['PDF', 'Book', '']);
+  });
   it('estimates reading time and pluralises', () => {
     expect(readingTime(2300)).toBe('10 min read');
     expect(readingTime(0)).toBe('');
+    expect(readingTime(90_000)).toBe('7 h read');
     expect(plural(1, 'item')).toBe('1 item');
     expect(plural(3, 'item')).toBe('3 items');
   });

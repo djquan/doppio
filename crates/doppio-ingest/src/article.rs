@@ -11,8 +11,8 @@ use url::Url;
 use crate::depth::tame;
 
 const MAX_ELEMENTS: usize = 150_000;
-const MAX_TITLE_CHARS: usize = 500;
-const MAX_AUTHOR_CHARS: usize = 200;
+pub(crate) const MAX_TITLE_CHARS: usize = 500;
+pub(crate) const MAX_AUTHOR_CHARS: usize = 200;
 const EXCERPT_CHARS: usize = 200;
 const MAX_IMAGE_DIMENSION: u32 = 20_000;
 /// A page that extracts to less than this is a login wall or an error page, not an article.
@@ -50,7 +50,7 @@ fn cap_chars(s: &str, max: usize) -> String {
     }
 }
 
-fn non_empty(s: Option<String>, max: usize) -> Option<String> {
+pub(crate) fn non_empty(s: Option<String>, max: usize) -> Option<String> {
     s.map(|s| cap_chars(&s.split_whitespace().collect::<Vec<_>>().join(" "), max))
         .filter(|s| !s.is_empty())
 }
@@ -88,15 +88,57 @@ pub fn extract(page_html: &str, page_url: &Url, images: &dyn ImageRewriter) -> O
 
 /// A body that is already just the article, such as a feed entry's.
 pub fn sanitize(fragment: &str, base: Option<&Url>, images: &dyn ImageRewriter) -> Body {
+    measured(clean(fragment, base, images, &|_| ()))
+}
+
+/// Safe HTML. `shape` can change the parsed document first. When `base` is a place in a book, links
+/// and ids that are [`anchor`]s stay, so that its notes and contents can lead somewhere.
+pub(crate) fn clean(
+    fragment: &str,
+    base: Option<&Url>,
+    images: &dyn ImageRewriter,
+    shape: &dyn Fn(&Document),
+) -> String {
     let limited = tame(fragment);
-    let (prepared, produced) = prepare(limited.as_ref(), base, images);
-    let mut html = CLEANER.clean(&prepared).to_string();
-    if let Some(fixed) = enforce(&html, &produced) {
-        html = CLEANER.clean(&fixed).to_string();
-        if enforce(&html, &produced).is_some() {
+    let in_book = base.is_some_and(|base| base.scheme() == BOOK_SCHEME);
+    let cleaner = if in_book { &BOOK_CLEANER } else { &CLEANER };
+    let (prepared, produced) = prepare(limited.as_ref(), base, images, shape);
+    let mut html = cleaner.clean(&prepared).to_string();
+    if let Some(fixed) = enforce(&html, &produced, in_book) {
+        html = cleaner.clean(&fixed).to_string();
+        if enforce(&html, &produced, in_book).is_some() {
             html = escape(&Document::fragment(html.as_str()).text());
         }
     }
+    html
+}
+
+/// Addresses inside a book, such as `epub:/text/chapter-1.xhtml`.
+pub const BOOK_SCHEME: &str = "epub";
+
+const ANCHOR_PREFIX: &str = "doppio-";
+
+/// The id of a place in a book that a link leads to.
+pub(crate) fn anchor(n: usize) -> String {
+    format!("{ANCHOR_PREFIX}{n}")
+}
+
+fn is_anchor(id: &str) -> bool {
+    id.strip_prefix(ANCHOR_PREFIX)
+        .is_some_and(|n| !n.is_empty() && n.len() <= 8 && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn leads_inside(href: &str) -> bool {
+    href.strip_prefix('#').is_some_and(is_anchor)
+}
+
+/// HTML that this crate wrote itself, with image addresses that are already the client's.
+pub(crate) fn sanitize_own(html: &str) -> Body {
+    measured(CLEANER.clean(html).to_string())
+}
+
+/// HTML that is safe already, with its text.
+pub(crate) fn measured(html: String) -> Body {
     let doc = Document::fragment(html.as_str());
     let text = doc.text().to_string();
     let word_count = doc.formatted_text().split_whitespace().count();
@@ -246,7 +288,16 @@ const DROP_WITH_CONTENT: &[&str] = &[
     "map",
 ];
 
-static CLEANER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
+static CLEANER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(cleaner);
+
+static BOOK_CLEANER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
+    let mut b = cleaner();
+    b.add_generic_attributes(["id"]);
+    b.attribute_filter(|_, name, value| (name != "id" || is_anchor(value)).then(|| value.into()));
+    b
+});
+
+fn cleaner() -> ammonia::Builder<'static> {
     let mut b = ammonia::Builder::empty();
     b.tags(TAGS.iter().copied().collect::<HashSet<_>>());
     b.clean_content_tags(DROP_WITH_CONTENT.iter().copied().collect::<HashSet<_>>());
@@ -273,9 +324,9 @@ static CLEANER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
     b.link_rel(Some("noopener noreferrer"));
     b.strip_comments(true);
     b
-});
+}
 
-fn escape(s: &str) -> String {
+pub(crate) fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
         match ch {
@@ -322,8 +373,10 @@ fn prepare(
     fragment: &str,
     base: Option<&Url>,
     images: &dyn ImageRewriter,
+    shape: &dyn Fn(&Document),
 ) -> (String, HashSet<String>) {
     let doc = Document::fragment(fragment);
+    shape(&doc);
     unwrap_noscript(&doc);
     replace_video_frames(&doc, base);
     doc.select(DROPPED_BEFORE_SERIALIZING).remove();
@@ -332,7 +385,11 @@ fn prepare(
     for img in doc.select("img").nodes() {
         prepare_image(img, base, images, &mut produced);
     }
+    let in_book = base.is_some_and(|base| base.scheme() == BOOK_SCHEME);
     for a in doc.select("a").nodes() {
+        if in_book && a.attr("href").is_some_and(|href| leads_inside(&href)) {
+            continue;
+        }
         let href = a
             .attr("href")
             .and_then(|h| resolve(base, &h))
@@ -348,7 +405,7 @@ fn prepare(
 /// Ammonia parses what this module serialized, and a hostile document can make that parse differ
 /// from the one this module saw, so an image or link it never looked at could arrive. Anything
 /// that was not produced here is removed. `None` when nothing needed to change.
-fn enforce(html: &str, produced: &HashSet<String>) -> Option<String> {
+fn enforce(html: &str, produced: &HashSet<String>, in_book: bool) -> Option<String> {
     let doc = Document::fragment(html);
     let mut changed = false;
     for img in doc.select("img").nodes() {
@@ -361,6 +418,7 @@ fn enforce(html: &str, produced: &HashSet<String>) -> Option<String> {
         let safe = a.attr("href").is_some_and(|href| {
             Url::parse(&href).is_ok_and(|u| matches!(u.scheme(), "http" | "https" | "mailto"))
                 && href.contains(':')
+                || in_book && leads_inside(&href)
         });
         if !safe {
             unwrap_element(a);
@@ -601,9 +659,10 @@ fn prepare_image(
         (Some(s), _) => Some(s),
         (None, l) => l,
     };
-    let url = chosen
-        .and_then(|s| resolve(base, &s))
-        .filter(|u| matches!(u.scheme(), "http" | "https"));
+    let url = chosen.and_then(|s| resolve(base, &s)).filter(|url| {
+        let in_book = base.is_some_and(|base| base.scheme() == BOOK_SCHEME);
+        matches!(url.scheme(), "http" | "https") || in_book && url.scheme() == BOOK_SCHEME
+    });
     let tiny = |d: Option<u32>| d.is_some_and(|n| n <= 1);
     let is_pixel = (tiny(width) || tiny(height))
         && (width.is_none() || tiny(width))
@@ -632,7 +691,7 @@ fn prepare_image(
 }
 
 /// An ISO 8601 date, or date and time, as milliseconds since the Unix epoch. No zone means UTC.
-fn parse_time(s: &str) -> Option<i64> {
+pub(crate) fn parse_time(s: &str) -> Option<i64> {
     let s = s.trim();
     let time = s
         .parse::<Timestamp>()

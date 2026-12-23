@@ -4,7 +4,11 @@
 
 pub mod anchor;
 pub mod article;
+pub mod charset;
 mod depth;
+pub mod epub;
 pub mod feed;
 pub mod mail;
 pub mod opml;
+pub mod pdf;
+mod xml;

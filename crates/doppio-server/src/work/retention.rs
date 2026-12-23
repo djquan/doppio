@@ -5,7 +5,7 @@ use crate::error::Result;
 use crate::store::{self, BATCH, WriteTx};
 
 impl Work {
-    /// Expires old feed documents, frees what nothing shows, and removes bodies nothing refers
+    /// Expires old feed documents, frees what nothing shows, and removes bodies and files nothing refers
     /// to. Each step is a short transaction, and a shutdown waits for one at most.
     pub async fn run_retention(&self) {
         let now = self.clock().now();
@@ -36,7 +36,8 @@ impl Work {
                 store::delete_unreferenced_contents,
             )
             .await;
-        tracing::info!(expired, freed, removed, "retention");
+        let files = self.sweep_files(now).await;
+        tracing::info!(expired, freed, removed, files, "retention");
     }
 
     /// Repeats `step` until it has nothing left to do, and returns how much it did.

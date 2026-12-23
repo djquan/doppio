@@ -2,13 +2,16 @@
 //! in a process of its own.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use doppio_ingest::article::{self, ImageRewriter};
+use doppio_ingest::epub::{self, EpubError};
 use doppio_ingest::feed::{self, FeedError};
 use doppio_ingest::mail;
+use doppio_ingest::pdf::{self, FigurePlace, PdfError};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -18,7 +21,8 @@ use url::Url;
 
 use crate::api::PREFIX;
 use crate::fetch::page_url;
-use crate::parser::{self, Parser};
+use crate::files::{FileImage, FileKind, Shown};
+use crate::parser::{self, MARKUP, PICTURE, Parser, WHOLE_FILE};
 use crate::store::{PageBody, PreparedEntry, PreparedMail};
 
 /// Concurrent extractions. Each may use a core and the memory a parser is allowed.
@@ -67,6 +71,15 @@ impl SignedImages {
         URL_SAFE_NO_PAD.encode(self.mac(address).finalize().into_bytes())
     }
 
+    /// Where this server serves the image at `address`.
+    pub fn path(&self, address: &str) -> String {
+        format!(
+            "{PREFIX}/images/{}/{}",
+            self.sign(address),
+            encode_segment(address)
+        )
+    }
+
     pub fn verify(&self, address: &str, signature: &str) -> bool {
         URL_SAFE_NO_PAD
             .decode(signature)
@@ -76,12 +89,7 @@ impl SignedImages {
 
 impl ImageRewriter for SignedImages {
     fn rewrite(&self, image: &Url) -> String {
-        let address = image.as_str();
-        format!(
-            "{PREFIX}/images/{}/{}",
-            self.sign(address),
-            encode_segment(address)
-        )
+        self.path(image.as_str())
     }
 }
 
@@ -131,6 +139,22 @@ pub enum MailAnswer {
     NoAnswer,
 }
 
+/// Why a file cannot be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FileProblem {
+    Protected,
+    TooLarge,
+    Unreadable,
+}
+
+/// What a file says.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct FileText {
+    pub body: PageBody,
+    /// Where the text of a PDF is on its pages.
+    pub pages: Option<Vec<pdf::Page>>,
+}
+
 /// A feed with the entries that are new or changed.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PreparedFeed {
@@ -174,6 +198,16 @@ enum Job {
         /// Leave its HTML alone, because that is what the parser fails at.
         text_only: bool,
     },
+    File {
+        path: PathBuf,
+        kind: FileKind,
+        sha256: String,
+    },
+    /// Answered with the picture itself, or with nothing if there is none.
+    Picture {
+        path: PathBuf,
+        shown: Shown,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -187,7 +221,7 @@ pub fn answer_one() -> std::io::Result<()> {
     parser::answer_one(|order: Order, input| {
         let images = SignedImages::new(order.image_key);
         let html = || String::from_utf8_lossy(input);
-        match order.job {
+        let answer = match order.job {
             Job::Page { url } => serde_json::to_vec(&page(&html(), &url, &images)),
             Job::Fragment { base } => {
                 serde_json::to_vec(&fragment(&html(), base.as_ref(), &images))
@@ -212,13 +246,29 @@ pub fn answer_one() -> std::io::Result<()> {
                 serde_json::to_vec(&links)
             }
             Job::Mail { text_only } => serde_json::to_vec(&prepare_mail(input, text_only, &images)),
-        }
+            Job::File { path, kind, sha256 } => {
+                serde_json::to_vec(&file(&std::fs::read(path)?, kind, &sha256, &images))
+            }
+            Job::Picture { path, shown } => {
+                let bytes = std::fs::read(path)?;
+                return Ok(match shown {
+                    Shown::Page { place, pixels } => pdf::draw(&bytes, &place, pixels),
+                    Shown::Picture(url) => epub::picture(&bytes, &url),
+                }
+                .unwrap_or_default());
+            }
+        };
+        Ok(answer?)
     })
 }
 
 #[derive(Clone)]
 pub struct Extractor {
     gate: Arc<Semaphore>,
+    /// A whole file takes long, so it does not hold up pages.
+    files: Arc<Semaphore>,
+    /// Somebody is looking at these.
+    pictures: Arc<Semaphore>,
     parser: Parser,
     images: SignedImages,
 }
@@ -227,6 +277,8 @@ impl Extractor {
     pub fn new(images: SignedImages, parser: Parser) -> Self {
         Self {
             gate: Arc::new(Semaphore::new(EXTRACTORS)),
+            files: Arc::new(Semaphore::new(1)),
+            pictures: Arc::new(Semaphore::new(EXTRACTORS)),
             parser,
             images,
         }
@@ -238,11 +290,34 @@ impl Extractor {
 
     async fn run<T: DeserializeOwned>(&self, job: Job, input: &[u8]) -> Option<T> {
         let _permit = self.gate.acquire().await.ok()?;
-        let order = Order {
+        self.parser.run(&self.order(job), input, MARKUP).await
+    }
+
+    fn order(&self, job: Job) -> Order {
+        Order {
             image_key: *self.images.key,
             job,
-        };
-        self.parser.run(&order, input).await
+        }
+    }
+
+    /// The text of a stored file. `None` if the parser was stopped or could not start.
+    pub async fn file(
+        &self,
+        path: PathBuf,
+        kind: FileKind,
+        sha256: String,
+    ) -> Option<Result<FileText, FileProblem>> {
+        let _permit = self.files.acquire().await.ok()?;
+        let order = self.order(Job::File { path, kind, sha256 });
+        self.parser.run(&order, &[], WHOLE_FILE).await
+    }
+
+    /// A picture out of a stored file. It is empty if there is none, and `None` if the parser was
+    /// stopped or could not start.
+    pub async fn picture(&self, path: PathBuf, shown: Shown) -> Option<Vec<u8>> {
+        let _permit = self.pictures.acquire().await.ok()?;
+        let order = self.order(Job::Picture { path, shown });
+        self.parser.run_bytes(&order, &[], PICTURE).await
     }
 
     /// The article in a whole page.
@@ -331,6 +406,82 @@ fn page(html: &str, url: &Url, images: &SignedImages) -> Option<PageBody> {
         text: article.body.text,
         word_count: to_i64(article.body.word_count),
     })
+}
+
+/// How wide a picture is that takes the whole width of its page.
+const PAGE_PIXELS: f64 = 1800.0;
+const COVER_PIXELS: u16 = 600;
+
+fn file(
+    bytes: &[u8],
+    kind: FileKind,
+    sha256: &str,
+    images: &SignedImages,
+) -> Result<FileText, FileProblem> {
+    match kind {
+        FileKind::Pdf => {
+            let figure = |place: &FigurePlace| {
+                let pixels = (place.width * PAGE_PIXELS).clamp(300.0, PAGE_PIXELS);
+                images.path(&FileImage::part(sha256, *place, pixels as u16).address())
+            };
+            let read = pdf::read(bytes, &figure).map_err(|err| match err {
+                PdfError::Protected => FileProblem::Protected,
+                PdfError::Unreadable => FileProblem::Unreadable,
+            })?;
+            let cover = FileImage::page(sha256, 1, COVER_PIXELS);
+            Ok(FileText {
+                body: PageBody {
+                    title: read.title,
+                    author: read.author,
+                    site_name: None,
+                    image_url: Some(images.path(&cover.address())),
+                    published_at: read.published_at,
+                    excerpt: read.excerpt,
+                    html: read.body.html,
+                    text: read.body.text,
+                    word_count: to_i64(read.body.word_count),
+                },
+                pages: Some(read.pages),
+            })
+        }
+        FileKind::Epub => {
+            let pictures = BookPictures { sha256, images };
+            let read = epub::read(bytes, &pictures).map_err(|err| match err {
+                EpubError::Protected => FileProblem::Protected,
+                EpubError::TooLarge => FileProblem::TooLarge,
+                EpubError::Unreadable => FileProblem::Unreadable,
+            })?;
+            Ok(FileText {
+                body: PageBody {
+                    title: read.title,
+                    author: read.author,
+                    site_name: read.publisher,
+                    image_url: read.cover.map(|cover| pictures.rewrite(&cover)),
+                    published_at: read.published_at,
+                    excerpt: read.excerpt,
+                    html: read.body.html,
+                    text: read.body.text,
+                    word_count: to_i64(read.body.word_count),
+                },
+                pages: None,
+            })
+        }
+    }
+}
+
+struct BookPictures<'a> {
+    sha256: &'a str,
+    images: &'a SignedImages,
+}
+
+impl ImageRewriter for BookPictures<'_> {
+    fn rewrite(&self, image: &Url) -> String {
+        let image = FileImage {
+            sha256: self.sha256.to_owned(),
+            shown: Shown::Picture(image.clone()),
+        };
+        self.images.path(&image.address())
+    }
 }
 
 fn fragment(html: &str, base: Option<&Url>, images: &SignedImages) -> PageBody {

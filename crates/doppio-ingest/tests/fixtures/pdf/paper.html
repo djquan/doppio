@@ -1,0 +1,48 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Reading Pages in Order</title><meta name="author" content="Ann Example">
+<style>
+@page { size: A4; margin: 22mm 18mm; }
+body { font: 10pt/1.35 "Liberation Serif", "Times New Roman", serif; margin: 0; }
+h1 { font-size: 20pt; text-align: center; margin: 0 0 6pt; }
+.by { text-align: center; margin: 0 0 14pt; }
+.cols { columns: 2; column-gap: 8mm; text-align: justify; hyphens: manual; }
+h2 { font-size: 13pt; margin: 12pt 0 4pt; text-align: left; break-after: avoid; }
+p { margin: 0; } p + p { text-indent: 1.4em; }
+figure { margin: 8pt 0; break-inside: avoid; } figure img { width: 100%; height: 40mm; display: block; }
+figcaption, .note { font-size: 8pt; }
+table { border-collapse: collapse; margin: 8pt 0; width: 100%; } td, th { padding: 1pt 10pt 1pt 0; text-align: left; }
+pre { font: 8.5pt/1.3 "Liberation Mono", monospace; margin: 8pt 0; }
+</style></head><body>
+<h1>Reading Pages in Order</h1><p class="by">Ann Example</p>
+<div class="cols">
+<h2>1 The trouble</h2>
+<p>A page is made for the eye. It says where each letter stands and leaves the rest to the person who reads it. The words, the lines and the columns are a habit we share, and the file does not men&shy;tion any of them.</p>
+<p>This would not matter if every page had one column. A program could go from the top to the bottom and be done. A paper with two columns breaks that at once, because the line beside a line is often from another part of the text altogether.</p>
+<p>The fault is easy to miss. The words are all there, a search still finds them, and only somebody who reads the result notices that the sentences have been cut in half and dealt like cards.</p>
+<h2>2 What helps</h2>
+<p>The space between columns runs down the page without a break, and nothing but a title or a wide figure crosses it. It can be found by looking at where many lines end together. See <a href="https://example.com/gutters?a=1&amp;b=2">the longer account</a> for the details.</p>
+<figure><img alt="" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP4z8DwHwyBNMN/BgYGBgA++Qb7bgyVvQAAAABJRU5ErkJggg=="><figcaption>Figure 1: Four fields of colour.</figcaption></figure>
+<p>Three things are worth keeping apart:</p>
+<ul><li>letters that belong to one word,</li><li>words that belong to one line, even when the line is long enough to go on below,</li><li>lines that belong to one paragraph.</li></ul>
+<h2>3 A small trial</h2>
+<p>We gave the same pages to three readers and counted the sentences that came out whole.</p>
+<table><tr><th>Reader</th><th>Pages</th><th>Whole</th></tr><tr><td>Top down</td><td>120</td><td>11</td></tr><tr><td>By columns</td><td>120</td><td>116</td></tr><tr><td>By hand</td><td>120</td><td>120</td></tr></table>
+<p>The method fits in a few lines:</p>
+<pre>for piece in page:
+    if crosses(piece):
+        flush()
+    else:
+        place(piece)</pre>
+<p>It fails on poems, on forms, and on whatever was drawn by a person who was having too much fun. For those the page itself is the best answer, and so the page is always kept.</p>
+<h2>4 On length</h2>
+<p>Anything longer than a page adds a second kind of cut. A paragraph that starts at the foot of one page goes on at the head of the next, and between the two stand a page number and a running title that belong to neither. They have to go before the halves can meet.</p>
+<p>The same is true of notes at the foot of the page. They are part of the text, but not of the sentence that they interrupt, and the kindest thing is to let the sentence end before showing them. A well-known trick is to look at the size of the letters.</p>
+<p>Words are cut as well. A hyphen at the end of a line may be there because the line was full, or because the word always has one. A well-known example is this one, and the only honest way to tell is to look whether the word stands somewhere else with its hyphen inside.</p>
+<p>None of this needs to know what the text means. It needs the places, the sizes, and some patience with the people who made the file. What it cannot do is to find words in a photograph, and a person who opens a scan should be told so in plain words, since an empty article looks like a mistake.</p>
+<p>We have used the method for a year on papers, manuals and letters. It has been wrong in ways that made us laugh, and once in a way that made us read a contract twice. On the whole it does what a careful person with a pair of scissors would do, only faster, and it does not complain about the glue.</p>
+<p>The remaining errors are of three kinds. Tables without lines are read as columns when their cells are long. Formulas come out as a heap of letters. Captions beside a figure sometimes end up in the middle of a sentence, where they do no harm but look odd.</p>
+<h2>5 In the end</h2>
+<p>A page can be read without being told how, as long as somebody keeps the original at hand. That is the whole of the argument, and it took us three pages to make it, which says something about papers.</p>
+<p>We thank the readers who sent us their worst files. They were very bad indeed, and we learned more from them than from all the good ones together, which is how these things usually go.</p>
+<p>Copies of the pages are kept for ten years, in the order in which they came in, and may be looked at by anybody who asks. Nobody has asked so far, but the shelf is there, and it is dusted twice a year by the person who lost the bet.</p>
+<p>Further work will look at letters that were written by hand. We expect it to take longer than we say here, and to cost more, and to be a good deal more interesting than the work described above, which was mostly a matter of counting.</p>
+</div></body></html>

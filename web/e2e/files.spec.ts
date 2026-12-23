@@ -1,0 +1,221 @@
+import type { Page } from '@playwright/test';
+import { authed, signIn } from './support/api.ts';
+import { book, dropFiles, paper, saveFiles, scan } from './support/files.ts';
+import { expect, installApp, setupThroughTheUi, test } from './support/test.ts';
+
+const PAPER = 'Reading Pages in Order';
+const BOOK = 'The Mill at the Bend';
+const dialog = (page: Page) => page.getByRole('dialog', { name: 'Save a link or file' });
+const open = async (page: Page, title: string) => {
+  await page.getByRole('link', { name: title }).first().click();
+  await expect(page.getByRole('heading', { name: title, level: 1 }).first()).toBeVisible();
+};
+const pagesButton = (page: Page) => page.getByRole('button', { name: 'Original pages' });
+const wordsOf = (page: Page, where: string) => page.locator(`${where} mark`).allTextContents().then((t) => t.join('').replace(/\s+/g, ' '));
+
+/** Select from one line on a page to another, as a person does with the pointer or a long press. */
+async function selectLines(page: Page, from: string, to: string) {
+  await expect(page.locator('.line', { hasText: from }).first()).toBeAttached();
+  await page.evaluate(([a, b]) => {
+    const lines = [...document.querySelectorAll('.line')];
+    const range = document.createRange();
+    const [first, last] = [a, b].map((words) => lines.find((l) => l.textContent!.includes(words!))!);
+    const letters = (line: Element) => [...line.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && n.textContent)!;
+    range.setStart(letters(first!), first!.textContent!.indexOf(a!));
+    range.setEnd(letters(last!), last!.textContent!.indexOf(b!) + b!.length);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(range);
+  }, [from, to]);
+}
+/** How far down the screen the first place with these words is. */
+const topOf = (page: Page, where: string, words: string) =>
+  page.evaluate(([w, t]) => {
+    const el = [...document.querySelectorAll(w!)].find((e) => e.textContent!.includes(t!));
+    return el ? el.getBoundingClientRect().top : null;
+  }, [where, words]);
+const scrolled = (page: Page) => page.evaluate(() => scrollY);
+/** On a phone the bars are gone while a person reads on. They come back on the way up. */
+async function showBars(page: Page) {
+  await page.evaluate(async () => {
+    const drawn = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+    await drawn();
+    scrollBy(0, -30);
+    await drawn();
+  });
+  await expect.poll(() => page.locator('.reader > .top').evaluate((bar) => bar.getBoundingClientRect().top)).toBe(0);
+}
+const storedProgress = async (server: { url: string }, title: string) => {
+  const api = authed(server.url, await signIn(server.url, 'dan'));
+  return (await api.get('/documents')).documents.find((d: { title: string }) => d.title === title).progress as number;
+};
+
+test('a PDF is read as text and as its pages, and a highlight is the same in both', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await saveFiles(page, paper());
+  await expect(page.getByText('Saved to your inbox.')).toBeVisible();
+  await expect(dialog(page)).toHaveCount(0);
+  await open(page, PAPER);
+  await expect(page.locator('.prose p', { hasText: 'A page is made for the eye.' })).toBeVisible();
+
+  await pagesButton(page).click();
+  await expect(page.getByLabel('Page 1 of 2').locator('img')).toBeVisible();
+  await expect(page.locator('.prose')).toBeHidden();
+  await expect.poll(() => page.getByLabel('Page 1 of 2').locator('img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1600);
+
+  await selectLines(page, 'program could go', 'A paper with two columns');
+  await page.getByRole('toolbar', { name: 'Highlight' }).getByRole('button', { name: /green/i }).click();
+  // On the page, the end of a line stands for the space.
+  await expect.poll(() => wordsOf(page, '.pages')).toBe('program could go from the top to the bottom and be done.A paper with two columns');
+  const line = (await page.locator('.line', { hasText: 'program could go' }).boundingBox())!;
+  const mark = (await page.locator('.pages mark').first().boundingBox())!;
+  expect(Math.abs(mark.x - line.x) + Math.abs(mark.width - line.width)).toBeLessThan(2);
+
+  await pagesButton(page).click();
+  await expect.poll(() => wordsOf(page, '.prose')).toBe('program could go from the top to the bottom and be done. A paper with two columns');
+
+  await page.reload();
+  await pagesButton(page).click();
+  await page.locator('.pages mark').first().click();
+  await page.getByRole('button', { name: /remove|delete/i }).click();
+  await expect(page.locator('.pages mark')).toHaveCount(0);
+});
+
+test('changing between text and pages keeps the place, and the choice stays', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await saveFiles(page, paper());
+  await open(page, PAPER);
+  const words = 'Words are cut as well.';
+  await page.locator('.prose p', { hasText: words }).evaluate((p) => scrollBy(0, p.getBoundingClientRect().top - innerHeight / 3));
+  await showBars(page);
+  await pagesButton(page).click();
+  await expect.poll(async () => Math.abs(((await topOf(page, '.line', words)) ?? 1e6) - page.viewportSize()!.height / 3)).toBeLessThan(60);
+  await page.reload();
+  await expect(page.getByLabel('Page 1 of 2')).toBeVisible();
+  await expect(pagesButton(page)).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('a scan is shown as pages and says why there is no text', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await saveFiles(page, scan());
+  await open(page, 'scan');
+  await expect(page.getByTestId('body-notice')).toContainText('This PDF is a scan.');
+  await expect(page.getByAltText('Page 1, a picture without text')).toBeVisible();
+  await expect(pagesButton(page)).toHaveCount(0);
+});
+
+test('a book opens where the person stopped, also after they went back to an earlier chapter', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await saveFiles(page, book());
+  await open(page, BOOK);
+  const pick = async (name: string) => {
+    await page.getByRole('button', { name: 'Contents' }).click();
+    await page.getByRole('dialog', { name: 'Contents' }).getByRole('button', { name, exact: true }).click();
+    await expect.poll(() => topOf(page, '.prose h1, .prose h2, .prose h3', name)).toBeLessThan(120);
+  };
+  for (const chapter of ['Chapter 5', 'Chapter 3']) {
+    await pick(chapter);
+    await page.evaluate(() => scrollBy(0, 200));
+    const before = await topOf(page, '.prose p', `This is where ${chapter.toLowerCase()} begins.`);
+    await expect.poll(() => storedProgress(doppio, BOOK), { timeout: 10_000 }).toBeGreaterThan(0);
+    const now = await storedProgress(doppio, BOOK);
+    await page.waitForTimeout(1700);
+    await page.goto(`${doppio.url}/#/inbox`);
+    await open(page, BOOK);
+    await expect.poll(async () => Math.abs(((await topOf(page, '.prose p', `This is where ${chapter.toLowerCase()} begins.`)) ?? 1e6) - before!), { message: `${chapter}, stored ${now}` }).toBeLessThan(60);
+  }
+  await showBars(page);
+  await page.getByRole('button', { name: 'Contents' }).click();
+  await expect(page.getByRole('dialog', { name: 'Contents' }).getByRole('button', { name: 'Chapter 3' })).toHaveAttribute('aria-current', 'location');
+});
+
+test('a note at the end of a book leads back to where the person was, and does not count as reading', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await saveFiles(page, book());
+  await open(page, BOOK);
+  const note = page.locator('.prose a', { hasText: /^1$/ });
+  await note.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(1800);
+  const [before, stored] = [await scrolled(page), await storedProgress(doppio, BOOK)];
+  await note.click();
+  await expect(page.locator('.prose p', { hasText: 'The river has no name in the book.' })).toBeInViewport();
+  expect(await scrolled(page)).toBeGreaterThan(before + 1000);
+  await page.waitForTimeout(1800);
+  expect(await storedProgress(doppio, BOOK)).toBe(stored);
+  for (const back of [page.getByRole('button', { name: 'Back to where you were' }), page.locator('.prose a', { hasText: 'Back' })]) {
+    await back.click();
+    expect(Math.abs((await scrolled(page)) - before)).toBeLessThan(2);
+    await expect(page.getByRole('button', { name: 'Back to where you were' })).toHaveCount(0);
+    await note.click();
+  }
+});
+
+test('what cannot be read is refused beside its name, and the rest is saved', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  const text = { name: 'list.txt', mimeType: 'text/plain', buffer: Buffer.from('milk, eggs') };
+  const broken = { name: 'broken.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7 and then nothing') };
+  await saveFiles(page, [text, broken, paper()], 'Save for later');
+  const row = (name: string) => dialog(page).getByRole('listitem').filter({ hasText: name });
+  await expect(row('list.txt')).toContainText('Doppio reads PDF and EPUB files. This is neither.');
+  await expect(row('broken.pdf')).toContainText('Doppio cannot read this file. It may be damaged.');
+  await expect(row('paper.pdf')).toHaveCount(0);
+  await expect(dialog(page).getByRole('button', { name: 'Save to inbox' })).toBeDisabled();
+  await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+  await page.goto(`${doppio.url}/#/later`);
+  await expect(page.getByRole('link', { name: PAPER })).toBeVisible();
+});
+
+test('files dropped anywhere are offered to be saved', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await dropFiles(page, [paper(), scan()]);
+  await expect(dialog(page).getByRole('listitem')).toHaveCount(2);
+  await dialog(page).getByRole('button', { name: 'Save to inbox' }).click();
+  await expect(page.getByText('Saved 2 files to your inbox.')).toBeVisible();
+  await expect(page.getByRole('link', { name: PAPER })).toBeVisible();
+});
+
+test('a file chosen while the server is away is kept in the dialog to try again', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await page.context().setOffline(true);
+  await saveFiles(page, paper());
+  await expect(dialog(page)).toContainText('A file can only be saved while you are online.');
+  await page.context().setOffline(false);
+  await dialog(page).getByRole('button', { name: 'Save to inbox' }).click();
+  await expect(page.getByRole('link', { name: PAPER })).toHaveCount(1);
+});
+
+test('without the server a book opens, and a PDF has the pages that were looked at', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await saveFiles(page, [paper(), book(), scan(12)]);
+  await expect(page.getByText('Saved 3 files to your inbox.')).toBeVisible();
+  await installApp(page);
+  await open(page, 'scan');
+  await expect.poll(() => page.getByAltText('Page 1, a picture without text').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1600);
+  await page.goto(`${doppio.url}/#/inbox`);
+  await doppio.stop();
+  await page.reload();
+  await open(page, 'scan');
+  await expect.poll(() => page.getByAltText('Page 1, a picture without text').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1600);
+  await page.getByLabel('Page 12 of 12').scrollIntoViewIfNeeded();
+  await expect(page.getByLabel('Page 12 of 12')).toContainText('This page is not saved on this device.');
+  await page.goto(`${doppio.url}/#/inbox`);
+  await open(page, BOOK);
+  await expect(page.locator('.prose')).toContainText('This is where chapter 6 begins.');
+  await page.goto(`${doppio.url}/#/inbox`);
+  await open(page, PAPER);
+  await expect(page.locator('.prose')).toContainText('A page is made for the eye.');
+  await pagesButton(page).click();
+  await expect(page.getByTestId('body-notice')).toContainText('The original pages are not saved on this device.');
+});
+
+test('the file can be downloaded as it was', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await saveFiles(page, book());
+  await open(page, BOOK);
+  const started = page.waitForEvent('download');
+  await page.getByRole('link', { name: 'Download the EPUB' }).click();
+  const got = await started;
+  expect(got.suggestedFilename()).toBe('the-mill.epub');
+  const chunks: Buffer[] = [];
+  for await (const chunk of await got.createReadStream()) chunks.push(chunk as Buffer);
+  expect(Buffer.concat(chunks).equals(book().buffer)).toBe(true);
+});

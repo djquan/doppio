@@ -18,12 +18,16 @@ axum = "0.8"
 base64 = "0.22"
 dom_query = "0.30"
 dom_smoothie = "0.20"
+encoding_rs = "0.8"
 feed-rs = "3.1"
 futures-util = "0.3"
 getrandom = "0.4"
+hayro = "0.10"
 hmac = "0.13"
+icu_normalizer = "2.4"
 jiff = { version = "1.1", default-features = false, features = ["std"] }
 mail-parser = { version = "1", features = ["full_encoding"] }
+percent-encoding = "2.3"
 quick-xml = "0.43"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "brotli", "charset", "http2", "json", "stream"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
@@ -39,6 +43,7 @@ tower-http = { version = "0.7", features = ["compression-br", "compression-gzip"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = { version = "2", features = ["serde"] }
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 utoipa = { version = "6", features = ["axum_extras", "uuid"] }
 utoipa-axum = "0.3"
 uuid = { version = "1", features = ["serde", "v7"] }

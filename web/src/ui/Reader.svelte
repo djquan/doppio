@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import { fromStore } from 'svelte/store';
-  import type { Document, Highlight, HighlightColor, Location, Subscription } from '../api/types.ts';
+  import type { Document, FilePage, Highlight, HighlightColor, Location, Subscription } from '../api/types.ts';
   import { layout } from '../app/layout.svelte.ts';
   import { live } from '../app/live.svelte.ts';
   import { offer } from '../app/keyctx.ts';
-  import { lastInk, reading, rememberInk, setReading, stepReading } from '../app/prefs.ts';
+  import { lastInk, reading, readsAsPages, rememberAsPages, rememberInk, setReading, stepReading } from '../app/prefs.ts';
   import { patientFetch } from '../app/identity.ts';
   import { canGoBack, go, hrefFor } from '../app/router.ts';
   import { app } from '../app/session.svelte.ts';
@@ -14,17 +14,20 @@
   import { ago, fullDate, plural, readingTime, siteOf } from '../lib/format.ts';
   import { allDocumentTags, allTags, findDocument, highlightsOf } from '../replica/queries.ts';
   import { settle } from '../api/client.ts';
-  import { ensureContent } from '../sync/content.ts';
+  import { ensureContent, ensurePages } from '../sync/content.ts';
   import { noticeFor, type Download } from '../reader/notice.ts';
-  import { anchorFor, blockAt, blocksOf, paintMarks, resolveSpan, spanOfRange, type Placement, type Span } from '../reader/anchor.ts';
+  import { anchorFor, blockAt, blocksOf, paintMarks, rangeAt, resolveSpan, spanOfRange, type Placement, type Span } from '../reader/anchor.ts';
+  import { headingAt, headingsOf, type Heading } from '../reader/contents.ts';
   import { change, changeAndSay } from './change.ts';
   import { neighbours, type Neighbours, type Queue } from './queue.svelte.ts';
   import { markArticles, moveArticle } from './triage.ts';
   import Appearance from './Appearance.svelte';
+  import Contents from './Contents.svelte';
   import HighlightEditor from './HighlightEditor.svelte';
   import Icon from './Icon.svelte';
   import MarginNotes from './MarginNotes.svelte';
   import MarginSheet from './MarginSheet.svelte';
+  import Pages from './Pages.svelte';
   import ReaderBar from './ReaderBar.svelte';
   import SelectionBar from './SelectionBar.svelte';
   import TagEditor from './TagEditor.svelte';
@@ -80,7 +83,28 @@
 
   const d = $derived(doc.value);
   const row = $derived(content.value);
-  const notice = $derived(d ? noticeFor(d, row?.html, download, offline) : null);
+
+  // A PDF can be read as text, or as the pages that were printed. Both have the same words, so a
+  // highlight, a chapter and the place a person is at mean the same in either.
+  // svelte-ignore state_referenced_locally
+  let asPages = $state(readsAsPages(id));
+  let pages = $state.raw<{ of: number; list: FilePage[] } | null>(null);
+  let pagesView = $state<Pages>();
+  let noPages = $state<'offline' | 'missing' | null>(null);
+  /** Pictures of pages and no words on them. */
+  const scan = $derived(d?.kind === 'pdf' && d.content_state === 'ready' && row !== undefined && !row.html.trim());
+  const paged = $derived(d?.kind === 'pdf' && (asPages || scan));
+  const notice = $derived(d ? noticeFor(d, row?.html, download, offline, paged ? (noPages ?? 'shown') : null) : null);
+  $effect(() => {
+    const body = row;
+    const [r, e] = [app.replica, app.engine];
+    void app.status.lastSyncedAt;
+    if (!paged || !body || !r || !e || untrack(() => pages?.of) === body.content_id) return;
+    void ensurePages(r, e.api, body).then((got) => {
+      noPages = typeof got === 'string' ? got : null;
+      if (typeof got !== 'string') pages = { of: body.content_id, list: got };
+    });
+  });
 
   $effect(() => {
     if (d && !origin) origin = d.location;
@@ -159,6 +183,9 @@
     if (titleEl && (active === document.body || active?.closest('[data-pane]'))) titleEl.focus({ preventScroll: true });
   });
 
+  let text = $state.raw('');
+  let placements = $state.raw<Placement[]>([]);
+  let headings = $state.raw<Heading[]>([]);
   let renderedKey = '';
   let renderedIn: HTMLElement | null = null;
   $effect(() => {
@@ -177,6 +204,8 @@
       }
     }
     blocks = blocksOf(el);
+    text = el.textContent ?? '';
+    headings = headingsOf(el);
     untrack(() => (rendered += 1));
   });
 
@@ -186,15 +215,15 @@
     const r = row;
     const list = hls.value;
     if (!el || !r || rendered === 0) return;
-    const text = el.textContent ?? '';
-    const placements: Placement[] = [];
+    const found: Placement[] = [];
     const lost = new Set<string>();
     for (const h of list) {
       const span = resolveSpan(text, h, r.content_id);
-      if (span) placements.push({ id: h.id, ...span, color: h.color });
+      if (span) found.push({ id: h.id, ...span, color: h.color });
       else lost.add(h.id);
     }
-    paintMarks(el, placements);
+    paintMarks(el, found);
+    placements = found;
     unplaced = lost;
     void tick().then(measure);
   });
@@ -204,12 +233,13 @@
     const m = marginEl;
     if (!el || !m) return;
     const base = m.getBoundingClientRect().top;
-    articleHeight = el.getBoundingClientRect().bottom - base;
+    articleHeight = (surface() ?? el).getBoundingClientRect().bottom - base;
     placedTops = hls.value
       .filter((h) => !unplaced.has(h.id))
       .map((h) => {
-        const mark = el.querySelector(`mark[data-hid="${CSS.escape(h.id)}"]`);
-        return mark ? { highlight: h, top: Math.max(0, mark.getBoundingClientRect().top - base) } : null;
+        const start = placements.find((p) => p.id === h.id)?.start;
+        const top = start === undefined ? null : paged ? pagesView?.topOf(start) : markOf(h.id)?.getBoundingClientRect().top;
+        return top == null ? null : { highlight: h, top: Math.max(0, top - base) };
       })
       .filter((x): x is { highlight: Highlight; top: number } => !!x);
   }
@@ -219,13 +249,14 @@
   let blocks: Element[] = [];
   function noteLine() {
     const y = innerHeight / 3;
-    let [from, to] = [0, scrollY > 0 ? blocks.length : 0];
+    const parts = paged ? (pagesView?.landmarks() ?? []) : blocks;
+    let [from, to] = [0, scrollY > 0 ? parts.length : 0];
     while (from < to) {
       const mid = (from + to) >> 1;
-      if (blocks[mid]!.getBoundingClientRect().top <= y) from = mid + 1;
+      if (parts[mid]!.getBoundingClientRect().top <= y) from = mid + 1;
       else to = mid;
     }
-    const block = blocks[from - 1];
+    const block = parts[from - 1];
     if (!block) return void (line = null);
     const { top, bottom, height } = block.getBoundingClientRect();
     line = { block, part: Math.min(1, (y - top) / height), past: Math.max(0, y - bottom), y };
@@ -259,20 +290,72 @@
     return () => ro.disconnect();
   });
 
+  /** Where the words of the article are on screen. */
+  const surface = () => (paged ? pagesEl : bodyEl);
+  let pagesEl = $state<HTMLElement>();
+
+  /**
+   * Where a person is, noted as they scroll. When they leave, the page is gone before their place
+   * is saved, so nothing may be measured then.
+   */
+  let ended = false;
+  let onPage: number | null = null;
+  function notePlace() {
+    noteLine();
+    ended = scrollY >= document.documentElement.scrollHeight - innerHeight - 2;
+    onPage = paged && scrollY > 0 ? (pagesView?.offsetAt(innerHeight / 3) ?? null) : null;
+  }
+  /** The noted place as a position in the text, or null at the very top. */
+  function placeInText(): number | null {
+    if (paged) return onPage;
+    const span = line && renderedIn && blockAt(renderedIn, line.block)?.span;
+    return span ? Math.min(span.end - 1, Math.round(span.start + (span.end - span.start) * line!.part)) : null;
+  }
+  function hereInText(): number | null {
+    notePlace();
+    return placeInText();
+  }
+  /** Bring a position in the text to this height on the screen. */
+  function showInText(offset: number, y: number) {
+    const top = paged ? pagesView?.topOf(offset) : bodyEl && rangeAt(bodyEl, offset)?.getBoundingClientRect().top;
+    if (top != null) scrollBy({ top: top - y, behavior: 'instant' });
+  }
+
+  async function togglePages() {
+    if (d?.kind !== 'pdf' || scan) return;
+    const at = hereInText();
+    rememberAsPages(id, !asPages);
+    detour = null;
+    setBlock(null, 'mouse');
+    awaited = at;
+    asPages = !asPages;
+    await tick();
+    arrive();
+  }
+  /** Where to go once the pages, which may still have to come from the server, are there. */
+  let awaited: number | null = null;
+  function arrive() {
+    if (awaited === null || (paged && !pagesView)) return;
+    showInText(awaited, innerHeight / 3);
+    awaited = null;
+    measure();
+  }
+  $effect(() => {
+    if (pagesView) untrack(arrive);
+  });
+
   // Progress: remember the furthest point, restore it, and jump to a highlight when asked.
   let restored = false;
   $effect(() => {
     void rendered;
-    if (!rendered || restored || !d) return;
+    if (!rendered || restored || !d || (paged && !pagesView)) return;
     restored = true;
     void tick().then(() => {
-      const target = focusHighlight && bodyEl?.querySelector(`mark[data-hid="${CSS.escape(focusHighlight)}"]`);
-      if (target) {
-        target.scrollIntoView({ block: 'center' });
-        flash(focusHighlight!);
-      } else if (d!.progress > 0.02 && d!.progress < 0.97) {
-        const max = document.documentElement.scrollHeight - innerHeight;
-        scrollTo(0, d!.progress * max);
+      const { progress } = d!;
+      if (focusHighlight && placements.some((p) => p.id === focusHighlight)) void jump(focusHighlight, 'instant');
+      else if (progress > stepOf(d!) && progress < 0.97) {
+        if (byText) showInText(Math.floor(progress * text.length), innerHeight / 3);
+        else scrollTo(0, progress * (document.documentElement.scrollHeight - innerHeight));
       }
     });
   });
@@ -282,16 +365,24 @@
   $effect(() => {
     if (!focusHighlight || focusHighlight === sought) return;
     sought = focusHighlight;
-    untrack(() => jump(focusHighlight!));
+    untrack(() => void jump(focusHighlight!));
   });
 
+  /**
+   * In a book or a PDF, progress is where a person is in the text, whatever shows it, and also when
+   * they went back. In an article it is the furthest they scrolled.
+   */
+  const byText = $derived(!!d && d.kind !== 'article' && text.length > 0);
+  /** Progress that is worth saving: a fiftieth, or in something long about a minute of reading. */
+  const stepOf = (doc: Document) => Math.min(0.02, 200 / Math.max(1, doc.word_count));
   let furthest = 0;
-  let saved = 0;
+  let saved = -1;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   function onScroll() {
-    noteLine();
+    notePlace();
     const max = document.documentElement.scrollHeight - innerHeight;
-    if (max <= 0) return;
+    if (detour && Math.abs(scrollY - detour.landed) > 2 * innerHeight) detour = null;
+    if (max <= 0 || detour) return;
     const p = Math.min(1, Math.max(0, scrollY / max));
     if (p > furthest) furthest = p;
     clearTimeout(saveTimer);
@@ -299,9 +390,11 @@
     if (sel) readSelection();
   }
   function saveProgress() {
-    const rounded = Math.round(furthest * 100) / 100;
-    if (!d || !restored || rounded - Math.max(saved, d.progress) < 0.02 && rounded < 0.98) return;
-    if (rounded <= d.progress) return;
+    if (!d || !restored || detour || (byText && furthest === 0)) return;
+    const now = byText ? (ended ? 1 : (placeInText() ?? 0) / text.length) : furthest;
+    const rounded = Math.round(now * 1e5) / 1e5;
+    if (rounded === saved || rounded === d.progress || (!byText && rounded < d.progress)) return;
+    if (Math.abs(rounded - Math.max(saved, d.progress)) < stepOf(d) && rounded < 0.98) return;
     saved = rounded;
     const read = d.id;
     void change((m) => m.setProgress(read, rounded));
@@ -320,12 +413,12 @@
   let selTimer: ReturnType<typeof setTimeout> | undefined;
   function readSelection() {
     const s = getSelection();
-    if (!s || !bodyEl || s.rangeCount === 0 || s.isCollapsed) {
+    if (!s || !bodyEl || s.rangeCount === 0 || s.isCollapsed || (paged && !pagesView)) {
       sel = null;
       return;
     }
     const range = s.getRangeAt(0);
-    const span = spanOfRange(bodyEl, range);
+    const span = paged ? pagesView!.spanOf(range) : spanOfRange(bodyEl, range);
     sel = span ? { span, rect: range.getBoundingClientRect() } : null;
   }
   function onSelectionChange() {
@@ -337,10 +430,9 @@
   }
 
   async function createFrom({ span, rect: at }: { span: Span; rect: DOMRect }, color: HighlightColor, withNote = false) {
-    const el = bodyEl;
     const r = row;
-    if (!el || !r) return;
-    const { quote, anchor } = anchorFor(el.textContent ?? '', span, r.content_id);
+    if (!r) return;
+    const { quote, anchor } = anchorFor(text, span, r.content_id);
     let hid = '';
     if (!(await changeAndSay(async (m) => (hid = await m.createHighlight({ documentId: id, quote, anchor, color }))))) return;
     rememberInk(color);
@@ -349,11 +441,17 @@
     if (withNote) editing = { id: hid, rect: at, focusNote: true };
   }
 
-  const markOf = (hid: string) => bodyEl?.querySelector<HTMLElement>(`mark[data-hid="${CSS.escape(hid)}"]`) ?? null;
+  const marksOf = (hid: string) => Array.from(surface()?.querySelectorAll<HTMLElement>(`mark[data-hid="${CSS.escape(hid)}"]`) ?? []);
+  const markOf = (hid: string): HTMLElement | null => marksOf(hid)[0] ?? null;
+  async function markReady(hid: string): Promise<HTMLElement | null> {
+    const at = placements.find((p) => p.id === hid)?.start;
+    if (paged && at !== undefined) await pagesView?.ready(at);
+    return markOf(hid);
+  }
 
   /** Beside what was pressed, or else beside the first words of the highlight, once they are in sight. */
-  function openEditor(hid: string, pressed?: Element) {
-    const near = pressed ?? markOf(hid);
+  async function openEditor(hid: string, pressed?: Element) {
+    const near = pressed ?? (await markReady(hid));
     let rect = near?.getBoundingClientRect() ?? null;
     if (rect && (rect.bottom < 60 || rect.top > innerHeight - 60)) {
       near!.scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -370,15 +468,36 @@
   }
 
   function flash(hid: string) {
-    for (const m of bodyEl?.querySelectorAll<HTMLElement>(`mark[data-hid="${CSS.escape(hid)}"]`) ?? []) {
+    for (const m of marksOf(hid)) {
       m.dataset.flash = '';
       setTimeout(() => delete m.dataset.flash, 1300);
     }
   }
-  function jump(hid: string) {
-    const m = bodyEl?.querySelector(`mark[data-hid="${CSS.escape(hid)}"]`);
-    m?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  async function jump(hid: string, behavior: ScrollBehavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth') {
+    const m = await markReady(hid);
+    m?.scrollIntoView({ block: 'center', behavior });
     flash(hid);
+  }
+
+  /** A person followed a link to a note at the end, and may want to go back to where it was. */
+  let detour = $state.raw<{ link: HTMLElement; top: number; landed: number } | null>(null);
+  function comeBack() {
+    if (!detour) return;
+    const { link, top } = detour;
+    scrollBy({ top: link.getBoundingClientRect().top - top, behavior: 'instant' });
+    detour = null;
+    link.focus({ preventScroll: true });
+  }
+
+  /** Below the bar at the top. */
+  const TOP = 72;
+  let contents = $state.raw<{ from: DOMRect | null; here: number } | null>(null);
+  const openContents = (from: DOMRect | null) => {
+    if (headings.length) contents = { from, here: headingAt(headings, hereInText() ?? 0) };
+  };
+  function goTo(h: Heading) {
+    detour = null;
+    showInText(h.start, TOP);
   }
 
   function onBodyClick(e: MouseEvent) {
@@ -387,7 +506,11 @@
     if (link?.getAttribute('href')?.startsWith('#')) {
       e.preventDefault();
       const target = bodyEl?.querySelector(`[id="${CSS.escape(link.getAttribute('href')!.slice(1))}"]`);
-      target?.scrollIntoView({ block: 'start' });
+      if (!target) return;
+      if (detour && target.contains(detour.link)) return comeBack();
+      const from = detour ?? { link: link as HTMLElement, top: link.getBoundingClientRect().top };
+      scrollBy({ top: target.getBoundingClientRect().top - TOP, behavior: 'instant' });
+      detour = { ...from, landed: scrollY };
       return;
     }
     if (link) return;
@@ -430,12 +553,11 @@
     const color = lastInk();
     if (sel) return createFrom(sel, color, withNote);
     if (!focusedBlock || !bodyEl || !row) {
-      toast('Select some text first, or press ↓ to pick a paragraph.');
+      toast(paged ? 'Select some text on the page first.' : 'Select some text first, or press ↓ to pick a paragraph.');
       return;
     }
     const block = blockAt(bodyEl, focusedBlock);
     if (!block) return;
-    const text = bodyEl.textContent ?? '';
     const same = hls.value.find((h) => {
       const s = resolveSpan(text, h, row.content_id);
       return s && s.start === block.span.start && s.end === block.span.end;
@@ -517,6 +639,8 @@
       block: stepBlock,
       page,
       list: toggleList,
+      contents: () => openContents(null),
+      pages: () => void togglePages(),
       size: (by) => stepReading('size', by),
       width: (by) => stepReading('width', by),
     }),
@@ -560,7 +684,7 @@
 <svelte:window onscroll={onScroll} />
 <svelte:document onselectionchange={onSelectionChange} onpointerup={onPointerUp} />
 
-<div class={['reader', below && tucked && !sel && 'quiet']} bind:this={root}>
+<div class={['reader', paged && 'paged', below && tucked && !sel && !detour && 'quiet']} bind:this={root}>
   <p id="mark-hint" hidden>Highlight. Press Enter to edit.</p>
   <div class="meter" aria-hidden="true"><i style:width="{Math.round(progressNow * 100)}%"></i></div>
   <header class="top">
@@ -585,6 +709,12 @@
         {#if !margins && hls.value.length}
           <button type="button" class="btn quiet tool" aria-label={plural(hls.value.length, 'highlight')} aria-haspopup="dialog" title="Highlights" onclick={(e) => (sheet = e.currentTarget.getBoundingClientRect())}><Icon name="highlights" /><span class="count num">{hls.value.length}</span></button>
         {/if}
+      {/if}
+      {#if headings.length}
+        <button type="button" class="btn quiet tool" aria-label="Contents" aria-haspopup="dialog" title="Contents (C)" onclick={(e) => openContents(e.currentTarget.getBoundingClientRect())}><Icon name="contents" /></button>
+      {/if}
+      {#if d.kind === 'pdf' && !scan}
+        <button type="button" class="btn quiet tool" aria-label="Original pages" aria-pressed={asPages} title={`${asPages ? 'Show the text' : 'Show the original pages'} (O)`} onclick={togglePages}><Icon name="pages" /></button>
       {/if}
       <button type="button" class="btn quiet tool" aria-label="Appearance" aria-haspopup="dialog" title="Text size, line length and theme" onclick={(e) => (appearance = e.currentTarget.getBoundingClientRect())}><Icon name="text" /></button>
       {#if d.url}
@@ -611,6 +741,7 @@
             {#if feed.value}<a href={hrefFor({ name: 'feed', sub: feed.value.id })}>{nameOf(feed.value)}</a>{:else if site}<span>{site}</span>{/if}
             {#if d.published_at}<span title={fullDate(d.published_at)}>{ago(d.published_at)}</span>{/if}
             {#if d.word_count}<span>{readingTime(d.word_count)}</span>{/if}
+            {#if d.content_state !== 'none' && d.kind !== 'article'}<a href={`/api/v1/documents/${d.id}/file`} download>Download the {d.kind === 'pdf' ? 'PDF' : 'EPUB'}</a>{/if}
             <TagEditor quiet tags={d.tags} suggestions={docTags.value} label="Article tags" onchange={(tags) => change((m) => m.setDocumentTags(d.id, tags))} />
           </div>
         </header>
@@ -629,7 +760,15 @@
         {/if}
 
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div class="prose body" bind:this={bodyEl} onclick={onBodyClick} onkeydown={onBodyKey} onpointerover={onBodyOver}></div>
+        <div class="prose body" hidden={paged} bind:this={bodyEl} onclick={onBodyClick} onkeydown={onBodyKey} onpointerover={onBodyOver}></div>
+        {#if paged && pages && pages.of === row?.content_id}
+          {#key pages}
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+            <div bind:this={pagesEl} onclick={onBodyClick} onkeydown={onBodyKey}>
+              <Pages bind:this={pagesView} pages={pages.list} {text} {placements} onresize={measure} />
+            </div>
+          {/key}
+        {/if}
         <footer class="end">
           {#if d.location !== 'archive'}<button type="button" class="btn" onclick={() => relocate('archive')}><Icon name="archive" size={20} />Archive</button>{/if}
           {#if near?.next}<button type="button" class="btn next" onclick={() => step(1)}><span class="hint">Next</span><span class="t">{near.next.title}</span></button>{/if}
@@ -653,11 +792,13 @@
     {#if sel && !editing}
       <SelectionBar rect={sel.rect} last={lastInk()} onpick={(c) => createFrom(sel!, c)} onnote={() => createFrom(sel!, lastInk(), true)} ondismiss={() => (getSelection()?.removeAllRanges(), (sel = null))} />
     {/if}
+    {#if detour}<button type="button" class="btn back" onclick={comeBack}><Icon name="up" size={20} />Back to where you were</button>{/if}
     {#if d && below}
       <ReaderBar location={d.location} {near} highlights={hls.value.length} onmove={relocate} onstep={step} onsheet={(from) => (sheet = from)} />
     {/if}
   </div>
   {#if sheet}<MarginSheet highlights={hls.value} {unplaced} from={sheet} onjump={(h) => jump(h.id)} onedit={(h) => openEditor(h.id)} onclose={() => (sheet = null)} />{/if}
+  {#if contents}<Contents {headings} here={contents.here} from={contents.from} onpick={goTo} onclose={() => (contents = null)} />{/if}
   {#if appearance}<Appearance from={appearance} onclose={() => (appearance = null)} />{/if}
   {#if editingHighlight}
     {#key editingHighlight.id}<HighlightEditor
@@ -696,6 +837,7 @@
 
   .page { container: page / inline-size; padding: 0 var(--safe-r) 0 var(--edge-l); }
   .grid { --side: clamp(1.1rem, 4cqi, 4rem); display: grid; grid-template-columns: 1fr min(100cqi - 2 * var(--side), var(--measure) * var(--read-size)) 1fr; padding: clamp(1.2rem, 3.5cqi, 2.6rem) 0 4rem; }
+  .paged .grid { --side: clamp(0.4rem, 3cqi, 3rem); grid-template-columns: 1fr min(100cqi - 2 * var(--side), var(--measure) * var(--read-size) * 1.3) 1fr; }
   .column { grid-column: 2; min-width: 0; }
   .margin { padding: 0 1.2rem 0 1.8rem; }
   .title { display: grid; gap: 0.8rem; margin-bottom: 1.6rem; }
@@ -709,7 +851,8 @@
   .end { margin-top: 3rem; display: grid; gap: 0.6rem; justify-items: center; }
   .next { display: grid; justify-items: start; justify-content: start; gap: 0.1rem; width: 100%; padding: 0.8rem 1.1rem; text-align: left; }
   .next .t { font-weight: 650; line-height: 1.3; }
-  .margin[hidden] { display: none; }
+  .margin[hidden], .body[hidden] { display: none; }
+  .back { display: flex; margin: 0 auto 0.7rem; background: var(--raise); box-shadow: 0 6px 20px rgb(0 0 0 / 0.18); }
   .body :global([data-focused-block]:focus) { outline: none; }
 
   @media (min-width: 1500px) { .place span { display: inline; } }

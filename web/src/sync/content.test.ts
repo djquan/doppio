@@ -12,8 +12,13 @@ describe('wantedOffline', () => {
     const feedOld = doc({ location: 'feed', sort_at: 50 });
     const feedSeen = doc({ location: 'feed', seen: true, sort_at: 200 });
     const archived = doc({ location: 'archive' });
-    const book = doc({ kind: 'book', content_state: 'none', location: 'inbox' });
-    expect(wantedOffline([feedOld, archived, feedSeen, inbox, book, later, feedNew])).toEqual([later, inbox, feedNew, feedOld]);
+    const fromKindle = doc({ kind: 'book', content_state: 'none', location: 'inbox' });
+    expect(wantedOffline([feedOld, archived, feedSeen, inbox, fromKindle, later, feedNew])).toEqual([later, inbox, feedNew, feedOld]);
+  });
+  it('takes books and PDFs as it takes articles', () => {
+    const book = doc({ kind: 'book', source: 'file', url: null, location: 'later' });
+    const pdf = doc({ kind: 'pdf', location: 'inbox' });
+    expect(wantedOffline([pdf, book])).toEqual([book, pdf]);
   });
 });
 

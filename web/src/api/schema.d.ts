@@ -79,6 +79,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/documents/{id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The PDF or EPUB as it was saved. Only documents that were read from one have it. */
+        get: operations["getFile"];
+        /**
+         * Saves a PDF or an EPUB, at most 100 MB. The body is the file itself. It is read before the
+         *     answer comes, which can take a minute for a very long book. Sending a file that is already
+         *     saved returns the existing document, with its own id.
+         */
+        put: operations["saveFile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/documents/{id}/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The pages of a PDF as they were printed, and where each line of the text is on them. The
+         *     `ETag` is the content id, and `If-None-Match` gets a 304.
+         */
+        get: operations["getDocumentPages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/documents/{id}/refetch": {
         parameters: {
             query?: never;
@@ -149,7 +191,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * An article image through the proxy. Only addresses this server signed are served, and only
+         * An article image through the proxy, or a picture out of a file that the person has. Only
+         *     addresses this server signed are served, and only
          *     raster images (JPEG, PNG, GIF, WebP, AVIF), whatever the site says they are.
          */
         get: operations["getImage"];
@@ -671,14 +714,24 @@ export interface components {
             html: string;
         };
         /** @enum {string} */
-        DocumentKind: "article" | "book";
+        DocumentKind: "article" | "book" | "pdf";
         DocumentPage: {
             documents: components["schemas"]["Document"][];
             /** @description Pass as `before` for the next page. */
             next?: string | null;
         };
+        DocumentPages: {
+            /**
+             * Format: int64
+             * @description The body that the lines count into.
+             */
+            content_id: number;
+            /** Format: uuid */
+            document_id: string;
+            pages: components["schemas"]["FilePage"][];
+        };
         /** @enum {string} */
-        DocumentSource: "feed" | "saved" | "kindle" | "newsletter";
+        DocumentSource: "feed" | "saved" | "kindle" | "file" | "newsletter";
         ErrorBody: {
             error: components["schemas"]["ErrorDetail"];
         };
@@ -691,6 +744,18 @@ export interface components {
         FeedCandidate: {
             feed_url: string;
             title: string;
+        };
+        FilePage: {
+            /** Format: double */
+            height: number;
+            /** @description A path on this server. */
+            image_url: string;
+            lines: components["schemas"]["PageLine"][];
+            /**
+             * Format: double
+             * @description In points. Only the shape matters.
+             */
+            width: number;
         };
         Highlight: {
             anchor?: components["schemas"]["Anchor"] | null;
@@ -765,6 +830,23 @@ export interface components {
             already_followed: number;
             /** @description Entries whose address is not a usable URL. */
             rejected: string[];
+        };
+        /**
+         * @description Where a line of the canonical text is on its page. The place is from 0 to 1, as a part of the
+         *     page's width and height.
+         */
+        PageLine: {
+            end: number;
+            /** Format: double */
+            height: number;
+            /** @description In UTF-16 units of the canonical text, like an anchor. */
+            start: number;
+            /** Format: double */
+            width: number;
+            /** Format: double */
+            x: number;
+            /** Format: double */
+            y: number;
         };
         /** @description Absent fields stay as they are. */
         PatchDocumentRequest: {
@@ -1336,6 +1418,213 @@ export interface operations {
                 };
             };
             /** @description No such row, or it belongs to someone else */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    getFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The document id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such row, or it belongs to someone else */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    saveFile: {
+        parameters: {
+            query: {
+                /** @description What the file is called. It stands in for a title that the file does not have. */
+                name?: string;
+                /** @description Defaults to `inbox`. */
+                location?: components["schemas"]["Location"];
+                /** @description When the person saved it. */
+                at: number;
+            };
+            header?: never;
+            path: {
+                /** @description A UUIDv7 made by the client */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description The file */
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Already saved. The id may differ from the one asked for. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Document"];
+                };
+            };
+            /** @description Saved */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Document"];
+                };
+            };
+            /** @description The body or a parameter is malformed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not allowed: the action needs the admin, or a cookie request came from another site */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such row, or it belongs to someone else */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The body is too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    getDocumentPages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The document id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    /** @description The content id, quoted */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentPages"];
+                };
+            };
+            /** @description The client's copy is current */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such document, or it has no pages */
             404: {
                 headers: {
                     [name: string]: unknown;

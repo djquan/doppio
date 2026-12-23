@@ -2,6 +2,7 @@
 //! is due when its time has passed, and a page is waiting while its row is there.
 
 mod backups;
+mod files;
 mod images;
 mod limiter;
 mod mailboxes;
@@ -19,6 +20,7 @@ use tokio::sync::Notify;
 use tokio::task::{JoinHandle, JoinSet};
 use uuid::Uuid;
 
+pub use files::FileFailure;
 pub use images::{Image, ImageCache, ImageError};
 use limiter::Limiter;
 pub use polls::{describe, describe_status};
@@ -29,6 +31,7 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::extract::{Extractor, SignedImages};
 use crate::fetch::{AddressPolicy, FetchLimits, Fetcher};
+use crate::files::FileShelf;
 use crate::mail::{MailClient, MailLimits, Passwords};
 use crate::parser::Parser;
 use crate::store::{self, Store};
@@ -47,6 +50,8 @@ pub struct Tuning {
     pub mail_interval: Duration,
     /// Everything about one check. What it stored by then stays.
     pub mail_timeout: Duration,
+    /// Everything about one page, which may turn out to be a long PDF.
+    pub page_timeout: Duration,
     /// How long after each failure a page is tried again. Three retries, then it has failed.
     pub page_retries: [Duration; 3],
     pub concurrency: usize,
@@ -69,6 +74,7 @@ impl Default for Tuning {
             poll_timeout: Duration::from_secs(60),
             mail_interval: Duration::from_secs(10 * 60),
             mail_timeout: Duration::from_secs(5 * 60),
+            page_timeout: Duration::from_secs(180),
             page_retries: [hours(1), hours(3), hours(8)],
             concurrency: 8,
             per_host: 2,
@@ -154,6 +160,7 @@ struct Inner {
     interactive: Limiter,
     tuning: Tuning,
     images: ImageCache,
+    files: FileShelf,
     retention_days: u32,
     wake: Notify,
     stop: Notify,
@@ -165,6 +172,7 @@ struct Inner {
     backup_dir: PathBuf,
     /// When a backup was last tried, so that one that fails is not tried without a pause.
     last_backup: Mutex<Option<Millis>>,
+    last_file_backup: Mutex<Option<Millis>>,
 }
 
 #[derive(Clone)]
@@ -192,6 +200,10 @@ impl Work {
             fetcher.clone(),
         )
         .await?;
+        let files = FileShelf::open(
+            config.data_dir.join("files"),
+            config.backup_dir.join("files"),
+        )?;
         let work = Self(Arc::new(Inner {
             store,
             clock: runtime.clock,
@@ -204,6 +216,7 @@ impl Work {
             interactive,
             tuning,
             images,
+            files,
             retention_days: config.feed_retention_days,
             wake: Notify::new(),
             stop: Notify::new(),
@@ -214,6 +227,7 @@ impl Work {
             last_retention: Mutex::new(None),
             backup_dir: config.backup_dir.clone(),
             last_backup: Mutex::new(None),
+            last_file_backup: Mutex::new(None),
         }));
         if let Err(err) = work.sweep_passwords().await {
             tracing::error!(%err, "looking for old mailbox passwords failed");
@@ -368,6 +382,7 @@ impl Work {
     /// moving the clock.
     pub async fn settle(&self) {
         self.back_up_if_due().await;
+        self.back_up_files_if_due().await;
         if self.retention_due() {
             self.run_retention().await;
         }
@@ -392,6 +407,7 @@ impl Work {
                 break;
             }
             self.back_up_if_due().await;
+            self.back_up_files_if_due().await;
             if self.retention_due() {
                 self.run_retention().await;
             }

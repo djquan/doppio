@@ -5,6 +5,7 @@ pub mod validate;
 
 mod accounts;
 pub(crate) mod documents;
+mod files;
 mod highlights;
 mod images;
 mod mailbox;
@@ -26,6 +27,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .merge(tokens::routes())
         .merge(sync::routes())
         .merge(documents::routes())
+        .merge(files::routes())
         .merge(highlights::routes())
         .merge(subscriptions::routes())
         .merge(mailbox::routes())

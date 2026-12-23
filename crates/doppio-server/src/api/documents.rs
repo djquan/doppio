@@ -312,7 +312,7 @@ async fn get_document_content(
     Ok(([(ETAG, etag), (CACHE_CONTROL, revalidate)], Json(body)).into_response())
 }
 
-fn etag_matches(header: &HeaderValue, content_id: i64) -> bool {
+pub(super) fn etag_matches(header: &HeaderValue, content_id: i64) -> bool {
     let ours = content_id.to_string();
     header.to_str().is_ok_and(|value| {
         value.split(',').any(|tag| {

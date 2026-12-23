@@ -7,7 +7,7 @@ import type { Refusal, Saved, SaveRequest } from './messages.ts';
 
 const TITLE_MAX = 500;
 /** Sending a long page over a slow line takes a while. Chrome ends a worker that waits 30 s. */
-const LONG = { quiet: 28_000, visiting: 28_000 };
+const LONG = { quiet: 28_000, visiting: 28_000, sending: 28_000 };
 
 const WHY: Partial<Record<ApiFailure['status'], Refusal['why']>> = { network: 'unreachable', 401: 'signed-out', 403: 'read-only', 404: 'gone' };
 

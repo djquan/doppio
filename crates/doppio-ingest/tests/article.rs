@@ -882,16 +882,21 @@ fn a_five_megabyte_pathological_document_is_processed_in_linear_time() {
         "a&".repeat(five / 2),
         "<".repeat(five / 4),
     ];
-    for html in shapes {
-        let started = std::time::Instant::now();
-        let body = clean(&html);
-        assert_eq!(body.text, text_content(&body.html));
-        assert!(
-            started.elapsed().as_secs() < 60,
-            "took {:?}",
-            started.elapsed()
-        );
-    }
+    std::thread::scope(|threads| {
+        for html in &shapes {
+            threads.spawn(move || {
+                let started = std::time::Instant::now();
+                let body = clean(html);
+                assert_eq!(body.text, text_content(&body.html));
+                assert!(
+                    started.elapsed().as_secs() < 60,
+                    "{:?} took {:?}",
+                    &html[..20],
+                    started.elapsed()
+                );
+            });
+        }
+    });
 }
 
 #[test]

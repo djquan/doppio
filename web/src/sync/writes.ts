@@ -32,26 +32,21 @@ async function inTx<T>(db: Db, work: (tx: Tx) => Promise<T>): Promise<T> {
   }
 }
 
+/** Asks for all rows at once: a first download has thousands, and waiting for each takes most of its time. */
 async function loadRows(tx: Tx, keys: Iterable<Key>): Promise<Rows> {
-  const rows: Rows = { documents: new Map(), highlights: new Map(), subscriptions: new Map() };
-  const seen = new Set<string>();
-  for (const k of keys) {
-    const tag = `${k.kind}:${k.id}`;
-    if (seen.has(tag)) continue;
-    seen.add(tag);
-    if (k.kind === 'document') {
-      const d = await tx.objectStore('documents').get(k.id);
-      if (d) rows.documents.set(d.id, d);
-      for (const h of await tx.objectStore('highlights').index('by-document').getAll(k.id)) rows.highlights.set(h.id, h);
-    } else if (k.kind === 'highlight') {
-      const h = await tx.objectStore('highlights').get(k.id);
-      if (h) rows.highlights.set(h.id, h);
-    } else {
-      const s = await tx.objectStore('subscriptions').get(k.id);
-      if (s) rows.subscriptions.set(s.id, s);
-    }
-  }
-  return rows;
+  const ids: Record<Key['kind'], Set<string>> = { document: new Set(), highlight: new Set(), subscription: new Set() };
+  for (const k of keys) ids[k.kind].add(k.id);
+  const documents = tx.objectStore('documents');
+  const highlights = tx.objectStore('highlights');
+  const subscriptions = tx.objectStore('subscriptions');
+  const [ds, of, hs, ss] = await Promise.all([
+    Promise.all([...ids.document].map((id) => documents.get(id))),
+    Promise.all([...ids.document].map((id) => highlights.index('by-document').getAll(id))),
+    Promise.all([...ids.highlight].map((id) => highlights.get(id))),
+    Promise.all([...ids.subscription].map((id) => subscriptions.get(id))),
+  ]);
+  const byId = <T extends { id: string }>(rows: (T | undefined)[]) => new Map(rows.flatMap((row) => (row ? [[row.id, row] as const] : [])));
+  return { documents: byId(ds), highlights: byId([...of.flat(), ...hs]), subscriptions: byId(ss) };
 }
 
 /** Write what differs between two working sets. A document that vanished takes its highlights and body along. */
@@ -67,18 +62,10 @@ async function persist(tx: Tx, before: Rows, after: Rows): Promise<Set<Scope>> {
       put(v: T): Promise<unknown>;
       delete(id: string): Promise<unknown>;
     };
-    for (const [id, row] of a) {
-      if (b.get(id) !== row) {
-        await os.put(row);
-        scopes.add(scope);
-      }
-    }
-    for (const id of b.keys()) {
-      if (!a.has(id)) {
-        await os.delete(id);
-        scopes.add(scope);
-      }
-    }
+    const changed = [...a].filter(([id, row]) => b.get(id) !== row);
+    const gone = [...b.keys()].filter((id) => !a.has(id));
+    if (changed.length || gone.length) scopes.add(scope);
+    await Promise.all([...changed.map(([, row]) => os.put(row)), ...gone.map((id) => os.delete(id))]);
   };
   await sync('documents', before.documents, after.documents, 'documents');
   await sync('highlights', before.highlights, after.highlights, 'highlights');

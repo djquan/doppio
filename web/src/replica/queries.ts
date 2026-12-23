@@ -3,13 +3,7 @@ import { replacementOf, type Db } from './db.ts';
 
 export async function listByLocation(db: Db, location: Location): Promise<Document[]> {
   const range = IDBKeyRange.bound([location, 0], [location, Number.MAX_SAFE_INTEGER]);
-  const out: Document[] = [];
-  let cur = await db.transaction('documents').store.index('by-location').openCursor(range, 'prev');
-  while (cur) {
-    out.push(cur.value);
-    cur = await cur.continue();
-  }
-  return out;
+  return (await db.getAllFromIndex('documents', 'by-location', range)).reverse();
 }
 
 /** The document with this id, or the one that replaced it when a save found it already there. */
@@ -37,18 +31,14 @@ export interface Counts {
 /** Unseen documents per place, counted from the replica. */
 export async function unseenCounts(db: Db): Promise<Counts> {
   const counts: Counts = { inbox: 0, later: 0, feed: 0, bySubscription: {} };
-  let cur = await db.transaction('documents').store.openCursor();
-  while (cur) {
-    const d = cur.value;
-    if (!d.seen && d.kind !== 'book') {
-      if (d.location === 'inbox') counts.inbox++;
-      else if (d.location === 'later') counts.later++;
-      else if (d.location === 'feed') {
-        counts.feed++;
-        if (d.subscription_id) counts.bySubscription[d.subscription_id] = (counts.bySubscription[d.subscription_id] ?? 0) + 1;
-      }
+  for (const d of await db.getAll('documents')) {
+    if (d.seen || d.kind === 'book') continue;
+    if (d.location === 'inbox') counts.inbox++;
+    else if (d.location === 'later') counts.later++;
+    else if (d.location === 'feed') {
+      counts.feed++;
+      if (d.subscription_id) counts.bySubscription[d.subscription_id] = (counts.bySubscription[d.subscription_id] ?? 0) + 1;
     }
-    cur = await cur.continue();
   }
   return counts;
 }

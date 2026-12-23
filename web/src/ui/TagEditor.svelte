@@ -11,9 +11,10 @@
     onchange: (tags: string[]) => Promise<string>;
     /** Show a button first, and the field once it is asked for. */
     quiet?: boolean;
+    /** Was the field asked for? */
+    asked?: boolean;
   }
-  let { tags, suggestions = [], label, onchange, quiet = false }: Props = $props();
-  let asked = $state(false);
+  let { tags, suggestions = [], label, onchange, quiet = false, asked = $bindable(false) }: Props = $props();
   const field = $derived(!quiet || asked);
   const focus: Attachment<HTMLElement> = (el) => void (asked && el.focus());
   let draft = $state('');

@@ -3,7 +3,7 @@
   import { fromStore } from 'svelte/store';
   import type { Document, FilePage, Highlight, HighlightColor, Location, Subscription } from '../api/types.ts';
   import { layout } from '../app/layout.svelte.ts';
-  import { live } from '../app/live.svelte.ts';
+  import { live, type Live } from '../app/live.svelte.ts';
   import { offer } from '../app/keyctx.ts';
   import { lastInk, reading, readsAsPages, rememberAsPages, rememberInk, setReading, stepReading } from '../app/prefs.ts';
   import { patientFetch } from '../app/identity.ts';
@@ -12,6 +12,7 @@
   import { toast } from '../app/toasts.ts';
   import { nameOf } from '../lib/feeds.ts';
   import { ago, fullDate, plural, readingTime, siteOf } from '../lib/format.ts';
+  import type { ContentRow } from '../replica/db.ts';
   import { allDocumentTags, allTags, findDocument, highlightsOf } from '../replica/queries.ts';
   import { settle } from '../api/client.ts';
   import { ensureContent, ensurePages } from '../sync/content.ts';
@@ -46,10 +47,19 @@
 
   const doc = live(() => id, (r, i) => findDocument(r.db, i), undefined as Document | undefined);
   const hls = live(() => id, (r, i) => highlightsOf(r.db, i), [] as Highlight[]);
-  const content = live(() => id, (r, i) => r.db.get('content', i), undefined);
+  /** The text of a book is long and does not change, so it is read again only once the article has another one. */
+  const content: Live<ContentRow | undefined> = live(
+    () => id,
+    async (r, i) => {
+      const have = untrack(() => content.value);
+      return have && have.content_id === (await findDocument(r.db, i))?.content_id ? have : r.db.get('content', i);
+    },
+    undefined,
+  );
   const feed = live(() => doc.value?.subscription_id, async (r, s) => (s ? r.db.get('subscriptions', s) : undefined), undefined as Subscription | undefined);
-  const docTags = live(() => 0, (r) => allDocumentTags(r.db), [] as string[]);
-  const hlTags = live(() => 0, (r) => allTags(r.db), [] as string[]);
+  let tagging = $state(false);
+  const docTags = live(() => tagging, async (r, on) => (on ? allDocumentTags(r.db) : []), [] as string[]);
+  const hlTags = live(() => !!editing, async (r, on) => (on ? allTags(r.db) : []), [] as string[]);
 
   // svelte-ignore state_referenced_locally
   queue?.open(id);
@@ -760,7 +770,7 @@
             {#if d.published_at}<span title={fullDate(d.published_at)}>{ago(d.published_at)}</span>{/if}
             {#if d.word_count}<span>{readingTime(d.word_count)}</span>{/if}
             {#if d.content_state !== 'none' && d.kind !== 'article'}<a href={`/api/v1/documents/${d.id}/file`} download>Download the {d.kind === 'pdf' ? 'PDF' : 'EPUB'}</a>{/if}
-            <TagEditor quiet tags={d.tags} suggestions={docTags.value} label="Article tags" onchange={(tags) => change((m) => m.setDocumentTags(d.id, tags))} />
+            <TagEditor quiet bind:asked={tagging} tags={d.tags} suggestions={docTags.value} label="Article tags" onchange={(tags) => change((m) => m.setDocumentTags(d.id, tags))} />
           </div>
         </header>
 

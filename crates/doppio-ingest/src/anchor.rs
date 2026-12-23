@@ -53,13 +53,42 @@ pub fn locate(text: &str, quote: &str, prefix: &str, suffix: &str) -> Option<Spa
     {
         return Some(span_of_bytes(text, start, end));
     }
-    let found = locate_normalized(text, quote, prefix, suffix);
-    match exact {
-        Some((start, end, score)) if found.is_none_or(|(_, better)| better <= score) => {
-            Some(span_of_bytes(text, start, end))
-        }
-        _ => found.map(|(span, _)| span),
+    if text.len() >= u32::MAX as usize {
+        return exact.map(|(start, end, _)| span_of_bytes(text, start, end));
     }
+
+    let hay = normalize(text);
+    let (prefix, suffix) = (normalize(prefix).text, normalize(suffix).text);
+    let needle = normalize(quote).text;
+    let needle = needle.trim();
+    let found = if needle.is_empty() {
+        None
+    } else {
+        best_match(&hay.text, needle, &prefix, &suffix)
+    };
+    // Both places are scored in the normalized text, or a difference that does not count would
+    // speak for one of them.
+    if let Some((start, end, _)) = exact {
+        let (from, to) = (hay.offset_at(start), hay.offset_at(end));
+        let score = score(&hay.text, from, to, &prefix, &suffix);
+        if found.is_none_or(|(_, _, better)| better <= score) {
+            return Some(span_of_bytes(text, start, end));
+        }
+    }
+    let (start, end, _) = found?;
+    let first = hay
+        .chars
+        .binary_search_by_key(&(start as u32), |c| c.0)
+        .ok()?;
+    let last = hay
+        .chars
+        .partition_point(|c| (c.0 as usize) < end)
+        .checked_sub(1)?;
+    Some(span_of_bytes(
+        text,
+        hay.chars[first].1 as usize,
+        hay.chars[last].2 as usize,
+    ))
 }
 
 fn span_of_bytes(text: &str, start: usize, end: usize) -> Span {
@@ -126,13 +155,26 @@ struct Normalized {
     chars: Vec<(u32, u32, u32)>,
 }
 
+impl Normalized {
+    /// Where the first char that starts at or after the byte `original` of the text went.
+    fn offset_at(&self, original: usize) -> usize {
+        let i = self.chars.partition_point(|c| (c.1 as usize) < original);
+        self.chars.get(i).map_or(self.text.len(), |c| c.0 as usize)
+    }
+}
+
+/// What a browser's `\s` takes for whitespace too. A quote that it collapsed has a space there.
+fn is_space(ch: char) -> bool {
+    ch.is_whitespace() || ch == '\u{feff}'
+}
+
 fn normalize(text: &str) -> Normalized {
     let mut out = String::with_capacity(text.len());
     let mut chars: Vec<(u32, u32, u32)> = Vec::new();
     let mut in_space = false;
     for (byte, ch) in text.char_indices() {
         let end = (byte + ch.len_utf8()) as u32;
-        if ch.is_whitespace() {
+        if is_space(ch) {
             if in_space {
                 if let Some(last) = chars.last_mut() {
                     last.2 = end;
@@ -149,38 +191,6 @@ fn normalize(text: &str) -> Normalized {
         }
     }
     Normalized { text: out, chars }
-}
-
-fn locate_normalized(text: &str, quote: &str, prefix: &str, suffix: &str) -> Option<(Span, usize)> {
-    if text.len() >= u32::MAX as usize {
-        return None;
-    }
-    let needle = normalize(quote).text;
-    let needle = needle.trim();
-    if needle.is_empty() {
-        return None;
-    }
-    let hay = normalize(text);
-    let (start, end, score) = best_match(
-        &hay.text,
-        needle,
-        &normalize(prefix).text,
-        &normalize(suffix).text,
-    )?;
-    let first = hay
-        .chars
-        .binary_search_by_key(&(start as u32), |c| c.0)
-        .ok()?;
-    let last = hay
-        .chars
-        .partition_point(|c| (c.0 as usize) < end)
-        .checked_sub(1)?;
-    let span = span_of_bytes(
-        text,
-        hay.chars[first].1 as usize,
-        hay.chars[last].2 as usize,
-    );
-    Some((span, score))
 }
 
 /// Up to 32 code units on each side of `span`, never splitting a surrogate pair.

@@ -141,6 +141,23 @@ fn the_words_around_it_beat_an_exact_match_elsewhere() {
 }
 
 #[test]
+fn an_exact_match_wins_when_the_words_around_both_fit_alike() {
+    let text = "Well, it\u{2019}s so.\nit's here";
+    let found = locate(text, "it's", "old ", "").unwrap();
+    assert_eq!(slice(text, found), Some("it's"));
+    let text = "the\nkettle one.\nthe kettle two";
+    let found = locate(text, "the kettle", "gone. ", "").unwrap();
+    assert_eq!(slice(text, found), Some("the kettle"));
+}
+
+#[test]
+fn a_mark_that_nobody_sees_counts_as_whitespace_as_in_a_browser() {
+    let text = "First\u{feff}word of it";
+    let found = locate(text, "First word", "", " of it").unwrap();
+    assert_eq!(slice(text, found), Some("First\u{feff}word"));
+}
+
+#[test]
 fn whitespace_runs_in_the_quote_match_single_spaces_in_the_text() {
     let text = "hello big world";
     let found = locate(text, "hello \n\n big   world", "", "").unwrap();

@@ -560,7 +560,7 @@ fn looks_like_placeholder(src: &str) -> bool {
 fn lazy_source(img: &NodeRef<'_>) -> Option<String> {
     LAZY_ATTRS
         .iter()
-        .find_map(|a| usable(img.attr(a).as_deref()).map(|v| first_url(&v)))
+        .find_map(|a| usable(img.attr(a).as_deref()).map(|v| address_or_candidate(&v)))
         .or_else(|| {
             LAZY_SRCSETS
                 .iter()
@@ -568,8 +568,19 @@ fn lazy_source(img: &NodeRef<'_>) -> Option<String> {
         })
 }
 
-fn first_url(value: &str) -> String {
-    best_candidate(value).unwrap_or_else(|| value.trim().to_string())
+/// Some sites put a list of candidates where one address belongs. An address may have spaces, so
+/// only a size such as `800w` or `2x` tells the two apart.
+fn address_or_candidate(value: &str) -> String {
+    let is_size = |word: &str| {
+        word.trim_end_matches(',')
+            .strip_suffix(['w', 'x'])
+            .is_some_and(|number| number.parse::<f64>().is_ok())
+    };
+    let candidate = value.split_whitespace().skip(1).any(is_size);
+    candidate
+        .then(|| best_candidate(value))
+        .flatten()
+        .unwrap_or_else(|| value.to_owned())
 }
 
 /// The candidate of an `srcset` closest to what a reading column shows.

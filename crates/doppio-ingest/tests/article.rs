@@ -500,6 +500,25 @@ fn other_lazy_load_attributes_are_understood() {
 }
 
 #[test]
+fn a_lazy_address_may_have_spaces_and_may_be_a_list_of_candidates() {
+    for (value, expected) in [
+        ("/img/my photo.jpg", "https://site.test/img/my%20photo.jpg"),
+        (
+            "/w_800,h_600/a b.jpg",
+            "https://site.test/w_800,h_600/a%20b.jpg",
+        ),
+        (
+            "/small.jpg 400w, /large.jpg 900w",
+            "https://site.test/large.jpg",
+        ),
+        ("/one.jpg 1x, /two.jpg", "https://site.test/one.jpg"),
+    ] {
+        let (_, seen) = images_of(&format!(r#"<img src="" data-src="{value}">"#));
+        assert_eq!(seen, [expected], "{value}");
+    }
+}
+
+#[test]
 fn an_image_with_only_a_srcset_gets_a_real_src() {
     let (body, seen) =
         images_of(r#"<img srcset="/a-400.jpg 400w, /a-900.jpg 900w, /a-2400.jpg 2400w">"#);

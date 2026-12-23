@@ -436,6 +436,23 @@ test('a highlight that is not saved says so, and trying again makes one', async 
   void page;
 });
 
+test('with a read-only token it says what is wrong, and nothing is lost when that is mended', async ({ ext, doppio, site, line, dan }) => {
+  const { page, on } = await reading(ext, `${site.url}/kettles`);
+  const { secret } = await authed(doppio.url, dan).post('/tokens', { name: 'assistant', read_only: true });
+  const options = await ext.context.newPage();
+  await options.goto(ext.options);
+  const use = (token: string) => options.evaluate((connection) => (globalThis as any).chrome.storage.local.set({ connection }), { server: line.url, token, username: 'dan' });
+  await use(secret);
+  await page.bringToFront();
+  await on.select('made of glass');
+  await on.press('button', 'Highlight green');
+  await expect.poll(on.says).toContain('The highlight is not saved. The extension has a read-only token. Connect it with one that has full access');
+  expect(await highlights(doppio.url, dan)).toEqual([]);
+  await use(dan.token);
+  await on.press('button', 'Try again');
+  await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => h.quote)).toEqual(['made of glass']);
+});
+
 test('a note that could not be stored is still in the editor, and the browser asks before it is lost', async ({ ext, doppio, site, line, dan }) => {
   const { page, on } = await reading(ext, `${site.url}/kettles`);
   await on.select('made of glass');

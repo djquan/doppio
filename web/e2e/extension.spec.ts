@@ -183,6 +183,28 @@ test('it does not connect with a wrong token or address, and can be disconnected
   await expect(page.getByLabel('API token')).toBeVisible();
 });
 
+test('a read-only token is refused when connecting, and one that got in says what to do', async ({ ext, doppio, site, dan }) => {
+  const api = authed(doppio.url, dan);
+  const { secret } = await api.post('/tokens', { name: 'assistant', read_only: true });
+  const options = await connect(ext, doppio.url, secret);
+  await expect(options.getByRole('alert')).toContainText('This token is read-only. The extension needs one with full access');
+  expect(await options.evaluate(() => (globalThis as any).chrome.storage.local.get('connection'))).toEqual({});
+  await connected(ext, doppio.url, dan);
+  expect(await api.get('/tokens'), 'the check took no token away').toHaveLength(2);
+
+  // Version 1.0.0 took any token.
+  await options.reload();
+  await expect(options.getByRole('heading', { name: 'Connected as dan' })).toBeVisible();
+  await options.evaluate((connection) => (globalThis as any).chrome.storage.local.set({ connection }), { server: doppio.url, token: secret, username: 'dan' });
+  const page = await ext.context.newPage();
+  await page.goto(`${site.url}/story`);
+  const popup = await ext.pressOn(page);
+  await expect.poll(popup.text).toContain('The extension has a read-only token');
+  await options.reload();
+  await expect(options.getByRole('alert')).toContainText('This token is read-only.');
+  await expect(options.getByLabel('API token')).toBeVisible();
+});
+
 test('closing the popup at once does not lose the page, and a failure then shows on the button', async ({ ext, doppio, site, dan }) => {
   await connected(ext, doppio.url, dan);
   const page = await ext.context.newPage();

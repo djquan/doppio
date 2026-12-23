@@ -1,5 +1,6 @@
 import { createApi, settle, USER, withTimeout, type Api, type Patience, type Result } from '../src/api/client.ts';
 import type { User } from '../src/api/types.ts';
+import { uuidv7 } from '../src/lib/uuid.ts';
 
 /** The Doppio this browser saves to, and the token that says whose library it is. */
 export interface Connection {
@@ -49,7 +50,14 @@ export const mayReach = (server: string) => chrome.permissions.request({ origins
 /** Chrome keeps a permission that an administrator made permanent. */
 const forget = (server: string) => chrome.permissions.remove({ origins: [`${server}/*`] }).catch(() => false);
 
-export const check = (to: Pick<Connection, 'server' | 'token'>): Promise<Result<User>> => settle<User>(apiOf(to).GET('/api/v1/me'), USER);
+/** Whose token this is. Fails with a 403 when it is read-only. */
+export async function check(to: Pick<Connection, 'server' | 'token'>): Promise<Result<User>> {
+  const who = await settle<User>(apiOf(to).GET('/api/v1/me'), USER);
+  if (!who.ok) return who;
+  // Doppio does not say what a token may do. It refuses every write of a read-only one, and to any other it says that there is no token with this id.
+  const write = await settle<undefined>(apiOf(to).DELETE('/api/v1/tokens/{id}', { params: { path: { id: uuidv7() } } }), 'nothing');
+  return write.ok || write.failure.status === 404 ? who : write;
+}
 
 export async function connect(server: string, token: string): Promise<Result<User>> {
   const who = await check({ server, token });

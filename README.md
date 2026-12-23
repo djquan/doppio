@@ -41,6 +41,8 @@ One press of the button, or Alt+Shift+D, saves the page as you see it to your in
 
 Once a page is saved, select text on it to highlight it. A small bar offers the four colors, a note, and a way to stop. Click a highlight to change its color, write a note, delete it or open it in Doppio. Highlights you made before are painted when you press the button again. Alt+Shift+H highlights the selection at once, and saves the page first if you have not. Highlighting goes on until you leave the page. If Doppio cannot be reached, the words are underlined with a wave, and the browser asks before you leave the page with something that is not saved. They are kept in the page only, so do not close it before you tried again.
 
+The extension needs a token with full access. A read-only one is refused when you connect.
+
 ## AI assistants
 
 An assistant that speaks MCP over HTTP can use your library at `/mcp`. It must run on a device that can open your Doppio, such as Claude Code or Codex on your laptop. The connectors of claude.ai call from outside and cannot reach a private server.

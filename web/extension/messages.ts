@@ -6,7 +6,7 @@ import type { Document, Highlight, HighlightColor } from '../src/api/types.ts';
  */
 export interface Refusal {
   ok: false;
-  why: 'not-connected' | 'not-a-page' | 'too-early' | 'signed-out' | 'unreachable' | 'no-page' | 'cut-off' | 'gone' | 'refused';
+  why: 'not-connected' | 'not-a-page' | 'too-early' | 'signed-out' | 'read-only' | 'unreachable' | 'no-page' | 'cut-off' | 'gone' | 'refused';
   message: string;
 }
 export type Answer<T> = ({ ok: true } & T) | Refusal;

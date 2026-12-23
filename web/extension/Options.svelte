@@ -4,6 +4,8 @@
   import { check, connect, connection, disconnect, isOpen, mayReach, serverFrom, type Connection } from './connection.ts';
   import { tell } from './messages.ts';
 
+  const READ_ONLY = 'This token is read-only. The extension needs one with full access to save and highlight. Create one in Doppio with Read only left off.';
+
   let ready = $state(false);
   let to = $state.raw<Connection | null>(null);
   let address = $state('');
@@ -20,9 +22,9 @@
     ready = true;
     if (!to) return;
     const who = await check(to);
-    if (who.ok || who.failure.status !== 401) return;
+    if (who.ok || (who.failure.status !== 401 && who.failure.status !== 403)) return;
     to = null;
-    problem = 'Doppio does not accept the token any more. Create a new one.';
+    problem = who.failure.status === 401 ? 'Doppio does not accept the token any more. Create a new one.' : READ_ONLY;
   });
 
   async function submit(e: SubmitEvent) {
@@ -39,6 +41,7 @@
       await tick();
       heading?.focus();
     } else if (who.failure.status === 401) problem = 'Doppio does not know this token. Copy it again, or create a new one.';
+    else if (who.failure.status === 403) problem = READ_ONLY;
     else if (who.failure.status === 'network') problem = `No Doppio answers at ${server}. Check the address, and that this computer can open it.`;
     else problem = who.failure.message;
   }
@@ -69,7 +72,7 @@
       <label class="field"><span>Address of your Doppio</span><input class="input" bind:this={first} bind:value={address} required placeholder="https://doppio.example.net" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" /></label>
       {#if server && isOpen(server)}<p class="hint">This address has no https. Others on the network could read the token and the pages you save.</p>{/if}
       <label class="field"><span>API token</span><input class="input" type="password" bind:value={token} required autocomplete="off" /></label>
-      <p class="hint">Create one in Doppio under {#if server}<a href="{server}/#/settings/account" target="_blank" rel="noopener">Settings, Account</a>{:else}Settings, Account{/if}. It is shown only once.</p>
+      <p class="hint">Create one in Doppio under {#if server}<a href="{server}/#/settings/account" target="_blank" rel="noopener">Settings, Account</a>{:else}Settings, Account{/if}, with Read only left off. It is shown only once.</p>
       {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
       <p><button type="submit" class="btn primary" disabled={busy}>Connect</button></p>
     </form>

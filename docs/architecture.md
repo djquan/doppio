@@ -53,6 +53,8 @@ Highlighting on a page works in two halves:
 
 A highlight is sent with its quote and the text around it but without offsets, because the page is not Doppio's copy. The server then searches for the quote, and the context decides between several places. The highlighter finds the highlights of a document on the page in the same way. It keeps what the person wants apart from what Doppio confirmed, and sends the difference, so trying again is safe. There is no outbox: what is not saved lives in the page, which says so and has the browser ask before it goes away.
 
+The extension finds out whether its token is read-only by asking to delete a token with a new id. Doppio refuses that with a 403 for a read-only token, and answers 404 to any other.
+
 ## Data rules
 
 1. **Everything a person owns carries `user_id`, and every query on it filters by `user_id`.** A row that belongs to someone else is a 404, never a 403.

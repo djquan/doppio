@@ -61,6 +61,8 @@ export function wordsFor(refusal: Refusal): string {
       return 'Doppio does not answer.';
     case 'signed-out':
       return 'Doppio does not accept the token any more. Connect again in the settings of the extension.';
+    case 'read-only':
+      return 'The extension has a read-only token. Connect it with one that has full access, in the settings of the extension.';
     case 'not-connected':
       return 'The extension is not connected to a Doppio.';
     case 'no-page':

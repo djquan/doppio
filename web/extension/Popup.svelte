@@ -112,6 +112,9 @@
       {:else if saved.why === 'signed-out'}
         <h1>Not saved</h1>
         <p class="hint">Doppio does not accept the token any more. Connect again with a new one.</p>
+      {:else if saved.why === 'read-only'}
+        <h1>Not saved</h1>
+        <p class="hint">The extension has a read-only token, so it cannot save anything. Connect again with a token that has full access.</p>
       {:else if saved.why === 'unreachable'}
         <h1>Not saved</h1>
         <p class="hint">{to?.server} does not answer. Check that this computer is on the same network as your Doppio, or on your VPN.</p>
@@ -133,7 +136,7 @@
     </footer>
   {:else if removed || (saved && !saved.ok && (saved.why === 'unreachable' || saved.why === 'refused'))}
     <footer><button type="button" class="btn primary" onclick={save}>{removed ? 'Save again' : 'Try again'}</button></footer>
-  {:else if saved && !saved.ok && ['not-connected', 'signed-out'].includes(saved.why)}
+  {:else if saved && !saved.ok && ['not-connected', 'signed-out', 'read-only'].includes(saved.why)}
     <footer><button type="button" class="btn primary" onclick={() => chrome.runtime.openOptionsPage()}>Connect</button></footer>
   {/if}
 </main>

@@ -10,10 +10,10 @@ use super::highlights::merge_note;
 use super::text::{Text, enum_col, opt_uuid_col};
 use super::tx::WriteTx;
 use crate::api::types::{
-    ContentState, DocumentKind, DocumentSource, HighlightColor, HighlightSource, KindleBook,
-    KindleBookResult, KindleHighlight, Location, Millis,
+    ContentState, Document, DocumentKind, DocumentSource, HighlightColor, HighlightSource,
+    KindleBook, KindleBookResult, KindleHighlight, Location, Millis,
 };
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 const ID_TIME_BITS: u32 = 48;
 
@@ -107,12 +107,15 @@ pub fn sync_kindle_book(
 /// The id of the book's document, made or brought up to date. `None` if the person deleted it.
 fn put_book(tx: &mut WriteTx<'_>, input: &KindleBookInput, now: Millis) -> Result<Option<Uuid>> {
     let user = input.user.to_string();
+    let new_id = kindle_id(input.user, &input.asin, 0);
     let known = tx
         .conn()
         .query_row(
-            "SELECT id, deleted_at IS NOT NULL, title, author, image_url, content_id
-             FROM documents WHERE user_id = ?1 AND source = 'kindle' AND external_id = ?2",
-            params![user, input.asin],
+            "SELECT id, deleted_at IS NOT NULL, title, author, image_url, content_id,
+                    external_id IS NULL
+             FROM documents
+             WHERE user_id = ?1 AND (id = ?3 OR (source = 'kindle' AND external_id = ?2))",
+            params![user, input.asin, new_id.to_string()],
             |row| {
                 Ok((
                     super::text::uuid_col(row, 0)?,
@@ -121,42 +124,24 @@ fn put_book(tx: &mut WriteTx<'_>, input: &KindleBookInput, now: Millis) -> Resul
                     row.get::<_, Option<String>>(3)?,
                     row.get::<_, Option<String>>(4)?,
                     row.get::<_, i64>(5)?,
+                    row.get::<_, bool>(6)?,
                 ))
             },
         )
         .optional()?;
-    let Some((id, deleted, title, author, cover, content)) = known else {
-        let id = kindle_id(input.user, &input.asin, 0);
-        let content_id = searchable(tx, &input.title, input.author.as_deref(), now)?;
-        insert_document(
-            tx,
-            &NewDocument {
-                id,
-                user_id: input.user,
-                kind: DocumentKind::Book,
-                source: DocumentSource::Kindle,
-                external_id: Some(&input.asin),
-                subscription_id: None,
-                feed_entry_id: None,
-                url: None,
-                title: &input.title,
-                author: input.author.as_deref(),
-                site_name: None,
-                image_url: input.cover.as_deref(),
-                excerpt: "",
-                word_count: 0,
-                published_at: None,
-                content_id,
-                content_state: ContentState::None,
-                own_body: false,
-                location: Location::Archive,
-                tags: &[],
-                sort_at: input.at,
-                clock: input.at,
-            },
-            now,
-        )?;
-        return Ok(Some(id));
+    let Some((id, deleted, title, author, cover, content, returned)) = known else {
+        let book = NewBook {
+            id: new_id,
+            user: input.user,
+            asin: Some(&input.asin),
+            title: &input.title,
+            author: input.author.as_deref(),
+            cover: input.cover.as_deref(),
+            tags: &[],
+            at: input.at,
+        };
+        insert_book(tx, &book, now)?;
+        return Ok(Some(new_id));
     };
     if deleted {
         return Ok(None);
@@ -165,7 +150,7 @@ fn put_book(tx: &mut WriteTx<'_>, input: &KindleBookInput, now: Millis) -> Resul
     let new_cover = input.cover.as_ref().or(cover.as_ref());
     let renamed = title != input.title || new_author != author.as_ref();
     let unsearchable = content == empty_content(tx, now)?;
-    if renamed || unsearchable || new_cover != cover.as_ref() {
+    if renamed || unsearchable || returned || new_cover != cover.as_ref() {
         let content_id = if renamed || unsearchable {
             searchable(tx, &input.title, new_author.map(String::as_str), now)?
         } else {
@@ -173,12 +158,103 @@ fn put_book(tx: &mut WriteTx<'_>, input: &KindleBookInput, now: Millis) -> Resul
         };
         let rev = tx.bump(&user)?.get();
         tx.conn().execute(
-            "UPDATE documents SET title = ?2, author = ?3, image_url = ?4, content_id = ?5, rev = ?6
+            "UPDATE documents SET title = ?2, author = ?3, image_url = ?4, content_id = ?5, rev = ?6,
+                external_id = ?7
              WHERE id = ?1",
-            params![id.to_string(), input.title, new_author, new_cover, content_id, rev],
+            params![
+                id.to_string(),
+                input.title,
+                new_author,
+                new_cover,
+                content_id,
+                rev,
+                input.asin
+            ],
         )?;
     }
     Ok(Some(id))
+}
+
+struct NewBook<'a> {
+    id: Uuid,
+    user: Uuid,
+    asin: Option<&'a str>,
+    title: &'a str,
+    author: Option<&'a str>,
+    cover: Option<&'a str>,
+    tags: &'a [String],
+    at: Millis,
+}
+
+fn insert_book(tx: &mut WriteTx<'_>, book: &NewBook<'_>, now: Millis) -> Result<()> {
+    let content_id = searchable(tx, book.title, book.author, now)?;
+    insert_document(
+        tx,
+        &NewDocument {
+            id: book.id,
+            user_id: book.user,
+            kind: DocumentKind::Book,
+            source: DocumentSource::Kindle,
+            external_id: book.asin,
+            subscription_id: None,
+            feed_entry_id: None,
+            url: None,
+            title: book.title,
+            author: book.author,
+            site_name: None,
+            image_url: book.cover,
+            excerpt: "",
+            word_count: 0,
+            published_at: None,
+            content_id,
+            content_state: ContentState::None,
+            own_body: false,
+            location: Location::Archive,
+            tags: book.tags,
+            sort_at: book.at,
+            clock: book.at,
+        },
+        now,
+    )
+}
+
+pub struct ReturnedBook {
+    pub id: Uuid,
+    pub user: Uuid,
+    pub title: String,
+    pub author: Option<String>,
+    pub tags: Vec<String>,
+    pub at: Millis,
+}
+
+/// Takes back a book that a device still has, after an older backup was restored. The next read of
+/// the notebook knows it by its id. The boolean says whether it was missing.
+/// An id that is someone else's, or was deleted, is not found.
+pub fn return_book(
+    tx: &mut WriteTx<'_>,
+    book: &ReturnedBook,
+    now: Millis,
+) -> Result<(Document, bool)> {
+    let known: bool = tx.conn().query_row(
+        "SELECT EXISTS (SELECT 1 FROM documents WHERE id = ?1)",
+        [book.id.to_string()],
+        |row| row.get(0),
+    )?;
+    if !known {
+        let new = NewBook {
+            id: book.id,
+            user: book.user,
+            asin: None,
+            title: &book.title,
+            author: book.author.as_deref(),
+            cover: None,
+            tags: &book.tags,
+            at: book.at,
+        };
+        insert_book(tx, &new, now)?;
+    }
+    let document = get_document(tx.conn(), book.user, book.id)?.ok_or_else(Error::not_found)?;
+    Ok((document, !known))
 }
 
 /// A body with no text, whose title makes search find the book by its title and author.
@@ -213,7 +289,8 @@ struct Stored {
     source: HighlightSource,
     external_id: Option<String>,
     kindle_note: Option<String>,
-    kindle_color: Option<HighlightColor>,
+    /// Nobody here picked the color. Kindle's own colors have no time.
+    color_is_kindles: bool,
 }
 
 fn put_kindle_highlight(
@@ -228,7 +305,7 @@ fn put_kindle_highlight(
     let known = tx
         .conn()
         .query_row(
-            "SELECT quote, note, color, position, source, external_id, kindle_note, kindle_color,
+            "SELECT quote, note, color, position, source, external_id, kindle_note, color_at = 0,
                     deleted_at IS NOT NULL, id
              FROM highlights
              WHERE user_id = ?2 AND (id = ?1 OR (source = 'kindle' AND external_id = ?3))",
@@ -242,9 +319,7 @@ fn put_kindle_highlight(
                     source: enum_col(row, 4)?,
                     external_id: row.get(5)?,
                     kindle_note: row.get(6)?,
-                    kindle_color: row
-                        .get::<_, Option<String>>(7)?
-                        .and_then(|text| HighlightColor::parse(&text)),
+                    color_is_kindles: row.get(7)?,
                 };
                 Ok((stored, row.get::<_, bool>(8)?, row.get::<_, String>(9)?))
             },
@@ -255,8 +330,8 @@ fn put_kindle_highlight(
         tx.conn().execute(
             "INSERT INTO highlights
                (id, user_id, document_id, source, external_id, quote, note, color, tags, position,
-                highlighted_at, note_at, color_at, tags_at, kindle_note, kindle_color, rev)
-             VALUES (?1, ?2, ?3, 'kindle', ?4, ?5, ?6, ?7, '[]', ?8, ?9, ?9, ?9, ?9, ?6, ?10, ?11)",
+                highlighted_at, note_at, color_at, tags_at, kindle_note, rev)
+             VALUES (?1, ?2, ?3, 'kindle', ?4, ?5, ?6, ?7, '[]', ?8, ?9, ?9, 0, ?9, ?6, ?10)",
             params![
                 new_id.to_string(),
                 user,
@@ -267,7 +342,6 @@ fn put_kindle_highlight(
                 incoming.color.unwrap_or(HighlightColor::Yellow).as_str(),
                 incoming.position,
                 input.at,
-                incoming.color.map(Text::as_str),
                 rev
             ],
         )?;
@@ -283,7 +357,7 @@ fn put_kindle_highlight(
     let rev = tx.bump(&user)?.get();
     tx.conn().execute(
         "UPDATE highlights SET quote = ?2, note = ?3, color = ?4, position = ?5, source = ?6,
-            external_id = ?7, kindle_note = ?8, kindle_color = ?9, rev = ?10
+            external_id = ?7, kindle_note = ?8, rev = ?9
          WHERE id = ?1",
         params![
             id,
@@ -294,7 +368,6 @@ fn put_kindle_highlight(
             merged.source.as_str(),
             merged.external_id,
             merged.kindle_note,
-            merged.kindle_color.map(Text::as_str),
             rev
         ],
     )?;
@@ -305,11 +378,11 @@ fn put_kindle_highlight(
 /// takes nothing away, because it may only have loaded badly.
 fn merge(stored: &Stored, incoming: &KindleHighlight, name: String) -> Stored {
     let shorter = incoming.quote.chars().count() < stored.quote.chars().count();
-    let cut = incoming.quote.is_empty() || (incoming.truncated && shorter);
+    let cut = incoming.quote.trim().is_empty() || (incoming.truncated && shorter);
     let quote = if cut { &stored.quote } else { &incoming.quote };
 
     let (note, kindle_note) = match &stored.kindle_note {
-        _ if incoming.note.is_empty() => (stored.note.clone(), stored.kindle_note.clone()),
+        _ if incoming.note.trim().is_empty() => (stored.note.clone(), stored.kindle_note.clone()),
         Some(last) if *last == incoming.note => (stored.note.clone(), Some(last.clone())),
         None if !stored.note.is_empty() => (stored.note.clone(), Some(incoming.note.clone())),
         last => {
@@ -319,7 +392,7 @@ fn merge(stored: &Stored, incoming: &KindleHighlight, name: String) -> Stored {
         }
     };
     let color = match incoming.color {
-        Some(new) if stored.kindle_color == Some(stored.color) => new,
+        Some(new) if stored.color_is_kindles => new,
         _ => stored.color,
     };
     Stored {
@@ -330,7 +403,7 @@ fn merge(stored: &Stored, incoming: &KindleHighlight, name: String) -> Stored {
         source: HighlightSource::Kindle,
         external_id: Some(name),
         kindle_note,
-        kindle_color: incoming.color.or(stored.kindle_color),
+        color_is_kindles: stored.color_is_kindles,
     }
 }
 

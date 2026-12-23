@@ -443,3 +443,96 @@ async fn ids_are_those_of_a_client_so_a_device_can_give_them_back() {
     let id: Uuid = only(&alice).await["id"].as_str().unwrap().parse().unwrap();
     assert_eq!(id.get_version_num(), 7);
 }
+
+#[tokio::test]
+async fn a_color_follows_kindle_until_someone_here_picks_one_even_the_same() {
+    let (_server, alice) = alice().await;
+    send(&alice, &[with(mark(1, "a"), json!({"color": null}))]).await;
+    send(&alice, &[with(mark(1, "a"), json!({"color": "blue"}))]).await;
+    assert_eq!(only(&alice).await["color"], "blue");
+
+    edit(&alice, &only(&alice).await, json!({"color": "pink"})).await;
+    send(&alice, &[with(mark(1, "a"), json!({"color": "pink"}))]).await;
+    send(&alice, &[with(mark(1, "a"), json!({"color": "green"}))]).await;
+    assert_eq!(only(&alice).await["color"], "pink");
+}
+
+#[tokio::test]
+async fn a_blank_quote_or_note_replaces_nothing() {
+    let (_server, alice) = alice().await;
+    send(&alice, &[with(mark(1, "words"), json!({"note": "n"}))]).await;
+    send(&alice, &[with(mark(1, " "), json!({"note": "n"}))]).await;
+    let reply = send(&alice, &[with(mark(1, "words"), json!({"note": " "}))]).await;
+    assert_eq!(counts(&reply), [0, 0, 1, 0]);
+    assert_eq!(only(&alice).await["quote"], "words");
+    assert_eq!(only(&alice).await["note"], "n");
+}
+
+#[tokio::test]
+async fn a_book_that_a_restored_backup_lost_comes_back_from_a_device_with_all_that_was_done_here() {
+    let (mut server, alice) = alice().await;
+    let database = server.stop().await;
+    let backup = database.with_extension("backup");
+    std::fs::copy(&database, &backup).unwrap();
+    server.restart().await;
+    let alice = server.rejoin(&alice);
+    let marks = [
+        with(mark(1, "words"), json!({"note": "from Kindle"})),
+        with(mark(2, ""), json!({"note": "alone"})),
+    ];
+    let book = send(&alice, &marks).await.json["document"].clone();
+    let lost = highlights(&alice).await;
+
+    server.stop().await;
+    std::fs::copy(&backup, &database).unwrap();
+    server.restart().await;
+    let alice = server.rejoin(&alice);
+    let give = async |highlight: &Value, note: &str| {
+        let path = format!("/highlights/{}", highlight["id"].as_str().unwrap());
+        let body = json!({
+            "document_id": book["id"], "quote": highlight["quote"], "note": note,
+            "color": "pink", "tags": ["mine"], "at": now_ms(),
+        });
+        alice.put(&path, &body).await.status
+    };
+    assert_eq!(give(&lost[0], "my own").await, StatusCode::NOT_FOUND);
+    let path = format!("/books/{}", book["id"].as_str().unwrap());
+    let body = json!({
+        "title": book["title"], "author": book["author"], "tags": ["sea"], "at": book["sort_at"],
+    });
+    assert_eq!(alice.put(&path, &body).await.status, StatusCode::CREATED);
+    assert_eq!(alice.put(&path, &body).await.status, StatusCode::OK);
+    assert_eq!(give(&lost[0], "my own").await, StatusCode::CREATED);
+    assert_eq!(give(&lost[1], "").await, StatusCode::CREATED);
+    let hits = alice.get("/search?q=melville").await.json;
+    assert_eq!(hits["hits"].as_array().unwrap().len(), 1);
+
+    for _ in 0..2 {
+        let reply = send(&alice, &marks).await;
+        assert_eq!(reply.json["added"], 0);
+        assert_eq!(reply.json["document"]["id"], book["id"]);
+        assert_eq!(reply.json["document"]["tags"], json!(["sea"]));
+        assert_eq!(reply.json["document"]["image_url"], book["image_url"]);
+    }
+    let all = highlights(&alice).await;
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0]["note"], "my own");
+    for highlight in &all {
+        assert_eq!(highlight["color"], "pink");
+        assert_eq!(highlight["tags"], json!(["mine"]));
+    }
+    let listed = alice.get("/kindle/books").await.json;
+    assert_eq!(listed["books"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_book_that_was_deleted_is_not_given_back() {
+    let (_server, alice) = alice().await;
+    let book = send(&alice, &[]).await.json["document"].clone();
+    let id = book["id"].as_str().unwrap();
+    alice.delete(&format!("/documents/{id}")).await;
+    let reply = alice
+        .put(&format!("/books/{id}"), &json!({"title": "again", "at": 1}))
+        .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+}

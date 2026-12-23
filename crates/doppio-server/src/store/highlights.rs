@@ -170,10 +170,16 @@ pub fn put_highlight(
         }
     };
 
+    let blank = new.quote.trim().is_empty();
+    if blank && !is_book(tx.conn(), document_id)? {
+        return Err(Error::invalid("the quote is empty"));
+    }
+
     let given = new
         .anchor
         .unwrap_or_else(|| somewhere_in(content_id, String::new(), String::new()));
     let anchor = text_of(tx.conn(), content_id)?
+        .filter(|_| !blank)
         .and_then(|text| anchoring::resolve(&text, content_id, &new.quote, &given));
     let around = anchor.as_ref().unwrap_or(&given);
 
@@ -207,6 +213,14 @@ pub fn put_highlight(
     )?;
     let highlight = get_highlight(tx.conn(), user_id, new.id)?.ok_or_else(Error::not_found)?;
     Ok((highlight, true))
+}
+
+fn is_book(conn: &Connection, document_id: Uuid) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT kind = 'book' FROM documents WHERE id = ?1",
+        [document_id.to_string()],
+        |row| row.get(0),
+    )?)
 }
 
 /// Where to look for a quote when only the words around it are known, if that.
@@ -484,7 +498,7 @@ pub(super) fn delete_highlight_in(
     tx.conn().execute(
         "UPDATE highlights SET deleted_at = ?2, rev = ?3, quote = '', note = '', tags = '[]',
             content_id = NULL, anchor_start = NULL, anchor_end = NULL, anchor_prefix = NULL,
-            anchor_suffix = NULL, kindle_note = NULL, kindle_color = NULL WHERE id = ?1",
+            anchor_suffix = NULL, kindle_note = NULL WHERE id = ?1",
         params![id, now, rev],
     )?;
     Ok(())

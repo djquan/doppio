@@ -207,6 +207,7 @@ export function createEngine(deps: EngineDeps): Engine {
   function rowIn(op: Op, data: unknown): Change | undefined {
     switch (op.type) {
       case 'saveDocument':
+      case 'returnBook':
       case 'patchDocument':
         return { type: 'document', document: data as Document };
       case 'putHighlight':
@@ -245,22 +246,25 @@ export function createEngine(deps: EngineDeps): Engine {
     op.type === 'putHighlight' || op.type === 'patchHighlight' ? op.body.note || undefined : undefined;
 
   /** The article to save again before giving up on this request: one that a queued highlight needs. */
-  async function neededArticle(op: Op): Promise<(Document & { url: string }) | undefined> {
+  async function neededArticle(op: Op): Promise<Document | undefined> {
     if (op.type !== 'putHighlight' && op.type !== 'patchDocument') return undefined;
     const id = op.type === 'putHighlight' ? op.body.document_id : op.id;
     const queued = await r.db.getAll('outbox');
     if (!queued.some((e) => e.op.type === 'putHighlight' && e.op.body.document_id === id)) return undefined;
     const article = await r.db.get('documents', id);
-    return article?.url ? { ...article, url: article.url } : undefined;
+    return article?.url || article?.kind === 'book' ? article : undefined;
   }
 
   /**
    * The server does not know an article that is about to be highlighted. That happens after an older
-   * backup was restored. Save the article again by its address. Returns why that failed, or null.
+   * backup was restored. Save the article again by its address, or give a book back. Returns why that
+   * failed, or null.
    */
-  async function saveAgain({ id, url, title, location, tags, sort_at: at }: Document & { url: string }): Promise<ApiFailure | null> {
+  async function saveAgain({ id, url, title, author, location, tags, sort_at: at }: Document): Promise<ApiFailure | null> {
     const place = location === 'feed' ? undefined : location;
-    const save: Op = { type: 'saveDocument', id, body: { url, title: clip(title, MAX.saveTitle), location: place, tags, at } };
+    const save: Op = url
+      ? { type: 'saveDocument', id, body: { url, title: clip(title, MAX.saveTitle), location: place, tags, at } }
+      : { type: 'returnBook', id, body: { title, author, tags, at } };
     // Its own time, so that the changes still queued are later than it.
     const answer = await send(save);
     if (!answer.ok) return answer.failure;

@@ -102,7 +102,6 @@ export class SimServer {
     return (
       long(body?.note, typeof body?.quote === 'string' ? 200_000 : 20_000) ||
       long(body?.quote, 20_000) ||
-      (typeof body?.quote === 'string' && !body.quote.trim()) ||
       (body?.progress != null && !(body.progress >= 0 && body.progress <= 1)) ||
       body?.ids?.length > 1000 ||
       SimServer.tags(body?.tags).some((t) => [...t].length > 64) ||
@@ -144,6 +143,7 @@ export class SimServer {
       }
       if (method === 'DELETE') return this.remove('document', id, this.documents);
     }
+    if (method === 'PUT' && (m = path.match(/^\/books\/([^/]+)$/))) return this.returnBook(m[1]!, body);
     if ((m = path.match(/^\/highlights\/([^/]+)$/))) {
       const id = m[1]!;
       if (method === 'PUT') {
@@ -151,6 +151,7 @@ export class SimServer {
         if (have) return this.json(200, have.value);
         const documentId = this.deleted.has(id) ? undefined : this.highlightable(body.document_id);
         if (!documentId) return this.err(404, 'not_found');
+        if (!body.quote.trim() && this.documents.get(documentId)!.value.kind !== 'book') return this.err(400, 'invalid');
         const value: Highlight = {
           id,
           document_id: documentId,
@@ -262,6 +263,22 @@ export class SimServer {
     return this.json(201, value);
   }
 
+  private returnBook(id: string, body: any): Response {
+    if (this.deleted.has(id)) return this.err(404, 'not_found');
+    const known = this.documents.get(id);
+    if (known) return this.json(200, known.value);
+    const at = this.clamp(body.at);
+    const value: Document = {
+      id, kind: 'book', source: 'kindle', subscription_id: null, url: null, title: body.title, author: body.author ?? null, site_name: null,
+      image_url: null, excerpt: '', word_count: 0, published_at: null, content_id: 1, content_state: 'none', location: 'archive', seen: false,
+      progress: 0, tags: SimServer.tags(body.tags), sort_at: at,
+    };
+    const row: Row<Document> = { value, rev: 0, clocks: { location: at, seen: at, progress: at, tags: at } };
+    this.bump(row);
+    this.documents.set(id, row);
+    return this.json(201, value);
+  }
+
   patchDocument(id: string, body: any): Row<Document> | undefined {
     const row = this.documents.get(id);
     if (!row) return undefined;
@@ -335,7 +352,8 @@ export class SimServer {
       row.value = { ...row.value, content_state: 'ready' };
       this.bump(row);
     },
-    highlight: (id: string, document_id: string) =>
-      void this.route('PUT', `/highlights/${id}`, new URLSearchParams(), { document_id, quote: id, at: this.now }),
+    book: (id: string, title: string) => void this.returnBook(id, { title, tags: ['kept'], at: this.now }),
+    highlight: (id: string, document_id: string, body: any = {}) =>
+      void this.route('PUT', `/highlights/${id}`, new URLSearchParams(), { document_id, quote: id, at: this.now, ...body }),
   };
 }

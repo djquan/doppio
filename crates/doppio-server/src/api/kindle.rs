@@ -1,8 +1,10 @@
 use axum::Json;
 use axum::extract::{DefaultBodyLimit, State};
+use axum::http::StatusCode;
 use doppio_ingest::article::ImageRewriter;
 use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouterExt};
 use utoipa_axum::routes;
+use uuid::Uuid;
 
 use super::docs::*;
 use super::documents::SAVE_BODY_LIMIT;
@@ -13,7 +15,7 @@ use crate::app::AppState;
 use crate::auth::Auth;
 use crate::error::{Error, Result};
 use crate::fetch::normalize_url;
-use crate::store::{self, KindleBookInput, MAX_KINDLE_OFFSET};
+use crate::store::{self, KindleBookInput, MAX_KINDLE_OFFSET, ReturnedBook};
 
 const MAX_HIGHLIGHTS: usize = 200;
 const MAX_NAME_CHARS: usize = 200;
@@ -21,6 +23,7 @@ const MAX_NAME_CHARS: usize = 200;
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_kindle_books))
+        .routes(routes!(return_book))
         .routes(routes!(sync_kindle_book).layer(DefaultBodyLimit::max(SAVE_BODY_LIMIT)))
 }
 
@@ -56,16 +59,7 @@ async fn sync_kindle_book(
     ApiJson(request): ApiJson<SyncKindleBookRequest>,
 ) -> Result<Json<KindleBookResult>> {
     name("the asin", &asin)?;
-    let title = request.title.trim().to_owned();
-    if title.is_empty() {
-        return Err(Error::invalid("the title is empty"));
-    }
-    validate::text_at_most("the title", &title, 500)?;
-    let author = request
-        .author
-        .map(|author| author.trim().to_owned())
-        .filter(|author| !author.is_empty());
-    validate::text_at_most("the author", author.as_deref().unwrap_or_default(), 500)?;
+    let (title, author) = title_and_author(&request.title, request.author.as_deref())?;
     if let Some(marker) = &request.marker {
         name("the marker", marker)?;
     }
@@ -98,6 +92,59 @@ async fn sync_kindle_book(
         .write(move |tx| store::sync_kindle_book(tx, &input, now))
         .await?;
     Ok(Json(result))
+}
+
+/// Gives back a book that this server lost, so that the highlights of a device can follow. The next
+/// read of the Kindle notebook fills in the rest. A book that is here stays as it is.
+#[utoipa::path(
+    put, path = "/books/{id}", operation_id = "returnBook", tag = "kindle",
+    security(("cookie" = []), ("bearer" = [])),
+    params(("id" = Uuid, Path, description = "The id that the book had")),
+    request_body = ReturnBookRequest,
+    responses(
+        (status = 201, body = Document, description = "Taken back"),
+        (status = 200, body = Document, description = "Already there"),
+        E400, E401, E403, E404, E413, E500
+    )
+)]
+async fn return_book(
+    State(app): State<AppState>,
+    auth: Auth,
+    ApiPath(id): ApiPath<Uuid>,
+    ApiJson(request): ApiJson<ReturnBookRequest>,
+) -> Result<(StatusCode, Json<Document>)> {
+    validate::client_id(id)?;
+    let (title, author) = title_and_author(&request.title, request.author.as_deref())?;
+    let book = ReturnedBook {
+        id,
+        user: auth.user.id,
+        title,
+        author,
+        tags: validate::tags(request.tags.unwrap_or_default())?,
+        at: validate::clamp_at(request.at),
+    };
+    let now = app.work.clock().now();
+    let (document, created) = app
+        .store
+        .write(move |tx| store::return_book(tx, &book, now))
+        .await?;
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(document)))
+}
+
+fn title_and_author(title: &str, author: Option<&str>) -> Result<(String, Option<String>)> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(Error::invalid("the title is empty"));
+    }
+    validate::text_at_most("the title", title, 500)?;
+    let author = author.map(str::trim).filter(|author| !author.is_empty());
+    validate::text_at_most("the author", author.unwrap_or_default(), 500)?;
+    Ok((title.to_owned(), author.map(str::to_owned)))
 }
 
 fn name(label: &str, text: &str) -> Result<()> {

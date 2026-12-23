@@ -96,10 +96,11 @@ The server never talks to Amazon. A client that can read the person's Kindle not
 
 - **The same highlight always gets the same id.** It is a UUIDv7 made from a hash of the person, the book and Kindle's own name for the highlight, with its place in the book where the time goes. So ids sort in reading order, a repeated read adds nothing, and a highlight that a device gave back after an older backup was restored is recognized.
 - **Kindle never takes anything away.** Whatever a request leaves out stays as it is. A highlight that is missing from Kindle is kept, because a page that loaded badly looks the same as one where it was deleted. An empty note changes nothing, and a quote that the publisher's limit cut short does not replace a longer one.
-- **What a person did here wins.** Each highlight keeps the note and color that Kindle last had (`kindle_note`, `kindle_color`). A color follows Kindle only while it is still Kindle's. A note that changed on both sides keeps both texts, by the same rule as a note that was edited on two devices. Tags are never touched. A highlight that was deleted here stays deleted, and so does a book, with whatever is highlighted in it later.
+- **What a person did here wins.** Each highlight keeps the note that Kindle last had (`kindle_note`). A color follows Kindle until someone here picks one, even the same one: the clock of a color from Kindle is 0. A note that changed on both sides keeps both texts, by the same rule as a note that was edited on two devices. Tags are never touched. A highlight that was deleted here stays deleted, and so does a book, with whatever is highlighted in it later.
 - A row in Kindle that is only a note is stored with an empty quote. Kindle's orange becomes green, which Kindle does not have, so its four colors stay apart.
 - Kindle gives one date for each book and none for a highlight. New highlights get that date.
-- `kindle_books` holds the marker and time of the last complete read of each book. The server only gives them back, so a client keeps no state of its own, and a restored backup makes it read again what was lost.
+- `kindle_books` holds the marker and time of the last complete read of each book. The server only gives them back, so a restored backup makes a client read again what was lost.
+- **After an older backup was restored**, a device gives back the books it still has with `PUT /books/{id}`, as it saves lost articles again, and then its highlights with their notes, tags and colors. The next read of the notebook knows the book by its id.
 
 The extension is that client (`web/extension/kindle`):
 
@@ -109,7 +110,9 @@ sequenceDiagram
     participant R as Hidden page (sync.ts)
     participant D as Doppio
     participant A as read.amazon.com
-    W->>R: run, once a day or on request
+    W->>R: opens it, once a day or on request
+    R->>W: ready
+    W->>R: what to read
     R->>D: GET /kindle/books
     R->>A: the list of books
     loop each book that changed
@@ -119,10 +122,10 @@ sequenceDiagram
     R->>W: how it went
 ```
 
-- `notebook.ts` alone knows Amazon's page. Whatever is not as expected throws `PageChanged`, so a changed page is never taken for a book without highlights. A book that cannot be read is named and tried again, and three in a row end the sync. An empty list ends it too when the server has Kindle books.
-- A book is sent only after all of its pages were read, and its marker goes with the last part. The marker is the day of the last note as Amazon writes it. While that day is less than two days old, the marker says so and the book is read again.
+- `notebook.ts` alone knows Amazon's page. Whatever is not as expected throws `PageChanged`, so a changed page is never taken for a book without highlights. A book that cannot be read is named and tried again, after all the others. Three in a row end the sync, and so does a sync in which every book failed. An empty list ends it too when the server has Kindle books, and so does a list with none of them, because someone else may be signed in to Amazon.
+- A book is sent only after all of its pages were read, and its marker goes with the last part. The marker (`marker.ts`) is the day of the last note. While that day is less than two days old, the marker says so and the book is read again. A day in words that are not known counts as over when it was the same a day before.
 - The row id in the notebook contains the person's customer number. It is cut off in the browser. No cookie is read: Chrome adds them to the requests itself.
-- The hidden page is an offscreen document, because a worker has no HTML parser and Chrome ends it after some minutes. It gets the token in a message and has no access to storage.
+- The hidden page is an offscreen document, because a worker has no HTML parser and Chrome ends it after some minutes. It has no access to storage, so it asks the worker what to read. Each request it makes is a sign of life. After three minutes without one the worker takes it for dead, and the next sync starts anew. A sync has an id, and its result counts only for the connection it was started with.
 - A redirect means a sign-in, and is not followed. After a sign-in or a check for robots, nothing is asked until the next day, or until the person opens their notebook. A small script in that page only tells the worker that it shows books.
 - The address, `alarms` and `offscreen` are optional permissions, asked for when a person connects Kindle, and given back when they disconnect. `declarativeNetRequestWithHostAccess` cannot be optional, because Chrome does not make it work after a later grant. It has no warning, does nothing without the address, and only adds `Agent/Doppio` to the extension's own requests.
 

@@ -1,7 +1,6 @@
--- The note and color that Kindle had when they were last read. A person's own change is what differs
--- from them, so Kindle's next change can arrive without overwriting it. NULL is not known.
+-- The note that Kindle had when it was last read. A person's own change is what differs from it, so
+-- Kindle's next change can arrive without overwriting it. NULL is not known.
 ALTER TABLE highlights ADD COLUMN kindle_note TEXT;
-ALTER TABLE highlights ADD COLUMN kindle_color TEXT REFERENCES highlight_colors (name);
 
 -- How far each Kindle book was read, for the client that reads them. No device syncs this.
 CREATE TABLE kindle_books (

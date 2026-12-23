@@ -13,7 +13,7 @@ use crate::api::types::{
 const SHIPPED: &[&str] = &[
     "9062ed9b53e969c613b590142e30c40b325d299eca9ceef0b352130a8ac22d9d",
     "fc10e4ae394867797a599ee4bf15f524198efc1fe82aa5d1427d9bcd3ae9027c",
-    "b976e246852431d8ffd521709b94e9d2dd9f98ff7f47b449a02f5c830e1d76f9",
+    "5aca768146a3631d789871d2329dcf94d73a9be75f43fb895713a414969593f6",
 ];
 
 struct Dir(PathBuf);

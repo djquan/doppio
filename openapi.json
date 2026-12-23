@@ -1003,6 +1003,38 @@
         },
         "type": "object"
       },
+      "ReturnBookRequest": {
+        "description": "A book that a device still has and this server does not, after an older backup was restored.",
+        "properties": {
+          "at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "at"
+        ],
+        "type": "object"
+      },
       "SaveDocumentRequest": {
         "properties": {
           "at": {
@@ -1360,6 +1392,127 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/books/{id}": {
+      "put": {
+        "operationId": "returnBook",
+        "parameters": [
+          {
+            "description": "The id that the book had",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReturnBookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            },
+            "description": "Already there"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            },
+            "description": "Taken back"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body or a parameter is malformed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not allowed: the action needs the admin, or a cookie request came from another site"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such row, or it belongs to someone else"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Gives back a book that this server lost, so that the highlights of a device can follow. The next\nread of the Kindle notebook fills in the rest. A book that is here stays as it is.",
+        "tags": [
+          "kindle"
+        ]
+      }
+    },
     "/api/v1/documents": {
       "get": {
         "operationId": "listDocuments",
@@ -2511,7 +2664,7 @@
             "bearer": []
           }
         ],
-        "summary": "Creates a highlight, once. Repeating it returns the stored row and changes nothing.\nA quote that is not at its anchor is stored unanchored, never refused.",
+        "summary": "Creates a highlight, once. Repeating it returns the stored row and changes nothing.\nA quote that is not at its anchor is stored unanchored, never refused. Only in a book can it be\nempty, because a note from a Kindle can stand alone.",
         "tags": [
           "highlights"
         ]

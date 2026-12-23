@@ -134,6 +134,17 @@ fn table() -> Vec<(&'static str, &'static str, Kind)> {
         ),
         ("GET", "/api/v1/kindle/books", Collection),
         ("PUT", "/api/v1/kindle/books/{asin}", Collection),
+        (
+            "PUT",
+            "/api/v1/books/{id}",
+            Id(|f| {
+                (
+                    Method::PUT,
+                    format!("/books/{}", f.feed_doc),
+                    Some(json!({"title": "mine now", "at": 1})),
+                )
+            }),
+        ),
         ("POST", "/api/v1/subscriptions/discover", Open),
         ("GET", "/api/v1/subscriptions", Collection),
         (

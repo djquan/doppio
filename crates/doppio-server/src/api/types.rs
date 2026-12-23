@@ -368,6 +368,16 @@ pub struct SyncKindleBookRequest {
     pub highlights: Vec<KindleHighlight>,
 }
 
+/// A book that a device still has and this server does not, after an older backup was restored.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ReturnBookRequest {
+    pub title: String,
+    pub author: Option<String>,
+    pub tags: Option<Vec<String>>,
+    /// The `sort_at` of the book.
+    pub at: Millis,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct KindleHighlight {
     /// What Kindle calls it. The same highlight has the same one every time.

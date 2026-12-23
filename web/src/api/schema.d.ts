@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/api/v1/books/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Gives back a book that this server lost, so that the highlights of a device can follow. The next
+         *     read of the Kindle notebook fills in the rest. A book that is here stays as it is.
+         */
+        put: operations["returnBook"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/documents": {
         parameters: {
             query?: never;
@@ -126,7 +146,8 @@ export interface paths {
         get?: never;
         /**
          * Creates a highlight, once. Repeating it returns the stored row and changes nothing.
-         *     A quote that is not at its anchor is stored unanchored, never refused.
+         *     A quote that is not at its anchor is stored unanchored, never refused. Only in a book can it be
+         *     empty, because a note from a Kindle can stand alone.
          */
         put: operations["putHighlight"];
         post?: never;
@@ -773,6 +794,14 @@ export interface components {
             folder?: string | null;
             title?: string | null;
         };
+        /** @description A book that a device still has and this server does not, after an older backup was restored. */
+        ReturnBookRequest: {
+            /** Format: int64 */
+            at: number;
+            author?: string | null;
+            tags?: string[] | null;
+            title: string;
+        };
         SaveDocumentRequest: {
             /** Format: int64 */
             at: number;
@@ -879,6 +908,96 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    returnBook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id that the book had */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReturnBookRequest"];
+            };
+        };
+        responses: {
+            /** @description Already there */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Document"];
+                };
+            };
+            /** @description Taken back */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Document"];
+                };
+            };
+            /** @description The body or a parameter is malformed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not allowed: the action needs the admin, or a cookie request came from another site */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such row, or it belongs to someone else */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The body is too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     listDocuments: {
         parameters: {
             query?: {

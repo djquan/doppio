@@ -320,16 +320,21 @@
    */
   let ended = false;
   let onPage: number | null = null;
+  /** A change between text and pages is not a move, so the place stays what it was until the person scrolls. */
+  let arrived: { offset: number; at: number } | null = null;
   function notePlace() {
     if (paged && !pagesView) return;
     // The browser scrolls by itself while every line moves. The place from before is still to be restored.
     if (columnEl && bodyEl && layoutChanged(columnEl, bodyEl)) return;
     noteLine();
+    if (scrollY === arrived?.at) return;
+    arrived = null;
     ended = scrollY >= document.documentElement.scrollHeight - innerHeight - 2;
     onPage = paged && scrollY > 0 ? (pagesView?.offsetAt(innerHeight / 3) ?? null) : null;
   }
   /** The noted place as a position in the text, or null at the very top. */
   function placeInText(): number | null {
+    if (arrived) return arrived.offset;
     if (paged) return onPage;
     const span = line && renderedIn && blockSpan(renderedIn, line.block);
     return span ? Math.min(span.end - 1, Math.round(span.start + (span.end - span.start) * line!.part)) : null;
@@ -352,7 +357,7 @@
     detour = null;
     setBlock(null, 'mouse');
     awaited = onPage = at;
-    line = null;
+    arrived = line = null;
     asPages = !asPages;
     await tick();
     arrive();
@@ -363,6 +368,7 @@
     if (awaited === null || (paged && !pagesView)) return;
     if (byText) saved = awaited / text.length;
     showInText(awaited, innerHeight / 3);
+    arrived = { offset: awaited, at: scrollY };
     awaited = null;
     measure();
   }

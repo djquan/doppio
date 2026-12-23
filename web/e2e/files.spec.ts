@@ -127,6 +127,27 @@ test('the pages open at the line the person was at, also when they were open bef
   }
 });
 
+test('going to the pages and back changes neither the line nor the stored place', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await saveFiles(page, paper());
+  await expect(page.getByText('Saved to your inbox.')).toBeVisible();
+  await open(page, PAPER);
+  const before = await readTo(page, doppio, PAPER, 0.5);
+  const at = [await scrolled(page)];
+  for (const pressed of ['true', 'false', 'true', 'false']) {
+    await page.keyboard.press('o');
+    await expect(pagesButton(page)).toHaveAttribute('aria-pressed', pressed);
+    // Longer than it takes to save a place.
+    await page.waitForTimeout(2000);
+    expect(Math.abs((await progressHere(page, PAPER)) - before)).toBeLessThan(0.02);
+    if (pressed === 'false') at.push(await scrolled(page));
+  }
+  const [here, once, twice] = at as [number, number, number];
+  // A place is a word, and the line with it goes where the middle of the paragraph was.
+  expect(Math.abs(once - here)).toBeLessThan(80);
+  expect(Math.abs(twice - once)).toBeLessThan(2);
+});
+
 test('the arrow keys scroll the pages, and do not pick a paragraph that nobody sees', async ({ page, doppio }) => {
   await setupThroughTheUi(page, doppio);
   await saveFiles(page, paper());

@@ -5,7 +5,7 @@
   import type { Location } from '../api/types.ts';
   import { pageAddress } from '../lib/limits.ts';
   import { change } from './change.ts';
-  import { addSaved, showList } from './queue.svelte.ts';
+  import { addSaved, showSaved } from './queue.svelte.ts';
 
   const dlg = fromStore(saveDialog);
   let dialog = $state<HTMLDialogElement>();
@@ -29,13 +29,15 @@
   async function save(e: SubmitEvent | Event, location: Location = 'inbox') {
     e.preventDefault();
     const address = pageAddress(url);
+    let id = '';
     let seen = false;
     problem = 'problem' in address ? address.problem : await change(async (m) => {
-      seen = addSaved(await m.saveUrl(address.href, { location, title }), location);
+      id = await m.saveUrl(address.href, { location, title });
+      seen = addSaved(id, location);
     });
     if (problem) return;
     closeSave();
-    toast(location === 'later' ? 'Saved for later.' : 'Saved to your inbox.', seen ? undefined : { label: 'Show', run: () => showList(location) });
+    toast(location === 'later' ? 'Saved for later.' : 'Saved to your inbox.', seen ? undefined : { label: 'Show', run: () => showSaved(id, location) });
   }
 </script>
 

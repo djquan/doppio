@@ -9,7 +9,7 @@
 </script>
 
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { settle } from '../api/client.ts';
   import { layout } from '../app/layout.svelte.ts';
   import { fromStore } from 'svelte/store';
@@ -54,10 +54,14 @@
       return;
     }
     const show = (found: SearchHit[], from: Exclude<typeof mode, 'idle'>) => {
-      // By id, so that a late answer never puts another article under the focus.
+      const focused = document.activeElement?.closest('.hits a')?.getAttribute('href');
       hits = [...new Map(found.map((h) => [idOf(h), h])).values()];
       mode = from;
       foundWith = query;
+      // A row that moves loses the focus.
+      if (focused) void tick().then(() => {
+        if (document.activeElement === document.body) document.querySelector<HTMLElement>(`.hits a[href="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+      });
       last = { user: app.user!.id, q: query, hits, mode };
     };
     const showStored = async (from: 'waiting' | 'offline') => {

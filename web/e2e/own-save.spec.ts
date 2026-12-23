@@ -72,6 +72,25 @@ test('the way to a saved link leads out of an article that was opened since', as
   await expect(titles(page).first()).toContainText('mine');
 });
 
+test('the way to a saved link also works in a list that was come back to', async ({ page, fx }) => {
+  await signInThroughTheUi(page, fx, 'dan');
+  await expect(titles(page)).toHaveCount(3);
+  await page.goto(`${fx.url}/#/settings/feeds`);
+  await expect(page.getByRole('heading', { name: 'Follow a feed' })).toBeVisible();
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.setData('text/plain', 'https://example.org/mine');
+    document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true }));
+  });
+  await page.getByRole('button', { name: 'Save to inbox' }).click();
+  await expect(toast(page, 'Saved to your inbox.')).toBeVisible();
+  await page.goBack();
+  await expect(titles(page)).toHaveCount(3);
+  await toast(page, 'Saved to your inbox.').getByRole('button', { name: 'Show' }).click();
+  await expect(titles(page).first()).toContainText('mine');
+  await expect(page.getByRole('button', { name: /new item/ })).toHaveCount(0);
+});
+
 test('a link saved beside an open article leaves that open', async ({ page, fx, isMobile }) => {
   test.skip(isMobile, 'one screen at a time');
   await page.setViewportSize({ width: 1440, height: 900 });

@@ -161,11 +161,14 @@ export function addSaved(id: string, location: Location): boolean {
   return seen;
 }
 
-/** Go to the top of a list, which may be on screen already. */
-export function showList(location: Location): void {
+/** Go to what a person saved, at the top of its list. */
+export function showSaved(id: string, location: Location): void {
   const at = route.get();
-  if (besideArticle() ? current?.place === location : at.name === 'list' && at.place === location) scroller().scrollTo(0, 0);
-  else go(`#/${location}`);
+  const here = besideArticle() ? current?.place === location : at.name === 'list' && at.place === location;
+  if (!here) return go(`#/${location}`);
+  // A list that was come back to is from before the save.
+  if (current?.order) current.add([id]);
+  scroller().scrollTo(0, 0);
 }
 
 let refresher: (() => void) | null = null;

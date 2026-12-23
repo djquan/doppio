@@ -59,3 +59,40 @@ test('a late answer takes the place of what this device found', async ({ page, d
   await expect(hits.filter({ hasText: 'What a basket does' }).getByRole('link')).toBeFocused();
   await expect(page.getByText('You are offline')).toBeHidden();
 });
+
+test('the focus stays with its article when a late answer moves it', async ({ page, doppio }) => {
+  const dan = await setupAdmin(doppio.url, doppio.setupToken);
+  // The newest has the word most often, so the server puts first what the device puts last.
+  for (const [i, often] of [0, 10, 30].entries()) {
+    await authed(doppio.url, dan).put(`/documents/${uuidv7()}`, {
+      url: `https://coffee.example.net/${i}`,
+      at: Date.now() + i,
+      html: `<html><head><title>Basket ${i}</title></head><body><article><h1>Basket ${i}</h1><p>${'The water runs into the cup below. '.repeat(60 - often)}</p><p>${'The basket fills with it slowly. '.repeat(often)}</p></article></body></html>`,
+    });
+  }
+  await signInThroughTheUi(page, doppio, 'dan');
+  await expect(page.locator('main li')).toHaveCount(3);
+  await page.goto(`${doppio.url}/#/search`);
+  await expect(page.getByRole('searchbox')).toBeVisible();
+  let answer = () => {};
+  await page.route('**/api/v1/search?*', async (route) => {
+    await new Promise<void>((ok) => (answer = ok));
+    await route.continue();
+  });
+  const hits = page.locator('.hits li a');
+  const order = () => hits.evaluateAll((all) => all.map((a) => a.getAttribute('href')));
+  let moved = false;
+  for (let i = 0; i < 3; i++) {
+    await page.getByRole('searchbox').fill('');
+    await expect(hits).toHaveCount(0);
+    await page.getByRole('searchbox').fill('basket');
+    await expect(page.getByText('The server has not answered yet.')).toBeVisible({ timeout: 4000 });
+    const before = await order();
+    await hits.nth(i).focus();
+    answer();
+    await expect(page.getByText('The server has not answered yet.')).toBeHidden();
+    moved ||= String(await order()) !== String(before);
+    await expect(page.locator(`.hits a[href="${before[i]}"]`)).toBeFocused();
+  }
+  expect(moved).toBe(true);
+});

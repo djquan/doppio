@@ -2,7 +2,10 @@ import type { Document, Highlight, SearchHit, SnippetPart } from '../api/types.t
 
 /** Scripts that put no space between words. Where a word begins there is not to be seen. */
 const UNSPACED = ['Han', 'Hiragana', 'Katakana', 'Hangul', 'Thai', 'Lao', 'Khmer', 'Myanmar'].map((s) => `\\p{scx=${s}}`).join('');
-const LETTER = `(?![${UNSPACED}])[\\p{L}\\p{N}\\p{M}]`;
+/** What a word is made of. The invisible marks that end an emoji are no part of the word after it. */
+const IN_WORD = '(?![\\ufe00-\\ufe0f\\u20e3])[\\p{L}\\p{N}\\p{M}]';
+const LETTER = `(?![${UNSPACED}])${IN_WORD}`;
+const words = new RegExp(`(?:${IN_WORD})+`, 'gu');
 const startsUnspaced = new RegExp(`^[${UNSPACED}]`, 'u');
 
 /** Finds a term at the start of a word, up to the end of that word, or anywhere in an unspaced script. */
@@ -18,7 +21,7 @@ function fold(text: string): string {
 }
 
 export function terms(q: string): string[] {
-  return fold(q.normalize('NFC')).split(/[^\p{L}\p{N}\p{M}]+/u).filter((t) => /[\p{L}\p{N}]/u.test(t));
+  return (fold(q.normalize('NFC')).match(words) ?? []).filter((t) => /[\p{L}\p{N}]/u.test(t));
 }
 
 /** A short run of text around the first match, split so matches can be styled. */

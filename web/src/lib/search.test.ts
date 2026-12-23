@@ -35,6 +35,9 @@ describe('scanLocal', () => {
     ['iphone', '私はiPhoneを買う', '私はsmartphoneを買う'],
     ['ΦΩΣ', 'ΦΩΣΦΟΡΟΣ', 'ΑΦΩΣ'],
     ['ΛΟΓΟΣ', 'ο λόγος', 'ο διάλογος'],
+    ['coffee', '\u2615\ufe0fcoffee break', 'decoffee'],
+    ['first', '1\ufe0f\u20e3First step', 'headfirst'],
+    ['\u2615\ufe0fcoffee', 'coffee break', 'tea break'],
   ])('finds %s in "%s" and not in "%s"', (q, title, other) => {
     const hits = scanLocal([doc('1', title), doc('2', other)], [], q);
     expect(hits.map((h) => h.type === 'document' && h.document.id)).toEqual(['1']);

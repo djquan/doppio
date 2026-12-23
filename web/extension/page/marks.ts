@@ -22,8 +22,12 @@ export interface Mark {
   kept: PageHighlight | null;
   /** The stored note that `note` started from. */
   from: string;
+  /** What the person wants done with it. It is `deleted` once Doppio has done that. */
+  fate: 'keep' | 'delete' | 'deleted';
   /** Why the last try failed. */
   problem: Refusal | null;
+  /** A try is taking so long that the person should know. */
+  late: boolean;
   /** The note was changed elsewhere too and holds both texts, which the person was not told yet. */
   merged: boolean;
   /** Its words on the page while they are there, and what they were. */
@@ -32,7 +36,7 @@ export interface Mark {
 }
 
 type New = Pick<Mark, 'address' | 'quote' | 'around' | 'color'>;
-export const newMark = (of: New, at = Date.now()): Mark => ({ ...of, id: uuidv7(), at, colorAt: at, note: '', kept: null, from: '', problem: null, merged: false, range: null, words: '' });
+export const newMark = (of: New, at = Date.now()): Mark => ({ ...of, id: uuidv7(), at, colorAt: at, note: '', kept: null, from: '', fate: 'keep', problem: null, late: false, merged: false, range: null, words: '' });
 export const markOf = (address: string, { quote, around, color, ...h }: PageHighlight): Mark => ({
   ...newMark({ address, quote, around, color }),
   id: h.id,
@@ -46,7 +50,11 @@ export function recolor(mark: Mark, color: HighlightColor): void {
   mark.colorAt = Math.max(Date.now(), mark.colorAt + 1);
 }
 
-export const isStored = (mark: Mark) => !!mark.kept && mark.color === mark.kept.color && mark.note === mark.from;
+/** Ids that Doppio deleted. A list that was on its way may still have them. */
+export const gone = new Set<string>();
+
+/** Nothing is left to send. */
+export const isStored = (mark: Mark) => mark.fate === 'deleted' || (mark.fate === 'keep' && !!mark.kept && mark.color === mark.kept.color && mark.note === mark.from);
 
 /** Take over what Doppio has, except where the person wants something else by now. */
 export function follow(mark: Mark, now: PageHighlight): void {
@@ -90,6 +98,11 @@ export async function request<M extends PageMessage>(message: M): Promise<Answer
 /** The next request that brings Doppio closer to what the person wants. */
 async function step(mark: Mark): Promise<Answer<object>> {
   const { id, address, quote, around, color, note, from } = mark;
+  if (mark.fate === 'delete') {
+    const done = await request({ kind: 'delete', address, id });
+    if (done.ok) mark.fate = 'deleted';
+    return done;
+  }
   if (!mark.kept) {
     const made = await request({ kind: 'highlight', address, id, quote, prefix: around?.prefix ?? '', suffix: around?.suffix ?? '', color, at: mark.at });
     if (!made.ok) return made;
@@ -115,35 +128,30 @@ async function step(mark: Mark): Promise<Answer<object>> {
     if (mark.note === note) mark.note = mark.from = stored;
     else mark.from = note;
     mark.kept = done.highlight;
-  } else if (done.why === 'gone' && note) {
-    // A note that was typed outlives the deletion of its highlight.
-    Object.assign(mark, { id: uuidv7(), kept: null, from: '' });
-    return { ok: true };
   }
   return done;
 }
 
 const running = new WeakMap<Mark, Promise<boolean>>();
 
-/** Bring this highlight to Doppio. False when that failed. */
+/** Bring what the person wants to Doppio, after what is on its way for this highlight. False when that failed. */
 export function store(mark: Mark): Promise<boolean> {
   const work = (running.get(mark) ?? Promise.resolve(true)).then(async () => {
     while (!isStored(mark)) {
       const done = await step(mark);
-      if (!done.ok) {
-        mark.problem = done;
-        return false;
+      if (done.ok) continue;
+      if (done.why === 'gone' && mark.note && mark.note !== mark.from) {
+        // A note that was typed outlives the deletion of its highlight, as in the app. A deleted id is never taken again.
+        gone.add(mark.id);
+        Object.assign(mark, { id: uuidv7(), kept: null, from: '' });
+        continue;
       }
+      mark.problem = done;
+      return false;
     }
     mark.problem = null;
     return true;
   });
   running.set(mark, work);
   return work;
-}
-
-/** After what is on its way, because a highlight that is made later would come back. */
-export async function drop(mark: Mark): Promise<Answer<object>> {
-  await running.get(mark);
-  return request({ kind: 'delete', address: mark.address, id: mark.id });
 }

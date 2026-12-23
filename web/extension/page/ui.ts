@@ -23,7 +23,8 @@ export interface Notice {
   text: string;
   /** What it is about. Without them it is at the bottom of the window. */
   words: Range | null;
-  again?: () => void;
+  /** A button, and what it does. */
+  press?: [label: string, run: () => void];
 }
 
 interface Pressed {
@@ -67,9 +68,9 @@ export function createUi(pressed: Pressed) {
   bar.addEventListener('mousedown', (e) => e.preventDefault());
 
   const text = h('p', { role: 'alert' });
-  let again = () => {};
-  const retry = button({}, 'Try again', () => again());
-  const notice = h('div', { class: 'notice', popover: 'manual', role: 'group', 'aria-label': 'Doppio' }, text, retry, button({}, 'Close', () => say(null)));
+  let press = () => {};
+  const action = button({}, '', () => press());
+  const notice = h('div', { class: 'notice', popover: 'manual', role: 'group', 'aria-label': 'Doppio' }, text, action, button({}, 'Close', () => say(null)));
 
   const quote = h('blockquote', { dir: 'auto' });
   const inks = COLORS.map((c) => h('input', { type: 'radio', name: 'ink', class: 'swatch', 'data-ink': c, 'aria-label': c, title: c }));
@@ -160,8 +161,8 @@ export function createUi(pressed: Pressed) {
 
   function say(now: Notice | null) {
     if (!now) return close(notice);
-    again = now.again ?? (() => {});
-    retry.hidden = !now.again;
+    [action.textContent, press] = now.press ?? ['', () => {}];
+    action.hidden = !now.press;
     text.textContent = now.text;
     open(notice, now.words);
   }
@@ -171,7 +172,7 @@ export function createUi(pressed: Pressed) {
     inks.forEach((el, i) => (el.checked = COLORS[i] === mark.color));
     if (area && area.value !== mark.note) area.value = mark.note;
     problem.textContent = mark.problem ? `Not saved. ${wordsFor(mark.problem)}` : '';
-    hint.textContent = mark.merged ? MERGED : mark.kept && !mark.kept.around ? UNPLACED : area ? '' : NO_NOTE;
+    hint.textContent = mark.late ? LATE : mark.merged ? MERGED : mark.kept && !mark.kept.around ? UNPLACED : area ? '' : NO_NOTE;
   }
 
   attach();
@@ -203,6 +204,7 @@ export function createUi(pressed: Pressed) {
   };
 }
 
+export const LATE = 'Not saved yet.';
 const NO_NOTE = 'This site does not let a note be written here. You can write it in Doppio.';
 export const MERGED = 'This note was also changed elsewhere. Both texts are kept.';
 export const UNPLACED = 'Kept in Doppio, but its copy of this page does not have these words. It lists the highlight without a place.';

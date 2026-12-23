@@ -75,6 +75,7 @@ PAGES['/hostile'] = html(
     }, 50);
   </script>`,
 );
+PAGES['/unseen'] = html('Unseen', `<article><h1>Unseen</h1><p>The third one was made\u{feff}of glass, so that everyone could look at the bubbles.</p>${filler('unseen marks').repeat(3)}</article>`);
 PAGES['/sandbox'] = PAGES['/kettles']!;
 
 const STRICT = "default-src 'none'; style-src 'none'; script-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'";
@@ -126,6 +127,16 @@ async function press(ext: Extension, page: Page) {
   await popup.close();
 }
 const highlights = async (url: string, who: Account) => ((await authed(url, who).get('/highlights')).highlights as Highlight[]).reverse();
+/** Whether the browser asks before this page goes away. It then goes. */
+async function asksWhenLeft(page: Page, url: string): Promise<boolean> {
+  let asked = false;
+  page.once('dialog', (dialog) => {
+    asked = dialog.type() === 'beforeunload';
+    void dialog.accept();
+  });
+  await page.goto(url);
+  return asked;
+}
 const ID = (n: number) => `01900000-0000-7000-8000-${String(n).padStart(12, '0')}`;
 
 test('words that are highlighted on a page are at the same place in Doppio, and painted again the next time', async ({ ext, doppio, site, dan }) => {
@@ -175,6 +186,14 @@ test('words that a page has twice are highlighted where they were selected', asy
   for (let i = 0; i < ', then'.length; i++) await page.keyboard.press('Shift+ArrowLeft');
   await on.press('button', 'Highlight blue');
   await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => [h.quote, h.anchor?.suffix.startsWith(', then')])).toEqual([['words', true]]);
+});
+
+test('a mark that nobody sees does not keep words from their place', async ({ ext, doppio, site, dan }) => {
+  const { on } = await reading(ext, `${site.url}/unseen`);
+  await on.select('third one was made', 'of glass');
+  await on.press('button', 'Highlight green');
+  await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => !!h.anchor)).toEqual([true]);
+  await expect.poll(on.painted).toEqual({ green: ['third one was made\u{feff}of glass'] });
 });
 
 test('what is highlighted while the list is on its way stays', async ({ ext, doppio, site, line, dan }) => {
@@ -236,7 +255,7 @@ test('a highlight gets another ink and a note, opens in Doppio, and is deleted',
   await page.bringToFront();
   await on.press('button', 'Delete');
   await expect.poll(on.painted).toEqual({});
-  expect(await highlights(doppio.url, dan)).toEqual([]);
+  await expect.poll(() => highlights(doppio.url, dan)).toEqual([]);
   expect(await on.editorIsOpen()).toBe(false);
 });
 
@@ -734,7 +753,7 @@ test('another account does not get the highlights of a page that is open from be
   await expect.poll(on.says).toContain('The highlight is not saved. Press the Doppio button in the toolbar, and then try again.');
   await on.clickOn('whistled when it was done');
   await on.press('button', 'Delete');
-  await expect.poll(on.says).toContain('Not saved. Press the Doppio button in the toolbar, and then try again.');
+  await expect.poll(on.says).toContain('2 changes are not saved. Press the Doppio button in the toolbar, and then try again.');
   expect((await highlights(doppio.url, dan)).map((h) => h.quote)).toEqual(['whistled when it was done']);
   expect(await highlights(doppio.url, eve)).toEqual([]);
 });
@@ -788,6 +807,57 @@ test('a hundred highlights on a page with a megabyte of text do not hold it up',
   };
   console.log('longest pause in ms', times);
   expect(Math.max(...Object.values(times))).toBeLessThan(1000);
+});
+
+test('the browser asks before a highlight or a change that is on its way is left behind', async ({ ext, doppio, site, line, dan }) => {
+  const { page, on } = await reading(ext, `${site.url}/kettles`);
+  line.lag = 5000;
+  await on.select('made of glass');
+  await on.press('button', 'Highlight green');
+  await expect.poll(() => highlights(doppio.url, dan)).toHaveLength(1);
+  expect(await asksWhenLeft(page, `${site.url}/kettles`), 'a highlight').toBe(true);
+
+  line.lag = 0;
+  await press(ext, page);
+  await expect.poll(on.painted).toEqual({ green: ['made of glass'] });
+  line.lag = 5000;
+  await on.clickOn('made of glass');
+  await on.press('radio', 'pink');
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await highlights(doppio.url, dan))[0]!.color).toBe('pink');
+  expect(await asksWhenLeft(page, `${site.url}/kettles`), 'a color').toBe(true);
+
+  line.lag = 0;
+  await press(ext, page);
+  await expect.poll(on.painted).toEqual({ pink: ['made of glass'] });
+  await on.clickOn('made of glass');
+  await on.press('textbox', 'Note');
+  await page.keyboard.type('Half a no');
+  expect(await asksWhenLeft(page, `${site.url}/kettles`), 'a note that is being typed').toBe(true);
+
+  await press(ext, page);
+  await expect.poll(on.painted).toEqual({ pink: ['made of glass'] });
+  expect(await asksWhenLeft(page, `${site.url}/kettles`), 'nothing').toBe(false);
+});
+
+test('a save that takes long shows that before it fails, and a normal one does not', async ({ ext, site, line }) => {
+  const { page, on } = await reading(ext, `${site.url}/kettles`);
+  line.lag = 700;
+  await on.select('whistled when it was done');
+  await on.press('button', 'Highlight blue');
+  await page.waitForTimeout(500);
+  expect(await on.painted()).toEqual({ blue: ['whistled when it was done'] });
+  await page.waitForTimeout(700);
+
+  line.lag = 5000;
+  await on.select('made of glass');
+  const began = Date.now();
+  await on.press('button', 'Highlight green');
+  await expect.poll(on.painted).toEqual({ blue: ['whistled when it was done'], green: ['made of glass'], unsaved: ['made of glass'] });
+  expect(Date.now() - began).toBeLessThan(4000);
+  expect(await on.says()).toContain('Not saved yet.');
+  await expect.poll(on.painted, { timeout: 10_000 }).toEqual({ blue: ['whistled when it was done'], green: ['made of glass'] });
+  expect(await on.find('button', 'Try again')).toBeUndefined();
 });
 
 test('a page can neither read a note nor write in it', async ({ ext, doppio, site, dan }) => {
@@ -849,4 +919,138 @@ test('where a site gives the note no place of its own, it is not shown', async (
   await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => h.color)).toEqual(['pink']);
   await page.keyboard.press('Escape');
   await expect.poll(on.editorIsOpen).toBe(false);
+});
+
+test('a deletion that fails says so, and is tried again', async ({ ext, doppio, site, line, dan }) => {
+  const { page, on } = await reading(ext, `${site.url}/kettles`);
+  await on.select('made of glass');
+  await on.press('button', 'Highlight green');
+  await expect.poll(() => highlights(doppio.url, dan)).toHaveLength(1);
+  line.state = 'down';
+  await on.clickOn('made of glass');
+  await on.press('button', 'Delete');
+  await expect.poll(on.says).toContain('The highlight is not deleted. Doppio does not answer.');
+  expect(await on.painted()).toEqual({ unsaved: ['made of glass'] });
+  line.state = 'up';
+  await press(ext, page);
+  await page.waitForTimeout(400);
+  expect(await on.painted(), 'the list does not bring it back').toEqual({ unsaved: ['made of glass'] });
+  await on.press('button', 'Try again');
+  await expect.poll(() => highlights(doppio.url, dan)).toEqual([]);
+  await expect.poll(on.painted).toEqual({});
+
+  // Its answer was lost, so nobody knows that it is there.
+  line.state = 'deaf';
+  await on.select('whistled when it was done');
+  await on.press('button', 'Highlight pink');
+  await expect.poll(on.says).toContain('The highlight is not saved.');
+  line.state = 'down';
+  await on.clickOn('whistled');
+  await on.press('button', 'Delete');
+  await expect.poll(on.says).toContain('The highlight is not deleted.');
+  expect(await highlights(doppio.url, dan)).toHaveLength(1);
+  expect(await asksWhenLeft(page, `${site.url}/kettles`)).toBe(true);
+});
+
+test('a highlight that is deleted while it is being saved does not come back', async ({ ext, doppio, site, line, dan }) => {
+  const { page, on } = await reading(ext, `${site.url}/kettles`);
+  await page.waitForTimeout(300);
+  line.delay = 1500;
+  await on.select('made of glass');
+  await on.press('button', 'Highlight green');
+  await expect.poll(on.painted).toEqual({ green: ['made of glass'] });
+  await expect.poll(() => line.sent.some((r) => r.method === 'PUT' && r.path.includes('/highlights/'))).toBe(true);
+  line.delay = 0;
+  await on.clickOn('made of glass');
+  await on.press('button', 'Delete');
+  await page.waitForTimeout(2500);
+  expect(line.sent.filter((r) => r.path.includes('/highlights/')).map((r) => r.method)).toEqual(['PUT', 'DELETE']);
+  expect(await highlights(doppio.url, dan)).toEqual([]);
+  expect(await on.painted()).toEqual({});
+});
+
+test('a highlight that is deleted while the list is on its way stays away', async ({ ext, doppio, site, line, dan }) => {
+  const { page, on } = await reading(ext, `${site.url}/kettles`);
+  await on.select('made of glass');
+  await on.press('button', 'Highlight green');
+  await expect.poll(() => highlights(doppio.url, dan)).toHaveLength(1);
+  const lists = () => line.sent.filter((r) => r.method === 'GET' && r.path.startsWith('/api/v1/highlights')).length;
+  const before = lists();
+  line.lag = 2000;
+  await ext.besideThe(page, 'void doppioHighlighter.start()');
+  await expect.poll(lists).toBe(before + 1);
+  await page.waitForTimeout(200);
+  line.lag = 0;
+  await on.clickOn('made of glass');
+  await on.press('button', 'Delete');
+  await expect.poll(() => highlights(doppio.url, dan)).toEqual([]);
+  await page.waitForTimeout(2500);
+  expect(await on.painted()).toEqual({});
+});
+
+test('after a lost answer and a deletion in Doppio, only what was typed since comes back', async ({ ext, doppio, site, line, dan }) => {
+  const { page, on } = await reading(ext, `${site.url}/kettles`);
+  const api = authed(doppio.url, dan);
+  const lost = async (words: string, note = '') => {
+    line.state = 'deaf';
+    await on.select(words);
+    await on.press('button', note ? 'Note' : 'Highlight green');
+    if (note) {
+      await expect.poll(async () => (await on.see('textbox', 'Note')).focused).toBe(true);
+      await page.keyboard.type(note);
+      await page.keyboard.press('Escape');
+    }
+    await expect.poll(on.says).toContain('The highlight is not saved.');
+    let sent = -1;
+    await expect.poll(() => sent === (sent = line.sent.length), { intervals: [600] }).toBe(true);
+    line.state = 'up';
+    const [made] = await highlights(doppio.url, dan);
+    await api.del(`/highlights/${made!.id}`);
+    return made!.id;
+  };
+  await lost('made of glass');
+  await on.press('button', 'Try again');
+  await expect.poll(on.says).toContain('This highlight was deleted in Doppio.');
+  expect(await highlights(doppio.url, dan)).toEqual([]);
+  expect(await on.painted()).toEqual({});
+
+  const id = await lost('whistled when it was done', 'Worth keeping');
+  await on.press('button', 'Try again');
+  await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => [h.quote, h.note])).toEqual([['whistled when it was done', 'Worth keeping']]);
+  expect((await highlights(doppio.url, dan))[0]!.id).not.toBe(id);
+  await expect.poll(async () => (await on.painted()).unsaved).toBeUndefined();
+});
+
+test('a note is not lost with its highlight when the color was changed too', async ({ ext, doppio, site, line, dan }) => {
+  const { page, on } = await reading(ext, `${site.url}/kettles`);
+  await on.select('made of glass');
+  await on.press('button', 'Highlight green');
+  await expect.poll(() => highlights(doppio.url, dan)).toHaveLength(1);
+  line.state = 'down';
+  await on.clickOn('made of glass');
+  await on.press('radio', 'pink');
+  await on.press('textbox', 'Note');
+  await page.keyboard.type('Typed after the color');
+  await page.keyboard.press('Escape');
+  await expect.poll(on.says).toContain('The change is not saved.');
+  let sent = -1;
+  await expect.poll(() => sent === (sent = line.sent.length), { intervals: [600] }).toBe(true);
+  const [made] = await highlights(doppio.url, dan);
+  await authed(doppio.url, dan).del(`/highlights/${made!.id}`);
+  line.state = 'up';
+  await on.press('button', 'Try again');
+  await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => [h.color, h.note])).toEqual([['pink', 'Typed after the color']]);
+});
+
+test('pressing the button again shows what was changed elsewhere', async ({ ext, doppio, site, dan }) => {
+  const { page, on } = await reading(ext, `${site.url}/kettles`);
+  await on.select('made of glass');
+  await on.press('button', 'Highlight green');
+  await expect.poll(() => highlights(doppio.url, dan)).toHaveLength(1);
+  const [made] = await highlights(doppio.url, dan);
+  await authed(doppio.url, dan).patch(`/highlights/${made!.id}`, { color: 'pink', note: 'From my phone', at: Date.now() + 1000 });
+  await press(ext, page);
+  await expect.poll(on.painted).toEqual({ pink: ['made of glass'] });
+  await on.clickOn('made of glass');
+  expect((await on.see('textbox', 'Note')).value).toBe('From my phone');
 });

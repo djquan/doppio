@@ -3,12 +3,14 @@ import { trimmed, type Span } from '../../src/reader/anchor.ts';
 import { tooLong } from '../../src/lib/limits.ts';
 import { pageKey } from '../../src/lib/page-key.ts';
 import type { Order } from '../messages.ts';
-import { drop, follow, isStored, markOf, newMark, recolor, request, store, wordsFor, type Mark } from './marks.ts';
+import { follow, gone, isStored, markOf, newMark, recolor, request, store, wordsFor, type Mark } from './marks.ts';
 import { collapse, finderIn, rangeOf, readPage, spanOf } from './text.ts';
-import { createUi, MERGED, UNPLACED } from './ui.ts';
+import { createUi, LATE, MERGED, UNPLACED } from './ui.ts';
 
 const CONTEXT = 32;
 const SETTLED = 150;
+/** After this long, a highlight that is on its way looks like one that is not saved. */
+const PATIENCE = 2000;
 const MOVED = 'This is another page now. Press the Doppio button in the toolbar to highlight it.';
 const UPDATED = 'The extension was updated. Press the Doppio button in the toolbar to highlight this page again.';
 const STOPPED = 'Highlighting is off on this page. Press the Doppio button in the toolbar to start it again.';
@@ -22,6 +24,7 @@ function createHighlighter() {
   let on: { address: string; ends: AbortController } | null = null;
 
   const isHere = (mark: Mark) => !!on && pageKey(mark.address) === pageKey(on.address);
+  const isShown = (mark: Mark) => isHere(mark) && mark.fate === 'keep';
   const unsaved = () => marks.filter((mark) => mark.problem || !isStored(mark));
 
   const ui = createUi({
@@ -48,9 +51,14 @@ function createHighlighter() {
     closed(mark) {
       if (place) getSelection()?.collapse(place.startContainer, place.startOffset);
       if (complaining) complain();
+      if (mark.fate === 'keep') void save(mark);
+    },
+    delete(mark) {
+      mark.fate = 'delete';
+      ui.closeEditor();
+      paint();
       void save(mark);
     },
-    delete: (mark) => void remove(mark),
     open: (mark) => void request({ kind: 'open', address: mark.address, id: mark.id }).then((done) => done.ok || ui.say({ text: `Doppio could not be opened. ${wordsFor(done)}`, words: mark.range })),
   });
 
@@ -60,14 +68,14 @@ function createHighlighter() {
   function paint() {
     const ranges = new Map<string, Range[]>();
     for (const mark of marks) {
-      if (!mark.range || !isHere(mark)) continue;
+      if (!mark.range || !isShown(mark)) continue;
       const same = ranges.get(mark.color) ?? [];
       ranges.delete(mark.color);
       ranges.set(mark.color, [...same, mark.range]);
     }
     for (const color of COLORS) CSS.highlights.delete(`doppio-${color}`);
     for (const [color, of] of ranges) CSS.highlights.set(`doppio-${color}`, new Highlight(...of));
-    CSS.highlights.set('doppio-unsaved', new Highlight(...marks.flatMap((mark) => (mark.problem && isHere(mark) && mark.range) || [])));
+    CSS.highlights.set('doppio-unsaved', new Highlight(...marks.flatMap((mark) => ((mark.problem || mark.late) && isHere(mark) && mark.range) || [])));
   }
 
   /** The page may have taken the words away, or put new ones in their place. */
@@ -115,7 +123,7 @@ function createHighlighter() {
   /** The highlight that the selection or the caret is in. */
   function here(): Mark | undefined {
     const range = selected();
-    return range ? marks.findLast((mark) => isHere(mark) && isIn(mark) && mark.range!.comparePoint(range.startContainer, range.startOffset) === 0 && mark.range!.comparePoint(range.endContainer, range.endOffset) === 0) : undefined;
+    return range ? marks.findLast((mark) => isShown(mark) && isIn(mark) && mark.range!.comparePoint(range.startContainer, range.startOffset) === 0 && mark.range!.comparePoint(range.endContainer, range.endOffset) === 0) : undefined;
   }
 
   function highlight(color: HighlightColor): Mark | undefined {
@@ -131,7 +139,7 @@ function createHighlighter() {
 
     const around = { start: span.start, prefix: page.text.slice(Math.max(0, span.start - CONTEXT), span.start), suffix: page.text.slice(span.end, span.end + CONTEXT) };
     const words = rangeOf(page, span);
-    let mark = marks.find((other) => isHere(other) && isIn(other) && other.words === words.toString() && !other.range!.compareBoundaryPoints(Range.START_TO_START, words));
+    let mark = marks.find((other) => isShown(other) && isIn(other) && other.words === words.toString() && !other.range!.compareBoundaryPoints(Range.START_TO_START, words));
     if (mark) recolor(mark, color);
     else {
       mark = newMark({ address: on.address, quote, around, color });
@@ -167,10 +175,25 @@ function createHighlighter() {
 
   async function save(mark: Mark, isNew = false) {
     if (!marks.includes(mark) || (isStored(mark) && !mark.problem && !mark.merged)) return;
+    // Before the wait: the person may leave during it.
+    warn();
+    const late = setTimeout(() => {
+      mark.late = true;
+      paint();
+      ui.refresh(mark);
+      ui.tell(LATE);
+    }, PATIENCE);
     const saved = await store(mark);
+    clearTimeout(late);
+    mark.late = false;
+    if (!marks.includes(mark)) return;
     if (!saved && mark.problem?.why === 'gone') {
       forget(mark);
       ui.say({ text: 'This highlight was deleted in Doppio.', words: mark.range });
+    } else if (mark.fate === 'deleted') {
+      forget(mark);
+      ui.tell('Highlight deleted.');
+      if (complaining) complain();
     } else if (saved && isNew && mark.kept && !mark.kept.around) ui.say({ text: UNPLACED, words: mark.range });
     else if (saved && mark.merged && ui.editing !== mark) {
       mark.merged = false;
@@ -189,15 +212,15 @@ function createHighlighter() {
     if (complaining && !last) ui.say(null);
     complaining = !!last;
     if (!last) return false;
-    const what = failed.length > 1 ? `${failed.length} highlights are not saved.` : last.kept ? 'The change is not saved.' : 'The highlight is not saved.';
-    ui.say({
-      text: `${what} ${wordsFor(last.problem!)}`,
-      words: isHere(last) ? last.range : null,
-      again: () => {
-        ui.say(null);
-        for (const mark of failed) void save(mark, !mark.kept);
-      },
-    });
+    const one = last.fate === 'delete' ? 'The highlight is not deleted.' : last.kept ? 'The change is not saved.' : 'The highlight is not saved.';
+    const many = `${failed.length} ${failed.some((mark) => mark.kept || mark.fate === 'delete') ? 'changes' : 'highlights'} are not saved.`;
+    const text = `${failed.length > 1 ? many : one} ${wordsFor(last.problem!)}`;
+    const words = isHere(last) ? last.range : null;
+    const again = () => {
+      ui.say(null);
+      for (const mark of failed) void save(mark, !mark.kept);
+    };
+    ui.say({ text, words, press: ['Try again', again] });
     return true;
   }
 
@@ -209,25 +232,11 @@ function createHighlighter() {
   }
 
   function forget(mark: Mark) {
+    gone.add(mark.id);
     marks = marks.filter((other) => other !== mark);
     if (ui.editing === mark) ui.closeEditor();
     paint();
     warn();
-  }
-
-  async function remove(mark: Mark) {
-    const { kept } = mark;
-    // Nothing is known to be in Doppio, but an answer may have been lost on the way.
-    if (!kept) forget(mark);
-    const done = await drop(mark);
-    if (!kept) return;
-    if (done.ok) {
-      forget(mark);
-      ui.tell('Highlight deleted.');
-    } else {
-      mark.problem = done;
-      ui.refresh(mark);
-    }
   }
 
   // The page
@@ -247,7 +256,7 @@ function createHighlighter() {
     // A link in a highlight stays a link.
     if (e.target instanceof Element && e.target.closest('a[href], button, input, textarea, select, summary, label, [role="button"], [contenteditable]')) return;
     const hit = CSS.highlights.highlightsFromPoint(e.clientX, e.clientY).flatMap(({ highlight, ranges }) => (highlight ? ranges : []));
-    const mark = marks.findLast((other) => isHere(other) && !!other.range && hit.includes(other.range));
+    const mark = marks.findLast((other) => isShown(other) && !!other.range && hit.includes(other.range));
     if (mark) edit(mark, 'color');
   }
 
@@ -329,11 +338,11 @@ function createHighlighter() {
     const list = await request({ kind: 'list', address });
     if (on !== now) return;
     if (!list.ok) {
-      if (!complain()) ui.say({ text: `The highlights you have on this page could not be loaded. ${wordsFor(list)}`, words: null, again: () => (ui.say(null), void start()) });
+      if (!complain()) ui.say({ text: `The highlights you have on this page could not be loaded. ${wordsFor(list)}`, words: null, press: ['Try again', () => (ui.say(null), void start())] });
       return;
     }
     if (!marks.some(isHere)) ink = list.ink;
-    const there = new Map(list.highlights.map((h) => [h.id, h]));
+    const there = new Map(list.highlights.filter((h) => !gone.has(h.id)).map((h) => [h.id, h]));
     marks = marks.filter((mark) => there.has(mark.id) || !isOld(mark));
     for (const mark of marks) {
       const h = there.get(mark.id);

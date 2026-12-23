@@ -1,5 +1,5 @@
 import { settle } from '../src/api/client.ts';
-import type { Highlight, HighlightColor } from '../src/api/types.ts';
+import type { Document, Highlight, HighlightColor } from '../src/api/types.ts';
 import { pageKey } from '../src/lib/page-key.ts';
 import { apiOf, connection, type Connection } from './connection.ts';
 import type { Answer, Order, PageAnswers, PageHighlight, PageMessage, Refusal } from './messages.ts';
@@ -146,7 +146,11 @@ export async function answer(message: PageMessage, sender: chrome.runtime.Sender
       // Where it is on the page says nothing about Doppio's copy. An empty span makes the server look for the words.
       const anchor = { content_id: 0, start: 0, end: 0, prefix, suffix };
       const made = await one(api.PUT('/api/v1/highlights/{id}', { params: { path: { id } }, body: { document_id: document, quote, anchor, color, at } }));
-      return !made.ok && made.why === 'gone' ? NO_PAGE : made;
+      if (made.ok || made.why !== 'gone') return made;
+      // Either a highlight with this id was deleted, or Doppio does not know the document.
+      const there = await settle<Document>(api.GET('/api/v1/documents/{id}', { params: { path: { id: document } } }));
+      if (there.ok) return made;
+      return there.failure.status === 404 ? NO_PAGE : problem(there.failure);
     }
     case 'color': {
       const { id, color, at } = message;

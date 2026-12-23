@@ -15,6 +15,7 @@ export type ApiToken = S['ApiToken'];
 export type SearchHit = S['SearchHit'];
 export type SnippetPart = S['SnippetPart'];
 export type FeedCandidate = S['FeedCandidate'];
+export type Mailbox = S['Mailbox'];
 export type ErrorCode = S['ErrorCode'];
 export type ContentState = S['ContentState'];
 

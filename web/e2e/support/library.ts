@@ -88,7 +88,7 @@ export function buildLibrary(): Library {
   });
 
   FEEDS.forEach((f, fi) => {
-    const sub: Subscription = { id: id(), feed_url: `${f.site}/feed.xml`, site_url: f.site, title: f.title, folder: f.folder, problem: null, created_at: now - 30 * 24 * HOUR };
+    const sub: Subscription = { id: id(), kind: 'feed', feed_url: `${f.site}/feed.xml`, site_url: f.site, title: f.title, folder: f.folder, problem: null, created_at: now - 30 * 24 * HOUR };
     put(sim.subscriptions, sub.id, sub);
     f.items.forEach((it, k) => {
       const docId = id();
@@ -102,7 +102,7 @@ export function buildLibrary(): Library {
       } satisfies Document);
     });
   });
-  const broken = { id: id(), feed_url: 'https://gone.example.org/rss', site_url: null, title: 'Gone Fishing', folder: null, problem: 'The feed address answered 404 three times in a row.', created_at: now - 60 * 24 * HOUR } satisfies Subscription;
+  const broken = { id: id(), kind: 'feed', feed_url: 'https://gone.example.org/rss', site_url: null, title: 'Gone Fishing', folder: null, problem: 'The feed address answered 404 three times in a row.', created_at: now - 60 * 24 * HOUR } satisfies Subscription;
   put(sim.subscriptions, broken.id, broken);
   return { sim, contents, ids };
 }

@@ -188,6 +188,7 @@ export class SimServer {
         if (String(body.feed_url).includes('dead')) return this.err(502, 'upstream');
         const value: Subscription = {
           id,
+          kind: 'feed',
           feed_url: body.feed_url,
           site_url: null,
           title: body.title?.trim() || body.feed_url,

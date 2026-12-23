@@ -60,7 +60,7 @@ const SLOW_MS = 8000;
  * that the last version ignored, or queues a new kind of request. Upgrading reads the whole library
  * again. An app that is older than the copy then leaves it alone.
  */
-export const VERSION = 2;
+export const VERSION = 3;
 
 /** Every version has to let go when a later one wants to upgrade, or that one never opens. */
 export async function openReplica(userId: string, onTrouble: (t: Trouble) => void = () => {}, version = VERSION): Promise<Db> {

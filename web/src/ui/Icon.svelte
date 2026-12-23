@@ -2,7 +2,7 @@
   export type IconName =
     | 'inbox' | 'later' | 'archive' | 'feed' | 'highlights' | 'search' | 'settings'
     | 'plus' | 'check' | 'more' | 'close' | 'checks' | 'back' | 'next' | 'note' | 'copy' | 'trash' | 'up' | 'down' | 'unseen' | 'open' | 'tag'
-    | 'offline' | 'text' | 'list';
+    | 'offline' | 'text' | 'list' | 'mail';
 
   let { name, size = 22 }: { name: IconName; size?: number } = $props();
 
@@ -31,6 +31,7 @@
     offline: 'M4 4l16 16M7.5 9.2A4.5 4.5 0 0 0 8 18h8.8M10 6.8A5.5 5.5 0 0 1 17 11a3.8 3.8 0 0 1 2.8 5.2',
     text: 'M3 18.5 8 5.5l5 13M4.7 14h6.6M20.5 18.5v-7M20.5 15a3 3.5 0 1 1-6 0 3 3.5 0 0 1 6 0Z',
     list: 'M3.5 5h17v14h-17ZM9.5 5v14',
+    mail: 'M3.5 6h17v12.5h-17ZM4 6.5l8 6.5 8-6.5',
     tag: 'M4.5 12.2V4.5h7.7l7.3 7.3-7.7 7.7ZM8.5 8.5h.01',
   };
 </script>

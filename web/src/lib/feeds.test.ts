@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Subscription } from '../api/types.ts';
-import { byFolder, foldersOf, nameOf } from './feeds.ts';
+import { addressOf, byFolder, foldersOf, nameOf } from './feeds.ts';
 
 const feed = (title: string, folder: string | null): Subscription => ({
-  id: title, feed_url: `https://${title}.example.org/feed`, site_url: null, title, folder, problem: null, created_at: 0,
+  id: title, kind: 'feed', feed_url: `https://${title}.example.org/feed`, site_url: null, title, folder, problem: null, created_at: 0,
 });
 
 describe('feeds by folder', () => {
@@ -18,6 +18,13 @@ describe('feeds by folder', () => {
   it('names only real folders', () => {
     expect(foldersOf(subs)).toEqual(['Making', 'News']);
     expect(foldersOf([])).toEqual([]);
+  });
+});
+
+describe('the address of a feed', () => {
+  it('is that of the sender for a newsletter', () => {
+    expect(addressOf({ kind: 'newsletter', feed_url: 'mail:7/odd/name@example.org' })).toBe('odd/name@example.org');
+    expect(addressOf({ kind: 'feed', feed_url: 'https://example.org/feed' })).toBe('https://example.org/feed');
   });
 });
 

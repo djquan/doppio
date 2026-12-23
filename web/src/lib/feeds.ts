@@ -9,6 +9,11 @@ export function nameOf({ title }: Pick<Subscription, 'title'>): string {
   return parts[0] && parts.length > 1 && parts[0] === parts.at(-1) ? parts[0] : title;
 }
 
+export const isNewsletter = ({ kind }: Pick<Subscription, 'kind'>): boolean => kind === 'newsletter';
+
+/** Where its articles come from: the address of the feed, or of who sends the newsletter. */
+export const addressOf = (s: Pick<Subscription, 'kind' | 'feed_url'>): string => (isNewsletter(s) ? s.feed_url.slice(s.feed_url.indexOf('/') + 1) : s.feed_url);
+
 export interface FeedFolder {
   /** Null for the feeds without a folder, which come last. */
   name: string | null;

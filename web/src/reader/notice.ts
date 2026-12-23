@@ -19,12 +19,13 @@ const LOADING: Notice = { text: 'Loading the article.' };
 /** What to say above an article. `html` is the copy on this device, if there is one. */
 export function noticeFor(doc: Pick<Document, 'content_state' | 'source'>, html: string | undefined, download: Download, offline: boolean): Notice | null {
   const fromFeed = doc.source === 'feed';
+  const fromMail = doc.source === 'newsletter';
   const body = !!html?.trim();
   const unknown = html === undefined ? { loading: LOADING, offline: NOT_HERE, missing: null }[download] : null;
 
   switch (doc.content_state) {
     case 'none':
-      return { text: 'This is a book from Kindle. It has no text here, only your highlights.' };
+      return { text: fromMail ? 'Doppio no longer has the text of this mail, only your highlights.' : 'This is a book from Kindle. It has no text here, only your highlights.' };
     case 'pending':
       if (body) return { text: `Showing ${fromFeed ? 'what the feed sent' : 'the copy saved earlier'}. The full page is still being fetched.` };
       if (fromFeed && unknown) return unknown;
@@ -35,6 +36,6 @@ export function noticeFor(doc: Pick<Document, 'content_state' | 'source'>, html:
       if (body) return { text: 'The page could not be fetched again, so this is the copy saved earlier.', failed: true };
       return unknown ?? { text: 'The page could not be fetched.', failed: true };
     case 'ready':
-      return body ? null : (unknown ?? { text: 'The server has no text for this article.', failed: true });
+      return body ? null : (unknown ?? { text: 'The server has no text for this article.', failed: !fromMail });
   }
 }

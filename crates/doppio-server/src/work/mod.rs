@@ -5,6 +5,7 @@ mod backups;
 mod files;
 mod images;
 mod limiter;
+mod mailboxes;
 mod pages;
 mod polls;
 mod retention;
@@ -17,6 +18,7 @@ use std::time::Duration;
 
 use tokio::sync::Notify;
 use tokio::task::{JoinHandle, JoinSet};
+use uuid::Uuid;
 
 pub use files::FileFailure;
 pub use images::{Image, ImageCache, ImageError};
@@ -30,6 +32,7 @@ use crate::error::{Error, Result};
 use crate::extract::{Extractor, SignedImages};
 use crate::fetch::{AddressPolicy, FetchLimits, Fetcher};
 use crate::files::FileShelf;
+use crate::mail::{MailClient, MailLimits, Passwords};
 use crate::parser::Parser;
 use crate::store::{self, Store};
 
@@ -43,6 +46,10 @@ pub struct Tuning {
     pub max_interval: Duration,
     /// Everything about one poll: the fetch, reading the feed, and sanitizing it.
     pub poll_timeout: Duration,
+    /// The pause between two checks of a mailbox.
+    pub mail_interval: Duration,
+    /// Everything about one check. What it stored by then stays.
+    pub mail_timeout: Duration,
     /// Everything about one page, which may turn out to be a long PDF.
     pub page_timeout: Duration,
     /// How long after each failure a page is tried again. Three retries, then it has failed.
@@ -65,6 +72,8 @@ impl Default for Tuning {
             poll_interval: Duration::from_secs(30 * 60),
             max_interval: hours(24),
             poll_timeout: Duration::from_secs(60),
+            mail_interval: Duration::from_secs(10 * 60),
+            mail_timeout: Duration::from_secs(5 * 60),
             page_timeout: Duration::from_secs(180),
             page_retries: [hours(1), hours(3), hours(8)],
             concurrency: 8,
@@ -83,6 +92,10 @@ impl Default for Tuning {
 pub struct Runtime {
     pub clock: Clock,
     pub limits: FetchLimits,
+    pub mail_limits: MailLimits,
+    /// Which certificates of mail servers to trust, instead of what this computer trusts. Only a
+    /// test can set it, by starting the server itself.
+    pub mail_tls: Option<Arc<rustls::ClientConfig>>,
     /// Overrides what `DOPPIO_ALLOW_PRIVATE_NETWORK` would choose.
     pub policy: Option<AddressPolicy>,
     pub tuning: Tuning,
@@ -96,6 +109,8 @@ impl Runtime {
         Self {
             clock: Clock::system(),
             limits: FetchLimits::default(),
+            mail_limits: MailLimits::default(),
+            mail_tls: None,
             policy: None,
             tuning: Tuning::default(),
             parser: Parser::this_program(),
@@ -106,8 +121,7 @@ impl Runtime {
 
 #[derive(Default)]
 struct Running {
-    feeds: HashSet<i64>,
-    pages: HashSet<i64>,
+    active: HashSet<Key>,
     /// Items whose last attempt could not be recorded, and when to try them again. Kept in
     /// memory because the database is what failed.
     held: HashMap<Key, Millis>,
@@ -117,6 +131,8 @@ struct Running {
 enum Key {
     Feed(i64),
     Page(i64),
+    /// By its connection.
+    Mailbox(Uuid),
 }
 
 struct Release {
@@ -126,16 +142,7 @@ struct Release {
 
 impl Drop for Release {
     fn drop(&mut self) {
-        let mut running = self
-            .work
-            .0
-            .running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        match self.key {
-            Key::Feed(id) => running.feeds.remove(&id),
-            Key::Page(id) => running.pages.remove(&id),
-        };
+        self.work.running().active.remove(&self.key);
     }
 }
 
@@ -144,6 +151,10 @@ struct Inner {
     clock: Clock,
     fetcher: Fetcher,
     extractor: Extractor,
+    mail: MailClient,
+    passwords: Passwords,
+    /// Held while a password and the connection it is for are changed together.
+    connecting: tokio::sync::Mutex<()>,
     limiter: Limiter,
     /// For requests a person is waiting on, so a backlog of background work does not delay them.
     interactive: Limiter,
@@ -174,6 +185,8 @@ impl Work {
         } else {
             AddressPolicy::PublicOnly
         });
+        let mail = MailClient::new(policy.clone(), runtime.mail_tls, runtime.mail_limits)
+            .map_err(|_| Error::internal("the mail client could not start"))?;
         let fetcher = Fetcher::new(policy, runtime.limits)
             .map_err(|_| Error::internal("the fetcher could not start"))?;
         let key = store.write(store::image_key).await?;
@@ -196,6 +209,9 @@ impl Work {
             clock: runtime.clock,
             fetcher,
             extractor,
+            mail,
+            passwords: Passwords::new(config.data_dir.join("mailboxes")),
+            connecting: tokio::sync::Mutex::new(()),
             limiter,
             interactive,
             tuning,
@@ -213,6 +229,9 @@ impl Work {
             last_backup: Mutex::new(None),
             last_file_backup: Mutex::new(None),
         }));
+        if let Err(err) = work.sweep_passwords().await {
+            tracing::error!(%err, "looking for old mailbox passwords failed");
+        }
         if runtime.background {
             let handle = tokio::spawn(work.clone().run_loop());
             *work
@@ -255,73 +274,69 @@ impl Work {
             return Ok(0);
         }
         let now = self.0.clock.now();
-        let (feeds, pages) = self
+        let (feeds, pages, mailboxes) = self
             .0
             .store
             .read(move |conn| {
                 Ok((
                     store::due_feeds(conn, now, PASS)?,
                     store::due_page_fetches(conn, now, PASS)?,
+                    store::due_mailboxes(conn, now, PASS)?,
                 ))
             })
             .await?;
-        let mut started = 0;
         let mut tasks = self.0.tasks.lock().await;
+        let mut started = 0;
         for feed in feeds {
-            if self.is_held(Key::Feed(feed.id), now) {
-                continue;
-            }
-            let fresh = self
-                .0
-                .running
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .feeds
-                .insert(feed.id);
-            if fresh {
-                let key = Key::Feed(feed.id);
-                let (work, release) = (self.clone(), self.release(key));
-                tasks.spawn(async move {
-                    let _release = release;
-                    let again = work.clone();
-                    if !matches!(
-                        tokio::spawn(async move { again.poll_feed(feed).await }).await,
-                        Ok(true)
-                    ) {
-                        work.hold(key);
-                    }
-                });
-                started += 1;
-            }
+            started += self.start_one(&mut tasks, Key::Feed(feed.id), now, |work| async move {
+                work.poll_feed(feed).await
+            });
         }
         for job in pages {
-            if self.is_held(Key::Page(job.id), now) {
-                continue;
-            }
-            let fresh = self
-                .0
-                .running
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .pages
-                .insert(job.id);
-            if fresh {
-                let key = Key::Page(job.id);
-                let (work, release) = (self.clone(), self.release(key));
-                tasks.spawn(async move {
-                    let _release = release;
-                    let again = work.clone();
-                    if !matches!(
-                        tokio::spawn(async move { again.fetch_page(job).await }).await,
-                        Ok(true)
-                    ) {
-                        work.hold(key);
-                    }
-                });
-                started += 1;
-            }
+            started += self.start_one(&mut tasks, Key::Page(job.id), now, |work| async move {
+                work.fetch_page(job).await
+            });
+        }
+        for mailbox in mailboxes {
+            let key = Key::Mailbox(mailbox.connection.id);
+            started += self.start_one(&mut tasks, key, now, |work| async move {
+                work.check_mailbox(mailbox).await
+            });
         }
         Ok(started)
+    }
+
+    /// Runs one item in a task of its own, unless it is running or held. Returns how many it
+    /// started. An item that panics, or whose result could not be saved, is held.
+    fn start_one<F>(
+        &self,
+        tasks: &mut JoinSet<()>,
+        key: Key,
+        now: Millis,
+        run: impl FnOnce(Self) -> F,
+    ) -> usize
+    where
+        F: Future<Output = bool> + Send + 'static,
+    {
+        if self.is_held(key, now) || !self.running().active.insert(key) {
+            return 0;
+        }
+        let (work, release) = (self.clone(), self.release(key));
+        let item = run(self.clone());
+        tasks.spawn(async move {
+            let _release = release;
+            if !matches!(tokio::spawn(item).await, Ok(true)) {
+                work.hold(key);
+            }
+        });
+        1
+    }
+
+    fn running(&self) -> std::sync::MutexGuard<'_, Running> {
+        self.0
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn hold(&self, key: Key) {
@@ -330,20 +345,11 @@ impl Work {
             .clock
             .now()
             .saturating_add(Self::ms(self.0.tuning.hold));
-        self.0
-            .running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .held
-            .insert(key, until);
+        self.running().held.insert(key, until);
     }
 
     fn is_held(&self, key: Key, now: Millis) -> bool {
-        let mut running = self
-            .0
-            .running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut running = self.running();
         match running.held.get(&key) {
             Some(&until) if until > now => true,
             Some(_) => {

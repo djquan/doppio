@@ -230,6 +230,7 @@ test('undo pressed twice at once takes back the last two changes in order', asyn
   });
   await expect(page.getByText('Undone.')).toBeVisible();
   await expect.poll(() => unseenOnServer(fx)).toBe(4);
+  await expect(first.getByText('Unseen.')).toHaveCount(0);
   await page.keyboard.press('m');
   await expect.poll(() => unseenOnServer(fx)).toBe(5);
   await page.keyboard.press('Shift+M');

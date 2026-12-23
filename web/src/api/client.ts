@@ -12,7 +12,7 @@ export function createApi(fetchImpl: typeof fetch, base: string): Api {
 export interface Patience {
   /** Milliseconds without a byte before a request counts as hung. */
   quiet: number;
-  /** The same for requests that make the server visit a site, which it gives up on after 20 s. */
+  /** The same for requests that make the server visit a site or a mailbox. It gives up long before. */
   visiting: number;
   /** For a file on its way there, which the server then reads before it says a word. */
   sending: number;
@@ -23,7 +23,7 @@ function patienceFor(req: Request, patience: Patience): number {
   if (req.method !== 'PUT' && req.method !== 'POST') return patience.quiet;
   const { pathname } = new URL(req.url);
   if (/^\/api\/v1\/documents\/[^/]+\/file$/.test(pathname)) return patience.sending;
-  return /^\/api\/v1\/(subscriptions\/|opml)/.test(pathname) ? patience.visiting : patience.quiet;
+  return /^\/api\/v1\/(subscriptions\/|opml|mailbox$)/.test(pathname) ? patience.visiting : patience.quiet;
 }
 
 /**

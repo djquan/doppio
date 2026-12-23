@@ -7,9 +7,10 @@
   import { toast } from '../app/toasts.ts';
   import { host } from '../lib/format.ts';
   import { allSubscriptions } from '../replica/queries.ts';
-  import { byFolder, nameOf } from '../lib/feeds.ts';
+  import { addressOf, byFolder, isNewsletter, nameOf } from '../lib/feeds.ts';
   import { changeAndSay } from './change.ts';
   import FeedEditor from './FeedEditor.svelte';
+  import Icon from './Icon.svelte';
 
   const subs = live(() => 0, (r) => allSubscriptions(r.db), [] as Subscription[]);
   const folders = $derived(byFolder(subs.value));
@@ -119,7 +120,7 @@
     <ul class="subs">
       {#each f.feeds as s (s.id)}
         <li>
-          <a class="t" href={`#/feed/${s.id}`}><strong>{nameOf(s)}</strong><span class="hint">{s.feed_url}</span></a>
+          <a class="t" href={`#/feed/${s.id}`}><strong>{#if isNewsletter(s)}<span class="mail"><Icon name="mail" size={16} /><span class="sr">Newsletter</span></span>{/if}{nameOf(s)}</strong><span class="hint">{addressOf(s)}</span></a>
           <button type="button" class="btn quiet small" aria-label="Edit {nameOf(s)}" onclick={(e) => (editing = { feed: s, from: e.currentTarget.getBoundingClientRect() })}>Edit</button>
           {#if s.problem}<p class="problem">Problem: {s.problem}</p>{/if}
         </li>
@@ -132,7 +133,7 @@
 
 <section>
   <h2>Import and export</h2>
-  <p class="hint">OPML is the file other readers use to move feeds. Importing follows every feed in the file.</p>
+  <p class="hint">OPML is the file other readers use to move feeds. Importing follows every feed in the file. Newsletters are not part of it.</p>
   <div class="row">
     <label class="btn" for="opml-file">Import an OPML file</label>
     <input id="opml-file" class="sr" type="file" accept=".opml,.xml,text/xml,text/x-opml" onchange={importFile} />
@@ -153,6 +154,7 @@
   .t { flex: 1; display: grid; min-width: 0; text-decoration: none; }
   a.t:hover strong { text-decoration: underline; }
   .t .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mail { color: var(--steel); vertical-align: -0.15rem; margin-right: 0.35rem; }
   .subs .problem { flex-basis: 100%; }
   h3 { font-size: 0.95rem; color: var(--steel); margin-bottom: -0.6rem; }
   label.btn { cursor: pointer; }

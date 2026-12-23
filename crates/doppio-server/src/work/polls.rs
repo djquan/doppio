@@ -77,8 +77,16 @@ impl Work {
         now.saturating_add(interval.min(Self::ms(tuning.max_interval)).min(DAY_MS))
     }
 
-    /// The next poll after a failure: backoff that doubles with each one, up to a day, shortened
-    /// by up to a quarter at random so feeds that failed together do not return together.
+    /// When to try again after a failure: backoff that doubles with each one, up to a day,
+    /// shortened by up to a quarter at random so what failed together does not return together.
+    pub(super) fn retry_at(&self, interval: Millis, failures: i64, now: Millis) -> Millis {
+        let exponent = u32::try_from(failures.clamp(0, 20)).unwrap_or(20);
+        let backoff = interval
+            .saturating_mul(1_i64 << exponent)
+            .min(Self::ms(self.tuning().max_interval));
+        now.saturating_add((backoff as f64 * (0.75 + 0.25 * random_unit())) as Millis)
+    }
+
     fn failed(
         &self,
         feed: &DueFeed,
@@ -87,16 +95,11 @@ impl Work {
         now: Millis,
     ) -> PollResult {
         let tuning = self.tuning();
-        let cap = Self::ms(tuning.max_interval);
-        let exponent = u32::try_from(feed.failures.clamp(0, 20)).unwrap_or(20);
-        let backoff = Self::ms(tuning.poll_interval)
-            .saturating_mul(1_i64 << exponent)
-            .min(cap);
-        let jittered = (backoff as f64 * (0.75 + 0.25 * random_unit())) as Millis;
-        let asked = wait.map_or(0, Self::ms).min(cap);
+        let retry_at = self.retry_at(Self::ms(tuning.poll_interval), feed.failures, now);
+        let asked = wait.map_or(0, Self::ms).min(Self::ms(tuning.max_interval));
         PollResult::Failed {
             message: message.to_owned(),
-            next_poll_at: now.saturating_add(jittered.max(asked)),
+            next_poll_at: retry_at.max(now.saturating_add(asked)),
         }
     }
 

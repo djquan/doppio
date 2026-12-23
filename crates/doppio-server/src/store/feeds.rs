@@ -134,27 +134,35 @@ pub fn get_due_feed(conn: &Connection, id: i64) -> Result<Option<DueFeed>> {
         .optional()?)
 }
 
-/// Makes a feed due now, as a person's request to refresh it. Returns the subscription, or
-/// `None` if the user has no such one.
+/// Makes a feed due now, as a person's request to refresh it. For a sender of their mailbox that
+/// is the mailbox. Returns the subscription, or `None` if the user has no such one.
 pub fn request_refresh(
     tx: &mut WriteTx<'_>,
     user_id: Uuid,
     subscription_id: Uuid,
     now: Millis,
 ) -> Result<Option<crate::api::types::Subscription>> {
-    let feed: Option<i64> = tx
+    let feed: Option<(i64, bool)> = tx
         .conn()
         .query_row(
-            "SELECT feed_id FROM subscriptions WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+            "SELECT f.id, f.mailbox_id IS NOT NULL FROM subscriptions s
+             JOIN feeds f ON f.id = s.feed_id
+             WHERE s.id = ?1 AND s.user_id = ?2 AND s.deleted_at IS NULL",
             params![subscription_id.to_string(), user_id.to_string()],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let Some(feed) = feed else { return Ok(None) };
-    tx.conn().execute(
-        "UPDATE feeds SET next_poll_at = ?2 WHERE id = ?1",
-        params![feed, now],
-    )?;
+    let Some((feed, is_newsletter)) = feed else {
+        return Ok(None);
+    };
+    if is_newsletter {
+        super::mailboxes::request_check(tx, user_id, now)?;
+    } else {
+        tx.conn().execute(
+            "UPDATE feeds SET next_poll_at = ?2 WHERE id = ?1",
+            params![feed, now],
+        )?;
+    }
     super::subscriptions::get_subscription(tx.conn(), user_id, subscription_id)
 }
 
@@ -520,7 +528,7 @@ fn known_entries(conn: &Connection, feed_id: i64) -> Result<HashMap<String, Know
     Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
-fn insert_entry(
+pub(super) fn insert_entry(
     tx: &mut WriteTx<'_>,
     feed_id: i64,
     entry: &PreparedEntry,
@@ -563,7 +571,7 @@ fn queue_entry_page(tx: &mut WriteTx<'_>, entry_id: i64, url: &str, now: Millis)
     Ok(())
 }
 
-fn new_content(entry: &PreparedEntry) -> NewContent<'_> {
+pub(super) fn new_content(entry: &PreparedEntry) -> NewContent<'_> {
     NewContent {
         title: &entry.title,
         html: &entry.html,
@@ -613,7 +621,7 @@ fn followers(conn: &Connection, feed_id: i64) -> Result<Vec<Follower>> {
 }
 
 /// Whether the person has this entry, or deleted it.
-fn entry_is_taken(conn: &Connection, user: Uuid, entry_id: i64) -> Result<bool> {
+pub(super) fn entry_is_taken(conn: &Connection, user: Uuid, entry_id: i64) -> Result<bool> {
     Ok(conn
         .query_row(
             "SELECT 1 FROM documents WHERE user_id = ?1 AND feed_entry_id = ?2 AND released = 0",
@@ -822,7 +830,7 @@ fn queue_if_teaser(
     Ok(())
 }
 
-fn insert_entry_document(
+pub(super) fn insert_entry_document(
     tx: &mut WriteTx<'_>,
     user: Uuid,
     subscription: Uuid,
@@ -832,20 +840,31 @@ fn insert_entry_document(
     now: Millis,
 ) -> Result<()> {
     let queued = entry.teaser && entry.url.is_some();
+    let sender: Option<String> = tx
+        .conn()
+        .prepare_cached(
+            "SELECT CASE WHEN f.mailbox_id IS NOT NULL THEN f.title END
+             FROM feed_entries e JOIN feeds f ON f.id = e.feed_id WHERE e.id = ?1",
+        )?
+        .query_row([entry_id], |row| row.get(0))?;
     insert_document(
         tx,
         &NewDocument {
             id: Uuid::now_v7(),
             user_id: user,
             kind: DocumentKind::Article,
-            source: DocumentSource::Feed,
+            source: if sender.is_some() {
+                DocumentSource::Newsletter
+            } else {
+                DocumentSource::Feed
+            },
             external_id: None,
             subscription_id: Some(subscription),
             feed_entry_id: Some(entry_id),
             url: entry.url.as_deref(),
             title: &entry.title,
             author: entry.author.as_deref(),
-            site_name: None,
+            site_name: sender.as_deref(),
             image_url: entry.image_url.as_deref(),
             excerpt: &entry.excerpt,
             word_count: entry.word_count,
@@ -935,15 +954,15 @@ fn refill_old_entries(tx: &mut WriteTx<'_>, feed_id: i64, empty: i64, now: Milli
 }
 
 /// An entry with a body, ready to become someone's document.
-struct Stored {
-    id: i64,
-    content_id: i64,
-    entry: PreparedEntry,
+pub(super) struct Stored {
+    pub(super) id: i64,
+    pub(super) content_id: i64,
+    pub(super) entry: PreparedEntry,
 }
 
 /// The most recent entries of `feed_id` that still have a body and were stored since `since`.
 /// With `unknown_to`, only the ones that feed does not have.
-fn stored_entries(
+pub(super) fn stored_entries(
     conn: &Connection,
     feed_id: i64,
     empty: i64,

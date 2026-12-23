@@ -438,7 +438,7 @@ pub(super) fn delete_document_in(
 
 /// The live document a highlight on the deleted document `id` belongs to. That is the copy the
 /// person has by now, from following the feed or saving the page again, or else `id` itself,
-/// brought back with its body. A body that is gone is fetched again.
+/// brought back with its body. A body that is gone is fetched again, unless it was a mail.
 pub(super) fn restore_document(
     tx: &mut WriteTx<'_>,
     user_id: Uuid,
@@ -446,13 +446,13 @@ pub(super) fn restore_document(
     now: Millis,
 ) -> Result<Uuid> {
     let (user, id_text) = (user_id.to_string(), id.to_string());
-    let (entry, url): (Option<i64>, Option<String>) = tx
+    let (entry, url, source): (Option<i64>, Option<String>, DocumentSource) = tx
         .conn()
         .query_row(
-            "SELECT feed_entry_id, url FROM documents
+            "SELECT feed_entry_id, url, source FROM documents
              WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NOT NULL",
             params![id_text, user],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, enum_col(row, 2)?)),
         )
         .optional()?
         .ok_or_else(Error::not_found)?;
@@ -490,11 +490,11 @@ pub(super) fn restore_document(
     let page = file.map(|hash| original_address(&hash)).or(url);
     let state = match (body, &page) {
         (Some(_), _) => ContentState::Ready,
-        (None, Some(url)) => {
+        (None, Some(url)) if source != DocumentSource::Newsletter => {
             super::pages::queue_document_page(tx, id, url, now)?;
             ContentState::Pending
         }
-        (None, None) => ContentState::None,
+        (None, _) => ContentState::None,
     };
     // The person may have deleted a later copy. That one keeps the entry, so the feed does not
     // bring it back, and this one goes on without.

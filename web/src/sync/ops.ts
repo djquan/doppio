@@ -218,6 +218,7 @@ export const OPS: Table = {
       if (rows.subscriptions.has(op.id)) return;
       const s: Subscription = {
         id: op.id,
+        kind: 'feed',
         feed_url: op.body.feed_url,
         site_url: null,
         title: op.body.title?.trim() || hostOf(op.body.feed_url) || op.body.feed_url,

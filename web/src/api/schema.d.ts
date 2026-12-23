@@ -238,6 +238,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mailbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The mailbox the caller's newsletters arrive in, and the senders they muted. The answer never
+         *     has the password.
+         */
+        get: operations["getMailbox"];
+        /**
+         * Signs in to the mailbox and opens the folder, and only if both work stores the connection.
+         *     It replaces the one there was. The first check then brings the newest 50 mails of the last
+         *     30 days. Doppio only reads: it never changes, marks, moves or deletes a mail.
+         */
+        put: operations["connectMailbox"];
+        post?: never;
+        /**
+         * Forgets the account and its password. The senders and the mails that are here stay, and
+         *     connecting again goes on with them. Repeating it succeeds.
+         */
+        delete: operations["disconnectMailbox"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mailbox/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Makes the mailbox due at once. The check happens in the background. `last_checked_at` changes
+         *     when it is done, and the mails come through sync as they arrive.
+         */
+        post: operations["checkMailbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mailbox/unmute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Shows a muted sender again, with the mails that are still stored. One that is not muted is
+         *     returned as it is.
+         */
+        post: operations["unmuteSender"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -278,7 +347,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The subscriptions as OPML, folders included. */
+        /**
+         * The feeds as OPML, folders included. Newsletters are not in it, because only their mailbox
+         *     brings them.
+         */
         get: operations["exportOpml"];
         put?: never;
         /**
@@ -413,7 +485,7 @@ export interface paths {
         put: operations["subscribe"];
         post?: never;
         /**
-         * Unfollows. Documents still in `feed` with no highlights and no tags go with it, and the rest stay.
+         * Unfollows, and mutes the sender if it is a newsletter. Documents still in `feed` with no highlights and no tags go with it, and the rest stay.
          *     Repeating it succeeds.
          */
         delete: operations["unsubscribe"];
@@ -432,7 +504,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Makes the feed due at once. The poll happens in the background, so the answer does not
+         * Makes the feed due at once, or the mailbox if it is a newsletter. The poll happens in the background, so the answer does not
          *     wait for it. Clients see the result through sync.
          */
         post: operations["refreshSubscription"];
@@ -559,6 +631,20 @@ export interface components {
             current_password: string;
             new_password: string;
         };
+        ConnectMailboxRequest: {
+            /** @description Defaults to `INBOX`. */
+            folder?: string | null;
+            /** @description The name of the IMAP server. */
+            host: string;
+            /** @description The stored one is used if this is absent and the host, port and username have not changed. */
+            password?: string | null;
+            /**
+             * Format: int32
+             * @description Defaults to 993. The connection always uses TLS.
+             */
+            port?: number | null;
+            username: string;
+        };
         /** @enum {string} */
         ContentState: "pending" | "ready" | "failed" | "none";
         CreateHighlightRequest: {
@@ -645,7 +731,7 @@ export interface components {
             pages: components["schemas"]["FilePage"][];
         };
         /** @enum {string} */
-        DocumentSource: "feed" | "saved" | "kindle" | "file";
+        DocumentSource: "feed" | "saved" | "kindle" | "file" | "newsletter";
         ErrorBody: {
             error: components["schemas"]["ErrorDetail"];
         };
@@ -708,6 +794,23 @@ export interface components {
             password: string;
             username: string;
         };
+        /** @description Where the person's newsletters arrive. The password is never part of it. */
+        Mailbox: {
+            folder?: string | null;
+            /** @description Absent, like the next three, while disconnected. */
+            host?: string | null;
+            last_checked_at?: number | null;
+            /** @description Senders the person stopped showing. */
+            muted: components["schemas"]["MutedSender"][];
+            /** Format: int32 */
+            port?: number | null;
+            /** @description Why the last check failed, and what to do about it. */
+            problem?: string | null;
+            state: components["schemas"]["MailboxState"];
+            username?: string | null;
+        };
+        /** @enum {string} */
+        MailboxState: "disconnected" | "checking" | "connected" | "retrying" | "stopped";
         MarkSeenRequest: {
             /** Format: int64 */
             at: number;
@@ -715,6 +818,10 @@ export interface components {
             ids: string[];
             /** @description `false` marks them unseen. Without it they are marked seen. */
             seen?: boolean | null;
+        };
+        MutedSender: {
+            address: string;
+            name: string;
         };
         OpmlResult: {
             /** Format: int64 */
@@ -821,22 +928,29 @@ export interface components {
         Subscription: {
             /** Format: int64 */
             created_at: number;
+            /** @description For a newsletter `mail:`, an id, `/` and the sender's address. */
             feed_url: string;
             folder?: string | null;
             /** Format: uuid */
             id: string;
+            kind: components["schemas"]["SubscriptionKind"];
             /** @description Why the last polls failed, once it is more than a blip. */
             problem?: string | null;
             site_url?: string | null;
             /** @description The person's own name for it, or else the feed's. */
             title: string;
         };
+        /** @enum {string} */
+        SubscriptionKind: "feed" | "newsletter";
         SyncPage: {
             changes: components["schemas"]["Change"][];
             /** Format: int64 */
             cursor: number;
             /** @description Ask again at once. */
             has_more: boolean;
+        };
+        UnmuteRequest: {
+            address: string;
         };
         User: {
             /** Format: uuid */
@@ -2059,6 +2173,310 @@ export interface operations {
             };
             /** @description Too many attempts */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    getMailbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Mailbox"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    connectMailbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectMailboxRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Mailbox"];
+                };
+            };
+            /** @description The body or a parameter is malformed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not allowed: the action needs the admin, or a cookie request came from another site */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The body is too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many attempts */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description A site this request depends on failed */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    disconnectMailbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Disconnected */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not allowed: the action needs the admin, or a cookie request came from another site */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    checkMailbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Mailbox"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not allowed: the action needs the admin, or a cookie request came from another site */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not connected, or stopped until the person connects again */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    unmuteSender: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnmuteRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subscription"];
+                };
+            };
+            /** @description The body or a parameter is malformed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not allowed: the action needs the admin, or a cookie request came from another site */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such row, or it belongs to someone else */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The body is too large */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

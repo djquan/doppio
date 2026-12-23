@@ -10,6 +10,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use doppio_ingest::article::{self, ImageRewriter};
 use doppio_ingest::epub::{self, EpubError};
 use doppio_ingest::feed::{self, FeedError};
+use doppio_ingest::mail;
 use doppio_ingest::pdf::{self, FigurePlace, PdfError};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::de::DeserializeOwned;
@@ -22,7 +23,7 @@ use crate::api::PREFIX;
 use crate::fetch::page_url;
 use crate::files::{FileImage, FileKind, Shown};
 use crate::parser::{self, MARKUP, PICTURE, Parser, WHOLE_FILE};
-use crate::store::{PageBody, PreparedEntry};
+use crate::store::{PageBody, PreparedEntry, PreparedMail};
 
 /// Concurrent extractions. Each may use a core and the memory a parser is allowed.
 const EXTRACTORS: usize = 2;
@@ -129,6 +130,15 @@ pub enum PageAnswer {
     NoAnswer,
 }
 
+/// What became of a mail.
+pub enum MailAnswer {
+    Mail(Box<PreparedMail>),
+    /// There is nothing to read in it, or it cannot be read.
+    Nothing,
+    /// The parser does not work at the moment, so this says nothing about the mail.
+    NoAnswer,
+}
+
 /// Why a file cannot be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FileProblem {
@@ -184,6 +194,10 @@ enum Job {
     FeedLinks {
         url: Url,
     },
+    Mail {
+        /// Leave its HTML alone, because that is what the parser fails at.
+        text_only: bool,
+    },
     File {
         path: PathBuf,
         kind: FileKind,
@@ -231,6 +245,7 @@ pub fn answer_one() -> std::io::Result<()> {
                     .collect();
                 serde_json::to_vec(&links)
             }
+            Job::Mail { text_only } => serde_json::to_vec(&prepare_mail(input, text_only, &images)),
             Job::File { path, kind, sha256 } => {
                 serde_json::to_vec(&file(&std::fs::read(path)?, kind, &sha256, &images))
             }
@@ -358,6 +373,23 @@ impl Extractor {
         self.run(Job::FeedLinks { url }, html.as_bytes())
             .await
             .unwrap_or_default()
+    }
+
+    /// A mail as it was sent. If the parser gives no answer, the text in it is read instead.
+    pub async fn mail(&self, raw: &[u8]) -> MailAnswer {
+        for text_only in [false, true] {
+            let answer: Option<Option<PreparedMail>> = self.run(Job::Mail { text_only }, raw).await;
+            match answer {
+                Some(Some(mail)) => return MailAnswer::Mail(Box::new(mail)),
+                Some(None) if !text_only => return MailAnswer::Nothing,
+                _ => {}
+            }
+        }
+        if self.paragraphs("").await.is_some() {
+            MailAnswer::Nothing
+        } else {
+            MailAnswer::NoAnswer
+        }
     }
 }
 
@@ -548,6 +580,43 @@ fn prepare_entry(
         word_count: to_i64(body.word_count),
         teaser,
     }
+}
+
+/// A longer `Message-ID` is not one, and would be stored with every mail.
+const MAX_MESSAGE_ID_BYTES: usize = 500;
+
+fn prepare_mail(raw: &[u8], text_only: bool, images: &SignedImages) -> Option<PreparedMail> {
+    let read = if text_only {
+        mail::read_text
+    } else {
+        mail::read
+    };
+    let mail = read(raw, images)?;
+    let hash = Sha256::digest(raw);
+    Some(PreparedMail {
+        sender: mail.sender.unwrap_or_default(),
+        sender_name: mail.sender_name,
+        entry: PreparedEntry {
+            guid: mail
+                .message_id
+                .filter(|id| id.len() <= MAX_MESSAGE_ID_BYTES)
+                .unwrap_or_else(|| format!("sha256:{}", URL_SAFE_NO_PAD.encode(hash))),
+            fingerprint: hash.to_vec(),
+            url: mail
+                .url
+                .and_then(|url| page_url(url.as_str()))
+                .map(String::from),
+            title: mail.title,
+            author: None,
+            image_url: None,
+            published_at: mail.sent_at,
+            excerpt: mail.excerpt,
+            html: mail.body.html,
+            text: mail.body.text,
+            word_count: to_i64(mail.body.word_count),
+            teaser: false,
+        },
+    })
 }
 
 /// Whether a feed entry's body is only a lead-in to the page. It is when the text is short

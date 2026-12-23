@@ -58,7 +58,7 @@ function story(i: number, size: [number, number] | null): string {
 export function addMagazine({ sim, contents }: Library): { sub: string; first: string } {
   const sub = '01900000-0000-7000-8000-200000000000';
   const now = Date.now();
-  const feed: Subscription = { id: sub, feed_url: 'https://circuit.example.com/rss/full', site_url: 'https://circuit.example.com', title: MAGAZINE, folder: null, problem: null, created_at: now - 9 * 24 * HOUR };
+  const feed: Subscription = { id: sub, kind: 'feed', feed_url: 'https://circuit.example.com/rss/full', site_url: 'https://circuit.example.com', title: MAGAZINE, folder: null, problem: null, created_at: now - 9 * 24 * HOUR };
   sim.subscriptions.set(sub, { value: feed, rev: ++sim.rev, clocks: {} });
   const id = (i: number) => `01900000-0000-7000-8000-2${String(i + 1).padStart(11, '0')}`;
   for (let i = 0; i < 26; i++) {

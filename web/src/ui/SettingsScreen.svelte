@@ -2,12 +2,14 @@
   import type { SettingsTab } from '../app/router.ts';
   import AccountSettings from './AccountSettings.svelte';
   import FeedsSettings from './FeedsSettings.svelte';
+  import NewslettersSettings from './NewslettersSettings.svelte';
   import ReadingSettings from './ReadingSettings.svelte';
   import ScreenHead from './ScreenHead.svelte';
 
   let { tab }: { tab: SettingsTab } = $props();
   const tabs: { id: SettingsTab; label: string }[] = [
     { id: 'feeds', label: 'Feeds' },
+    { id: 'newsletters', label: 'Newsletters' },
     { id: 'account', label: 'Account' },
     { id: 'reading', label: 'Reading' },
   ];
@@ -23,6 +25,8 @@
 <div class="pane">
   {#if tab === 'feeds'}
     <FeedsSettings />
+  {:else if tab === 'newsletters'}
+    <NewslettersSettings />
   {:else if tab === 'account'}
     <AccountSettings />
   {:else}
@@ -31,8 +35,8 @@
 </div>
 
 <style>
-  .tabs { display: flex; gap: 0.2rem; padding: 0 1.1rem; border-bottom: 1px solid var(--rule); }
-  .tabs a { text-decoration: none; padding: 0 0.9rem; min-height: 2.75rem; display: inline-flex; align-items: center; color: var(--steel); font-weight: 560; border-bottom: 3px solid transparent; margin-bottom: -1px; }
+  .tabs { --pad: clamp(0.3rem, 2vw, 0.9rem); display: flex; padding: 0 calc(1.1rem - var(--pad)); overflow-x: auto; scrollbar-width: none; box-shadow: inset 0 -1px var(--rule); }
+  .tabs a { flex: none; text-decoration: none; padding: 0 var(--pad); white-space: nowrap; min-height: 2.75rem; display: inline-flex; align-items: center; color: var(--steel); font-weight: 560; border-bottom: 3px solid transparent; }
   .tabs a[aria-current='page'] { color: var(--ink); border-bottom-color: var(--enamel); }
   .pane { padding: 1.4rem 1.1rem 2rem; columns: 2 30rem; column-gap: 4rem; max-width: 96rem; }
   .pane :global(h2) { font-size: 1.15rem; letter-spacing: -0.005em; }

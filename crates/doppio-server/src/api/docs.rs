@@ -73,6 +73,7 @@ impl Modify for Security {
         (name = "documents"),
         (name = "highlights"),
         (name = "subscriptions"),
+        (name = "mailbox"),
         (name = "search"),
     )
 )]

@@ -13,6 +13,8 @@ pub mod fetch;
 pub mod files;
 pub mod health;
 pub mod http;
+pub mod logging;
+pub mod mail;
 mod mcp;
 pub mod parser;
 pub mod store;

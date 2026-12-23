@@ -234,7 +234,7 @@ async fn patch_subscription(
     Ok(Json(subscription))
 }
 
-/// Unfollows. Documents still in `feed` with no highlights and no tags go with it, and the rest stay.
+/// Unfollows, and mutes the sender if it is a newsletter. Documents still in `feed` with no highlights and no tags go with it, and the rest stay.
 /// Repeating it succeeds.
 #[utoipa::path(
     delete, path = "/subscriptions/{id}", operation_id = "unsubscribe", tag = "subscriptions",
@@ -254,7 +254,7 @@ async fn unsubscribe(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Makes the feed due at once. The poll happens in the background, so the answer does not
+/// Makes the feed due at once, or the mailbox if it is a newsletter. The poll happens in the background, so the answer does not
 /// wait for it. Clients see the result through sync.
 #[utoipa::path(
     post, path = "/subscriptions/{id}/refresh", operation_id = "refreshSubscription", tag = "subscriptions",
@@ -276,7 +276,8 @@ async fn refresh_subscription(
     Ok((StatusCode::ACCEPTED, Json(subscription)))
 }
 
-/// The subscriptions as OPML, folders included.
+/// The feeds as OPML, folders included. Newsletters are not in it, because only their mailbox
+/// brings them.
 #[utoipa::path(
     get, path = "/opml", operation_id = "exportOpml", tag = "subscriptions",
     security(("cookie" = []), ("bearer" = [])),
@@ -293,6 +294,7 @@ async fn export_opml(State(app): State<AppState>, auth: Auth) -> Result<Response
         .await?;
     let outlines: Vec<Outline> = subscriptions
         .into_iter()
+        .filter(|sub| sub.kind == SubscriptionKind::Feed)
         .map(|sub| Outline {
             feed_url: sub.feed_url,
             site_url: sub.site_url,

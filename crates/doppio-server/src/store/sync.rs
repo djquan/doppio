@@ -96,7 +96,7 @@ pub fn sync_page(conn: &Connection, user_id: Uuid, cursor: i64, limit: usize) ->
             }
         })
     })?);
-    all.extend(changes(conn, &subscriptions, args, 7, |row, deleted| {
+    all.extend(changes(conn, &subscriptions, args, 8, |row, deleted| {
         Ok(if deleted {
             Change::SubscriptionDeleted {
                 id: uuid_col(row, 0)?,

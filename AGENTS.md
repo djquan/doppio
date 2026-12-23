@@ -19,9 +19,9 @@ Doppio is a self-hosted reader and highlight manager: a Rust API on SQLite, and 
 
 ## Rules for the network
 
-- All outbound requests go through the one fetcher in `doppio-server`. It is what keeps a hostile feed off the home network.
+- All outbound web requests go through the one fetcher in `doppio-server`, and mail servers through its address check. That is what keeps a hostile feed off the home network.
 - Everything fetched is untrusted. HTML reaches a client only through `doppio_ingest`'s sanitizer.
-- Never log or store a password, a session, or an API token.
+- Never log or store a password, a session, or an API token. The one exception is the app password of a mailbox, which only `mail/passwords.rs` writes, to a file of its own outside the database.
 
 ## Rules for code
 

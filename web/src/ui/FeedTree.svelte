@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Subscription } from '../api/types.ts';
   import { hrefFor, type Route } from '../app/router.ts';
-  import { byFolder, nameOf } from '../lib/feeds.ts';
+  import { byFolder, isNewsletter, nameOf } from '../lib/feeds.ts';
   import { closedFolders, toggleFolder } from '../app/folders.ts';
   import { app } from '../app/session.svelte.ts';
   import { fromStore } from 'svelte/store';
@@ -22,6 +22,7 @@
 {#snippet feed(s: Subscription)}
   <li>
     <a href={hrefFor({ name: 'feed', sub: s.id })} title={s.title} aria-current={at?.sub === s.id ? 'page' : undefined} onclick={onpick}>
+      {#if isNewsletter(s)}<span class="mail"><Icon name="mail" size={16} /><span class="sr">Newsletter</span></span>{/if}
       <span class="name">{nameOf(s)}</span>
       {#if s.problem}<span class="bad" title={s.problem}>Problem</span>{/if}
       {#if unseen[s.id]}<span class="n num" aria-label="{unseen[s.id]} unseen">{unseen[s.id]}</span>{/if}
@@ -57,6 +58,7 @@
   a:hover { background: var(--enamel-soft); }
   a[aria-current='page'] { background: var(--enamel-soft); font-weight: 650; }
   .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mail { flex: none; display: grid; color: var(--steel); }
   .n { margin-left: auto; flex: none; font-size: 0.82rem; color: var(--steel); }
   .bad { flex: none; font-size: 0.75rem; color: var(--steel); border: 1px solid var(--rule); border-radius: 0.3rem; padding: 0 0.3rem; }
   .folder { display: flex; align-items: center; }

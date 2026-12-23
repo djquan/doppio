@@ -28,3 +28,18 @@ describe('noticeFor a file', () => {
     expect(says({ ...sent, content_state: 'ready' }, '<p>Text</p>', 'missing')?.text).toContain('no pages');
   });
 });
+
+describe('noticeFor a newsletter', () => {
+  it('says nothing when its text is here', () => {
+    expect(says({ source: 'newsletter', content_state: 'ready' }, '<p>Hello</p>')).toBeNull();
+  });
+  it('does not call it a book when its text is gone', () => {
+    expect(says({ source: 'newsletter', content_state: 'none' })?.text).toContain('text of this mail');
+    expect(says({ source: 'kindle', content_state: 'none' })?.text).toContain('Kindle');
+  });
+  it('offers no other try, because there is no page to fetch', () => {
+    const missing = (source: 'newsletter' | 'saved') => noticeFor(makeDoc({ source, content_state: 'ready' }), undefined, 'missing', false);
+    expect(missing('newsletter')?.failed).toBe(false);
+    expect(missing('saved')?.failed).toBe(true);
+  });
+});

@@ -14,6 +14,7 @@ const SHIPPED: &[&str] = &[
     "9062ed9b53e969c613b590142e30c40b325d299eca9ceef0b352130a8ac22d9d",
     "fc10e4ae394867797a599ee4bf15f524198efc1fe82aa5d1427d9bcd3ae9027c",
     "6076cfadc72e8c74388517e3afd66e8b46dd9a1a70cb1174ffdd051354b688b4",
+    "4496a50aa663814d6a0689b93c397b5ce7ccea96875b22172b060227bbc5293d",
 ];
 
 struct Dir(PathBuf);
@@ -189,12 +190,12 @@ fn an_upgrade_that_makes_a_table_anew_keeps_everything_that_refers_to_it() {
 #[test]
 fn a_new_kind_of_document_is_one_row_and_an_older_server_then_refuses_the_database() {
     let dir = with_library();
-    let newsletters = "INSERT INTO document_sources VALUES ('newsletter')";
-    let store = dir.open_at(&and_then(newsletters)).expect("the upgrade");
+    let podcasts = "INSERT INTO document_sources VALUES ('podcast')";
+    let store = dir.open_at(&and_then(podcasts)).expect("the upgrade");
     lock(&store.inner.writer)
         .execute_batch(
             "UPDATE users SET rev = rev + 1;
-             UPDATE documents SET source = 'newsletter', rev = (SELECT rev FROM users)",
+             UPDATE documents SET source = 'podcast', rev = (SELECT rev FROM users)",
         )
         .expect("the new value");
     drop(store);

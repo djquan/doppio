@@ -1,7 +1,7 @@
 import { store } from '../lib/store.ts';
 
 export type Place = 'inbox' | 'later' | 'archive';
-export type SettingsTab = 'feeds' | 'account' | 'reading';
+export type SettingsTab = 'feeds' | 'newsletters' | 'account' | 'reading';
 
 export type Route =
   | { name: 'login' }
@@ -16,7 +16,7 @@ export type Route =
   | { name: 'settings'; tab: SettingsTab };
 
 const PLACES: Place[] = ['inbox', 'later', 'archive'];
-const TABS: SettingsTab[] = ['feeds', 'account', 'reading'];
+const TABS: SettingsTab[] = ['feeds', 'newsletters', 'account', 'reading'];
 
 /** A hash typed or cut off by hand may hold a stray `%`. */
 function decoded(part: string): string {

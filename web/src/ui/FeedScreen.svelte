@@ -4,7 +4,7 @@
   import { live } from '../app/live.svelte.ts';
   import { go, hrefFor } from '../app/router.ts';
   import { app } from '../app/session.svelte.ts';
-  import { nameOf } from '../lib/feeds.ts';
+  import { isNewsletter, nameOf } from '../lib/feeds.ts';
   import { siteOf } from '../lib/format.ts';
   import { allSubscriptions, unseenCounts, type Counts } from '../replica/queries.ts';
   import DocList from './DocList.svelte';
@@ -38,6 +38,7 @@
   const sources = $derived(new Map(subs.value.map((s) => [s.id, nameOf(s)])));
   const feed = $derived(subs.value.find((s) => s.id === sub));
   const title = $derived(feed ? nameOf(feed) : (folder ?? 'Feed'));
+  const edit = $derived(feed && isNewsletter(feed) ? 'Edit newsletter' : 'Edit feed');
   /** In a list of one feed, its name on every row says nothing. */
   const origin = (d: Document) => (sub ? (d.author ?? '') : (sources.get(d.subscription_id ?? '') ?? siteOf(d)));
   const unseen = $derived(found.rows.filter((d) => !d.seen).length);
@@ -50,7 +51,7 @@
 
 <ScreenHead {title} note={seen ? '' : unseen ? `${unseen} unseen` : ''}>
   {#if feed}
-    <button type="button" class="btn quiet small" aria-label="Edit feed" title="Edit feed" onclick={(e) => (editing = e.currentTarget.getBoundingClientRect())}><Icon name="settings" size={20} /><span class="word">Edit feed</span></button>
+    <button type="button" class="btn quiet small" aria-label={edit} title={edit} onclick={(e) => (editing = e.currentTarget.getBoundingClientRect())}><Icon name="settings" size={20} /><span class="word">{edit}</span></button>
   {/if}
   {#if unseen > 0}
     <button type="button" class="btn quiet small" aria-label="Mark all as seen" title="Mark all as seen (Shift+M)" onclick={() => list?.markAll()}><Icon name="checks" size={20} /><span class="word">Mark all as seen</span></button>
@@ -65,7 +66,7 @@
 </ScreenHead>
 <Incoming count={found.incoming} />
 
-{#if feed?.problem}<p class="problem">This feed has a problem: {feed.problem}</p>{/if}
+{#if feed?.problem}<p class="problem">{isNewsletter(feed) ? 'The mailbox' : 'This feed'} has a problem: {feed.problem}</p>{/if}
 
 {#if found.rows.length}
   <DocList bind:this={list} {queue} rows={found.rows} label={title} {origin} sources={sub ? undefined : sources} />
@@ -74,12 +75,12 @@
 {:else if found.ready && subs.ready}
   <div class="empty">
     {#if subs.value.length === 0}
-      <p>You are not following any feeds yet. Add a site or a feed address, or import an OPML file from another reader.</p>
+      <p>You are not following any feeds yet. Add a site or a feed address, or import an OPML file from another reader. Newsletters come here too, once you <a class="inline" href="#/settings/newsletters">connect a mailbox</a>.</p>
       <p><a class="btn primary" href="#/settings/feeds">Add a feed</a></p>
     {:else if seen}
       <p>Nothing here yet. Articles you open or mark as seen come here.</p>
     {:else}
-      <p>You have seen everything. Doppio checks for new articles about every 30 minutes.</p>
+      <p>You have seen everything. Doppio checks for new {feed && isNewsletter(feed) ? 'mail about every 10' : 'articles about every 30'} minutes.</p>
       <p><a class="btn" href={hrefFor({ ...here, seen: true })}>Show seen articles</a></p>
     {/if}
   </div>
@@ -107,7 +108,7 @@
   .pick { margin-left: auto; display: inline-flex; align-items: center; gap: 0.3rem; padding: 0 0.4rem; font-weight: 560; font-size: 0.9rem; }
   .problem { margin: 0.8rem 1.1rem; }
   .empty { padding: 2.5rem 1.1rem; max-width: 30rem; color: var(--steel); display: grid; gap: 1rem; }
-  .empty a { text-decoration: none; justify-self: start; }
+  .empty a:not(.inline) { text-decoration: none; justify-self: start; }
   .picker { --line: 2.75rem; --fold: 2.75rem; --pad: 0.8rem; }
   .picker .option { font-weight: 560; }
   .total { margin-left: auto; font-size: 0.82rem; color: var(--steel); font-weight: 450; }

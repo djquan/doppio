@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Subscription } from '../api/types.ts';
-  import { foldersOf, nameOf } from '../lib/feeds.ts';
+  import { addressOf, foldersOf, isNewsletter, nameOf } from '../lib/feeds.ts';
   import { change, changeAndSay } from './change.ts';
   import Popup from './Popup.svelte';
 
@@ -14,6 +14,7 @@
   let { feed, subs, from, onclose, onunfollowed }: Props = $props();
 
   const name = $derived(nameOf(feed));
+  const newsletter = $derived(isNewsletter(feed));
   // svelte-ignore state_referenced_locally
   let title = $state(name);
   // svelte-ignore state_referenced_locally
@@ -31,7 +32,7 @@
   }
 
   async function unfollow() {
-    if (!(await changeAndSay((m) => m.unfollow(feed.id), `Unfollowed ${name}.`))) return;
+    if (!(await changeAndSay((m) => m.unfollow(feed.id), newsletter ? `Doppio no longer shows ${name}. You can bring it back under Settings, Newsletters.` : `Unfollowed ${name}.`))) return;
     onclose();
     onunfollowed?.();
   }
@@ -43,20 +44,20 @@
     <label class="field"><span>Folder</span><input class="input" list="folders" bind:value={folder} placeholder="None" oninput={() => (problem = '')} /></label>
     <datalist id="folders">{#each foldersOf(subs) as f (f)}<option value={f}></option>{/each}</datalist>
     {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
-    <p class="hint">{feed.feed_url}</p>
+    <p class="hint">{addressOf(feed)}</p>
     <div class="row">
       <button type="submit" class="btn primary">Save</button>
       <button type="button" class="btn quiet" onclick={onclose}>Cancel</button>
     </div>
     <hr />
     {#if sure}
-      <p class="hint">New articles stop. What you moved, tagged or highlighted stays.</p>
+      <p class="hint">{newsletter ? 'Doppio leaves out the mails of this sender from now on. You still receive them in your mailbox. ' : 'New articles stop. '}What you moved, tagged or highlighted stays.</p>
       <div class="row">
-        <button type="button" class="btn small primary" onclick={unfollow}>Unfollow {name}</button>
-        <button type="button" class="btn small quiet" onclick={() => (sure = false)}>Keep following</button>
+        <button type="button" class="btn small primary" onclick={unfollow}>{newsletter ? 'Stop showing' : 'Unfollow'} {name}</button>
+        <button type="button" class="btn small quiet" onclick={() => (sure = false)}>{newsletter ? 'Keep showing' : 'Keep following'}</button>
       </div>
     {:else}
-      <button type="button" class="btn small quiet" onclick={() => (sure = true)}>Unfollow</button>
+      <button type="button" class="btn small quiet" onclick={() => (sure = true)}>{newsletter ? 'Stop showing' : 'Unfollow'}</button>
     {/if}
   </form>
 </Popup>

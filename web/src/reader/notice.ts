@@ -28,13 +28,14 @@ export function noticeFor(
   pages: PagesShown = null,
 ): Notice | null {
   const fromFeed = doc.source === 'feed';
+  const fromMail = doc.source === 'newsletter';
   const file = doc.source === 'file';
   const body = !!html?.trim();
   const unknown = html === undefined ? { loading: LOADING, offline: NOT_HERE, missing: null }[download] : null;
 
   switch (doc.content_state) {
     case 'none':
-      return { text: 'This is a book from Kindle. It has no text here, only your highlights.' };
+      return { text: fromMail ? 'Doppio no longer has the text of this mail, only your highlights.' : 'This is a book from Kindle. It has no text here, only your highlights.' };
     case 'pending':
       if (file) return { text: body ? 'The file is being read again. This is the copy from before.' : 'The file is being read. It will appear here when that is done.' };
       if (body) return { text: `Showing ${fromFeed ? 'what the feed sent' : 'the copy saved earlier'}. The full page is still being fetched.` };
@@ -50,6 +51,6 @@ export function noticeFor(
       if (pages === 'offline') return { text: 'The original pages are not saved on this device.', hint: 'They show when Doppio can reach the server, and the ones you looked at are kept after that.' };
       if (pages === 'missing') return { text: 'The server has no pages for this PDF.' };
       if (doc.kind === 'pdf' && html !== undefined && !body) return { text: 'This PDF is a scan. It has pictures of its pages and no text, so there is nothing to highlight or to search for.' };
-      return body ? null : (unknown ?? { text: 'The server has no text for this article.', failed: true });
+      return body ? null : (unknown ?? { text: 'The server has no text for this article.', failed: !fromMail });
   }
 }

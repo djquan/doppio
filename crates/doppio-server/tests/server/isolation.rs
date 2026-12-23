@@ -200,6 +200,11 @@ fn table() -> Vec<(&'static str, &'static str, Kind)> {
                 )
             }),
         ),
+        ("GET", "/api/v1/mailbox", Collection),
+        ("PUT", "/api/v1/mailbox", Collection),
+        ("DELETE", "/api/v1/mailbox", Collection),
+        ("POST", "/api/v1/mailbox/check", Collection),
+        ("POST", "/api/v1/mailbox/unmute", Collection),
         ("GET", "/api/v1/opml", Collection),
         ("POST", "/api/v1/opml", Open),
         ("GET", "/api/v1/search", Collection),

@@ -20,6 +20,7 @@ test('a feed with a long name keeps its buttons on the screen', async ({ page, f
 test('the outline of the search box is not cut off by the header', async ({ page, fx }) => {
   await signInThroughTheUi(page, fx, 'dan');
   await page.goto(`${fx.url}/#/search`);
+  await expect(page.getByRole('searchbox')).toBeVisible();
   const head = (await page.locator('.head').boundingBox())!;
   const input = (await page.getByRole('searchbox').boundingBox())!;
   expect(input.y - (head.y + head.height)).toBeGreaterThanOrEqual(3);

@@ -8,15 +8,15 @@ import { serve } from '../testing/http-server.ts';
 import { ensureContent } from './content.ts';
 import { createEngine } from './engine.ts';
 import { createMutations, HighlightGone } from './mutations.ts';
-import { newClient, replicaSnapshot, mulberry32, type Client } from './testing/harness.ts';
+import { newClient, replicaSnapshot, mulberry32, type Client, type ClientOptions } from './testing/harness.ts';
 import { SimServer, type Fault } from './testing/sim-server.ts';
 
 const clients: Client[] = [];
 afterEach(async () => {
   while (clients.length) await clients.pop()!.close();
 });
-async function connect(server: SimServer, now?: () => number) {
-  const c = await newClient(server, now);
+async function connect(server: SimServer, options?: ClientOptions) {
+  const c = await newClient(server, options);
   clients.push(c);
   return c;
 }
@@ -746,7 +746,7 @@ describe('a change that loses to a later one', () => {
     const server = new SimServer();
     server.external.saveDocument('d1', 'https://a.test/1');
     server.external.highlight('h1', 'd1');
-    const c = await connect(server, () => (server.now += 1) - 1000);
+    const c = await connect(server, { now: () => (server.now += 1) - 1000 });
     await c.engine.cycle({ force: true });
     server.now += 5000;
     return { server, c };
@@ -807,7 +807,7 @@ describe('a change that loses to a later one', () => {
   it('shows an article as read when a mark as unread was older than the one elsewhere', async () => {
     const server = new SimServer();
     server.external.saveDocument('d1', 'https://a.test/1');
-    const behind = await connect(server, () => server.now - 50);
+    const behind = await connect(server, { now: () => server.now - 50 });
     server.now += 100;
     server.external.patchDocument('d1', { seen: true });
     server.now += 10;
@@ -847,7 +847,7 @@ describe('a note that changed on two devices', () => {
     server.external.highlight('h1', 'd1');
     const laptop = await connect(server);
     // Its clock is a minute behind.
-    const phone = await connect(server, () => (server.now += 1) - 60_000);
+    const phone = await connect(server, { now: () => (server.now += 1) - 60_000 });
     await laptop.engine.cycle({ force: true });
     await phone.engine.cycle({ force: true });
     const notes = async () => {
@@ -997,7 +997,7 @@ describe('convergence', () => {
       // Every third phone has a clock that is behind. The answer to a read mark does not say that it
       // lost to a clock ahead of it, so those phones do not send any.
       const late = seed % 3 === 0 ? 40 : 0;
-      const c = await connect(server, () => (server.now += 1) - late);
+      const c = await connect(server, { now: () => (server.now += 1) - late, patience: 15 });
       await c.engine.cycle({ force: true });
       server.inFlight = async (req) => {
         const docs = await c.r.db.getAll('documents');

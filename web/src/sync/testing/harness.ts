@@ -16,9 +16,21 @@ export interface Client {
   close(): Promise<void>;
 }
 
-/** Every action takes a millisecond, because the server takes only a later one. */
-export async function newClient(server: SimServer, now: () => number = () => (server.now += 1)): Promise<Client> {
-  const userId = `user-${++counter}-${Math.random().toString(36).slice(2)}`;
+const newPerson = () => `user-${++counter}-${Math.random().toString(36).slice(2)}`;
+
+export interface ClientOptions {
+  /** Every action takes a millisecond, because the server takes only a later one. */
+  now?: () => number;
+  /** Two clients of one person are two tabs. */
+  userId?: string;
+  /** Milliseconds until a request counts as lost. Only a test in which some hang needs this short. */
+  patience?: number;
+}
+
+export async function newClient(
+  server: SimServer,
+  { now = () => (server.now += 1), userId = newPerson(), patience = 10_000 }: ClientOptions = {},
+): Promise<Client> {
   const r = await openUserReplica(userId);
   const notices: string[] = [];
   const handedBack: string[] = [];
@@ -31,7 +43,7 @@ export async function newClient(server: SimServer, now: () => number = () => (se
       if (note) handedBack.push(note);
     },
     random: () => 0,
-    patience: { quiet: 15, visiting: 15, sending: 15 },
+    patience: { quiet: patience, visiting: patience, sending: patience },
     recheckMs: 1,
   });
   const m = createMutations(r, () => {}, now);

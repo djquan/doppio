@@ -320,3 +320,34 @@ async fn the_limit_is_honored_and_clamped() {
     assert_eq!(zero.json["hits"].as_array().unwrap().len(), 1);
     assert_eq!(alice.get("/search").await.status, 400, "q is required");
 }
+
+#[tokio::test]
+async fn matches_that_are_not_a_persons_own_do_not_push_theirs_out() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let bob = server.member(&alice, "bob").await;
+    let (mine, _) = add_saved_document(
+        &server.store(),
+        bob.id,
+        "Mine",
+        "one cup of coffee",
+        Location::Inbox,
+    )
+    .await;
+    bob.put(
+        &format!("/highlights/{}", Uuid::now_v7()),
+        &json!({"document_id": mine, "quote": "cup of coffee", "at": now_ms()}),
+    )
+    .await;
+    let hers = 6000;
+    server.sql(&format!(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {hers})
+         INSERT INTO contents (title, html, text, word_count, created_at)
+             SELECT 'Hers', '', 'more coffee', 2, 1 FROM n;"
+    ));
+    assert_eq!(
+        titles(&search(&bob, "coffee").await),
+        ["highlight:cup of coffee", "Mine"]
+    );
+    assert!(titles(&search(&alice, "coffee").await).is_empty());
+}

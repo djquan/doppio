@@ -6,7 +6,7 @@ use super::highlights::{HIGHLIGHT_COLUMNS, highlight_from_row};
 use crate::api::types::{SearchHit, SnippetPart};
 use crate::error::Result;
 
-/// Ranking looks at this many of the newest matching bodies. A word in most of a large library
+/// Ranking looks at this many of the person's newest matches. A word in most of a large library
 /// would otherwise score every document, and the newest are what a reader wants first.
 const RANKED_CANDIDATES: i64 = 5000;
 const MIN_PREFIX_CHARS: usize = 2;
@@ -50,17 +50,15 @@ fn document_sql() -> String {
             snippet(contents_fts, -1, char(1), char(2), '…', 24),
             top.rank
          FROM (
-            SELECT candidate.rid, candidate.rank FROM (
-                SELECT rowid AS rid, bm25(contents_fts, 8.0, 1.0) AS rank
-                FROM contents_fts WHERE contents_fts MATCH ?1
-                ORDER BY rowid DESC LIMIT {RANKED_CANDIDATES}
-            ) candidate
-            CROSS JOIN documents d ON d.content_id = candidate.rid
-            WHERE d.user_id = ?2 AND d.deleted_at IS NULL
-            ORDER BY candidate.rank LIMIT ?3
+            SELECT * FROM (
+                SELECT mine.id, mine.content_id, bm25(contents_fts, 8.0, 1.0) AS rank
+                FROM contents_fts CROSS JOIN documents mine ON mine.content_id = contents_fts.rowid
+                WHERE contents_fts MATCH ?1 AND mine.user_id = ?2 AND mine.deleted_at IS NULL
+                ORDER BY contents_fts.rowid DESC LIMIT {RANKED_CANDIDATES}
+            ) ORDER BY rank LIMIT ?3
          ) top
-         JOIN contents_fts ON contents_fts.rowid = top.rid
-         JOIN documents d ON d.content_id = top.rid AND d.user_id = ?2 AND d.deleted_at IS NULL
+         JOIN contents_fts ON contents_fts.rowid = top.content_id
+         JOIN documents d ON d.id = top.id
          WHERE contents_fts MATCH ?1
          ORDER BY top.rank"
     )
@@ -72,17 +70,15 @@ fn highlight_sql() -> String {
             snippet(highlights_fts, -1, char(1), char(2), '…', 24),
             top.rank
          FROM (
-            SELECT candidate.rid, candidate.rank FROM (
-                SELECT rowid AS rid, bm25(highlights_fts, 2.0, 1.0) AS rank
-                FROM highlights_fts WHERE highlights_fts MATCH ?1
-                ORDER BY rowid DESC LIMIT {RANKED_CANDIDATES}
-            ) candidate
-            CROSS JOIN highlights h ON h.seq = candidate.rid
-            WHERE h.user_id = ?2 AND h.deleted_at IS NULL
-            ORDER BY candidate.rank LIMIT ?3
+            SELECT * FROM (
+                SELECT mine.seq, bm25(highlights_fts, 2.0, 1.0) AS rank
+                FROM highlights_fts CROSS JOIN highlights mine ON mine.seq = highlights_fts.rowid
+                WHERE highlights_fts MATCH ?1 AND mine.user_id = ?2 AND mine.deleted_at IS NULL
+                ORDER BY highlights_fts.rowid DESC LIMIT {RANKED_CANDIDATES}
+            ) ORDER BY rank LIMIT ?3
          ) top
-         JOIN highlights_fts ON highlights_fts.rowid = top.rid
-         JOIN highlights h ON h.seq = top.rid
+         JOIN highlights_fts ON highlights_fts.rowid = top.seq
+         JOIN highlights h ON h.seq = top.seq
          JOIN documents doc ON doc.id = h.document_id
          WHERE highlights_fts MATCH ?1
          ORDER BY top.rank"

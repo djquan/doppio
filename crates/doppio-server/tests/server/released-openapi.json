@@ -220,6 +220,45 @@
         ],
         "type": "object"
       },
+      "ConnectMailboxRequest": {
+        "properties": {
+          "folder": {
+            "description": "Defaults to `INBOX`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "host": {
+            "description": "The name of the IMAP server.",
+            "type": "string"
+          },
+          "password": {
+            "description": "The stored one is used if this is absent and the host, port and username have not changed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "port": {
+            "description": "Defaults to 993. The connection always uses TLS.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "username"
+        ],
+        "type": "object"
+      },
       "ContentState": {
         "enum": [
           "pending",
@@ -471,7 +510,8 @@
       "DocumentKind": {
         "enum": [
           "article",
-          "book"
+          "book",
+          "pdf"
         ],
         "type": "string"
       },
@@ -496,11 +536,38 @@
         ],
         "type": "object"
       },
+      "DocumentPages": {
+        "properties": {
+          "content_id": {
+            "description": "The body that the lines count into.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "document_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/FilePage"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "document_id",
+          "content_id",
+          "pages"
+        ],
+        "type": "object"
+      },
       "DocumentSource": {
         "enum": [
           "feed",
           "saved",
-          "kindle"
+          "kindle",
+          "file",
+          "newsletter"
         ],
         "type": "string"
       },
@@ -557,6 +624,36 @@
         "required": [
           "feed_url",
           "title"
+        ],
+        "type": "object"
+      },
+      "FilePage": {
+        "properties": {
+          "height": {
+            "format": "double",
+            "type": "number"
+          },
+          "image_url": {
+            "description": "A path on this server.",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/PageLine"
+            },
+            "type": "array"
+          },
+          "width": {
+            "description": "In points. Only the shape matters.",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "width",
+          "height",
+          "image_url",
+          "lines"
         ],
         "type": "object"
       },
@@ -700,6 +797,81 @@
         ],
         "type": "object"
       },
+      "Mailbox": {
+        "description": "Where the person's newsletters arrive. The password is never part of it.",
+        "properties": {
+          "folder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "host": {
+            "description": "Absent, like the next three, while disconnected.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_checked_at": {
+            "oneOf": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "muted": {
+            "description": "Senders the person stopped showing.",
+            "items": {
+              "$ref": "#/components/schemas/MutedSender"
+            },
+            "type": "array"
+          },
+          "port": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why the last check failed, and what to do about it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/MailboxState"
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "state",
+          "muted"
+        ],
+        "type": "object"
+      },
+      "MailboxState": {
+        "enum": [
+          "disconnected",
+          "checking",
+          "connected",
+          "retrying",
+          "stopped"
+        ],
+        "type": "string"
+      },
       "MarkSeenRequest": {
         "properties": {
           "at": {
@@ -728,6 +900,21 @@
         ],
         "type": "object"
       },
+      "MutedSender": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "name"
+        ],
+        "type": "object"
+      },
       "OpmlResult": {
         "properties": {
           "added": {
@@ -750,6 +937,45 @@
           "added",
           "already_followed",
           "rejected"
+        ],
+        "type": "object"
+      },
+      "PageLine": {
+        "description": "Where a line of the canonical text is on its page. The place is from 0 to 1, as a part of the\npage's width and height.",
+        "properties": {
+          "end": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "height": {
+            "format": "double",
+            "type": "number"
+          },
+          "start": {
+            "description": "In UTF-16 units of the canonical text, like an anchor.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "width": {
+            "format": "double",
+            "type": "number"
+          },
+          "x": {
+            "format": "double",
+            "type": "number"
+          },
+          "y": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "x",
+          "y",
+          "width",
+          "height"
         ],
         "type": "object"
       },
@@ -1069,6 +1295,7 @@
             "type": "integer"
           },
           "feed_url": {
+            "description": "For a newsletter `mail:`, an id, `/` and the sender's address.",
             "type": "string"
           },
           "folder": {
@@ -1080,6 +1307,9 @@
           "id": {
             "format": "uuid",
             "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SubscriptionKind"
           },
           "problem": {
             "description": "Why the last polls failed, once it is more than a blip.",
@@ -1101,11 +1331,19 @@
         },
         "required": [
           "id",
+          "kind",
           "feed_url",
           "title",
           "created_at"
         ],
         "type": "object"
+      },
+      "SubscriptionKind": {
+        "enum": [
+          "feed",
+          "newsletter"
+        ],
+        "type": "string"
       },
       "SyncPage": {
         "properties": {
@@ -1128,6 +1366,17 @@
           "changes",
           "cursor",
           "has_more"
+        ],
+        "type": "object"
+      },
+      "UnmuteRequest": {
+        "properties": {
+          "address": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "address"
         ],
         "type": "object"
       },
@@ -1839,6 +2088,303 @@
         ]
       }
     },
+    "/api/v1/documents/{id}/file": {
+      "get": {
+        "operationId": "getFile",
+        "parameters": [
+          {
+            "description": "The document id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "The file"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such row, or it belongs to someone else"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "The PDF or EPUB as it was saved. Only documents that were read from one have it.",
+        "tags": [
+          "documents"
+        ]
+      },
+      "put": {
+        "operationId": "saveFile",
+        "parameters": [
+          {
+            "description": "A UUIDv7 made by the client",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "What the file is called. It stands in for a title that the file does not have.",
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Defaults to `inbox`.",
+            "in": "query",
+            "name": "location",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Location"
+            }
+          },
+          {
+            "description": "When the person saved it.",
+            "in": "query",
+            "name": "at",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "description": "The file",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            },
+            "description": "Already saved. The id may differ from the one asked for."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            },
+            "description": "Saved"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body or a parameter is malformed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not allowed: the action needs the admin, or a cookie request came from another site"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such row, or it belongs to someone else"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Saves a PDF or an EPUB, at most 100 MB. The body is the file itself. It is read before the\nanswer comes, which can take a minute for a very long book. Sending a file that is already\nsaved returns the existing document, with its own id.",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/api/v1/documents/{id}/pages": {
+      "get": {
+        "operationId": "getDocumentPages",
+        "parameters": [
+          {
+            "description": "The document id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentPages"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "The content id, quoted",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The client's copy is current"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such document, or it has no pages"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "The pages of a PDF as they were printed, and where each line of the text is on them. The\n`ETag` is the content id, and `If-None-Match` gets a 304.",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
     "/api/v1/documents/{id}/refetch": {
       "post": {
         "operationId": "refetchDocument",
@@ -2409,7 +2955,7 @@
             "bearer": []
           }
         ],
-        "summary": "An article image through the proxy. Only addresses this server signed are served, and only\nraster images (JPEG, PNG, GIF, WebP, AVIF), whatever the site says they are.",
+        "summary": "An article image through the proxy, or a picture out of a file that the person has. Only\naddresses this server signed are served, and only\nraster images (JPEG, PNG, GIF, WebP, AVIF), whatever the site says they are.",
         "tags": [
           "documents"
         ]
@@ -2580,6 +3126,380 @@
         "summary": "Makes an account from an invite code and signs in.",
         "tags": [
           "accounts"
+        ]
+      }
+    },
+    "/api/v1/mailbox": {
+      "delete": {
+        "operationId": "disconnectMailbox",
+        "responses": {
+          "204": {
+            "description": "Disconnected"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not allowed: the action needs the admin, or a cookie request came from another site"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Forgets the account and its password. The senders and the mails that are here stay, and\nconnecting again goes on with them. Repeating it succeeds.",
+        "tags": [
+          "mailbox"
+        ]
+      },
+      "get": {
+        "operationId": "getMailbox",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mailbox"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "The mailbox the caller's newsletters arrive in, and the senders they muted. The answer never\nhas the password.",
+        "tags": [
+          "mailbox"
+        ]
+      },
+      "put": {
+        "operationId": "connectMailbox",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectMailboxRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mailbox"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body or a parameter is malformed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not allowed: the action needs the admin, or a cookie request came from another site"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many attempts"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "A site this request depends on failed"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Signs in to the mailbox and opens the folder, and only if both work stores the connection.\nIt replaces the one there was. The first check then brings the newest 50 mails of the last\n30 days. Doppio only reads: it never changes, marks, moves or deletes a mail.",
+        "tags": [
+          "mailbox"
+        ]
+      }
+    },
+    "/api/v1/mailbox/check": {
+      "post": {
+        "operationId": "checkMailbox",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mailbox"
+                }
+              }
+            },
+            "description": "Queued"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not allowed: the action needs the admin, or a cookie request came from another site"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not connected, or stopped until the person connects again"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Makes the mailbox due at once. The check happens in the background. `last_checked_at` changes\nwhen it is done, and the mails come through sync as they arrive.",
+        "tags": [
+          "mailbox"
+        ]
+      }
+    },
+    "/api/v1/mailbox/unmute": {
+      "post": {
+        "operationId": "unmuteSender",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnmuteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Subscription"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body or a parameter is malformed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not allowed: the action needs the admin, or a cookie request came from another site"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such row, or it belongs to someone else"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Shows a muted sender again, with the mails that are still stored. One that is not muted is\nreturned as it is.",
+        "tags": [
+          "mailbox"
         ]
       }
     },
@@ -2766,7 +3686,7 @@
             "bearer": []
           }
         ],
-        "summary": "The subscriptions as OPML, folders included.",
+        "summary": "The feeds as OPML, folders included. Newsletters are not in it, because only their mailbox\nbrings them.",
         "tags": [
           "subscriptions"
         ]
@@ -3431,7 +4351,7 @@
             "bearer": []
           }
         ],
-        "summary": "Unfollows. Documents still in `feed` with no highlights and no tags go with it, and the rest stay.\nRepeating it succeeds.",
+        "summary": "Unfollows, and mutes the sender if it is a newsletter. Documents still in `feed` with no highlights and no tags go with it, and the rest stay.\nRepeating it succeeds.",
         "tags": [
           "subscriptions"
         ]
@@ -3749,7 +4669,7 @@
             "bearer": []
           }
         ],
-        "summary": "Makes the feed due at once. The poll happens in the background, so the answer does not\nwait for it. Clients see the result through sync.",
+        "summary": "Makes the feed due at once, or the mailbox if it is a newsletter. The poll happens in the background, so the answer does not\nwait for it. Clients see the result through sync.",
         "tags": [
           "subscriptions"
         ]
@@ -4077,6 +4997,9 @@
     },
     {
       "name": "subscriptions"
+    },
+    {
+      "name": "mailbox"
     },
     {
       "name": "search"

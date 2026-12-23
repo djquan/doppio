@@ -124,16 +124,6 @@ pub fn due_feeds(conn: &Connection, now: Millis, limit: usize) -> Result<Vec<Due
     Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
-pub fn get_due_feed(conn: &Connection, id: i64) -> Result<Option<DueFeed>> {
-    Ok(conn
-        .query_row(
-            "SELECT id, url, etag, last_modified, failures FROM feeds WHERE id = ?1",
-            [id],
-            due_feed_from_row,
-        )
-        .optional()?)
-}
-
 /// Makes a feed due now, as a person's request to refresh it. For a sender of their mailbox that
 /// is the mailbox. Returns the subscription, or `None` if the user has no such one.
 pub fn request_refresh(

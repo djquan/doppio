@@ -192,7 +192,6 @@ impl TestServer {
         self.client.request(method, self.api(path))
     }
 
-    /// Stops the server and keeps the data directory, then starts it again on the same files.
     /// Stops the server and returns the path of its database, for a test to copy or replace.
     pub async fn stop(&mut self) -> PathBuf {
         if let Some(server) = self.server.take() {
@@ -203,6 +202,7 @@ impl TestServer {
         self.config.database_path()
     }
 
+    /// Stops the server and keeps the data directory, then starts it again on the same files.
     pub async fn restart(&mut self) {
         self.stop().await;
         self.server = Some(

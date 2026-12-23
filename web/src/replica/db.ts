@@ -45,7 +45,6 @@ interface Schema extends DBSchema {
 }
 
 export type Db = IDBPDatabase<Schema>;
-export type StoreName = 'documents' | 'highlights' | 'subscriptions' | 'content' | 'outbox' | 'meta';
 
 export const dbNameFor = (userId: string) => `doppio-${userId}`;
 

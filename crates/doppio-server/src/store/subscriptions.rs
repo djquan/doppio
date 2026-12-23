@@ -189,10 +189,6 @@ pub fn delete_subscription(
     Ok(())
 }
 
-pub fn owns_subscription(conn: &Connection, user_id: Uuid, id: Uuid) -> Result<bool> {
-    Ok(get_subscription(conn, user_id, id)?.is_some())
-}
-
 /// Whether `id` names a subscription that is not this user's.
 pub fn subscription_is_foreign(conn: &Connection, user_id: Uuid, id: Uuid) -> Result<bool> {
     Ok(conn

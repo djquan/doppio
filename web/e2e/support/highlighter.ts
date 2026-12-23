@@ -105,4 +105,3 @@ export async function highlighterOn(page: Page) {
     editorIsOpen: async () => !!(await find('dialog', 'Edit highlight')),
   };
 }
-export type Highlighter = Awaited<ReturnType<typeof highlighterOn>>;

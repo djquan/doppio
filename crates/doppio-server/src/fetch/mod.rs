@@ -9,7 +9,6 @@ mod address;
 mod normalize;
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -463,8 +462,6 @@ fn parse_max_age(value: &str) -> Option<Duration> {
 pub fn host_of(url: &Url) -> String {
     url.host_str().unwrap_or("?").to_owned()
 }
-
-pub type SharedFetcher = Arc<Fetcher>;
 
 #[cfg(test)]
 mod tests {

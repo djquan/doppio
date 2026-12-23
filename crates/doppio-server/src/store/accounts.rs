@@ -57,16 +57,6 @@ pub fn find_user_by_name(conn: &Connection, username: &str) -> Result<Option<Use
         .optional()?)
 }
 
-pub fn find_user(conn: &Connection, id: Uuid) -> Result<Option<UserRow>> {
-    Ok(conn
-        .query_row(
-            &format!("SELECT {USER_COLUMNS} FROM users WHERE id = ?1"),
-            [id.to_string()],
-            user_from_row,
-        )
-        .optional()?)
-}
-
 /// A new account. `first_only` makes it fail unless there are no accounts yet, which is what
 /// keeps two setup requests from both becoming the admin.
 pub fn create_user(

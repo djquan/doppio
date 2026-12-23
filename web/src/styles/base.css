@@ -51,7 +51,6 @@ textarea.input { min-height: 5.5rem; resize: vertical; line-height: 1.4; }
 .hint { font-size: 0.9rem; color: var(--steel); }
 .problem { font-size: 0.9rem; border-left: 3px solid var(--ink); padding-left: 0.6rem; }
 
-.ink-dot { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 50%; }
 [data-ink='yellow'] { --ink-bg: var(--ink-yellow); --ink-solid: var(--ink-yellow-solid); }
 [data-ink='green'] { --ink-bg: var(--ink-green); --ink-solid: var(--ink-green-solid); }
 [data-ink='blue'] { --ink-bg: var(--ink-blue); --ink-solid: var(--ink-blue-solid); }

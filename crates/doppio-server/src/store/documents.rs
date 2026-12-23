@@ -532,11 +532,6 @@ pub fn document_address(conn: &Connection, id: Uuid) -> Result<Option<String>> {
         .flatten())
 }
 
-/// Whether `id` is a live document of this user.
-pub fn owns_document(conn: &Connection, user_id: Uuid, id: Uuid) -> Result<bool> {
-    Ok(get_document(conn, user_id, id)?.is_some())
-}
-
 /// Whether `id` names a document, whoever's it is, that is not this user's.
 pub fn document_is_foreign(conn: &Connection, user_id: Uuid, id: Uuid) -> Result<bool> {
     Ok(conn

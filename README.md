@@ -3,6 +3,7 @@
 A double shot: a feed reader and a highlight manager in one cup. Self-hosted, for one household, fast, and usable offline on a phone.
 
 - Follow RSS, Atom and JSON feeds, and save any web page.
+- Save the page you are on from Chrome, also when it is behind a login.
 - Highlight and annotate while you read.
 - Everything the web app does goes through a documented API.
 
@@ -30,6 +31,12 @@ Phones install the app and work offline only over HTTPS, because browsers requir
 | `DOPPIO_BACKUP_DIR` | `/data/backups` | Copies of the database |
 | `DOPPIO_FEED_RETENTION_DAYS` | `90` | Days until a feed article is removed, read or not, unless you moved, tagged or highlighted it. `0` keeps everything |
 | `DOPPIO_IMAGE_CACHE_MB` | `2048` | The most disk the image cache uses |
+
+## Browser extension
+
+Your Doppio serves the extension that fits it, for Chrome on a computer. Settings, Account has the download, the steps to load it, and the API token it needs. Chrome does not update an extension that is loaded this way. To update it, replace the folder's contents and press the reload button in `chrome://extensions`. The connection stays, because Chrome knows the extension by its folder.
+
+One press of the button, or Alt+Shift+D, saves the page as you see it to your inbox. A page that is in Doppio already keeps the copy you sent before, until you press Replace copy. The extension can read a page only at that moment, and asks Chrome for lasting access to one place, your Doppio. It cannot save the pictures that need your login, or what a page keeps inside frames and web components.
 
 ## Back up and restore
 

@@ -29,6 +29,8 @@
   "include": [
     "src/**/*.ts",
     "src/**/*.svelte",
+    "extension/**/*.ts",
+    "extension/**/*.svelte",
     "e2e/**/*.ts",
     "scripts/**/*.ts",
     "*.ts"
@@ -36,6 +38,7 @@
   "exclude": [
     "node_modules",
     "dist",
+    "dist-extension",
     "tools"
   ],
   "contentMappers": [

@@ -10,7 +10,8 @@ This document is the contract. When code and document disagree, decide which is 
 flowchart LR
     subgraph Clients
         Web[Web app, installable]
-        Later[Extension and apps, later]
+        Extension[Chrome extension]
+        Later[Apps, later]
     end
     subgraph doppio process
         API["/api/v1, described by openapi.json"]
@@ -21,6 +22,7 @@ flowchart LR
     DB[(SQLite, WAL, FTS5)]
     Net((Feeds, pages, images))
     Web <--> API
+    Extension --> API
     Later <-.-> API
     API --> Store
     Work --> Ingest
@@ -34,8 +36,11 @@ flowchart LR
 | `crates/doppio-ingest` | Feed parsing, feed discovery, article extraction, sanitizing, the canonical text, anchoring, OPML. Pure functions | Any IO |
 | `crates/doppio-server` | The `doppio` binary: HTTP API, auth, store, fetching, polling, OPML import, the image proxy, serving the built web app | Parsing rules |
 | `web` | The web app: local replica, outbox, sync engine, UI | Any rule the server does not also enforce |
+| `web/extension` | The Chrome extension: takes the open page and saves it with an API token. Built into a zip that the server serves with the web app | Extraction. It sends the page and the server reads it. It has no offline copy and no outbox |
 
 The web app has no private endpoints. Anything it can do, an extension or app can do with an API token.
+
+The extension reads a page only when its button is pressed (`activeTab`), and holds a lasting permission for the origin of its own Doppio and no other. Before it sends the page it removes scripts, form fields and what else commonly holds a site's secrets. That is care and no guarantee: what the page shows goes to Doppio, and the server's sanitizer decides what is stored.
 
 ## Data rules
 

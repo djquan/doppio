@@ -1,0 +1,83 @@
+<script lang="ts">
+  import { onMount, tick } from 'svelte';
+  import Brand from '../src/ui/Brand.svelte';
+  import { check, connect, connection, disconnect, isOpen, mayReach, serverFrom, type Connection } from './connection.ts';
+
+  let ready = $state(false);
+  let to = $state.raw<Connection | null>(null);
+  let address = $state('');
+  let token = $state('');
+  let problem = $state('');
+  let busy = $state(false);
+  let heading = $state<HTMLElement>();
+  let first = $state<HTMLInputElement>();
+  const server = $derived(serverFrom(address));
+
+  onMount(async () => {
+    to = await connection();
+    address = to?.server ?? '';
+    ready = true;
+    if (!to) return;
+    const who = await check(to);
+    if (who.ok || who.failure.status !== 401) return;
+    to = null;
+    problem = 'Doppio does not accept the token any more. Create a new one.';
+  });
+
+  async function submit(e: SubmitEvent) {
+    e.preventDefault();
+    problem = '';
+    if (!server) return void (problem = 'This is not a web address. It looks like https://doppio.example.net.');
+    if (!(await mayReach(server))) return void (problem = 'Without that permission the extension cannot send pages to Doppio.');
+    busy = true;
+    const who = await connect(server, token.trim());
+    busy = false;
+    if (who.ok) {
+      to = await connection();
+      token = '';
+      await tick();
+      heading?.focus();
+    } else if (who.failure.status === 401) problem = 'Doppio does not know this token. Copy it again, or create a new one.';
+    else if (who.failure.status === 'network') problem = `No Doppio answers at ${server}. Check the address, and that this computer can open it.`;
+    else problem = who.failure.message;
+  }
+
+  async function leave() {
+    await disconnect(to!);
+    to = null;
+    await tick();
+    first?.focus();
+  }
+</script>
+
+<main>
+  <header><Brand size={32} /><h1>Save to Doppio</h1></header>
+  {#if ready && to}
+    <section>
+      <h2 tabindex="-1" bind:this={heading}>Connected as {to.username}</h2>
+      <p>{to.server}</p>
+    </section>
+    <p>Press the Doppio button in the toolbar, or Alt+Shift+D, to save the page you are on. Doppio gets the page as you see it, also when it is behind a login. Chrome keeps new buttons behind the puzzle piece. Pin it there.</p>
+    <p class="hint">The extension reads a page only when you press the button. It cannot save pictures that need your login, or what a page shows inside a frame.</p>
+    <p><button type="button" class="btn" onclick={leave}>Disconnect</button></p>
+    <p class="hint">The token stays valid in Doppio until you revoke it there.</p>
+  {:else if ready}
+    <form onsubmit={submit}>
+      <label class="field"><span>Address of your Doppio</span><input class="input" bind:this={first} bind:value={address} required placeholder="https://doppio.example.net" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" /></label>
+      {#if server && isOpen(server)}<p class="hint">This address has no https. Others on the network could read the token and the pages you save.</p>{/if}
+      <label class="field"><span>API token</span><input class="input" type="password" bind:value={token} required autocomplete="off" /></label>
+      <p class="hint">Create one in Doppio under {#if server}<a href="{server}/#/settings/account" target="_blank" rel="noopener">Settings, Account</a>{:else}Settings, Account{/if}. It is shown only once.</p>
+      {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+      <p><button type="submit" class="btn primary" disabled={busy}>Connect</button></p>
+    </form>
+  {/if}
+</main>
+
+<style>
+  main { max-width: 34rem; margin: 0 auto; padding: 3rem 1.2rem; display: grid; gap: 1.2rem; }
+  header { display: flex; align-items: center; gap: 0.7rem; }
+  h1 { font-size: 1.6rem; letter-spacing: -0.01em; }
+  h2 { font-size: 1.1rem; }
+  h2:focus { outline: none; }
+  form { display: grid; gap: 1rem; }
+</style>

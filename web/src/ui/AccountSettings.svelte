@@ -144,6 +144,16 @@
   {/if}
 </section>
 
+<section>
+  <h2>Browser extension</h2>
+  <p class="hint">In Chrome on a computer, one press saves the page you are on, also when it is behind a login. It needs a token from above.</p>
+  <ol class="steps">
+    <li><a href="/doppio-extension.zip" download>Download the extension</a> and unpack it to a folder that stays.</li>
+    <li>Open <strong>chrome://extensions</strong> and turn on Developer mode.</li>
+    <li>Press Load unpacked and choose the folder.</li>
+  </ol>
+</section>
+
 {#if app.user?.is_admin}
   <section>
     <h2>Invite someone</h2>
@@ -178,4 +188,6 @@
   code.inline { padding: 0.1rem 0.4rem; }
   .tokens li { display: flex; justify-content: space-between; align-items: center; gap: 0.8rem; padding: 0.6rem 0; border-bottom: 1px solid var(--rule); }
   .t { display: grid; }
+  .steps { padding-left: 1.2rem; display: grid; gap: 0.4rem; }
+  .steps li { list-style: decimal; }
 </style>

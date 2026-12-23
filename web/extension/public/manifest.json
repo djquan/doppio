@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Save to Doppio",
+  "short_name": "Doppio",
+  "description": "Save the page you are on to your own Doppio, also when it is behind a login.",
+  "version": "1.0.0",
+  "minimum_chrome_version": "144",
+  "icons": { "16": "icon-16.png", "32": "icon-32.png", "48": "icon-48.png", "128": "icon-128.png" },
+  "action": {
+    "default_title": "Save to Doppio",
+    "default_popup": "popup.html",
+    "default_icon": { "16": "icon-16.png", "32": "icon-32.png", "48": "icon-48.png" }
+  },
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "commands": { "_execute_action": { "suggested_key": { "default": "Alt+Shift+D" } } },
+  "permissions": ["activeTab", "scripting", "storage"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"]
+}

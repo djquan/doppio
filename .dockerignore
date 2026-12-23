@@ -6,6 +6,7 @@
 crates/**/target
 web/**/node_modules
 web/dist
+web/dist-extension
 web/e2e
 web/tools
 web/screenshots-review

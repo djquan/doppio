@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { imagesIn, planContent, wantedOffline } from './content.ts';
+import { createApi } from '../api/client.ts';
+import { deleteReplica } from '../replica/db.ts';
+import { closeReplica, openUserReplica } from '../replica/replica.ts';
+import { ensureContent, imagesIn, planContent, syncContent, wantedOffline } from './content.ts';
 import { makeDoc } from '../testing/factories.ts';
+import { serve } from '../testing/http-server.ts';
+import { countIdb } from '../testing/idb-count.ts';
 
 const doc = makeDoc;
 
@@ -47,5 +52,65 @@ describe('imagesIn', () => {
   it('finds proxied images once each, and ignores the rest', () => {
     const html = '<p><img src="/api/v1/images/sig/https%3A%2F%2Fx%2Fa.png?x=1&amp;y=2" alt=""><img src="/api/v1/images/sig/b"><img src="/api/v1/images/sig/b"><img src="https://evil/c.png"></p>';
     expect(imagesIn(html)).toEqual(['/api/v1/images/sig/https%3A%2F%2Fx%2Fa.png?x=1&y=2', '/api/v1/images/sig/b']);
+  });
+});
+
+describe('the bodies on this device', () => {
+  /** A server that has a body for every document, and a replica that knows `docs`. */
+  async function device(docs: ReturnType<typeof doc>[]) {
+    const asked: string[] = [];
+    const server = await serve((req, res) => {
+      const id = /documents\/([^/]+)\/content/.exec(req.url!)![1]!;
+      asked.push(id);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ document_id: id, content_id: 1, html: `<p>${id}</p>` }));
+    });
+    const r = await openUserReplica(crypto.randomUUID());
+    for (const d of docs) await r.db.put('documents', d);
+    const api = createApi(fetch, server.url);
+    const stored = async () => (await r.db.getAllKeys('content')).sort();
+    return {
+      r,
+      asked,
+      stored,
+      sync: (budget: number) => syncContent(r, api, { budget }),
+      open: (d: ReturnType<typeof doc>) => ensureContent(r, api, d),
+      async close() {
+        server.close();
+        closeReplica(r);
+        await deleteReplica(r.userId);
+      },
+    };
+  }
+
+  it('are read once in a sync that has nothing to download', async () => {
+    const docs = Array.from({ length: 30 }, (_, i) => doc({ id: `b${i}` }));
+    const d = await device(docs);
+    await d.sync(100);
+    expect(d.asked.length).toBe(30);
+    const { read } = await countIdb(() => d.sync(100));
+    expect(read.content).toBe(30);
+    expect(d.asked.length).toBe(30);
+    await d.close();
+  });
+
+  it('make room for newer ones, but not the one that was just opened', async () => {
+    const [old, opened] = [doc({ id: 'old', sort_at: 1 }), doc({ id: 'opened', sort_at: 2 })];
+    const d = await device([old, opened]);
+    await d.sync(2);
+    expect(await d.open(opened)).toMatchObject({ html: '<p>opened</p>' });
+    for (const id of ['new1', 'new2']) await d.r.db.put('documents', doc({ id, sort_at: 10 }));
+    await d.sync(2);
+    expect(await d.stored()).toEqual(['new1', 'new2', 'opened']);
+    await d.close();
+  });
+
+  it('count as opened when they are downloaded by opening the article', async () => {
+    const archived = doc({ id: 'archived', location: 'archive' });
+    const d = await device([archived]);
+    await d.open(archived);
+    await d.sync(2);
+    expect(await d.stored()).toEqual(['archived']);
+    await d.close();
   });
 });

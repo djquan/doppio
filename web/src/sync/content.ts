@@ -44,8 +44,21 @@ export function imagesIn(html: string): string[] {
   return [...out];
 }
 
+/** What a sync has to know about a body on this device. */
+type Stored = Pick<ContentRow, 'document_id' | 'content_id' | 'images' | 'opened_at'>;
+const withoutBody = ({ document_id, content_id, images, opened_at }: ContentRow): Stored => ({ document_id, content_id, images, opened_at });
+
+/** Takes one body into memory at a time, because together they can be a whole shelf of books. */
+async function storedBodies(r: Replica): Promise<Map<string, Stored>> {
+  const stored = new Map<string, Stored>();
+  for (let at = await r.db.transaction('content').store.openCursor(); at; at = await at.continue()) {
+    stored.set(at.key, withoutBody(at.value));
+  }
+  return stored;
+}
+
 /** Documents that must keep their body: a highlight is waiting to be sent, or the person just read them. */
-export async function protectedDocuments(r: Replica, now: number): Promise<Set<string>> {
+async function protectedDocuments(r: Replica, stored: Iterable<Stored>): Promise<Set<string>> {
   const out = new Set<string>();
   for (const e of await r.db.getAll('outbox')) {
     const op = e.op;
@@ -55,7 +68,8 @@ export async function protectedDocuments(r: Replica, now: number): Promise<Set<s
       if (h) out.add(h.document_id);
     }
   }
-  for (const row of await r.db.getAll('content')) if (now - row.opened_at < RECENTLY_OPENED_MS) out.add(row.document_id);
+  const recent = Date.now() - RECENTLY_OPENED_MS;
+  for (const body of stored) if (body.opened_at > recent) out.add(body.document_id);
   return out;
 }
 
@@ -117,7 +131,8 @@ export async function sweepImages(storage: CacheStorage | undefined): Promise<vo
 /** Why there is no body: no answer from the server, or it has none. */
 export type NoBody = 'offline' | 'missing';
 
-async function store(r: Replica, api: Api, id: string): Promise<ContentRow | NoBody> {
+/** `openedAt` says that the person is opening it now. */
+async function store(r: Replica, api: Api, id: string, openedAt?: number): Promise<ContentRow | NoBody> {
   const res = await settle<{ document_id: string; content_id: number; html: string }>(
     api.GET('/api/v1/documents/{id}/content', { params: { path: { id } } }),
     { content_id: 'number', html: 'string' },
@@ -128,10 +143,8 @@ async function store(r: Replica, api: Api, id: string): Promise<ContentRow | NoB
     content_id: res.data.content_id,
     html: res.data.html,
     images: imagesIn(res.data.html),
-    opened_at: 0,
+    opened_at: openedAt ?? (await r.db.get('content', id))?.opened_at ?? 0,
   };
-  const old = await r.db.get('content', id);
-  if (old) row.opened_at = old.opened_at;
   await r.db.put('content', row);
   r.bus.emit(['content']);
   return row;
@@ -142,14 +155,13 @@ export async function ensureContent(r: Replica, api: Api, doc: Document, deps: P
   const now = Date.now();
   const have = await r.db.get('content', doc.id);
   if (have && have.content_id === doc.content_id) {
-    await r.db.put('content', { ...have, opened_at: now });
-    return { ...have, opened_at: now };
+    const row = { ...have, opened_at: now };
+    await r.db.put('content', row);
+    return row;
   }
-  const got = await store(r, api, doc.id);
+  const got = await store(r, api, doc.id, now);
   if (typeof got === 'string') return have ?? got;
-  got.opened_at = now;
   void keepImages(got.images, { fetchImage: deps.fetchImage, caches: globalThis.caches });
-  await r.db.put('content', got);
   return got;
 }
 
@@ -170,13 +182,11 @@ export async function ensurePages(r: Replica, api: Api, body: ContentRow): Promi
 
 /** Keep the offline set current: download what is missing and drop what no longer fits. */
 export async function syncContent(r: Replica, api: Api, deps: ContentDeps): Promise<Plan> {
-  const now = Date.now();
-  const wanted = wantedOffline(await r.db.getAll('documents'));
-  const cachedRows = await r.db.getAll('content');
+  const stored = await storedBodies(r);
   const plan = planContent({
-    wanted,
-    cached: new Map(cachedRows.map((c) => [c.document_id, c.content_id])),
-    protectedIds: await protectedDocuments(r, now),
+    wanted: wantedOffline(await r.db.getAll('documents')),
+    cached: new Map([...stored.values()].map((body) => [body.document_id, body.content_id])),
+    protectedIds: await protectedDocuments(r, stored.values()),
     budget: deps.budget,
   });
 
@@ -184,18 +194,23 @@ export async function syncContent(r: Replica, api: Api, deps: ContentDeps): Prom
   const worker = async () => {
     for (let id = queue.shift(); id; id = queue.shift()) {
       if (deps.online && !deps.online()) return;
-      if ((await store(r, api, id)) === 'offline') return;
+      const got = await store(r, api, id);
+      if (got === 'offline') return;
+      if (got !== 'missing') stored.set(id, withoutBody(got));
     }
   };
   await Promise.all([worker(), worker(), worker()]);
 
   if (plan.evict.length) {
     const tx = r.db.transaction('content', 'readwrite');
-    for (const id of plan.evict) await tx.store.delete(id);
+    for (const id of plan.evict) {
+      await tx.store.delete(id);
+      stored.delete(id);
+    }
     await tx.done;
     r.bus.emit(['content']);
     await sweepImages(deps.caches);
   }
-  if (!deps.online || deps.online()) await keepImages((await r.db.getAll('content')).flatMap((c) => c.images), deps);
+  if (!deps.online || deps.online()) await keepImages([...stored.values()].flatMap((body) => body.images), deps);
   return plan;
 }

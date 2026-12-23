@@ -25,6 +25,23 @@ describe('scanLocal', () => {
     const cafe = [doc('3', 'Le Cafe\u0301, d\u2019apr\u00e8s moi')];
     for (const q of ['cafe', 'CAF\u00c9', "d'apres", 'moi!']) expect(scanLocal(cafe, [], q), q).toHaveLength(1);
   });
+  it.each([
+    ['हिन्दी', 'मुझे हिन्दी पसंद है', 'सुबह की चाय और नदी के किनारे का दृश्य हमने देखा'],
+    ['กิน', 'เขาชอบกินข้าว', 'กาแฟกับน้ำ'],
+    ['咖啡', '我喜欢喝咖啡', '我喜欢喝茶'],
+    ['コーヒー', '美味しいコーヒーの淹れ方', '美味しいお茶の淹れ方'],
+    ['ガイド', '東京ガイド', 'カイト'],
+    ['박물관', '국립중앙박물관', '국립중앙도서관'],
+    ['iphone', '私はiPhoneを買う', '私はsmartphoneを買う'],
+    ['ΦΩΣ', 'ΦΩΣΦΟΡΟΣ', 'ΑΦΩΣ'],
+    ['ΛΟΓΟΣ', 'ο λόγος', 'ο διάλογος'],
+  ])('finds %s in "%s" and not in "%s"', (q, title, other) => {
+    const hits = scanLocal([doc('1', title), doc('2', other)], [], q);
+    expect(hits.map((h) => h.type === 'document' && h.document.id)).toEqual(['1']);
+  });
+  it('returns nothing for a query of signs only', () => {
+    expect(scanLocal(docs, hs, '\u2615\ufe0f ?')).toEqual([]);
+  });
   it('returns nothing for an empty query', () => {
     expect(scanLocal(docs, hs, '  ')).toEqual([]);
   });
@@ -41,6 +58,12 @@ describe('snippet', () => {
   it('marks whole words, and not the letters inside others', () => {
     const parts = snippet('Pulled together, so that the pour is the\u0301 same as theirs', terms('the'));
     expect(parts.filter((p) => p.matched).map((p) => p.text)).toEqual(['the', 'th\u00e9', 'theirs']);
+  });
+  it('marks only the words asked for where words have no spaces between them', () => {
+    const marked = (text: string, q: string) => snippet(text, terms(q)).filter((p) => p.matched).map((p) => p.text);
+    expect(marked('我喜欢喝咖啡和茶', '咖啡')).toEqual(['咖啡']);
+    expect(marked('私はiPhoneを買う', 'iph')).toEqual(['iPhone']);
+    expect(marked('मुझे हिन्दी पसंद है', 'हिन्')).toEqual(['हिन्दी']);
   });
   it('cuts between words', () => {
     const text = 'several words that go on '.repeat(12) + 'needle ' + 'and many more after it '.repeat(12);

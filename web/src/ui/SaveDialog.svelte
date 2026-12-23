@@ -1,12 +1,11 @@
 <script lang="ts">
   import { fromStore } from 'svelte/store';
-  import { go, route } from '../app/router.ts';
   import { closeSave, saveDialog } from '../app/dialogs.ts';
   import { toast } from '../app/toasts.ts';
   import type { Location } from '../api/types.ts';
   import { pageAddress } from '../lib/limits.ts';
   import { change } from './change.ts';
-  import { addSaved, listTop } from './queue.svelte.ts';
+  import { addSaved, showList } from './queue.svelte.ts';
 
   const dlg = fromStore(saveDialog);
   let dialog = $state<HTMLDialogElement>();
@@ -30,13 +29,13 @@
   async function save(e: SubmitEvent | Event, location: Location = 'inbox') {
     e.preventDefault();
     const address = pageAddress(url);
-    problem = 'problem' in address ? address.problem : await change(async (m) => addSaved(await m.saveUrl(address.href, { location, title }), location));
+    let seen = false;
+    problem = 'problem' in address ? address.problem : await change(async (m) => {
+      seen = addSaved(await m.saveUrl(address.href, { location, title }), location);
+    });
     if (problem) return;
     closeSave();
-    const at = route.get();
-    const here = at.name === 'list' && at.place === location;
-    const way = here ? { label: 'Show', run: listTop.go } : { label: 'Go there', run: () => go(`#/${location}`) };
-    toast(location === 'later' ? 'Saved for later.' : 'Saved to your inbox.', here && listTop.reached() ? undefined : way);
+    toast(location === 'later' ? 'Saved for later.' : 'Saved to your inbox.', seen ? undefined : { label: 'Show', run: () => showList(location) });
   }
 </script>
 
@@ -51,9 +50,9 @@
     {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
     <p class="hint">The page is fetched and cleaned up in the background. It shows up in your list straight away.</p>
     <div class="row">
-      <button type="button" class="btn quiet" onclick={closeSave}>Cancel</button>
-      <button type="button" class="btn" onclick={(e) => save(e, 'later')}>Save for later</button>
       <button type="submit" class="btn primary">Save to inbox</button>
+      <button type="button" class="btn" onclick={(e) => save(e, 'later')}>Save for later</button>
+      <button type="button" class="btn quiet" onclick={closeSave}>Cancel</button>
     </div>
   </form>
 </dialog>
@@ -63,10 +62,10 @@
   dialog::backdrop { background: var(--scrim); }
   form { display: grid; gap: 0.9rem; }
   h2 { font-size: 1.25rem; }
-  .row { display: flex; gap: 0.5rem; justify-content: flex-end; }
+  .row { display: flex; gap: 0.5rem; }
   @media (max-width: 30rem) {
     .row { display: grid; grid-template-columns: 1fr 1fr; }
     .row .btn { padding: 0.3rem 0.4rem; }
-    .row .quiet { grid-column: 1 / -1; order: 1; }
+    .row .quiet { grid-column: 1 / -1; }
   }
 </style>

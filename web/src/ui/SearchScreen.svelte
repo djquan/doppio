@@ -28,6 +28,9 @@
   let hits = $state.raw<SearchHit[]>(known?.hits ?? []);
   let mode = $state<'idle' | 'online' | 'waiting' | 'offline'>(known?.mode ?? 'idle');
   let searching = $state(false);
+  /** The words that what is on screen was found with. */
+  // svelte-ignore state_referenced_locally
+  let foundWith = $state(known?.q ?? '');
   let input = $state<HTMLInputElement>();
   let turn = 0;
   /** The address this screen last went by. Another one is a step in the history. */
@@ -40,6 +43,8 @@
   const open = $derived(at.current.name === 'read' ? hrefFor(at.current) : '');
   const link = (href: string) => ({ href, 'aria-current': href === open ? ('true' as const) : undefined });
 
+  const idOf = (h: SearchHit) => (h.type === 'document' ? h.document.id : h.highlight.id);
+
   async function run(query: string) {
     const mine = ++turn;
     if (!query.trim()) {
@@ -49,8 +54,10 @@
       return;
     }
     const show = (found: SearchHit[], from: Exclude<typeof mode, 'idle'>) => {
-      hits = found;
+      // By id, so that a late answer never puts another article under the focus.
+      hits = [...new Map(found.map((h) => [idOf(h), h])).values()];
       mode = from;
+      foundWith = query;
       last = { user: app.user!.id, q: query, hits, mode };
     };
     const showStored = async (from: 'waiting' | 'offline') => {
@@ -109,8 +116,8 @@
   <p class="offline" role="status">The server has not answered yet. Until it does, this only looks at titles, excerpts and highlights stored on this device.</p>
 {/if}
 
-<ul class="hits" aria-busy={searching}>
-  {#each hits as hit, i (i)}
+<ul class="hits" aria-busy={searching && foundWith !== text}>
+  {#each hits as hit (idOf(hit))}
     <li>
       {#if hit.type === 'document'}
         <a class="hit" {...link(hrefFor({ name: 'read', id: hit.document.id }))}>
@@ -129,7 +136,7 @@
   {/each}
 </ul>
 
-{#if mode !== 'idle' && (!searching || mode === 'waiting') && hits.length === 0}
+{#if mode !== 'idle' && foundWith === text && hits.length === 0}
   <p class="empty">Nothing matches {text}. Try fewer words, or the start of a word.</p>
 {:else if mode === 'idle' && !searching}
   <p class="empty">Type a few words. Every word has to match, and the last one can be a start of a word.</p>

@@ -118,7 +118,7 @@
   .foot .btn { margin-left: auto; }
   @media (pointer: coarse) {
     .filters a { min-height: 2.75rem; border-radius: 1.4rem; }
-    h2 a { display: block; padding-block: 0.6rem; margin-block: -0.6rem; }
+    h2 a { display: block; position: relative; z-index: 1; padding-block: 0.7rem; margin-block: -0.7rem; }
     .quote::after { content: ''; position: absolute; inset: 0; }
     .tag, .foot .btn { position: relative; }
     .tag::after { content: ''; position: absolute; inset: -0.7rem -0.3rem; }

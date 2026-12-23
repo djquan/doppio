@@ -1,25 +1,30 @@
 import type { Document, Highlight, SearchHit, SnippetPart } from '../api/types.ts';
 
-const WORD = '[\\p{L}\\p{N}]';
-const START = `(?<!${WORD})`;
+/** Scripts that put no space between words. Where a word begins there is not to be seen. */
+const UNSPACED = ['Han', 'Hiragana', 'Katakana', 'Hangul', 'Thai', 'Lao', 'Khmer', 'Myanmar'].map((s) => `\\p{scx=${s}}`).join('');
+const LETTER = `(?![${UNSPACED}])[\\p{L}\\p{N}\\p{M}]`;
+const startsUnspaced = new RegExp(`^[${UNSPACED}]`, 'u');
+
+/** Finds a term at the start of a word, up to the end of that word, or anywhere in an unspaced script. */
+const patternOf = (term: string) => (startsUnspaced.test(term) ? `${term}\\p{M}*` : `(?<!${LETTER})${term}(?:${LETTER})*`);
 
 /** Without accents and capitals, as in the server's index. Every character keeps its place. */
 function fold(text: string): string {
   const plain = (c: string) => {
-    const base = c.normalize('NFD').replace(/\p{M}/gu, '');
+    const base = c.normalize('NFD').replace(/[̀-ͯ]/g, '');
     return base.length === c.length ? base : c;
   };
-  return text.replace(/[^\0-\x7f]/gu, plain).toLowerCase();
+  return text.replace(/[^\0-\x7f]/gu, plain).toLowerCase().replaceAll('ς', 'σ');
 }
 
 export function terms(q: string): string[] {
-  return fold(q.normalize('NFC')).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return fold(q.normalize('NFC')).split(/[^\p{L}\p{N}\p{M}]+/u).filter((t) => /[\p{L}\p{N}]/u.test(t));
 }
 
 /** A short run of text around the first match, split so matches can be styled. */
 export function snippet(source: string, ts: string[], radius = 70): SnippetPart[] {
   const text = source.normalize('NFC');
-  const marks = ts.length ? [...fold(text).matchAll(new RegExp(`${START}(?:${ts.join('|')})${WORD}*`, 'gu'))] : [];
+  const marks = ts.length ? [...fold(text).matchAll(new RegExp(ts.map(patternOf).join('|'), 'gu'))] : [];
   const first = marks[0]?.index ?? 0;
   const firstEnd = first + (marks[0]?.[0].length ?? 0);
   let from = Math.max(0, first - radius);
@@ -44,11 +49,11 @@ export function snippet(source: string, ts: string[], radius = 70): SnippetPart[
   return parts;
 }
 
-/** The offline fallback: every word must begin a word in a title, excerpt or tag, or in a highlight's quote or note. */
+/** The offline fallback: every word must be found in a title, excerpt or tag, or in a highlight's quote or note. */
 export function scanLocal(docs: Document[], highlights: Highlight[], q: string, limit = 40): SearchHit[] {
   const ts = terms(q);
   if (ts.length === 0) return [];
-  const begins = ts.map((t) => new RegExp(START + t, 'u'));
+  const begins = ts.map((t) => new RegExp(patternOf(t), 'u'));
   const all = (s: string) => {
     const text = fold(s.normalize('NFC'));
     return begins.every((begin) => begin.test(text));

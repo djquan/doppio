@@ -1,6 +1,6 @@
 import type { Document, Location } from '../api/types.ts';
 import { live } from '../app/live.svelte.ts';
-import { listHere, route, setListHere } from '../app/router.ts';
+import { go, listHere, route, setListHere } from '../app/router.ts';
 import { app } from '../app/session.svelte.ts';
 import { findDocument, listByLocation } from '../replica/queries.ts';
 import type { Db } from '../replica/db.ts';
@@ -147,22 +147,32 @@ export async function neighbours(db: Db, queue: Queue, id: string): Promise<Neig
   return { previous, next };
 }
 
-const scroller = () => document.querySelector('[data-pane]') ?? document.scrollingElement!;
-export const listTop = {
-  reached: () => scroller().scrollTop < 40,
-  go: () => scroller().scrollTo(0, 0),
-};
+const besideArticle = () => document.querySelector('[data-pane]');
+const scroller = () => besideArticle() ?? document.scrollingElement!;
 
-/** What a person saves themself goes on top at once, if they are working through that list. */
-export function addSaved(id: string, location: Location): void {
-  if (current?.place === location && current.order) current.add([id]);
+/**
+ * What a person saves themself goes on top at once, if they are working through that list. Returns
+ * whether they see it there.
+ */
+export function addSaved(id: string, location: Location): boolean {
+  if (current?.place !== location || !current.order) return false;
+  const seen = scroller().scrollTop <= 0 && (route.get().name === 'list' || !!besideArticle());
+  current.add([id]);
+  return seen;
+}
+
+/** Go to the top of a list, which may be on screen already. */
+export function showList(location: Location): void {
+  const at = route.get();
+  if (besideArticle() ? current?.place === location : at.name === 'list' && at.place === location) scroller().scrollTo(0, 0);
+  else go(`#/${location}`);
 }
 
 let refresher: (() => void) | null = null;
 /** Read the list on screen again and go to its top. */
 export function refreshList(): void {
   refresher?.();
-  listTop.go();
+  scroller().scrollTo(0, 0);
 }
 
 export interface QueueRows {

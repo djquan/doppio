@@ -29,6 +29,13 @@ test('the filters and titles of highlights are as tall as a finger needs', async
   await page.goto(`${fx.url}/#/highlights`);
   for (const target of [page.locator('.filters a').first(), page.locator('.doc h2 a').first()]) {
     await expect(target).toBeVisible();
-    expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(40);
+    const reach = await target.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const x = box.x + 20;
+      let n = 0;
+      for (let y = box.y - 20; y < box.bottom + 20; y++) if (el.contains(document.elementFromPoint(x, y))) n++;
+      return n;
+    });
+    expect(reach).toBeGreaterThanOrEqual(40);
   }
 });

@@ -48,6 +48,9 @@ for (const scheme of ['light', 'dark'] as const)
       await on.press('textbox', 'Note');
       await page.keyboard.type('Unlike everything else in the kitchen');
       await shoot('editor');
+      await page.emulateMedia({ forcedColors: 'active' });
+      await shoot('forced-colors');
+      await page.emulateMedia({ forcedColors: 'none' });
       await page.keyboard.press('Escape');
       line.state = 'down';
       await on.select('a rubber ring that every hardware shop');

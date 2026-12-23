@@ -61,7 +61,7 @@ p, blockquote { margin: 0; }
 .bar button, .notice button { min-height: 44px; padding: 0 11px; border-radius: 8px; font-weight: 560; }
 .bar button:hover, .notice button:hover { background: rgb(127 127 127 / 0.35); }
 
-.swatch { appearance: none; width: 44px; height: 44px; border-radius: 50%; flex: none; cursor: pointer; }
+.swatch { appearance: none; width: 44px; height: 44px; border-radius: 50%; flex: none; cursor: pointer; forced-color-adjust: none; }
 .bar .swatch { display: grid; place-items: center; padding: 0; border-radius: 50%; }
 .bar .swatch::after { content: ''; width: 24px; height: 24px; border-radius: 50%; background: var(--of); box-shadow: 0 0 0 1.5px var(--ground); }
 [data-ink='yellow'] { --of: var(--ink-yellow-solid); }

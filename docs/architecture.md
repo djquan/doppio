@@ -63,6 +63,8 @@ When a highlight turns out to be deleted in Doppio, the same rule holds as in th
 
 When the extension is updated, the script from before can no longer reach Doppio. The new one tells it so with an event, which only a cut-off script obeys. The old one then leaves the page without a word, unless it holds something that was not saved, which it shows to be copied.
 
+The bar comes up only for a selection that the person made, with the pointer or the keyboard. A page can select text too, and would otherwise bring the bar under the pointer.
+
 The extension finds out whether its token is read-only by asking to delete a token with a new id. Doppio refuses that with a 403 for a read-only token, and answers 404 to any other.
 
 ## Data rules

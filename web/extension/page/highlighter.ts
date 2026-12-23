@@ -13,6 +13,8 @@ const SETTLED = 150;
 const PATIENCE = 2000;
 const MOVED = 'This is another page now. Press the Doppio button in the toolbar to highlight it.';
 const UPDATED = 'The extension was updated. Press the Doppio button in the toolbar to highlight this page again.';
+/** A finger that stays this long selects a word. */
+const RESTS = 400;
 const REPLACED = 'doppio-replaced';
 const STOPPED = 'Highlighting is off on this page. Press the Doppio button in the toolbar to start it again.';
 
@@ -275,36 +277,47 @@ function createHighlighter() {
   }
 
   function listen(signal: AbortSignal) {
-    let held = false;
+    /** Where the button or finger went down, until it comes up. */
+    let held: PointerEvent | null = null;
+    /** The selection is the person's own. A page can make one too, and bring the bar under the pointer. */
+    let own = false;
     let settled: ReturnType<typeof setTimeout> | undefined;
     const soon = (ms: number) => {
       clearTimeout(settled);
-      settled = setTimeout(() => !held && offer(), ms);
+      settled = setTimeout(() => own && !held && offer(), ms);
     };
-    const own = (e: Event) => e.target === ui.host;
+    const isOurs = (e: Event) => e.target === ui.host;
+    const isNear = (a: PointerEvent, b: PointerEvent) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) < 3;
     const early = { capture: true, passive: true, signal };
     addEventListener(
       'pointerdown',
-      (e) => {
-        if (own(e)) return;
-        held = true;
+      (e: PointerEvent) => {
+        if (!e.isTrusted || isOurs(e)) return;
+        own = e.shiftKey;
+        held = e;
         ui.hideBar();
         if (!complaining) ui.say(null);
       },
       early,
     );
+    // Pressing twice selects a word.
+    addEventListener('mousedown', (e: MouseEvent) => (own ||= e.isTrusted && !isOurs(e) && e.detail > 1), early);
     for (const type of ['pointerup', 'pointercancel'] as const)
       addEventListener(
         type,
-        (e) => {
-          held = false;
-          if (!own(e)) soon(0);
+        (e: PointerEvent) => {
+          if (!e.isTrusted || !held) return;
+          // By dragging, or with a finger that rests on a word.
+          own ||= !isNear(e, held) || (held.pointerType !== 'mouse' && e.timeStamp - held.timeStamp > RESTS);
+          held = null;
+          soon(0);
         },
         early,
       );
+    addEventListener('keydown', (e: KeyboardEvent) => (own ||= e.isTrusted && !isOurs(e) && (e.shiftKey ? /^(Arrow|Home|End|Page)/.test(e.key) : (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a')), early);
     document.addEventListener('selectionchange', () => soon(SETTLED), { signal });
     addEventListener('click', press, early);
-    addEventListener('keydown', (e: KeyboardEvent) => e.key === 'Escape' && !own(e) && (ui.hideBar(), ui.say(null)), early);
+    addEventListener('keydown', (e: KeyboardEvent) => e.key === 'Escape' && !isOurs(e) && (ui.hideBar(), ui.say(null)), early);
 
     let frame = 0;
     const moved = () => {

@@ -1132,6 +1132,41 @@ test('it works in a modal dialog of the page, and outside when that is closed', 
   await expect.poll(() => highlights(doppio.url, dan)).toHaveLength(2);
 });
 
+test('a selection that the page makes does not bring the bar', async ({ ext, site }) => {
+  const { page, on } = await reading(ext, `${site.url}/kettles`);
+  await page.evaluate(() =>
+    addEventListener('click', () => {
+      const text = [...document.querySelectorAll('p')].find((p) => p.textContent!.includes('made of glass'))!.firstChild!;
+      getSelection()!.setBaseAndExtent(text, 0, text, 20);
+    }),
+  );
+  await on.clickOn('made of glass');
+  await page.waitForTimeout(600);
+  expect(await page.evaluate(() => getSelection()!.isCollapsed)).toBe(false);
+  expect(await on.barIsOpen()).toBe(false);
+  await page.keyboard.press('Shift+ArrowRight');
+  await expect.poll(on.barIsOpen).toBe(true);
+});
+
+test('the inks can be told apart when the system forces its colors', async ({ ext, site }) => {
+  const { page, on } = await reading(ext, `${site.url}/kettles`);
+  await page.emulateMedia({ forcedColors: 'active' });
+  await on.select('made of glass');
+  await page.waitForTimeout(400);
+  const look = async (role: string, names: string[]) => {
+    const seen = new Set<string>();
+    for (const name of names) {
+      const { left, top, width, height } = await on.box(role, name);
+      seen.add((await page.screenshot({ clip: { x: left + width / 2 - 4, y: top + height / 2 - 4, width: 8, height: 8 } })).toString('base64'));
+    }
+    return seen.size;
+  };
+  expect(await look('button', ['yellow', 'green', 'blue', 'pink'].map((ink) => `Highlight ${ink}`))).toBe(4);
+  await on.press('button', 'Note');
+  await on.see('dialog', 'Edit highlight');
+  expect(await look('radio', ['yellow', 'green', 'blue', 'pink'])).toBe(4);
+});
+
 test('pressing the button again shows what was changed elsewhere', async ({ ext, doppio, site, dan }) => {
   const { page, on } = await reading(ext, `${site.url}/kettles`);
   await on.select('made of glass');

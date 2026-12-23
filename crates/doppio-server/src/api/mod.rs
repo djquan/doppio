@@ -8,7 +8,7 @@ mod documents;
 mod highlights;
 mod images;
 mod search;
-mod subscriptions;
+pub(crate) mod subscriptions;
 mod sync;
 mod tokens;
 

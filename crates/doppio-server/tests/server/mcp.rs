@@ -10,6 +10,9 @@ use reqwest::{Method, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::fixtures::{Item, date, rss, words};
+use crate::origin::{Origin, Route};
+
 const MODERN: &str = "2026-07-28";
 /// The most a result may be, so that no client cuts it.
 const MAX_RESULT_BYTES: usize = 40_000;
@@ -395,6 +398,8 @@ fn probes(alices: &Alices) -> Vec<(&'static str, Value)> {
             "annotate_highlight",
             json!({"highlight_id": highlight, "add_note": "x", "add_tags": ["x"]}),
         ),
+        // Last, because what a feed publishes is for everyone who follows it.
+        ("follow_feed", json!({"url": "https://a.test/feed"})),
     ]
 }
 
@@ -403,13 +408,11 @@ async fn no_tool_shows_or_changes_what_belongs_to_someone_else() {
     let server = TestServer::start().await;
     let alice = server.admin("alice").await;
     let bob = server.member(&alice, "bob").await;
-    let feed = follow_feed(
-        &server.store(),
-        alice.id,
-        "https://private.test/feed",
-        "Private feed",
-    )
-    .await;
+    let feed = follow_feed(&server.store(), alice.id, "https://a.test/feed", "A").await;
+    let hers = json!({"title": "My private name for it", "folder": "Private"});
+    alice
+        .patch(&format!("/subscriptions/{}", feed.subscription_id), &hers)
+        .await;
     arrived(&server, &alice, &feed, "A private arrival").await;
     let article = saved(&server, &alice, "Private title", "some private words").await;
     let highlight =
@@ -677,6 +680,72 @@ async fn every_feed_is_listed_with_what_is_wrong_with_it() {
 
 // Changing
 
+#[tokio::test]
+async fn a_feed_is_followed_by_its_address_or_by_that_of_its_site() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let assistant = Assistant::of(&server, &alice);
+    let site = site().await;
+    let page = r#"<link rel="alternate" type="application/rss+xml" title="The Site" href="/feed">"#;
+    site.set("/", Route::html(page));
+
+    let followed = assistant
+        .call(
+            "follow_feed",
+            json!({"url": site.url("/"), "folder": "News"}),
+        )
+        .await;
+    assert_eq!(followed["already_followed"], false);
+    assert_eq!(followed["title"], "The Site");
+    assert_eq!(followed["url"], site.url("/feed"));
+    assert_eq!(followed["folder"], "News");
+    let arrived = assistant
+        .call("list_articles", json!({"feed_id": followed["feed_id"]}))
+        .await;
+    assert_eq!(arrived["articles"][0]["title"], "News");
+
+    let hits = site.all_hits();
+    let again = assistant
+        .call("follow_feed", json!({"url": site.url("/feed")}))
+        .await;
+    assert_eq!(again["already_followed"], true);
+    assert_eq!(again["feed_id"], followed["feed_id"]);
+    assert_eq!(hits, site.all_hits(), "a known feed is not fetched");
+}
+
+#[tokio::test]
+async fn a_site_with_several_feeds_or_none_is_not_followed() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let assistant = Assistant::of(&server, &alice);
+    let site = Origin::start().await;
+    let links: String = (0..30)
+        .map(|n| {
+            format!(r#"<link rel="alternate" type="application/rss+xml" title="F{n}" href="/{n}">"#)
+        })
+        .collect();
+    site.set("/many", Route::html(links));
+    site.set("/none", Route::html("<p>nothing here"));
+    site.set("/broken", Route::status(500));
+
+    let found = assistant
+        .call("follow_feed", json!({"url": site.url("/many")}))
+        .await;
+    let choices = found["choose_from"].as_array().unwrap();
+    assert_eq!(choices.len(), 20);
+    assert_eq!(choices[0], json!({"title": "F0", "url": site.url("/0")}));
+    for url in [
+        site.url("/none"),
+        site.url("/broken"),
+        "ftp://a.test/feed".to_owned(),
+        "https://name:secret@a.test/feed".to_owned(),
+        String::new(),
+    ] {
+        assistant.refusal("follow_feed", json!({"url": url})).await;
+    }
+    assert_eq!(alice.get("/subscriptions").await.json, json!([]));
+}
+
 /// The person's counter. It moves with every row that changes.
 async fn revision(account: &Account) -> Value {
     account.get("/sync").await.json["cursor"].clone()
@@ -855,7 +924,7 @@ async fn what_an_assistant_adds_to_a_highlight_goes_below_what_the_person_wrote(
 }
 
 /// Arguments for each tool that writes, in the library of `repeatable_library`.
-fn writes(article: Uuid, highlight: Uuid) -> Vec<(&'static str, Value)> {
+fn writes(site: &Origin, article: Uuid, highlight: Uuid) -> Vec<(&'static str, Value)> {
     vec![
         (
             "update_articles",
@@ -870,7 +939,25 @@ fn writes(article: Uuid, highlight: Uuid) -> Vec<(&'static str, Value)> {
             "annotate_highlight",
             json!({"highlight_id": highlight, "add_note": "n", "add_tags": ["t"]}),
         ),
+        (
+            "follow_feed",
+            json!({"url": site.url("/feed"), "folder": "News"}),
+        ),
     ]
+}
+
+/// A site with a feed.
+async fn site() -> Origin {
+    let site = Origin::start().await;
+    let items = [Item {
+        guid: "1",
+        title: "News",
+        link: &site.url("/news"),
+        date: &date(1),
+        html: &words("news", 200),
+    }];
+    site.set("/feed", Route::feed(rss("The Site", &items)));
+    site
 }
 
 /// One article with the tag `a` and a highlight with a note.
@@ -896,8 +983,9 @@ async fn every_write_can_be_repeated_and_then_changes_nothing() {
     let server = TestServer::start().await;
     let alice = server.admin("alice").await;
     let assistant = Assistant::of(&server, &alice);
+    let site = site().await;
     let (article, highlight) = repeatable_library(&server, &alice).await;
-    let writes = writes(article, highlight);
+    let writes = writes(&site, article, highlight);
     let tried: BTreeSet<String> = writes.iter().map(|(tool, _)| (*tool).to_owned()).collect();
     assert_eq!(names(&assistant.tools().await, true), tried);
 
@@ -923,14 +1011,17 @@ async fn the_same_write_many_times_at_once_is_done_once() {
     let server = TestServer::start().await;
     let alice = server.admin("alice").await;
     let assistant = Assistant::of(&server, &alice);
+    let site = site().await;
     let (article, highlight) = repeatable_library(&server, &alice).await;
-    for (tool, arguments) in writes(article, highlight) {
+    for (tool, arguments) in writes(&site, article, highlight) {
         let calls = (0..8).map(|_| assistant.call(tool, arguments.clone()));
         futures_util::future::join_all(calls).await;
     }
     let highlights = alice.get("/highlights").await.json["highlights"].clone();
     let highlights = highlights.as_array().unwrap();
     assert_eq!(highlights.len(), 2);
+    let feeds = alice.get("/subscriptions").await.json;
+    assert_eq!(feeds.as_array().unwrap().len(), 1);
     let notes: BTreeSet<&str> = highlights.iter().map(|h| text_of(h, "note")).collect();
     assert_eq!(notes, BTreeSet::from(["mine\n\nn", "n"]));
 }
@@ -939,6 +1030,7 @@ async fn the_same_write_many_times_at_once_is_done_once() {
 async fn a_read_only_token_neither_sees_nor_uses_the_tools_that_write() {
     let server = TestServer::start().await;
     let alice = server.admin("alice").await;
+    let site = site().await;
     let (article, highlight) = repeatable_library(&server, &alice).await;
     let body = json!({"name": "reader", "read_only": true});
     let made = alice.post("/tokens", &body).await;
@@ -949,7 +1041,7 @@ async fn a_read_only_token_neither_sees_nor_uses_the_tools_that_write() {
     assert_eq!(names(&hers, true), BTreeSet::new());
     assert_eq!(names(&hers, false), names(&all, false));
     let before = revision(&alice).await;
-    for (tool, arguments) in writes(article, highlight) {
+    for (tool, arguments) in writes(&site, article, highlight) {
         let message = reader.refusal(tool, arguments).await;
         assert!(message.contains("can only read"), "{tool}: {message}");
     }

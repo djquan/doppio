@@ -49,7 +49,7 @@ async fn discover(
 }
 
 /// An address a person typed, with `https://` added if they left the scheme off.
-fn address_of(text: &str) -> Result<url::Url> {
+pub(crate) fn address_of(text: &str) -> Result<url::Url> {
     let text = text.trim();
     let given = if text.contains("://") {
         text.to_owned()
@@ -100,6 +100,22 @@ async fn subscribe(
     ApiPath(id): ApiPath<Uuid>,
     ApiJson(request): ApiJson<SubscribeRequest>,
 ) -> Result<(StatusCode, Json<Subscription>)> {
+    let (subscription, created) = follow(&app, auth.user.id, id, request).await?;
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(subscription)))
+}
+
+/// Follows a feed for `user`. The boolean says whether it is new to them.
+pub(crate) async fn follow(
+    app: &AppState,
+    user: Uuid,
+    id: Uuid,
+    request: SubscribeRequest,
+) -> Result<(Subscription, bool)> {
     validate::client_id(id)?;
     let feed_url = normalize_url(&request.feed_url).ok_or_else(|| {
         Error::invalid(
@@ -115,7 +131,6 @@ async fn subscribe(
     }
     let title = title.filter(|title| !title.is_empty());
     let folder = folder.filter(|folder| !folder.is_empty());
-    let user = auth.user.id;
     let address = feed_url.to_string();
 
     let (foreign, known) = app
@@ -168,7 +183,7 @@ async fn subscribe(
                 .await?
         }
     };
-    let (subscription, created) = app
+    let followed = app
         .store
         .write(move |tx| {
             store::follow_feed(
@@ -183,12 +198,7 @@ async fn subscribe(
         })
         .await?;
     app.work.wake();
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
-    Ok((status, Json(subscription)))
+    Ok(followed)
 }
 
 #[utoipa::path(

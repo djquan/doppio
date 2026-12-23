@@ -41,6 +41,8 @@ trait Tool: DeserializeOwned + PartialSchema + Send + 'static {
     const TITLE: &'static str;
     const DESCRIPTION: &'static str;
     const EFFECT: Effect;
+    /// It makes the server fetch an address from the web.
+    const FETCHES: bool = false;
 
     /// The result as the text the model reads.
     fn run(self, caller: Caller) -> impl Future<Output = Result<String>> + Send;
@@ -51,6 +53,7 @@ pub struct Entry {
     title: &'static str,
     description: &'static str,
     effect: Effect,
+    fetches: bool,
     schema: fn() -> Value,
     run: fn(Caller, Value) -> BoxFuture<'static, Result<String>>,
 }
@@ -62,6 +65,7 @@ impl Entry {
             title: T::TITLE,
             description: T::DESCRIPTION,
             effect: T::EFFECT,
+            fetches: T::FETCHES,
             schema: || {
                 let mut schema = serde_json::to_value(T::schema())
                     .unwrap_or_else(|err| unreachable!("a schema serializes: {err}"));
@@ -96,7 +100,7 @@ impl Entry {
                 "readOnlyHint": !self.writes(),
                 "destructiveHint": self.effect == Effect::Changes,
                 "idempotentHint": true,
-                "openWorldHint": false,
+                "openWorldHint": self.fetches,
             },
         })
     }
@@ -128,6 +132,7 @@ const TOOLS: &[Entry] = &[
     Entry::of::<changes::UpdateArticles>(),
     Entry::of::<changes::AddHighlight>(),
     Entry::of::<changes::AnnotateHighlight>(),
+    Entry::of::<changes::FollowFeed>(),
 ];
 
 pub fn find(name: &str) -> Option<&'static Entry> {

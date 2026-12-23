@@ -10,7 +10,7 @@ use crate::api::validate;
 use crate::error::{Error, Result};
 use crate::store::{self, DocumentFilter, HighlightFilter, Keyset};
 
-const TITLE_CHARS: usize = 300;
+pub const TITLE_CHARS: usize = 300;
 const NAME_CHARS: usize = 200;
 const EXCERPT_CHARS: usize = 300;
 /// A longer address is left out, because half of one leads nowhere.
@@ -460,7 +460,7 @@ impl From<Subscription> for FeedRow {
             feed_id: feed.id,
             title: cut(&feed.title, TITLE_CHARS),
             url: feed.feed_url,
-            folder: feed.folder.map(|folder| cut(&folder, NAME_CHARS)),
+            folder: feed.folder,
             problem: feed.problem,
         }
     }

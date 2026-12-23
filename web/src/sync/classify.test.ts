@@ -46,4 +46,7 @@ describe('backoffMs', () => {
   it('honours Retry-After when it is longer', () => {
     expect(backoffMs(0, 30_000)).toBe(30_000);
   });
+  it('stays within what a timer can wait', () => {
+    expect(backoffMs(0, 30 * 24 * 3_600_000, 1)).toBe(2 ** 31 - 1);
+  });
 });

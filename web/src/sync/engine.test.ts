@@ -553,6 +553,58 @@ describe('a server that accepts connections and never answers', () => {
   });
 });
 
+describe('trying again after a failure', () => {
+  const moves = (server: SimServer) => server.requests.filter((r) => r.startsWith('PATCH')).length;
+
+  it('happens by itself although the clock was set back', async () => {
+    const start = Date.now();
+    vi.useFakeTimers({ toFake: ['Date'], now: start + 3_600_000 });
+    try {
+      const server = new SimServer();
+      server.external.saveDocument('d1', 'https://a.test/1');
+      const c = await connect(server);
+      await c.engine.cycle({ force: true });
+      await c.m.moveDocument('d1', 'archive');
+      server.fault = () => 'network';
+      await c.engine.cycle({ force: true });
+      server.fault = () => 'none';
+      vi.setSystemTime(start);
+      await vi.waitFor(() => expect(server.documents.get('d1')!.value.location).toBe('archive'), 4000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is left to the timer while it runs, unless the person comes back', async () => {
+    const server = new SimServer();
+    server.external.saveDocument('d1', 'https://a.test/1');
+    const c = await connect(server);
+    await c.engine.cycle({ force: true });
+    await c.m.moveDocument('d1', 'archive');
+    server.fault = () => 'server-error';
+    await c.engine.cycle({ force: true });
+    await c.engine.cycle();
+    expect(moves(server)).toBe(1);
+    await c.engine.cycle({ force: true });
+    expect(moves(server)).toBe(2);
+  });
+
+  it('takes a second again once everything arrived, however long the last trouble was', async () => {
+    const server = new SimServer();
+    server.external.saveDocument('d1', 'https://a.test/1');
+    const c = await connect(server);
+    server.fault = () => 'network';
+    for (let i = 0; i < 5; i++) await c.engine.cycle({ force: true });
+    server.fault = () => 'none';
+    await c.engine.cycle({ force: true });
+    await c.m.moveDocument('d1', 'archive');
+    server.fault = () => 'network';
+    await c.engine.cycle({ force: true });
+    server.fault = () => 'none';
+    await vi.waitFor(() => expect(server.documents.get('d1')!.value.location).toBe('archive'), 4000);
+  });
+});
+
 describe('edits that land while a request is in flight', () => {
   /** Run `edit` once, while the server holds the answer to the first progress update. */
   async function during(fault: Fault, edit: (c: Client) => Promise<void>) {

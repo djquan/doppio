@@ -24,7 +24,6 @@ export interface EngineDeps {
   base: string;
   /** `note` is a text of the person's that has no place to stay. */
   notice(message: string, note?: string): void;
-  now?(): number;
   random?(): number;
   patience?: Patience;
   /** Milliseconds before the first new look at a page the server is still fetching. */
@@ -50,7 +49,6 @@ const FAILURES = 5;
 
 export function createEngine(deps: EngineDeps): Engine {
   const { replica: r } = deps;
-  const now = deps.now ?? Date.now;
   const random = deps.random ?? Math.random;
   const recheckMs = deps.recheckMs ?? 1000;
   const halt = new AbortController();
@@ -61,9 +59,9 @@ export function createEngine(deps: EngineDeps): Engine {
   let running: Promise<void> | null = null;
   let again = false;
   let forceNext = false;
-  let retryAt = 0;
   let attempt = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** Set while the engine waits before it tries again. */
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let kickTimer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
 
@@ -94,12 +92,20 @@ export function createEngine(deps: EngineDeps): Engine {
     return settle(call(), answerOf(op));
   }
 
+  function cancelRetry() {
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+  }
+
   function scheduleRetry(afterMs: number | undefined) {
-    const wait = backoffMs(attempt, afterMs, random());
+    cancelRetry();
+    if (stopped) return;
+    const retry = () => {
+      retryTimer = undefined;
+      void cycle();
+    };
+    retryTimer = setTimeout(retry, backoffMs(attempt, afterMs, random()));
     attempt += 1;
-    retryAt = now() + wait;
-    clearTimeout(timer);
-    if (!stopped) timer = setTimeout(() => void cycle(), wait);
   }
 
   /** Pages the server was still fetching at the last pull, and how often that was checked. */
@@ -228,16 +234,16 @@ export function createEngine(deps: EngineDeps): Engine {
     if (row && creates && keyOf(row).id !== op.id) return adoptExisting(r, entry, op.id, row);
     if (op.type === 'putHighlight' && entry.ifDeleted && op.body.note && op.body.note !== (data as Highlight).note) {
       // Another device made it again first, with the note it had.
-      await addNote(r, op.id, op.body.note, now());
+      await addNote(r, op.id, op.body.note, Date.now());
     }
     await finishEntry(r, entry, { row });
   }
 
   /** A note wins over the deletion of its highlight elsewhere. Returns whether there is something else to send. */
   async function returnTyped({ op, seq, ifDeleted }: OutboxEntry): Promise<boolean> {
-    if (op.type === 'patchHighlight') return returnHighlight(r, op.id, now());
+    if (op.type === 'patchHighlight') return returnHighlight(r, op.id, Date.now());
     if (op.type !== 'putHighlight' || ifDeleted !== 'returns') return false;
-    await renewHighlight(r, seq!, uuidv7(now()));
+    await renewHighlight(r, seq!, uuidv7(Date.now()));
     return true;
   }
 
@@ -376,7 +382,7 @@ export function createEngine(deps: EngineDeps): Engine {
       noteUnfetched(page.changes);
       cursor = page.cursor;
       if (last) {
-        if (boot && (await sweepMissing(r, boot, cursor, now()))) again = true;
+        if (boot && (await sweepMissing(r, boot, cursor, Date.now()))) again = true;
         if (boot) r.bus.emit(['first-sync']);
         return 'done';
       }
@@ -398,7 +404,7 @@ export function createEngine(deps: EngineDeps): Engine {
   }
 
   async function once(force: boolean): Promise<void> {
-    if (!force && now() < retryAt) return;
+    if (!force && retryTimer) return;
     status.update((s) => ({ ...s, phase: 'syncing' }));
     await refreshPending();
     const sent = await flush();
@@ -408,11 +414,12 @@ export function createEngine(deps: EngineDeps): Engine {
     await refreshPending();
     if (pulled !== 'done') return;
     if (sent === 'done') {
-      retryAt = 0;
+      cancelRetry();
+      attempt = 0;
       // Another tab leaves what it queued meanwhile to this one.
       if (status.get().pending > 0) again = true;
     }
-    status.update((s) => ({ ...s, phase: sent === 'done' ? 'idle' : 'retrying', lastSyncedAt: now(), ready: true }));
+    status.update((s) => ({ ...s, phase: sent === 'done' ? 'idle' : 'retrying', lastSyncedAt: Date.now(), ready: true }));
     recheckUnfetched();
     await deps.afterSync?.(api, r);
   }
@@ -470,7 +477,7 @@ export function createEngine(deps: EngineDeps): Engine {
     stop() {
       stopped = true;
       halt.abort();
-      clearTimeout(timer);
+      cancelRetry();
       clearTimeout(kickTimer);
       clearTimeout(recheckTimer);
       unsubscribeBus();

@@ -38,9 +38,12 @@ export function classify(op: Op, failure: ApiFailure): Verdict {
   return { kind: 'retry', afterMs, offline: false, ...(everything ? {} : { thisChange: true }) };
 }
 
+/** A longer timer fires at once. */
+const LONGEST_TIMER = 2 ** 31 - 1;
+
 /** Milliseconds to wait after the nth failed attempt in a row, from 1 s up to a minute. */
 export function backoffMs(attempt: number, retryAfterMs?: number, jitter = 0): number {
   const base = Math.min(60_000, 1000 * 2 ** Math.max(0, attempt));
   const wait = Math.max(base, retryAfterMs ?? 0);
-  return Math.round(wait * (1 + 0.2 * jitter));
+  return Math.min(LONGEST_TIMER, Math.round(wait * (1 + 0.2 * jitter)));
 }

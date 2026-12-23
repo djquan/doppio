@@ -182,10 +182,10 @@ export class SimServer {
     if ((m = path.match(/^\/subscriptions\/([^/]+)$/))) {
       const id = m[1]!;
       if (method === 'PUT') {
+        if (String(body.feed_url).includes('dead')) return this.err(502, 'upstream');
         const have = this.subscriptions.get(id) ?? [...this.subscriptions.values()].find((r) => r.value.feed_url === body.feed_url);
         if (this.deleted.has(id)) return this.err(404, 'not_found');
         if (have) return this.json(200, have.value);
-        if (String(body.feed_url).includes('dead')) return this.err(502, 'upstream');
         const value: Subscription = {
           id,
           kind: 'feed',
@@ -223,7 +223,7 @@ export class SimServer {
   }
 
   private saveDocument(id: string, body: any): Response {
-    if (String(body.url).includes('bad') || body.title?.trim().length > 500) return this.err(400, 'invalid');
+    if (String(body.url).includes('bad') || body.title?.trim().length > 500 || body.location === 'feed') return this.err(400, 'invalid');
     if (this.deleted.has(id)) return this.err(404, 'not_found');
     const known = this.documents.get(id);
     if (known) return this.json(200, known.value);

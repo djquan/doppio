@@ -34,6 +34,11 @@ describe('classify', () => {
   it('counts a delete of something already gone as done', () => {
     expect(classify(del, refused(404, 'not_found')).kind).toBe('done');
   });
+  it('does not bother a person with the place in an article that is gone', () => {
+    const place: Op = { type: 'patchDocument', id: 'a', body: { progress: 0.4, at: 1 } };
+    expect(classify(place, refused(404, 'not_found')).kind).toBe('done');
+    expect(classify(place, refused(400, 'invalid')).kind).toBe('drop');
+  });
   it('drops a follow that failed upstream instead of retrying forever', () => {
     expect(classify(follow, refused(502, 'upstream')).kind).toBe('drop');
   });

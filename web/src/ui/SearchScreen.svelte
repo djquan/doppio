@@ -11,12 +11,15 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { settle } from '../api/client.ts';
+  import { live } from '../app/live.svelte.ts';
   import { layout } from '../app/layout.svelte.ts';
   import { fromStore } from 'svelte/store';
   import { go, hrefFor, route } from '../app/router.ts';
   import { app } from '../app/session.svelte.ts';
   import { age, host } from '../lib/format.ts';
   import { scanLocal } from '../lib/search.ts';
+  import { findDocuments } from '../replica/queries.ts';
+  import { deleted } from './triage.ts';
   import ScreenHead from './ScreenHead.svelte';
 
   let { q = '' }: { q?: string } = $props();
@@ -42,6 +45,18 @@
   const at = fromStore(route);
   const open = $derived(at.current.name === 'read' ? hrefFor(at.current) : '');
   const link = (href: string) => ({ href, 'aria-current': href === open ? ('true' as const) : undefined });
+
+  const removed = fromStore(deleted);
+  /** The server may not know of a deletion yet. A highlight from elsewhere can bring an article back. */
+  const gone = live(
+    () => removed.current,
+    async (r, ids) => {
+      const back = new Set((await findDocuments(r.db, [...ids])).map((d) => d.id));
+      return new Set([...ids].filter((id) => !back.has(id)));
+    },
+    new Set<string>(),
+  );
+  const shown = $derived(hits.filter((h) => !gone.value.has(h.type === 'document' ? h.document.id : h.highlight.document_id)));
 
   const idOf = (h: SearchHit) => (h.type === 'document' ? h.document.id : h.highlight.id);
 
@@ -121,7 +136,7 @@
 {/if}
 
 <ul class="hits" aria-busy={searching && foundWith !== text}>
-  {#each hits as hit (idOf(hit))}
+  {#each shown as hit (idOf(hit))}
     <li>
       {#if hit.type === 'document'}
         <a class="hit" {...link(hrefFor({ name: 'read', id: hit.document.id }))}>
@@ -140,7 +155,7 @@
   {/each}
 </ul>
 
-{#if mode !== 'idle' && foundWith === text && hits.length === 0}
+{#if mode !== 'idle' && foundWith === text && shown.length === 0}
   <p class="empty">Nothing matches {text}. Try fewer words, or the start of a word.</p>
 {:else if mode === 'idle' && !searching}
   <p class="empty">Type a few words. Every word has to match, and the last one can be a start of a word.</p>

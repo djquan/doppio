@@ -14,6 +14,7 @@ export interface KeyActions {
     move_to(place: 'archive' | 'later' | 'inbox'): void;
     toggleSeen(): void;
     allSeen(): void;
+    remove(): void;
   };
   reader?: {
     back(): void;
@@ -21,6 +22,7 @@ export interface KeyActions {
     page(): void;
     move_to(place: 'archive' | 'later' | 'inbox'): void;
     toggleSeen(): void;
+    remove(): void;
     highlight(): void;
     note(): void;
     block(delta: 1 | -1): void;
@@ -60,6 +62,7 @@ export const BINDINGS: Binding[] = [
   { keys: 'i', scope: 'list', label: 'Move to inbox', run: (a) => a.list?.move_to('inbox') },
   { keys: 'm', scope: 'list', label: 'Mark as seen or unseen', run: (a) => a.list?.toggleSeen() },
   { keys: 'M', scope: 'list', label: 'Mark everything in the list as seen', run: (a) => a.list?.allSeen() },
+  { keys: '#', also: 'Delete', scope: 'list', label: 'Delete, after asking', run: (a) => a.list?.remove() },
 
   { keys: 'j', scope: 'reader', label: 'Next article', run: (a) => a.reader?.article(1) },
   { keys: 'k', scope: 'reader', label: 'Previous article', run: (a) => a.reader?.article(-1) },
@@ -73,6 +76,7 @@ export const BINDINGS: Binding[] = [
   { keys: 'l', scope: 'reader', label: 'Read later', run: (a) => a.reader?.move_to('later') },
   { keys: 'i', scope: 'reader', label: 'Move to inbox', run: (a) => a.reader?.move_to('inbox') },
   { keys: 'm', scope: 'reader', label: 'Mark as seen or unseen', run: (a) => a.reader?.toggleSeen() },
+  { keys: '#', also: 'Delete', scope: 'reader', label: 'Delete, after asking', run: (a) => a.reader?.remove() },
 
   { keys: '[', scope: 'reader', label: 'Show or hide the list beside the article', run: (a) => a.reader?.list() },
   { keys: 'c', scope: 'reader', label: 'Contents', run: (a) => a.reader?.contents() },

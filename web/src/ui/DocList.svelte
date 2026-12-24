@@ -8,7 +8,7 @@
   import Icon from './Icon.svelte';
   import Popup from './Popup.svelte';
   import type { Queue } from './queue.svelte.ts';
-  import { markArticles, moveArticle } from './triage.ts';
+  import { askToDelete, deleteArticle, markArticles, moveArticle } from './triage.ts';
 
   interface Props {
     queue: Queue;
@@ -94,6 +94,11 @@
     return leaves ? leaving(doc, () => mark([doc], !doc.seen)) : mark([doc], !doc.seen);
   };
 
+  const remove = (doc: Document) => {
+    const reader = doc.id === open ? screenActions.get().reader : undefined;
+    return reader ? reader.remove() : askToDelete(doc, () => void leaving(doc, () => deleteArticle(doc)));
+  };
+
   export const markAll = () => void mark(rows, true);
 
   const focusedDoc = () => rows.find((d) => d.id === queue.focused);
@@ -140,6 +145,7 @@
       move_to: (to) => withFocused((d) => move(d, to)),
       toggleSeen: () => withFocused(toggle),
       allSeen: markAll,
+      remove: () => withFocused(remove),
     }),
   );
 
@@ -188,6 +194,8 @@
     {#if doc.url || elsewhere(doc)}<hr />{/if}
     {#if doc.url}<a class="option" href={doc.url} target="_blank" rel="noopener noreferrer" onclick={() => (menu = null)}><Icon name="open" size={20} />Open original</a>{/if}
     {#if elsewhere(doc)}<a class="option" href={`#/feed/${doc.subscription_id}`}><Icon name="feed" size={20} />Only {sources?.get(doc.subscription_id!)}</a>{/if}
+    <hr />
+    <button type="button" class="option" onclick={() => choose((on) => remove(on.doc))}><Icon name="trash" size={20} />Delete</button>
   </Popup>
 {/snippet}
 

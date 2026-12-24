@@ -1,13 +1,18 @@
 import type { Document, Location } from '../api/types.ts';
 import { app } from '../app/session.svelte.ts';
-import { inTurn, sayUndoable } from '../app/undo.ts';
+import { deleteDialog } from '../app/dialogs.ts';
+import { inTurn, sayFinal, sayUndoable } from '../app/undo.ts';
 import { plural } from '../lib/format.ts';
-import { findDocument } from '../replica/queries.ts';
+import { store } from '../lib/store.ts';
+import { findDocument, highlightsOf } from '../replica/queries.ts';
 import type { Mutations } from '../sync/mutations.ts';
 import { changeAndSay } from './change.ts';
 import type { Queue } from './queue.svelte.ts';
 
 const SAID: Record<Location, string> = { archive: 'Archived.', later: 'Saved for later.', inbox: 'Moved to inbox.', feed: 'Moved to feed.' };
+
+/** What was deleted here since the app was opened, so no screen shows it again before the server knows. */
+export const deleted = store<ReadonlySet<string>>(new Set());
 
 /** Which of these are still as the change left them? Something newer, from anywhere, is not undone. */
 async function untouched(docs: Document[], left: (d: Document, now: Document) => boolean): Promise<string[]> {
@@ -22,6 +27,23 @@ const undoFor = async (ids: string[], write: (m: Mutations) => Promise<unknown>)
 export const moveArticle = (doc: Document, to: Location): Promise<boolean> => inTurn(() => move(doc, to));
 /** Marked as seen, an article also leaves the list that kept it because it was opened there. */
 export const markArticles = (docs: Document[], seen: boolean, queue: Queue | null): Promise<boolean> => inTurn(() => mark(docs, seen, queue));
+
+/** Ask first, because nothing brings a deleted article back. `run` does it, and what the screen has to do around it. */
+export async function askToDelete(doc: Document, run: () => void): Promise<void> {
+  const highlights = await highlightsOf(app.replica!.db, doc.id);
+  deleteDialog.set({ title: doc.title, highlights: highlights.length, run });
+}
+
+export const deleteArticle = ({ id }: Document): Promise<boolean> =>
+  inTurn(async () => {
+    deleted.update((all) => new Set([...all, id]));
+    if (await changeAndSay((m) => m.deleteDocument(id))) {
+      sayFinal('Deleted.');
+      return true;
+    }
+    deleted.update((all) => new Set([...all].filter((i) => i !== id)));
+    return false;
+  });
 
 async function move(doc: Document, to: Location): Promise<boolean> {
   const { id, location, seen } = doc;

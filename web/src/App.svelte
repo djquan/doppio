@@ -8,6 +8,7 @@
   import { undoLast } from './app/undo.ts';
   import { urlIn } from './lib/format.ts';
   import Auth from './ui/Auth.svelte';
+  import DeleteDialog from './ui/DeleteDialog.svelte';
   import KeyHelp from './ui/KeyHelp.svelte';
   import Panes from './ui/Panes.svelte';
   import SaveDialog from './ui/SaveDialog.svelte';
@@ -102,6 +103,7 @@
   {#key app.user.id}<Panes />{/key}
   <SaveDialog />
   <KeyHelp />
+  <DeleteDialog />
   {#if app.signedOut}<Auth mode="login" inline />{/if}
 {/if}
 {#if app.trouble}<StorageTrouble trouble={app.trouble} over={app.phase === 'ready'} />{/if}

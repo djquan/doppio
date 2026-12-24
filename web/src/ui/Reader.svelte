@@ -22,13 +22,14 @@
   import { keepPlace, type Surface } from '../reader/place.svelte.ts';
   import { change, changeAndSay } from './change.ts';
   import { neighbours, type Neighbours, type Queue } from './queue.svelte.ts';
-  import { markArticles, moveArticle } from './triage.ts';
+  import { askToDelete, deleteArticle, markArticles, moveArticle } from './triage.ts';
   import Appearance from './Appearance.svelte';
   import Contents from './Contents.svelte';
   import HighlightEditor from './HighlightEditor.svelte';
   import Icon from './Icon.svelte';
   import MarginNotes from './MarginNotes.svelte';
   import MarginSheet from './MarginSheet.svelte';
+  import Popup from './Popup.svelte';
   import Pages from './Pages.svelte';
   import ReaderBar from './ReaderBar.svelte';
   import SelectionBar from './SelectionBar.svelte';
@@ -69,6 +70,7 @@
   const near = $derived(queue ? (around.value ?? {}) : null);
   let sheet = $state.raw<DOMRect | null>(null);
   let appearance = $state.raw<DOMRect | null>(null);
+  let menu = $state.raw<DOMRect | null>(null);
   const prefs = fromStore(reading);
 
   let root = $state<HTMLElement>();
@@ -444,16 +446,42 @@
   }
 
   let moving = false;
-  async function relocate(to: Location) {
-    const cur = d;
-    if (!cur || cur.location === to || moving || left) return;
+  /** Do something that takes the article out of the list, and go on to the next one or back. */
+  async function finish(act: () => Promise<boolean>) {
+    if (moving || left) return;
     moving = true;
     const { next, previous } = await fresh();
-    const moved = await moveArticle(cur, to);
+    const done = await act();
     moving = false;
-    if (!moved) return;
+    if (!done) return;
     if (queue?.focused === id) queue.focused = (next ?? previous)?.id ?? null;
     away(() => (next && (beside || prefs.current.after === 'next') ? toArticle(next) : toList()));
+  }
+
+  const relocate = (to: Location) => {
+    const cur = d;
+    if (cur && cur.location !== to) void finish(() => moveArticle(cur, to));
+  };
+  /** The article that goes while it is still on screen, until the reader has left it. */
+  let deleting = $state('');
+  $effect(() => {
+    void id;
+    return () => (deleting = '');
+  });
+  const remove = () => {
+    const cur = d;
+    if (!cur) return;
+    void askToDelete(cur, () => {
+      deleting = cur.id;
+      void finish(() => deleteArticle(cur));
+    });
+  };
+  const toggleSeen = () => d && void markArticles([d], !d.seen, queue);
+
+  /** Close the menu first, so focus is back on the page. */
+  function choose(act: () => void) {
+    menu = null;
+    void tick().then(act);
   }
 
   onMount(() =>
@@ -461,7 +489,8 @@
       back: leave,
       article: (delta) => void step(delta),
       move_to: relocate,
-      toggleSeen: () => d && void markArticles([d], !d.seen, queue),
+      toggleSeen,
+      remove,
       highlight: () => void highlightHere(false),
       note: () => void highlightHere(true),
       block: (delta) => surface?.step(delta),
@@ -548,17 +577,20 @@
       {#if d.url}
         <a class="btn quiet tool" aria-label="Open original" title="Open original" href={d.url} target="_blank" rel="noopener noreferrer"><Icon name="open" size={20} /></a>
       {/if}
+      <button type="button" class="btn quiet tool" aria-label="More actions" aria-haspopup="dialog" title="More actions" onclick={(e) => (menu = e.currentTarget.getBoundingClientRect())}><Icon name="more" /></button>
     {/if}
   </header>
 
   {#if !doc.ready}
     <p class="state" role="status">Opening.</p>
   {:else if !d}
-    <div class="state">
-      <h1>This article is not in your library</h1>
-      <p class="hint">It may have been deleted, or it belongs to someone else.</p>
-      <p><a class="btn" href="#/inbox">Go to the inbox</a></p>
-    </div>
+    {#if deleting !== id}
+      <div class="state">
+        <h1>This article is not in your library</h1>
+        <p class="hint">It may have been deleted, or it belongs to someone else.</p>
+        <p><a class="btn" href="#/inbox">Go to the inbox</a></p>
+      </div>
+    {/if}
   {:else}
     <div class="page"><div class="grid">
       <article class="column" bind:this={columnEl}>
@@ -624,6 +656,12 @@
   </div>
   {#if sheet}<MarginSheet highlights={hls.value} {unplaced} from={sheet} onjump={(h) => jump(h.id)} onedit={(h) => openEditor(h.id)} onclose={() => (sheet = null)} />{/if}
   {#if contents}<Contents {headings} here={contents.here} from={contents.from} onpick={(h) => place.goTo(h.start)} onclose={() => (contents = null)} />{/if}
+  {#if menu && d}
+    <Popup label="Actions for {d.title}" from={menu} width={240} onclose={() => (menu = null)}>
+      <button type="button" class="option" onclick={() => choose(toggleSeen)}><Icon name={d.seen ? 'unseen' : 'check'} size={20} />{d.seen ? 'Mark as unseen' : 'Mark as seen'}</button>
+      <button type="button" class="option" onclick={() => choose(remove)}><Icon name="trash" size={20} />Delete</button>
+    </Popup>
+  {/if}
   {#if appearance}<Appearance from={appearance} onclose={() => (appearance = null)} />{/if}
   {#if editingHighlight}
     {#key editingHighlight.id}<HighlightEditor

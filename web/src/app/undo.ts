@@ -28,6 +28,12 @@ export function sayUndoable(said: string, undo: Undo): void {
   say(said, { label: 'Undo', run: () => void inTurn(() => takeBack(undo)) });
 }
 
+/** Say that something was done for good. The key for undo must not take back an older change in its place. */
+export function sayFinal(said: string): void {
+  forgetUndo();
+  say(said);
+}
+
 async function takeBack(undo: Undo): Promise<void> {
   if (!done.includes(undo)) return;
   const all = done;

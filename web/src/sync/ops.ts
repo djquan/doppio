@@ -269,7 +269,14 @@ export const touchesOf = (op: Op): Key[] => def(op).touches(op);
 export const effectOf = (rows: Rows, op: Op): void => def(op).effect(rows, op);
 export const rewriteOp = (op: Op, from: string, to: string): Op => def(op).rewrite(op, from, to);
 export const answerOf = (op: Op): Expected => def(op).answer;
-export const goneIs404 = (op: Op): boolean => def(op).gone404;
+export function isProgressOnly(op: Op): op is Extract<Op, { type: 'patchDocument' }> {
+  if (op.type !== 'patchDocument') return false;
+  const { at: _at, progress, ...rest } = op.body;
+  return progress !== undefined && Object.values(rest).every((v) => v === undefined);
+}
+
+/** A 404 means the work is done, or that nobody misses it: a person never asked for their place to be kept. */
+export const goneIs404 = (op: Op): boolean => def(op).gone404 || isProgressOnly(op);
 
 /**
  * Show the server's rows with every pending request applied again on top, in order. A note edit

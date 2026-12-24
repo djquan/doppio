@@ -4,7 +4,7 @@ import { same } from '../lib/same.ts';
 import { currentId, REFETCH, replacedBy, type Db, type OutboxEntry } from '../replica/db.ts';
 import type { Scope } from '../replica/events.ts';
 import type { Replica } from '../replica/replica.ts';
-import { effectOf, reapply, rewriteOp, touchesOf, type Op } from './ops.ts';
+import { effectOf, isProgressOnly, reapply, rewriteOp, touchesOf, type Op } from './ops.ts';
 import { applyChange, cloneRows, keyOf, type Key, type Rows } from './rows.ts';
 
 const STORES = ['documents', 'highlights', 'subscriptions', 'content', 'outbox', 'meta'] as const;
@@ -84,12 +84,6 @@ async function persist(tx: Tx, before: Rows, after: Rows): Promise<Set<Scope>> {
 
 export async function pendingOps(tx: Tx): Promise<OutboxEntry[]> {
   return tx.objectStore('outbox').getAll();
-}
-
-function isProgressOnly(op: Op): op is Extract<Op, { type: 'patchDocument' }> {
-  if (op.type !== 'patchDocument') return false;
-  const { at: _at, progress, ...rest } = op.body;
-  return progress !== undefined && Object.values(rest).every((v) => v === undefined);
 }
 
 const currentIdIn = (tx: Tx, id: string): Promise<string> => currentId((key) => tx.objectStore('meta').get(key), id);

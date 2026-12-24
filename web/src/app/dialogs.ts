@@ -3,6 +3,8 @@ import { forgetSharedFiles, type SharedPage } from './share.ts';
 
 export const saveDialog = store<{ open: boolean; shared?: boolean; files?: File[] } & SharedPage>({ open: false, url: '' });
 export const helpDialog = store(false);
+/** An article that is about to be deleted, and what does it once the person said yes. */
+export const deleteDialog = store<{ title: string; highlights: number; run: () => void } | null>(null);
 
 export const openSave = (url = '') => saveDialog.set({ open: true, url });
 export const openFiles = (files: File[], shared = false) => saveDialog.set({ open: true, shared, url: '', files });

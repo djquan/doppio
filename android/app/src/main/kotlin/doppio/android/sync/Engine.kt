@@ -223,11 +223,11 @@ class Engine(
                 is Reply.Ok -> Verdict.Done
                 is Reply.Failed -> classify(op, answer.failure)
             }
-            if (answer is Reply.Failed && answer.failure.status == 404) {
+            if (answer is Reply.Failed && answer.failure.isNotFound) {
                 val article = neededArticle(op)
                 if (article != null && article.id !in savedAgain) {
                     val failure = saveAgain(article)
-                    savedAgain[article.id] = failure == null || failure.status == 404
+                    savedAgain[article.id] = failure == null || failure.isNotFound
                     if (failure == null) continue
                     val why = classify(op, failure)
                     if (why !is Verdict.Drop) verdict = why
@@ -372,7 +372,7 @@ class Engine(
         for (id in documents.distinct()) {
             when (val document = api.document(id)) {
                 is Reply.Failed ->
-                    if (document.failure.status != 404) ok = false
+                    if (!document.failure.isNotFound) ok = false
                     else if (!hadHighlights(id)) writes.applyServer(listOf(Change.DocGone(id)))
                 is Reply.Ok -> {
                     val highlights = highlightsOnServer(id)

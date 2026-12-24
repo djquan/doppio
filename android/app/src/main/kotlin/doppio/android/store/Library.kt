@@ -224,6 +224,18 @@ private val REVIEWS = object : Migration(1, 2) {
     }
 }
 
+/** Two layouts shipped as version 1. The earlier one predates subscription kinds. */
+private val SUBSCRIPTION_KINDS = object : Migration(2, 3) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        val hasKind = connection.prepare("SELECT 1 FROM pragma_table_info('subscriptions') WHERE name = 'kind'").use { it.step() }
+        if (!hasKind) {
+            connection.execSQL("ALTER TABLE subscriptions ADD COLUMN kind TEXT NOT NULL DEFAULT 'FEED'")
+            connection.execSQL("UPDATE subscriptions SET kind = 'NEWSLETTER' WHERE feedUrl LIKE 'mail:%'")
+        }
+        connection.readAgain()
+    }
+}
+
 private fun SQLiteConnection.readAgain() = execSQL("UPDATE meta SET value = '0' WHERE name = '${Library.CURSOR}'")
 
 /**
@@ -235,7 +247,7 @@ private fun SQLiteConnection.readAgain() = execSQL("UPDATE meta SET value = '0' 
  */
 @Database(
     entities = [Document::class, Highlight::class, Subscription::class, Content::class, OutboxEntry::class, Meta::class],
-    version = 2,
+    version = 3,
 )
 @ColumnTypeConverters(Converters::class)
 abstract class Library : RoomDatabase() {
@@ -260,7 +272,7 @@ abstract class Library : RoomDatabase() {
         fun open(context: Context, userId: String): Library =
             Room.databaseBuilder<Library>(context, context.getDatabasePath(nameFor(userId)).path)
                 .setDriver(AndroidSQLiteDriver())
-                .addMigrations(REVIEWS)
+                .addMigrations(REVIEWS, SUBSCRIPTION_KINDS)
                 .setQueryCoroutineContext(Dispatchers.IO)
                 .build()
 

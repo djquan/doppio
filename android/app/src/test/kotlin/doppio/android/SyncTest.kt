@@ -60,6 +60,12 @@ class ClassifyTest {
     @Test fun `a refusal that only a later version knows keeps the change`() =
         assertEquals(Verdict.Hold(), classify(patch, refused(422, "needs_newer_app")))
 
+    @Test fun `a 404 with an unknown code keeps a deletion queued`() =
+        assertEquals(Verdict.Hold(), classify(delete, refused(404, "needs_newer_app")))
+
+    @Test fun `edits wait when an upstream service fails`() =
+        assertEquals(Verdict.Hold(5000), classify(patch, refused(502, "upstream", 5000)))
+
     @Test fun `deleting what is gone is done`() = assertEquals(Verdict.Done, classify(delete, refused(404, "not_found")))
 
     @Test fun `nobody hears of the place in an article that is gone`() {

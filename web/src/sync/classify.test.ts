@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ApiFailure } from '../api/client.ts';
+import { settle, type ApiFailure } from '../api/client.ts';
 import type { ErrorCode } from '../api/types.ts';
 import { backoffMs, classify } from './classify.ts';
 import type { Op } from './ops.ts';
@@ -27,9 +27,14 @@ describe('classify', () => {
   it('keeps a change that is only refused because of where it seems to come from', () => {
     expect(classify(patch, refused(403, 'forbidden')).kind).toBe('retry');
   });
-  it('keeps a change that is refused for a reason only a later version knows', () => {
-    const unheard = refused(422, 'needs_newer_app' as ErrorCode);
-    expect(classify(patch, unheard)).toEqual({ kind: 'retry', offline: false, thisChange: true, afterMs: undefined });
+  it.each([422, 404])('keeps changes and deletions when a %i has an unknown code', async (status) => {
+    const error = { error: { code: 'needs_newer_app' } };
+    const result = await settle(Promise.resolve({ response: Response.json(error, { status }), error }));
+    if (result.ok) throw new Error('Expected an error response');
+    for (const op of [patch, del]) expect(classify(op, result.failure)).toMatchObject({ kind: 'retry', thisChange: true });
+  });
+  it('keeps edits when an upstream service fails', () => {
+    expect(classify(patch, refused(502, 'upstream', 5000))).toMatchObject({ kind: 'retry', thisChange: true, afterMs: 5000 });
   });
   it('counts a delete of something already gone as done', () => {
     expect(classify(del, refused(404, 'not_found')).kind).toBe('done');

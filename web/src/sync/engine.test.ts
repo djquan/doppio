@@ -391,6 +391,22 @@ describe('the engine', () => {
       expect(c.notices).toEqual([]);
     });
 
+    it('keeps the latest review whether the backup lost the highlight or just its review', async () => {
+      const { server, c } = await synced();
+      await c.m.markReviewed('h1');
+      await c.m.markReviewed('h2');
+      await c.engine.cycle({ force: true });
+      const before = await c.r.db.getAll('highlights');
+      server.highlights.delete('h1');
+      const other = server.highlights.get('h2')!;
+      other.value = { ...other.value, reviewed_at: 1, note: 'on the server' };
+      await loseTheState(server, c);
+      await c.engine.cycle({ force: true });
+      expect(server.snapshot().highlights).toEqual([before[0], { ...before[1], note: 'on the server' }]);
+      expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+      expect(await c.r.db.count('outbox')).toBe(0);
+    });
+
     it('does so when other changes to them are refused first', async () => {
       const { server, c } = await restored();
       await c.m.setProgress('d2', 0.5);

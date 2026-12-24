@@ -6,7 +6,7 @@ import { clip, MAX } from '../lib/limits.ts';
 import { store, type Store } from '../lib/store.ts';
 import { fromKindle } from '../lib/highlight.ts';
 import { uuidv7 } from '../lib/uuid.ts';
-import { backoffMs, classify, type Verdict } from './classify.ts';
+import { backoffMs, classify, isNotFound, type Verdict } from './classify.ts';
 import { answerOf, DOCUMENT, requestOf, touchesOf, type Op } from './ops.ts';
 import { isKnown, keyOf, type Key } from './rows.ts';
 import { addNote, adoptExisting, applyServer, finishEntry, keepOwn, renewHighlight, returnOf, returnHighlight, sweepMissing } from './writes.ts';
@@ -171,7 +171,7 @@ export function createEngine(deps: EngineDeps): Engine {
     for (const id of docIds) {
       const doc = await settle<Document>(api.GET('/api/v1/documents/{id}', { params: { path: { id } } }), DOCUMENT);
       if (!doc.ok) {
-        if (doc.failure.status !== 404) ok = false;
+        if (!isNotFound(doc.failure)) ok = false;
         else if (!(await hadHighlights(id))) await settleChange([{ type: 'document_deleted', id }]);
         continue;
       }
@@ -327,12 +327,12 @@ export function createEngine(deps: EngineDeps): Engine {
       const answer = await send(entry.op);
       if (stopped) return 'paused';
       let verdict: Verdict = answer.ok ? { kind: 'done' } : classify(entry.op, answer.failure);
-      if (!answer.ok && answer.failure.status === 404) {
+      if (!answer.ok && isNotFound(answer.failure)) {
         const article = await neededArticle(entry.op);
         if (article && !savedAgain.has(article.id)) {
           const failure = await saveAgain(article);
           if (stopped) return 'paused';
-          savedAgain.set(article.id, !failure || failure.status === 404);
+          savedAgain.set(article.id, !failure || isNotFound(failure));
           if (!failure) continue;
           const why = classify(entry.op, failure);
           if (why.kind !== 'drop') verdict = why;

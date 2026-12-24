@@ -100,10 +100,7 @@ class Mutations(private val db: Library, private val writes: Writes, private val
     }
 
     /** The person looked at it in the review. */
-    suspend fun markReviewed(id: String) {
-        val at = now()
-        run(Op.PatchMark(id, PatchHighlight(at, reviewedAt = at)))
-    }
+    suspend fun markReviewed(id: String) = run(reviewPatch(id, now()))
 
     suspend fun deleteHighlight(id: String) = run(Op.DeleteMark(id))
 

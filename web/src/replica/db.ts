@@ -82,8 +82,9 @@ function open(userId: string, onTrouble: (t: Trouble) => void, version: number):
       if (next !== null) onTrouble('replaced');
     },
     terminated: () => onTrouble('closed'),
-    async upgrade(db, from, _to, tx) {
-      if (from > 0) {
+    async upgrade(db, _from, _to, tx) {
+      // An older check for unsent changes could leave a version 1 database with no stores.
+      if (db.objectStoreNames.length) {
         const docs = tx.objectStore('documents') as unknown as IDBObjectStore;
         if (docs.indexNames.contains('by-subscription')) docs.deleteIndex('by-subscription');
         await tx.objectStore('meta').put(0, 'cursor');
@@ -102,29 +103,46 @@ function open(userId: string, onTrouble: (t: Trouble) => void, version: number):
   });
 }
 
+/** Inspect a library of any version without creating one if it disappeared meanwhile. */
+async function openExisting(name: string): Promise<Db | null> {
+  let missing = false;
+  try {
+    return await openDB<Schema>(name, undefined, {
+      upgrade(_db, _old, _new, tx) {
+        missing = true;
+        tx.done.catch(() => {});
+        tx.abort();
+      },
+      blocking: (_current, _next, event) => (event.target as unknown as IDBDatabase).close(),
+    });
+  } catch (error) {
+    if (missing) return null;
+    throw error;
+  }
+}
+
 /** The images shown by any library in this browser. Several people can share one. */
 export async function imagesInUse(): Promise<Set<string>> {
   const used = new Set<string>();
   for (const { name } of await indexedDB.databases()) {
     if (!name?.startsWith(dbNameFor(''))) continue;
-    const db = await openDB<Schema>(name, undefined, {
-      // It was deleted just now. Making it anew would leave an empty library behind.
-      upgrade: (_db, _old, _new, tx) => tx.abort(),
-      blocking: (_current, _next, event) => (event.target as unknown as IDBDatabase).close(),
-    }).catch(() => null);
+    const db = await openExisting(name);
     if (!db) continue;
-    for (const row of await db.getAll('content')) for (const url of [...row.images, ...(row.pages ?? []).map((p) => p.image_url)]) used.add(url);
-    for (const doc of await db.getAll('documents')) if (doc.image_url) used.add(doc.image_url);
-    db.close();
+    try {
+      if (!db.objectStoreNames.length) continue;
+      for (const row of await db.getAll('content')) for (const url of [...row.images, ...(row.pages ?? []).map((p) => p.image_url)]) used.add(url);
+      for (const doc of await db.getAll('documents')) if (doc.image_url) used.add(doc.image_url);
+    } finally {
+      db.close();
+    }
   }
   return used;
 }
 
 /** How many requests wait in a copy of any version. */
 export async function unsentIn(userId: string): Promise<number> {
-  const db = await openDB<Schema>(dbNameFor(userId), undefined, {
-    blocking: (_current, _next, event) => (event.target as unknown as IDBDatabase).close(),
-  });
+  const db = await openExisting(dbNameFor(userId));
+  if (!db) return 0;
   try {
     return db.objectStoreNames.contains('outbox') ? await db.count('outbox') : 0;
   } finally {

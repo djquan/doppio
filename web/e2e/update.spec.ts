@@ -126,3 +126,22 @@ test('an app that is older than its library can start over, and says what that l
   await expect(page.getByRole('heading', { name: 'This page is older than your library' })).toHaveCount(0);
   await expect(page.getByText('example.org')).toHaveCount(0);
 });
+
+test('checking for unsent changes after another tab removed the library still lets it open', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await openWithLaterVersion(page, doppio.url);
+  const check = page.getByRole('button', { name: 'Use this version instead' });
+  await expect(check).toBeVisible();
+  const [name] = await replicaNames(page);
+  if (!name) throw new Error('Expected a library');
+  await page.evaluate((name) => new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(name);
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+  }), name);
+  await check.click();
+  await expect(page.getByText('Everything made here has reached the server.')).toBeVisible();
+  expect(await replicaNames(page)).toEqual([]);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+});

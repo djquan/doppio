@@ -3,6 +3,7 @@ import { createApi } from '../api/client.ts';
 import { deleteReplica } from '../replica/db.ts';
 import { closeReplica, openUserReplica } from '../replica/replica.ts';
 import { ensureContent, imagesIn, planContent, syncContent, wantedOffline } from './content.ts';
+import { createMutations } from './mutations.ts';
 import { makeDoc } from '../testing/factories.ts';
 import { serve } from '../testing/http-server.ts';
 import { countIdb } from '../testing/idb-count.ts';
@@ -56,6 +57,33 @@ describe('imagesIn', () => {
 });
 
 describe('the bodies on this device', () => {
+  it.each(['deleted', 'updated', 'opened'] as const)('a late download respects a PDF that was %s while it waited', async (action) => {
+    const r = await openUserReplica(crypto.randomUUID());
+    const pdf = doc({ kind: 'pdf', content_id: 1 });
+    await r.db.put('documents', pdf);
+    const current = action === 'updated' ? 2 : 1;
+    const pages = [{ width: 10, height: 20, image_url: '/page', lines: [] }];
+    const server = await serve(async (_, res) => {
+      if (action === 'deleted') await r.db.delete('documents', pdf.id);
+      else {
+        await r.db.put('documents', { ...pdf, content_id: current });
+        await r.db.put('content', { document_id: pdf.id, content_id: current, html: 'pdf', pages, images: [], opened_at: 42 });
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ document_id: pdf.id, content_id: 1, html: 'pdf' }));
+    });
+    try {
+      await syncContent(r, createApi(fetch, server.url), { budget: 1 });
+      const stored = await r.db.get('content', pdf.id);
+      if (action === 'deleted') expect(stored).toBeUndefined();
+      else expect(stored).toMatchObject({ content_id: current, pages, opened_at: 42 });
+    } finally {
+      server.close();
+      closeReplica(r);
+      await deleteReplica(r.userId);
+    }
+  });
+
   /** A server that has a body for every document, and a replica that knows `docs`. */
   async function device(docs: ReturnType<typeof doc>[]) {
     const asked: string[] = [];
@@ -112,5 +140,27 @@ describe('the bodies on this device', () => {
     await d.sync(2);
     expect(await d.stored()).toEqual(['archived']);
     await d.close();
+  });
+
+  it('keeps articles opened or highlighted while a newer one downloads', async () => {
+    const opened = doc({ id: 'opened' });
+    const marked = doc({ id: 'marked' });
+    const d = await device([opened, marked, doc({ id: 'old' })]);
+    await d.sync(3);
+    await d.r.db.put('documents', doc({ id: 'new' }));
+    const server = await serve(async (_, res) => {
+      await d.open(opened);
+      await createMutations(d.r, () => {}).createHighlight({ documentId: marked.id, quote: 'marked', anchor: null, color: 'yellow' });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ document_id: 'new', content_id: 1, html: '<p>new</p>' }));
+    });
+    try {
+      const plan = await syncContent(d.r, createApi(fetch, server.url), { budget: 1 });
+      expect(await d.stored()).toEqual(['marked', 'new', 'opened']);
+      expect(plan.evict).toEqual(['old']);
+    } finally {
+      server.close();
+      await d.close();
+    }
   });
 });

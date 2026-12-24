@@ -4,7 +4,7 @@ import { pageKey } from '../lib/page-key.ts';
 import { uuidv7 } from '../lib/uuid.ts';
 import type { Replica } from '../replica/replica.ts';
 import type { Op } from './ops.ts';
-import { enqueue, enqueueNote } from './writes.ts';
+import { enqueue, enqueueNote, reviewPatch } from './writes.ts';
 
 const SEEN_CHUNK = 1000;
 
@@ -107,10 +107,7 @@ export function createMutations(r: Replica, afterWrite: () => void, now: () => n
       afterWrite();
       return stored;
     },
-    async markReviewed(id) {
-      const at = now();
-      await run([{ type: 'patchHighlight', id, body: { reviewed_at: at, at } }]);
-    },
+    markReviewed: (id) => run([reviewPatch(id, now())]),
     deleteHighlight: (id) => run([{ type: 'deleteHighlight', id }]),
     async follow(feedUrl) {
       const id = uuidv7(now());

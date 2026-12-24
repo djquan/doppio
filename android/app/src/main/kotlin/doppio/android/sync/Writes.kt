@@ -88,23 +88,31 @@ class Writes(private val db: Library) {
     }
 
     /**
-     * The server came back from an older backup, and Kindle was read again before this device was heard.
-     * Such a row has the same id as the one here, without what the person did to it. Offer ours: the
-     * server takes only what nobody touched there. Returns whether there was anything to offer.
+     * Give a restored server any later reviews. If Kindle was read again before this device was heard,
+     * also offer our edits. The server takes only what nobody touched there.
      */
     suspend fun keepOwn(changes: List<Change>, now: Long): Boolean = db.withWriteTransaction {
-        val created = createdBy(db.outbox().all())
-        val offers = changes.mapNotNull { change ->
-            when (change) {
-                is Change.Doc -> change.document.takeIf { it.fromKindle && it.tags.isEmpty() }
-                    ?.let { db.documents().get(it.id) }?.takeIf { it.tags.isNotEmpty() }
-                    ?.let { OutboxEntry(op = returnOf(it), queuedAt = now) }
-                is Change.Mark -> change.highlight.takeIf { it.source == "kindle" && it.id !in created }?.let { theirs ->
-                    db.highlights().get(theirs.id)
-                        ?.takeIf { it.note != theirs.note || it.color != theirs.color || it.tags != theirs.tags }
-                        ?.let { OutboxEntry(op = createOf(it), queuedAt = now, ifDeleted = IfDeleted.STAYS) }
+        val waiting = db.outbox().all()
+        val created = createdBy(waiting)
+        val reviewing = waiting.mapNotNull { (it.op as? Op.PatchMark)?.takeIf { op -> op.body.reviewedAt != null }?.id }.toSet()
+        val offers = mutableListOf<OutboxEntry>()
+        for ((book) in changes.filterIsInstance<Change.Doc>()) {
+            if (!book.fromKindle || book.tags.isNotEmpty()) continue
+            val ours = db.documents().get(book.id) ?: continue
+            if (ours.tags.isNotEmpty()) offers += OutboxEntry(op = returnOf(ours), queuedAt = now)
+        }
+        val marks = changes.filterIsInstance<Change.Mark>().associate { it.highlight.id to it.highlight }
+        for (ids in marks.keys.chunked(CHUNK)) {
+            for (ours in db.highlights().get(ids)) {
+                val theirs = marks.getValue(ours.id)
+                if (theirs.source == "kindle" && ours.id !in created &&
+                    (ours.note != theirs.note || ours.color != theirs.color || ours.tags != theirs.tags)
+                ) {
+                    offers += OutboxEntry(op = createOf(ours), queuedAt = now, ifDeleted = IfDeleted.STAYS)
                 }
-                else -> null
+                if (ours.reviewedAt != null && ours.reviewedAt > (theirs.reviewedAt ?: -1) && ours.id !in reviewing) {
+                    offers += OutboxEntry(op = reviewPatch(ours.id, ours.reviewedAt), queuedAt = now)
+                }
             }
         }
         for (offer in offers) db.outbox().put(offer)
@@ -233,12 +241,13 @@ class Writes(private val db: Library) {
 
     /**
      * Make this highlight again as this device shows it. The create replaces the queued edits, which
-     * the row already holds.
+     * the row already holds. Only a patch can carry the review time.
      */
     private suspend fun createAgain(h: Highlight, waiting: List<OutboxEntry>, now: Long) {
         for (entry in waiting) if ((entry.op as? Op.PatchMark)?.id == h.id) db.outbox().delete(entry.seq)
         val ifDeleted = if (typedOn(h, waiting)) IfDeleted.RETURNS else IfDeleted.STAYS
         db.outbox().put(OutboxEntry(op = createOf(h), queuedAt = now, ifDeleted = ifDeleted))
+        h.reviewedAt?.let { db.outbox().put(OutboxEntry(op = reviewPatch(h.id, it), queuedAt = now)) }
     }
 
     private suspend fun load(keys: List<Key>): Rows {
@@ -279,6 +288,8 @@ private const val CHUNK = 900
 private fun <T> changed(before: Map<String, T>, after: Map<String, T>) = after.filter { (id, row) -> before[id] != row }.values
 
 private fun createOf(h: Highlight) = Op.PutMark(h.id, CreateHighlight(h.documentId, h.quote, h.highlightedAt, h.anchor, h.color, h.note, h.tags))
+
+internal fun reviewPatch(id: String, at: Long) = Op.PatchMark(id, PatchHighlight(at, reviewedAt = at))
 
 fun returnOf(book: Document) = Op.PutBook(book.id, ReturnBook(book.title, book.sortAt, book.author, book.tags))
 

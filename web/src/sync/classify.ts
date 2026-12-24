@@ -7,6 +7,8 @@ import { goneIs404, labelOf, type Op } from './ops.ts';
  */
 const FINAL: ReadonlySet<string> = new Set(['invalid', 'not_found', 'conflict', 'too_large']);
 
+export const isNotFound = (failure: ApiFailure): boolean => failure.status === 404 && failure.code === 'not_found';
+
 /** What to do about a request that failed. */
 export type Verdict =
   | { kind: 'done' }
@@ -19,17 +21,11 @@ export function classify(op: Op, failure: ApiFailure): Verdict {
   const { status, retryAfterMs: afterMs } = failure;
   if (status === 'network') return { kind: 'retry', afterMs, offline: true };
   if (status === 401) return { kind: 'pause', reason: 'signed-out' };
-  if (status === 404 && goneIs404(op)) return { kind: 'done' };
-  if (failure.code === 'upstream') {
-    return {
-      kind: 'drop',
-      message:
-        op.type === 'putSubscription'
-          ? 'That feed could not be reached, so it was not followed.'
-          : 'A site this depends on did not answer, so the change was dropped.',
-    };
+  if (isNotFound(failure) && goneIs404(op)) return { kind: 'done' };
+  if (failure.code === 'upstream' && op.type === 'putSubscription') {
+    return { kind: 'drop', message: 'That feed could not be reached, so it was not followed.' };
   }
-  if (FINAL.has(failure.code)) {
+  if (status < 500 && FINAL.has(failure.code)) {
     return { kind: 'drop', message: `The server refused a ${labelOf(op)}, so it was undone.` };
   }
   // A change to one's own library is only forbidden when a proxy rewrites the request's origin,

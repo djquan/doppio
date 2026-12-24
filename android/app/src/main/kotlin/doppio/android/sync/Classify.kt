@@ -9,6 +9,8 @@ import kotlin.math.roundToLong
  */
 private val FINAL = setOf("invalid", "not_found", "conflict", "too_large")
 
+internal val Failure.isNotFound get() = this is Failure.Refused && status == 404 && code == "not_found"
+
 /** What to do about a request that failed. */
 sealed interface Verdict {
     data object Done : Verdict
@@ -24,12 +26,9 @@ fun classify(op: Op, failure: Failure): Verdict = when (failure) {
     is Failure.Unreachable -> Verdict.Wait(offline = true, failure.retryAfterMs)
     is Failure.Refused -> when {
         failure.status == 401 -> Verdict.SignedOut
-        failure.status == 404 && op.goneIsDone -> Verdict.Done
-        failure.code == "upstream" -> Verdict.Drop(
-            if (op is Op.Follow) "That feed could not be reached, so it was not followed."
-            else "A site this depends on did not answer, so the change was dropped.",
-        )
-        failure.code in FINAL -> Verdict.Drop("The server refused a ${op.label}, so it was undone.")
+        failure.isNotFound && op.goneIsDone -> Verdict.Done
+        failure.code == "upstream" && op is Op.Follow -> Verdict.Drop("That feed could not be reached, so it was not followed.")
+        failure.status < 500 && failure.code in FINAL -> Verdict.Drop("The server refused a ${op.label}, so it was undone.")
         // A change to one's own library is only forbidden when a proxy gets in between, so the
         // change itself is fine and has to wait. So does everything else when the server is busy.
         failure.status in setOf(403, 408, 425, 429) -> Verdict.Wait(offline = false, failure.retryAfterMs)

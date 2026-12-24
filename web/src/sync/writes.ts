@@ -174,24 +174,29 @@ const createOf = ({ id, document_id, quote, anchor, note, color, tags, highlight
   body: { document_id, quote, anchor, note, color, tags, at },
 });
 
+export const reviewPatch = (id: string, at: number): Op => ({ type: 'patchHighlight', id, body: { reviewed_at: at, at } });
+
 /**
  * Make this highlight again as this device shows it. The create replaces the queued edits, which
- * the row already holds.
+ * the row already holds. Only a patch can carry the review time.
  */
 async function createAgain(tx: Tx, h: Highlight, waiting: OutboxEntry[]): Promise<void> {
   const outbox = tx.objectStore('outbox');
   for (const e of waiting) if (e.op.type === 'patchHighlight' && e.op.id === h.id) await outbox.delete(e.seq!);
   await outbox.add({ op: createOf(h), rev: 0, ifDeleted: typedOn(h, waiting) ? 'returns' : 'stays' });
+  if (h.reviewed_at != null) await outbox.add({ op: reviewPatch(h.id, h.reviewed_at), rev: 0 });
 }
 
 /**
- * The server came back from an older backup and Kindle was read again before this device was heard.
- * Such a row has the same id as the one here, without what the person did to it. Offer ours: the
- * server takes only what nobody touched there. Returns whether there was anything to offer.
+ * Give a restored server any later reviews. If Kindle was read again before this device was heard,
+ * also offer our edits. The server takes only what nobody touched there.
  */
 export async function keepOwn(r: Replica, changes: Change[]): Promise<boolean> {
   const offered = await inTx(r.db, async (tx) => {
-    const created = createdBy(await pendingOps(tx));
+    const waiting = await pendingOps(tx);
+    const created = createdBy(waiting);
+    const reviewing = new Set(waiting.flatMap(({ op }) => (op.type === 'patchHighlight' && op.body.reviewed_at != null ? [op.id] : [])));
+    const { highlights } = await loadRows(tx, changes.filter((c) => c.type === 'highlight').map(keyOf));
     let any = false;
     for (const change of changes) {
       if (change.type === 'document' && fromKindle(change.document) && !change.document.tags.length) {
@@ -200,12 +205,22 @@ export async function keepOwn(r: Replica, changes: Change[]): Promise<boolean> {
         await tx.objectStore('outbox').add({ op: returnOf(ours), rev: 0 });
         any = true;
       }
-      if (change.type !== 'highlight' || change.highlight.source !== 'kindle' || created.has(change.highlight.id)) continue;
+      if (change.type !== 'highlight') continue;
       const theirs = change.highlight;
-      const ours = await tx.objectStore('highlights').get(theirs.id);
-      if (!ours || (ours.note === theirs.note && ours.color === theirs.color && ours.tags.join('\n') === theirs.tags.join('\n'))) continue;
-      await tx.objectStore('outbox').add({ op: createOf(ours), rev: 0, ifDeleted: 'stays' });
-      any = true;
+      const ours = highlights.get(theirs.id);
+      if (!ours) continue;
+      if (
+        theirs.source === 'kindle' &&
+        !created.has(theirs.id) &&
+        (ours.note !== theirs.note || ours.color !== theirs.color || !same(ours.tags, theirs.tags))
+      ) {
+        await tx.objectStore('outbox').add({ op: createOf(ours), rev: 0, ifDeleted: 'stays' });
+        any = true;
+      }
+      if (ours.reviewed_at != null && ours.reviewed_at > (theirs.reviewed_at ?? -1) && !reviewing.has(ours.id)) {
+        await tx.objectStore('outbox').add({ op: reviewPatch(ours.id, ours.reviewed_at), rev: 0 });
+        any = true;
+      }
     }
     return any;
   });

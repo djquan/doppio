@@ -57,20 +57,29 @@ async function storedBodies(r: Replica): Promise<Map<string, Stored>> {
   return stored;
 }
 
-/** Documents that must keep their body: a highlight is waiting to be sent, or the person just read them. */
-async function protectedDocuments(r: Replica, stored: Iterable<Stored>): Promise<Set<string>> {
-  const out = new Set<string>();
-  for (const e of await r.db.getAll('outbox')) {
-    const op = e.op;
-    if (op.type === 'putHighlight') out.add(op.body.document_id);
+/** A person can open or highlight a document while the downloads run. Check again in the transaction that evicts it. */
+async function evict(r: Replica, candidates: string[]): Promise<string[]> {
+  const tx = r.db.transaction(['content', 'outbox', 'highlights'], 'readwrite');
+  const pending = new Set<string>();
+  for (const { op } of await tx.objectStore('outbox').getAll()) {
+    if (op.type === 'putHighlight') pending.add(op.body.document_id);
     else if (op.type === 'patchHighlight' || op.type === 'deleteHighlight') {
-      const h = await r.db.get('highlights', op.id);
-      if (h) out.add(h.document_id);
+      const h = await tx.objectStore('highlights').get(op.id);
+      if (h) pending.add(h.document_id);
     }
   }
+  const content = tx.objectStore('content');
   const recent = Date.now() - RECENTLY_OPENED_MS;
-  for (const body of stored) if (body.opened_at > recent) out.add(body.document_id);
-  return out;
+  const evicted: string[] = [];
+  for (const id of candidates) {
+    if (pending.has(id)) continue;
+    const body = await content.get(id);
+    if (!body || body.opened_at > recent) continue;
+    await content.delete(id);
+    evicted.push(id);
+  }
+  await tx.done;
+  return evicted;
 }
 
 export interface ImageDeps {
@@ -136,20 +145,31 @@ export async function sweepImages(storage: CacheStorage | undefined): Promise<vo
 export type NoBody = 'offline' | 'missing';
 
 /** `openedAt` says that the person is opening it now. */
-async function store(r: Replica, api: Api, id: string, openedAt?: number): Promise<ContentRow | NoBody> {
+async function store(r: Replica, api: Api, doc: Document, openedAt?: number): Promise<ContentRow | NoBody> {
+  const { id } = doc;
   const res = await settle<{ document_id: string; content_id: number; html: string }>(
     api.GET('/api/v1/documents/{id}/content', { params: { path: { id } } }),
     { content_id: 'number', html: 'string' },
   );
   if (!res.ok) return res.failure.status === 'network' ? 'offline' : 'missing';
+  // A sync, a deletion or a download of the PDF pages can finish while the body is on its way.
+  const tx = r.db.transaction(['documents', 'content'], 'readwrite');
+  const content = tx.objectStore('content');
+  const [current, cached] = await Promise.all([tx.objectStore('documents').get(id), content.get(id)]);
+  if (!current || (current.content_id !== doc.content_id && current.content_id !== res.data.content_id)) {
+    await tx.done;
+    return current && cached?.content_id === current.content_id ? cached : 'missing';
+  }
   const row: ContentRow = {
     document_id: id,
     content_id: res.data.content_id,
     html: res.data.html,
     images: imagesIn(res.data.html),
-    opened_at: openedAt ?? (await r.db.get('content', id))?.opened_at ?? 0,
+    opened_at: Math.max(openedAt ?? 0, cached?.opened_at ?? 0),
+    pages: cached?.content_id === res.data.content_id ? cached.pages : undefined,
   };
-  await r.db.put('content', row);
+  await content.put(row);
+  await tx.done;
   r.bus.emit(['content']);
   return row;
 }
@@ -157,13 +177,16 @@ async function store(r: Replica, api: Api, id: string, openedAt?: number): Promi
 /** The body of a document, from the replica when it has it, otherwise from the server. */
 export async function ensureContent(r: Replica, api: Api, doc: Document, deps: Pick<ContentDeps, 'fetchImage'> = {}): Promise<ContentRow | NoBody> {
   const now = Date.now();
-  const have = await r.db.get('content', doc.id);
+  const tx = r.db.transaction('content', 'readwrite');
+  const have = await tx.store.get(doc.id);
   if (have && have.content_id === doc.content_id) {
     const row = { ...have, opened_at: now };
-    await r.db.put('content', row);
+    await tx.store.put(row);
+    await tx.done;
     return row;
   }
-  const got = await store(r, api, doc.id, now);
+  await tx.done;
+  const got = await store(r, api, doc, now);
   if (typeof got === 'string') return have ?? got;
   void keepImages(r, got.images, { fetchImage: deps.fetchImage, caches: globalThis.caches });
   return got;
@@ -187,31 +210,30 @@ export async function ensurePages(r: Replica, api: Api, body: ContentRow): Promi
 /** Keep the offline set current: download what is missing and drop what no longer fits. */
 export async function syncContent(r: Replica, api: Api, deps: ContentDeps): Promise<Plan> {
   const stored = await storedBodies(r);
+  const wanted = wantedOffline(await r.db.getAll('documents'));
+  const recent = Date.now() - RECENTLY_OPENED_MS;
   const plan = planContent({
-    wanted: wantedOffline(await r.db.getAll('documents')),
+    wanted,
     cached: new Map([...stored.values()].map((body) => [body.document_id, body.content_id])),
-    protectedIds: await protectedDocuments(r, stored.values()),
+    protectedIds: new Set([...stored.values()].filter((body) => body.opened_at > recent).map((body) => body.document_id)),
     budget: deps.budget,
   });
 
-  const queue = [...plan.fetch];
+  const fetchIds = new Set(plan.fetch);
+  const queue = wanted.filter((doc) => fetchIds.has(doc.id));
   const worker = async () => {
-    for (let id = queue.shift(); id; id = queue.shift()) {
+    for (let doc = queue.shift(); doc; doc = queue.shift()) {
       if (deps.online && !deps.online()) return;
-      const got = await store(r, api, id);
+      const got = await store(r, api, doc);
       if (got === 'offline') return;
-      if (got !== 'missing') stored.set(id, withoutBody(got));
+      if (got !== 'missing') stored.set(doc.id, withoutBody(got));
     }
   };
   await Promise.all([worker(), worker(), worker()]);
 
+  if (plan.evict.length) plan.evict = await evict(r, plan.evict);
   if (plan.evict.length) {
-    const tx = r.db.transaction('content', 'readwrite');
-    for (const id of plan.evict) {
-      await tx.store.delete(id);
-      stored.delete(id);
-    }
-    await tx.done;
+    for (const id of plan.evict) stored.delete(id);
     r.bus.emit(['content']);
     await sweepImages(deps.caches);
   }

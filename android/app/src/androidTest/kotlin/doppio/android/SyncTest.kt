@@ -329,16 +329,20 @@ class SyncTest {
 
     @Test fun givesARestoredServerTheHighlightsItLost() = test {
         val old = me.save("/long").id
+        val kept = app.mutations.mark(old, "already here")
         app.sync()
         server.backUp()
         val new = app.mutations.saveUrl(server.site.url + "/newer")
-        val marks = listOf(app.mutations.mark(old, "one"), app.mutations.mark(new, "two"))
+        val marks = listOf(kept, app.mutations.mark(old, "one"), app.mutations.mark(new, "two"))
+        for (id in marks) app.mutations.markReviewed(id)
         app.sync()
-        assertEquals(marks.toSet(), me.library().second.keys)
+        val before = me.library().second
+        assertEquals(marks.toSet(), before.keys)
+        assertTrue(before.values.all { it.reviewedAt != null })
         server.restore()
-        assertEquals(emptySet<String>(), me.library().second.keys)
+        assertEquals(setOf(kept), me.library().second.keys)
         repeat(3) { app.sync() }
-        assertEquals(setOf("one", "two"), me.library().second.values.map { it.note }.toSet())
+        assertEquals(before, me.library().second)
         assertEquals(emptyList<String>(), messages())
         assertSynced()
     }
@@ -518,6 +522,30 @@ class SyncTest {
         val synced = me.library().second
         assertEquals(at, synced[seen]!!.reviewedAt)
         assertEquals("typed before the update", synced[noted]!!.note)
+        assertSynced()
+    }
+
+    @Test fun anUpdateFromBeforeSubscriptionKindsKeepsFeedsAndUnsentEdits() = test {
+        server.giveNewsletter()
+        val feed = app.mutations.follow(server.site.feeds.first().url)
+        app.sync()
+        server.way(Way.REFUSE)
+        app.mutations.editSubscription(feed, folder = "Unsent")
+        val before = app.library().third
+        assertEquals(setOf(SubscriptionKind.FEED, SubscriptionKind.NEWSLETTER), before.values.map { it.kind }.toSet())
+        app.close()
+        val file = server.context.getDatabasePath("doppio-${me.user.id}.db")
+        asInVersion1(file)
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL("ALTER TABLE subscriptions DROP COLUMN kind")
+        }
+
+        server.way(Way.OPEN)
+        app = me.session()
+        assertEquals(before, app.library().third)
+        assertEquals(1, app.queued().size)
+        app.sync()
+        assertEquals("Unsent", me.library().third.getValue(feed).folder)
         assertSynced()
     }
 

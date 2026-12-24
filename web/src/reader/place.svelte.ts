@@ -38,6 +38,8 @@ const TOP = 72;
 /** The line a person is about at, a third down the screen. */
 const eyes = () => innerHeight / 3;
 
+const isFar = (note: Element) => !note.isConnected || Math.abs(note.getBoundingClientRect().top) > 2 * innerHeight;
+
 /** The last of these elements that starts above this height, or -1. */
 export function lastAbove(parts: Element[], y: number): number {
   let [from, to] = [0, parts.length];
@@ -71,7 +73,7 @@ export function keepPlace(on: Reading) {
   let saved = -1;
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** A person followed a link to a note at the end, and may want to go back to where it was. */
-  let detour = $state.raw<{ link: HTMLElement; top: number; landed: number } | null>(null);
+  let detour = $state.raw<{ link: HTMLElement; top: number; note: Element } | null>(null);
 
   /**
    * In a book or a PDF, progress is where a person is in the text, whatever shows it, and also when
@@ -155,7 +157,8 @@ export function keepPlace(on: Reading) {
   function scrolled() {
     if (!on.surface()) return;
     note();
-    if (detour && Math.abs(scrollY - detour.landed) > 2 * innerHeight) detour = null;
+    // While every line moves, the note is elsewhere until the page went back to it.
+    if (detour && !moved() && isFar(detour.note)) detour = null;
     if (lowest() <= 0 || detour) return;
     furthest = Math.max(furthest, Math.min(1, scrollY / lowest()));
     clearTimeout(timer);
@@ -189,7 +192,7 @@ export function keepPlace(on: Reading) {
     save();
     const from = detour ?? { link, top: link.getBoundingClientRect().top };
     scrollBy({ top: target.getBoundingClientRect().top - TOP, behavior: 'instant' });
-    detour = { ...from, landed: scrollY };
+    detour = { ...from, note: target };
   }
   function comeBack() {
     if (!detour) return;

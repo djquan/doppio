@@ -317,6 +317,31 @@ test('a note at the end of a book leads back to where the person was, and does n
   }
 });
 
+test('a window that changes its size at a note keeps the way back and the place in the book', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await saveFiles(page, book());
+  await open(page, BOOK);
+  const note = page.locator('.prose a', { hasText: /^1$/ });
+  await note.evaluate((n) => n.scrollIntoView({ block: 'center' }));
+  await expect.poll(() => storedProgress(doppio, BOOK)).toBeGreaterThan(0.05);
+  await page.waitForTimeout(500);
+  const stored = await storedProgress(doppio, BOOK);
+  await note.click();
+  const words = page.locator('.prose p', { hasText: 'The river has no name in the book.' });
+  await expect(words).toBeInViewport();
+  const { width, height } = page.viewportSize()!;
+  for (const wide of [Math.round(width * 0.6), width]) {
+    await page.setViewportSize({ width: wide, height });
+    await page.waitForTimeout(1800);
+    await expect(words).toBeInViewport();
+    await expect(page.getByRole('button', { name: 'Back to where you were' })).toBeVisible();
+    expect(await storedProgress(doppio, BOOK)).toBe(stored);
+  }
+  await page.setViewportSize({ width: Math.round(width * 0.6), height });
+  await page.getByRole('button', { name: 'Back to where you were' }).click();
+  await expect(note).toBeInViewport();
+});
+
 test('what cannot be read is refused beside its name, and the rest is saved', async ({ page, doppio }) => {
   await setupThroughTheUi(page, doppio);
   const text = { name: 'list.txt', mimeType: 'text/plain', buffer: Buffer.from('milk, eggs') };

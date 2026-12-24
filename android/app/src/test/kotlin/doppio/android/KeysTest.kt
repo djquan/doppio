@@ -18,6 +18,8 @@ class KeysTest {
     @Test fun oneKeyMeansWhatThePlaceMakesOfIt() {
         assertEquals("Next item", press("j", Scope.LIST))
         assertEquals("Next article", press("j", Scope.READER))
+        assertEquals("Next highlight", press("j", Scope.REVIEW))
+        assertEquals("Next highlight", press("Space", Scope.REVIEW))
         assertNull(press("j"))
         assertEquals("Next item", press("Down", Scope.LIST))
         assertEquals("Search", press("/", Scope.READER))

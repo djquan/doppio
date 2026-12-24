@@ -9,7 +9,7 @@ import doppio.android.session.ListSpec
 import doppio.android.session.TextSize
 import kotlinx.coroutines.launch
 
-enum class Scope(val label: String) { LIST("In a list"), READER("While reading"), EVERYWHERE("Anywhere") }
+enum class Scope(val label: String) { LIST("In a list"), READER("While reading"), REVIEW("In the daily review"), EVERYWHERE("Anywhere") }
 
 class Shortcut(
     /** One key, or two separated by a space for a sequence. */
@@ -33,6 +33,9 @@ class ListKeys(
     /** This article is about to go from the list. */
     val leaving: (String) -> Unit,
 )
+
+/** What the review offers to the keyboard. */
+class ReviewKeys(val next: () -> Unit, val back: () -> Unit, val open: () -> Unit, val note: () -> Unit)
 
 /** The keys of web/src/app/keys.ts. Android's own list of shortcuts shows them. */
 val SHORTCUTS: List<Shortcut> = listOf(
@@ -67,6 +70,11 @@ val SHORTCUTS: List<Shortcut> = listOf(
     Shortcut(">", Scope.READER, "Longer lines") { lines(1) },
     Shortcut("<", Scope.READER, "Shorter lines") { lines(-1) },
 
+    Shortcut("j", Scope.REVIEW, "Next highlight", "Space") { review?.next?.invoke() },
+    Shortcut("k", Scope.REVIEW, "Previous highlight") { review?.back?.invoke() },
+    Shortcut("o", Scope.REVIEW, "Open the article") { review?.open?.invoke() },
+    Shortcut("n", Scope.REVIEW, "Write a note") { review?.note?.invoke() },
+
     Shortcut("z", Scope.EVERYWHERE, "Undo, again and again") { session.scope.launch { session.messages.undoLast() } },
     Shortcut("/", Scope.EVERYWHERE, "Search") { navigator.go(Search) },
     Shortcut("?", Scope.EVERYWHERE, "Show these shortcuts") { showShortcuts() },
@@ -75,6 +83,7 @@ val SHORTCUTS: List<Shortcut> = listOf(
     Shortcut("g a", Scope.EVERYWHERE, "Archive") { navigator.go(visiting(ListSpec(Location.ARCHIVE))) },
     Shortcut("g f", Scope.EVERYWHERE, "Feed") { navigator.go(visiting(FEED)) },
     Shortcut("g h", Scope.EVERYWHERE, "Highlights") { navigator.go(Highlights()) },
+    Shortcut("g r", Scope.EVERYWHERE, "Daily review") { navigator.go(Review) },
     Shortcut("g s", Scope.EVERYWHERE, "Settings") { navigator.go(Settings()) },
     Shortcut("A", Scope.EVERYWHERE, "Add and manage feeds") { navigator.go(Settings(SettingsTab.FEEDS)) },
 )
@@ -122,7 +131,12 @@ class Keyboard {
         if (event.action != KeyEvent.ACTION_DOWN || typing || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return false
         val key = keyOf(event.keyCode, event.unicodeChar, event.isShiftPressed) ?: return false
         if (key == "Space" && app.buttonFocused()) return false
-        val scope = if (app.navigator.open != null) Scope.READER else Scope.LIST.takeIf { app.list != null }
+        val scope = when {
+            app.navigator.open != null -> Scope.READER
+            app.navigator.main == Review -> Scope.REVIEW
+            app.list != null -> Scope.LIST
+            else -> null
+        }
         val hit = matcher.press(key, scope) ?: return false
         if (event.repeatCount == 0 || hit.held) hit.run(app)
         return true

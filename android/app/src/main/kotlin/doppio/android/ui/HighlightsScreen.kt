@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -39,17 +40,25 @@ import doppio.android.api.Document
 import doppio.android.api.Highlight
 import doppio.android.api.Location
 import doppio.android.session.ListSpec
+import doppio.android.store.Library
 import doppio.android.text.age
 import doppio.android.text.plural
+import doppio.android.text.reviewOf
 import doppio.android.text.site
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private class Group(val document: Document?, val id: String, val highlights: List<Highlight>)
 
-private class Collected(val count: Int, val tags: List<String>, val groups: List<Group>)
+private class Collected(val all: List<Highlight>, val count: Int, val tags: List<String>, val groups: List<Group>)
+
+/** All highlights, the newest first, and their articles by id. */
+fun Library.highlightsAndArticles(): Flow<Pair<List<Highlight>, Map<String, Document>>> = highlights().newestFirst().map { all ->
+    all to all.map { it.documentId }.distinct().chunked(500).flatMap { documents().get(it) }.associateBy { it.id }
+}
 
 /** By article, the one that was highlighted last first, and in each in the order of the text. */
 private fun collect(all: List<Highlight>, documents: Map<String, Document>, tag: String?): Collected {
@@ -58,23 +67,27 @@ private fun collect(all: List<Highlight>, documents: Map<String, Document>, tag:
     val groups = shown.groupBy { it.documentId }.map { (id, marks) ->
         Group(documents[id], id, marks.sortedBy { it.anchor?.start?.toLong() ?: it.position ?: it.highlightedAt })
     }
-    return Collected(shown.size, all.flatMap { it.tags }.distinct().sorted(), groups)
+    return Collected(all, shown.size, all.flatMap { it.tags }.distinct().sorted(), groups)
 }
 
 @Composable
 fun HighlightsScreen(app: AppState, place: Highlights) {
     val db = app.session.db
     val found by remember(place.tag) {
-        db.highlights().newestFirst().map { all ->
-            val ids = all.map { it.documentId }.distinct()
-            collect(all, ids.chunked(500).flatMap { db.documents().get(it) }.associateBy { it.id }, place.tag)
-        }.flowOn(Dispatchers.Default)
+        db.highlightsAndArticles().map { (all, documents) -> collect(all, documents, place.tag) }.flowOn(Dispatchers.Default)
     }.collectAsStateWithLifecycle(null)
     val here = found ?: return
+    val day = startOfToday()
+    val review = remember(here.all, day) { reviewOf(here.all, day) }
     val show = { tag: String? -> app.navigator.swap(Highlights(tag)) }
 
     Column(Modifier.fillMaxSize()) {
-        Head("Highlights", plural(here.count, "highlight"))
+        Head("Highlights", plural(here.count, "highlight")) {
+            val due = review.list.size - review.done
+            val open = { app.navigator.go(Review) }
+            if (due > 0) Button(open, Modifier.padding(end = 12.dp)) { Text("Review $due today") }
+            else if (review.done > 0) TextButton(open) { Text("Reviewed today") }
+        }
         if (here.tags.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), Arrangement.spacedBy(8.dp)) {
                 FilterChip(place.tag == null, { show(null) }, { Text("All") })

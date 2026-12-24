@@ -107,6 +107,8 @@ class AppState(
     var article: Document? = null
     /** What the list on screen offers to the keyboard. */
     var list: ListKeys? = null
+    /** What the review offers to the keyboard. */
+    var review: ReviewKeys? = null
     /** Something on screen has the focus of the keyboard. */
     var focused = false
     /** A highlight to go to in the article that is open. */
@@ -303,6 +305,7 @@ private fun Panes(app: AppState, folds: List<Rect>, modifier: Modifier) {
         entryProvider = entryProvider {
             entry<Articles>(metadata = list) { ListPane(two) { ArticlesScreen(app, it) } }
             entry<Highlights>(metadata = list) { ListPane(two) { HighlightsScreen(app, it) } }
+            entry<Review>(metadata = list) { ListPane(two) { ReviewScreen(app) } }
             entry<Search>(metadata = list) { ListPane(two) { SearchScreen(app) } }
             entry<Settings> { SettingsScreen(app, it) }
             entry<Read>(metadata = ListDetailSceneStrategy.detailPane()) { key(it.id) { ReaderScreen(app, it, beside = two) } }

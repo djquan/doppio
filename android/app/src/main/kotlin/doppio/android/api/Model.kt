@@ -103,6 +103,8 @@ data class Highlight(
     val anchor: Anchor? = null,
     val position: Long? = null,
     val highlightedAt: Long,
+    /** When the person last looked at it in a review. */
+    val reviewedAt: Long? = null,
 )
 
 @Serializable
@@ -256,6 +258,7 @@ data class PatchHighlight(
     val note: String? = null,
     val noteWas: String? = null,
     val tags: List<String>? = null,
+    val reviewedAt: Long? = null,
 )
 
 @Serializable

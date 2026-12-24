@@ -44,6 +44,8 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 
 You can also copy the file to the phone and open it there. Then enter the address of your server, such as `https://doppio.example.com`, and sign in. Android asks for access to the local network. If the server is at home, allow it.
 
+Update the server before the app. An older server passes over what only the newer app knows, such as the daily review.
+
 The build is signed with the debug key of the machine it was made on (`~/.android/debug.keystore`). Android takes an update only with the same key. After a build from another machine, remove the app first. That discards changes it has not sent yet; everything else is on the server.
 
 ## Test

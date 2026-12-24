@@ -1,5 +1,7 @@
 package doppio.android
 
+import android.database.sqlite.SQLiteDatabase
+import androidx.test.platform.app.InstrumentationRegistry
 import doppio.android.api.Change
 import doppio.android.api.ContentState
 import doppio.android.api.CreateHighlight
@@ -21,12 +23,18 @@ import doppio.android.sync.Phase
 import doppio.android.sync.Refused
 import doppio.android.text.address
 import doppio.android.text.uuidv7
+import java.io.File
 import kotlin.random.Random
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -378,6 +386,81 @@ class SyncTest {
         assertSynced()
     }
 
+    @Test fun aReviewIsSentAndTheLatestOneCounts() = test {
+        val id = me.save("/long").id
+        app.sync()
+        val mark = app.mutations.mark(id, "mine")
+        app.sync()
+        val before = highlightHere(mark)!!
+        val at = System.currentTimeMillis()
+        app.mutations.markReviewed(mark)
+        val here = highlightHere(mark)!!
+        assertTrue("it shows at once", here.reviewedAt!! >= at)
+        assertEquals(before, here.copy(reviewedAt = null))
+        elsewhere(Op.PatchMark(mark, PatchHighlight(at - 5_000, reviewedAt = at - 5_000)))
+        app.sync()
+        assertEquals(here, me.library().second[mark])
+        assertSynced()
+    }
+
+    @Test fun nobodyHearsOfTheReviewOfAHighlightThatIsGone() = test {
+        val id = me.save("/long").id
+        app.sync()
+        val mark = app.mutations.mark(id)
+        app.sync()
+        elsewhere(Op.DeleteMark(mark))
+        app.mutations.markReviewed(mark)
+        app.sync()
+        assertEquals(emptyList<String>(), messages())
+        assertNull(highlightHere(mark))
+        assertSynced()
+    }
+
+    /** The first version did not keep when a highlight was looked at, so it passed over that. */
+    @Test fun anUpdateFromTheFirstVersionKeepsWhatWaitsAndReadsTheRestAgain() = test {
+        val id = me.save("/long").id
+        val (seen, noted) = List(2) { uuidv7() }
+        val at = System.currentTimeMillis()
+        for (mark in listOf(seen, noted)) elsewhere(Op.PutMark(mark, CreateHighlight(id, "q", at)))
+        elsewhere(Op.PatchMark(seen, PatchHighlight(at, reviewedAt = at)))
+        app.sync()
+        server.way(Way.REFUSE)
+        app.mutations.editNote(noted, "", "typed before the update")
+        app.close()
+        asInVersion1(server.context.getDatabasePath("doppio-${me.user.id}.db"))
+
+        server.way(Way.OPEN)
+        app = me.session()
+        val before = app.db.highlights().all().associateBy { it.id }
+        assertEquals(mapOf(seen to "", noted to "typed before the update"), before.mapValues { it.value.note })
+        assertTrue(before.values.all { it.reviewedAt == null })
+        app.sync()
+        val synced = me.library().second
+        assertEquals(at, synced[seen]!!.reviewedAt)
+        assertEquals("typed before the update", synced[noted]!!.note)
+        assertSynced()
+    }
+
+    /** Puts the library in the tables of version 1, as its schema file has them, and leaves out what they have no room for. */
+    private fun asInVersion1(file: File) {
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        val schema = assets.open("doppio.android.store.Library/1.json").use { Json.parseToJsonElement(it.reader().readText()) }.jsonObject["database"]!!.jsonObject
+        fun JsonObject.text(name: String) = getValue(name).jsonPrimitive.content
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            for (table in schema["entities"]!!.jsonArray.map { it.jsonObject }) {
+                val name = table.text("tableName")
+                val columns = table["fields"]!!.jsonArray.joinToString { it.jsonObject.text("columnName") }
+                db.execSQL("ALTER TABLE $name RENAME TO new_$name")
+                db.execSQL(table.text("createSql").replace("\${TABLE_NAME}", name))
+                db.execSQL("INSERT INTO $name ($columns) SELECT $columns FROM new_$name")
+                db.execSQL("DROP TABLE new_$name")
+                for (index in table["indices"]?.jsonArray.orEmpty()) db.execSQL(index.jsonObject.text("createSql").replace("\${TABLE_NAME}", name))
+            }
+            for (query in schema["setupQueries"]!!.jsonArray) db.execSQL(query.jsonPrimitive.content)
+            db.version = 1
+        }
+    }
+
     @Test fun keepsBothNotesWhereverTheyWereWritten() = test {
         val id = me.save("/long").id
         app.sync()
@@ -458,7 +541,7 @@ class SyncTest {
         repeat(120) { step ->
             val id = ids.random(random)
             val here = app.library()
-            when (random.nextInt(12)) {
+            when (random.nextInt(14)) {
                 0 -> app.mutations.moveDocument(id, Location.entries.filter { it != Location.FEED }.random(random))
                 1 -> app.mutations.setProgress(id, random.nextDouble())
                 2 -> app.mutations.setSeen(ids.shuffled(random).take(2), random.nextBoolean())
@@ -469,6 +552,11 @@ class SyncTest {
                 7 -> elsewhere(Op.PutMark(uuidv7(), CreateHighlight(me.library().first.keys.random(random), "theirs", System.currentTimeMillis())))
                 8 -> me.library().second.values.randomOrNull(random)?.let {
                     elsewhere(Op.PatchMark(it.id, PatchHighlight(System.currentTimeMillis(), note = "theirs $step", noteWas = "")))
+                }
+                9 -> here.second.values.randomOrNull(random)?.let { app.mutations.markReviewed(it.id) }
+                10 -> me.library().second.values.randomOrNull(random)?.let {
+                    val at = System.currentTimeMillis() - random.nextLong(10_000)
+                    elsewhere(Op.PatchMark(it.id, PatchHighlight(at, reviewedAt = at)))
                 }
                 else -> {
                     server.way(Way.entries.random(random))

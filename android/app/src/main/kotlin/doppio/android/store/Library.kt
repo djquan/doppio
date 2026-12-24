@@ -11,7 +11,10 @@ import androidx.room3.Query
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
 import androidx.room3.Upsert
+import androidx.room3.migration.Migration
+import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.AndroidSQLiteDriver
+import androidx.sqlite.execSQL
 import doppio.android.api.Anchor
 import doppio.android.api.Document
 import doppio.android.api.Highlight
@@ -212,16 +215,26 @@ interface Metas {
     suspend fun delete(name: String)
 }
 
+/** Highlights know when they were last looked at. */
+private val REVIEWS = object : Migration(1, 2) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("ALTER TABLE highlights ADD COLUMN reviewedAt INTEGER")
+        connection.readAgain()
+    }
+}
+
+private fun SQLiteConnection.readAgain() = execSQL("UPDATE meta SET value = '0' WHERE name = '${Library.CURSOR}'")
+
 /**
  * One signed-in person's copy of the library.
  *
  * Raise the version when a table changes, and also when the app starts to use a field or a kind of
- * change that the last version passed over. Every migration must set the `cursor` in `meta` to 0,
- * which reads the whole library again.
+ * change that the last version passed over. Every migration ends with `readAgain`, which makes the
+ * app ask for the whole library again.
  */
 @Database(
     entities = [Document::class, Highlight::class, Subscription::class, Content::class, OutboxEntry::class, Meta::class],
-    version = 1,
+    version = 2,
 )
 @ColumnTypeConverters(Converters::class)
 abstract class Library : RoomDatabase() {
@@ -244,6 +257,7 @@ abstract class Library : RoomDatabase() {
         fun open(context: Context, userId: String): Library =
             Room.databaseBuilder<Library>(context, context.getDatabasePath(nameFor(userId)).path)
                 .setDriver(AndroidSQLiteDriver())
+                .addMigrations(REVIEWS)
                 .setQueryCoroutineContext(Dispatchers.IO)
                 .build()
 

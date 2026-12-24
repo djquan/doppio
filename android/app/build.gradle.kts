@@ -16,13 +16,15 @@ android {
         applicationId = "doppio.android"
         minSdk = 35
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.2"
+        versionCode = 3
+        versionName = "0.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // What the server and the web app are tested with too, so all three count text the same way.
     sourceSets.getByName("androidTest").assets.directories.add("../../crates/doppio-ingest/tests/fixtures/bodies")
+    // How the tables of earlier versions were, to update from.
+    sourceSets.getByName("androidTest").assets.directories.add("schemas")
 
     buildTypes {
         release {
@@ -74,6 +76,13 @@ val readerPage = tasks.register<ReaderPage>("readerPage") {
 }
 
 androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(readerPage, ReaderPage::out) }
+
+// The web app follows the same cases.
+val reviewCases = rootProject.layout.projectDirectory.file("../web/src/lib/review-cases.json")
+tasks.withType<Test>().configureEach {
+    inputs.file(reviewCases).withPathSensitivity(PathSensitivity.NONE)
+    systemProperty("review.cases", reviewCases.asFile.path)
+}
 
 room3 {
     schemaDirectory("$projectDir/schemas")

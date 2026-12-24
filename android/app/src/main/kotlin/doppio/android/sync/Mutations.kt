@@ -99,6 +99,12 @@ class Mutations(private val db: Library, private val writes: Writes, private val
         return stored
     }
 
+    /** The person looked at it in the review. */
+    suspend fun markReviewed(id: String) {
+        val at = now()
+        run(Op.PatchMark(id, PatchHighlight(at, reviewedAt = at)))
+    }
+
     suspend fun deleteHighlight(id: String) = run(Op.DeleteMark(id))
 
     /** The feed names itself. A site's label for its feed is often just "Atom". */

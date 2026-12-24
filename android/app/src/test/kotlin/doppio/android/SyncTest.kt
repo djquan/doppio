@@ -68,6 +68,14 @@ class ClassifyTest {
         assertEquals(Verdict.Drop("The server refused a change to an article, so it was undone."), classify(place, refused(400, "invalid")))
     }
 
+    @Test fun `nobody hears of the review of a highlight that is gone, but of every other change to it`() {
+        val gone = refused(404, "not_found")
+        assertEquals(Verdict.Done, classify(Op.PatchMark("h", PatchHighlight(at = 1, reviewedAt = 1)), gone))
+        for (body in listOf(PatchHighlight(at = 1, note = "n", reviewedAt = 1), PatchHighlight(at = 1, color = Ink.BLUE), PatchHighlight(at = 1))) {
+            assertEquals(Verdict.Drop("The server refused a change to a highlight, so it was undone."), classify(Op.PatchMark("h", body), gone))
+        }
+    }
+
     @Test fun `a feed that cannot be reached is not tried forever`() =
         assertEquals(Verdict.Drop("That feed could not be reached, so it was not followed."), classify(follow, refused(502, "upstream")))
 
@@ -88,7 +96,7 @@ class OpTest {
             Op.SetSeen(MarkSeen(listOf("d"), false, 1)),
             Op.DeleteDoc("d"),
             Op.PutMark("h", CreateHighlight("d", "q", 1, null, Ink.PINK, "n", listOf("x"))),
-            Op.PatchMark("h", PatchHighlight(1, Ink.BLUE, "n", "", listOf("x"))),
+            Op.PatchMark("h", PatchHighlight(1, Ink.BLUE, "n", "", listOf("x"), 1)),
             Op.DeleteMark("h"),
             Op.Follow("s", 1, Subscribe("https://a.test/feed", null, "News")),
             Op.PatchFeed("s", PatchSubscription("T", "")),
@@ -99,6 +107,16 @@ class OpTest {
             """{"type":"patchHighlight","id":"h","body":{"at":1,"note":"n","note_was":""}}""",
             WireJson.encodeToString(Op.serializer(), Op.PatchMark("h", PatchHighlight(1, note = "n", noteWas = ""))),
         )
+    }
+
+    @Test fun `a review only moves forward and changes nothing else`() {
+        val rows = rows()
+        fun review(at: Long) = Op.PatchMark("h", PatchHighlight(at, reviewedAt = at)).effect(rows)
+        review(5)
+        review(3)
+        assertEquals(highlight("h", "d", note = "theirs", reviewedAt = 5), rows.highlights["h"])
+        Op.PatchMark("h", PatchHighlight(9, color = Ink.BLUE)).effect(rows)
+        assertEquals(5L, rows.highlights["h"]!!.reviewedAt)
     }
 
     @Test fun `a queued note merges with the server's row, and only once`() {

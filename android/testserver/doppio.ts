@@ -128,7 +128,7 @@ export class Doppio {
 
   /** Change the database behind Doppio's back, for failures that only a broken disk causes otherwise. */
   sql(text: string): void {
-    const db = new DatabaseSync(join(this.dir, 'doppio.db'));
+    const db = new DatabaseSync(join(this.dir, 'doppio.db'), { timeout: 5_000 });
     db.exec(text);
     db.close();
   }

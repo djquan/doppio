@@ -47,7 +47,7 @@ private val MAIN = listOf(
     articles(Glyph.INBOX, "Inbox", ListSpec(Location.INBOX)),
     articles(Glyph.LATER, "Later", ListSpec(Location.LATER)),
     articles(Glyph.FEED, "Feed", FEED),
-    Destination(Glyph.HIGHLIGHTS, "Highlights", null, { it is Highlights }) { Highlights() },
+    Destination(Glyph.HIGHLIGHTS, "Highlights", null, { it is Highlights || it is Review }) { Highlights() },
 )
 val MORE = listOf(
     articles(Glyph.ARCHIVE, "Archive", ListSpec(Location.ARCHIVE), counted = false),
@@ -64,7 +64,7 @@ private fun Small(content: @Composable () -> Unit) {
 
 /** The place on screen, chosen again, is read anew from its top. */
 fun AppState.choose(to: Destination) {
-    if (to.isHere(navigator.main) && navigator.open == null) again = (navigator.main as? Articles)?.visit else navigator.go(to.place())
+    if (to.isHere(navigator.main) && navigator.main != Review && navigator.open == null) again = (navigator.main as? Articles)?.visit else navigator.go(to.place())
 }
 
 @Composable
@@ -121,9 +121,12 @@ fun PlacesRail(app: AppState) {
     }
 }
 
-/** In a sentence, and in the few words that fit on the rail. */
+/**
+ * In a sentence, and in the few words that fit on the rail. A change that is just about to be sent is
+ * not worth a line, which would push everything above it up for a moment.
+ */
 private fun SyncStatus.words(): Pair<String, String>? = when {
     phase == Phase.OFFLINE -> "Offline. Changes are kept here." to "Offline"
-    pending > 0 && phase != Phase.SIGNED_OUT && phase != Phase.SYNCING -> "${plural(pending, "change")} to send" to "$pending to send"
+    pending > 0 && phase == Phase.RETRYING -> "${plural(pending, "change")} to send" to "$pending to send"
     else -> null
 }

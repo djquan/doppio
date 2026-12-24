@@ -26,6 +26,9 @@ data class Read(val id: String, val highlight: String? = null, val visit: String
 data class Highlights(val tag: String? = null) : Place
 
 @Serializable
+data object Review : Place
+
+@Serializable
 data object Search : Place
 
 enum class SettingsTab(val label: String) { FEEDS("Feeds"), READING("Reading"), ACCOUNT("Account") }
@@ -44,11 +47,13 @@ class Navigator(val stack: SnapshotStateList<Place>) {
     val open: Read? get() = here as? Read
 
     fun go(place: Place) {
-        if (place is Articles && place.list.location == Location.INBOX) {
-            replaceAll(listOf(place))
-        } else {
-            replaceAll(listOf(stack.first(), place))
-        }
+        replaceAll(
+            when {
+                place is Articles && place.list.location == Location.INBOX -> listOf(place)
+                place is Review -> listOf(stack.first(), stack.firstNotNullOfOrNull { it as? Highlights } ?: Highlights(), place)
+                else -> listOf(stack.first(), place)
+            },
+        )
     }
 
     /** Another article takes the place of the one that is open. */

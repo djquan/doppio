@@ -30,8 +30,9 @@ fun document(
     location = location, seen = seen, progress = 0.0, tags = emptyList(), sortAt = sortAt,
 )
 
-fun highlight(id: String, documentId: String, quote: String = "q", note: String = "") = Highlight(
-    id = id, documentId = documentId, source = "doppio", quote = quote, note = note, color = Ink.YELLOW, tags = emptyList(), highlightedAt = 0,
+fun highlight(id: String, documentId: String, quote: String = "q", note: String = "", highlightedAt: Long = 0, reviewedAt: Long? = null) = Highlight(
+    id = id, documentId = documentId, source = "doppio", quote = quote, note = note, color = Ink.YELLOW, tags = emptyList(),
+    highlightedAt = highlightedAt, reviewedAt = reviewedAt,
 )
 
 fun feed(title: String, folder: String? = null, kind: SubscriptionKind = SubscriptionKind.FEED, feedUrl: String = "https://$title.example.org/feed") =

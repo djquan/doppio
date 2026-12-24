@@ -11,7 +11,11 @@ import android.view.KeyEvent.KEYCODE_H
 import android.view.KeyEvent.KEYCODE_J
 import android.view.KeyEvent.KEYCODE_K
 import android.view.KeyEvent.KEYCODE_L
+import android.view.KeyEvent.KEYCODE_N
+import android.view.KeyEvent.KEYCODE_O
+import android.view.KeyEvent.KEYCODE_R
 import android.view.KeyEvent.KEYCODE_SLASH
+import android.view.KeyEvent.KEYCODE_SPACE
 import android.view.KeyEvent.KEYCODE_U
 import android.view.KeyEvent.KEYCODE_Z
 import android.view.View
@@ -52,12 +56,17 @@ import androidx.test.uiautomator.UiDevice
 import doppio.android.api.Ink
 import doppio.android.api.Location
 import doppio.android.api.Login
+import doppio.android.api.PatchHighlight
 import doppio.android.api.Req
 import doppio.android.api.WireJson
 import doppio.android.session.Reading
+import doppio.android.sync.Op
 import doppio.android.sync.Phase
+import doppio.android.text.reviewOf
 import doppio.android.text.name
 import doppio.android.ui.Page
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -619,6 +628,166 @@ class AppTest {
         }
     }
 
+    /** The quotes in the order in which the review of a new library shows them. */
+    private fun quotes() = runBlocking { session.library() }.second.values.sortedBy { it.id }.let { all -> reviewOf(all, midnight()).list.map { it.quote } }
+    private fun midnight() = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    /** What was looked at, as the server has it. */
+    private fun Library.reviewed() = second.values.filter { it.reviewedAt != null }.sortedBy { it.reviewedAt }.map { it.quote }
+
+    private fun startReview(due: Int = 5) {
+        go("Highlights")
+        tap("Review $due today")
+        see("Daily review")
+    }
+
+    @Test fun fiveHighlightsADayComeUpOneByOneAndThenTheDayIsDone() {
+        start()
+        val five = quotes()
+        startReview()
+        for ((i, quote) in five.withIndex()) {
+            see("${i + 1} of 5")
+            see(quote)
+            tap(if (i < 4) "Next" else "Finish")
+        }
+        see("That was today’s review")
+        see("You looked at 5 highlights. Others come up tomorrow.")
+        onServer("all five were looked at, in their order") { it.reviewed() == five }
+        go("Highlights")
+        tap("Reviewed today")
+        tap("Review 5 more")
+        see("6 of 10")
+        assertTrue(five.none { shows(it) })
+        device.pressBack()
+        see("Reviewed today")
+        device.pressBack()
+        see(COFFEE)
+    }
+
+    @Test fun theWayBackFromAnArticleLeadsToTheSameHighlight() {
+        size("475x751")
+        start()
+        val five = quotes()
+        startReview()
+        tap("Next")
+        see(five[1])
+        tap("Previous highlight")
+        see(five[0])
+        see("1 of 5")
+        val title = runBlocking { session.library() }.let { (documents, highlights) -> documents.getValue(highlights.values.single { it.quote == five[0] }.documentId).title }
+        tap(title)
+        reading(title)
+        device.pressBack()
+        see(five[0])
+        scenario!!.recreate()
+        see("1 of 5")
+        see(five[0])
+        tap("Next")
+        see(five[1])
+        onServer("going back is not looking again") { it.reviewed() == five.take(1) }
+    }
+
+    @Test fun aHighlightIsEditedInTheReviewAndADeletedOneMakesRoomForAnother() {
+        start()
+        val five = quotes()
+        startReview()
+        tap("Edit highlight")
+        type("Note", "Still true.")
+        tap("Done")
+        see("Still true.")
+        tap("Edit highlight")
+        tap("Delete")
+        see("Highlight deleted.")
+        gone(five[0])
+        see(quotes().first())
+        see("1 of 5")
+        onServer("it is gone, and nothing was looked at") { library -> library.reviewed().isEmpty() && library.second.values.none { it.quote == five[0] } }
+    }
+
+    @Test fun aReviewWithoutAConnectionIsKeptAndSentLater() {
+        start()
+        val five = quotes()
+        startReview()
+        see(five[0])
+        server.way(Way.REFUSE)
+        for (quote in five.drop(1)) {
+            tap("Next")
+            see(quote)
+        }
+        scenario!!.recreate()
+        see("5 of 5")
+        tap("Finish")
+        see("That was today’s review")
+        server.way(Way.OPEN)
+        runBlocking { session.sync() }
+        onServer("the review arrived") { it.reviewed() == five }
+    }
+
+    @Test fun theReviewWorksFromTheKeyboard() {
+        size("932x704")
+        start()
+        val five = quotes()
+        press(KEYCODE_G, KEYCODE_R)
+        see(five[0])
+        press(KEYCODE_J)
+        see(five[1])
+        press(KEYCODE_SPACE)
+        see(five[2])
+        press(KEYCODE_K)
+        see("2 of 5")
+        see(five[1])
+        press(KEYCODE_N)
+        until("the note has the focus") { compose.onAllNodes(hasSetTextAction() and isFocused() and hasText("Note")).fetchSemanticsNodes().isNotEmpty() }
+        tap("Done")
+        gone("Done")
+        press(KEYCODE_O)
+        page()
+        see(five[1])
+        press(KEYCODE_U)
+        gone("Appearance")
+        press(KEYCODE_SPACE)
+        see(five[2])
+    }
+
+    @Test fun nextStaysUnderTheThumb() {
+        size("475x751")
+        start()
+        startReview()
+        val at = { see("Next").fetchSemanticsNode().positionOnScreen }
+        val before = at()
+        tap("Next")
+        see("2 of 5")
+        val until = System.currentTimeMillis() + 2_000
+        while (System.currentTimeMillis() < until) {
+            compose.waitForIdle()
+            assertEquals(before, at())
+        }
+        onServer("it was sent") { it.reviewed().size == 1 }
+    }
+
+    @Test fun aNewDayBeginsAtMidnight() {
+        start()
+        runBlocking {
+            for ((i, id) in session.library().second.keys.sorted().withIndex()) {
+                val at = if (i == 0) midnight() else midnight() - 1
+                Op.PatchMark(id, PatchHighlight(at, reviewedAt = at)).send(session.api).data
+            }
+            session.sync()
+        }
+        startReview(due = 4)
+        see("2 of 5")
+    }
+
+    @Test fun withoutHighlightsThereIsNothingToReview() {
+        start { server.forgetHighlights() }
+        go("Highlights")
+        see("0 highlights")
+        assertTrue(!shows("Review 0 today") && !shows("Reviewed today"))
+        press(KEYCODE_G, KEYCODE_R)
+        until("it says so") { compose.onAllNodes(hasText("There is nothing to review yet.", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        tap("Go to the inbox")
+        see(COFFEE)
+    }
+
     @Test fun followsEditsAndUnfollowsAFeed() {
         start()
         onServer("the feed has a name") { (_, _, feeds) -> feeds.values.any { it.name == "The Circuit" } }
@@ -824,6 +993,10 @@ class AppTest {
                 go(place)
                 compose.waitForIdle()
                 audit("$place at $dp, font $font")
+                if (place != "Highlights") continue
+                tap("Review 5 today")
+                see("1 of 5")
+                audit("the review at $dp, font $font")
             }
             go("Inbox")
             see(COFFEE).touch()

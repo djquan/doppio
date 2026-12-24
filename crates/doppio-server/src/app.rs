@@ -94,6 +94,7 @@ pub fn router(state: AppState) -> Router {
     api.merge(mcp::router())
         .fallback_service(rest)
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .layer(from_fn(http::finish_reading))
         .layer(from_fn(http::log_requests))
         .layer(from_fn(http::security_headers))
         .layer(CompressionLayer::new())

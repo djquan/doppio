@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use doppio_server::test_support::TestServer;
 use reqwest::{Method, StatusCode};
 use serde_json::json;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
 fn web_dir() -> PathBuf {
@@ -246,6 +247,30 @@ async fn bodies_over_1_mb_are_refused_with_a_json_413_except_when_saving_a_docum
             "the server may hang up while the body is still being sent: {err}"
         ),
     }
+}
+
+#[tokio::test]
+async fn a_client_that_is_still_sending_a_body_that_is_too_large_gets_the_answer() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let mut line = tokio::net::TcpStream::connect(server.base().trim_start_matches("http://"))
+        .await
+        .unwrap();
+    let head = format!(
+        "POST /api/v1/opml HTTP/1.1\r\nhost: doppio\r\nauthorization: Bearer {}\r\ncontent-length: {}\r\n\r\n",
+        alice.token,
+        6 * 1024 * 1024
+    );
+    line.write_all(head.as_bytes()).await.unwrap();
+    for _ in 0..6 * 16 {
+        line.write_all(&[b'x'; 64 * 1024])
+            .await
+            .expect("the server listens to the end");
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    }
+    let mut answer = [0; 12];
+    line.read_exact(&mut answer).await.expect("an answer");
+    assert_eq!(&answer, b"HTTP/1.1 413");
 }
 
 #[tokio::test]

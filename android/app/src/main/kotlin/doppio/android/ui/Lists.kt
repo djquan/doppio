@@ -179,6 +179,11 @@ private fun DocList(
             }
         }
     }
+    /** The keyboard goes on from an article that is about to leave the list. */
+    val passOn = { id: String ->
+        val at = rows.rows.indexOfFirst { it.id == id }
+        pick(if (at < rows.rows.lastIndex) at + 1 else at - 1)
+    }
     val keys by rememberUpdatedState(
         ListKeys(
             step = { by ->
@@ -186,24 +191,24 @@ private fun DocList(
                 pick(if (at < 0) scroll.firstVisibleItemIndex else at + by)
             },
             move = { to ->
-                val at = rows.rows.indexOfFirst { it.id == cursor }
-                rows.rows.getOrNull(at)?.let { doc ->
-                    pick(if (at < rows.rows.lastIndex) at + 1 else at - 1)
+                rows.rows.find { it.id == cursor }?.let { doc ->
+                    passOn(doc.id)
                     app.move(doc, to)
                 }
             },
             toggleSeen = {
-                val at = rows.rows.indexOfFirst { it.id == cursor }
-                rows.rows.getOrNull(at)?.let { doc ->
-                    if (queue.spec.seen != null) pick(if (at < rows.rows.lastIndex) at + 1 else at - 1)
+                rows.rows.find { it.id == cursor }?.let { doc ->
+                    if (queue.spec.seen != null) passOn(doc.id)
                     mark(listOf(doc), !doc.seen)
                 }
             },
             allSeen = { mark(rows.rows, true) },
+            delete = { rows.rows.find { it.id == cursor }?.let { app.sheet = Sheet.DeleteDocument(it.id) } },
+            leaving = { id -> if (byKeyboard && id == cursor) passOn(id) },
         ),
     )
     DisposableEffect(visit) {
-        val here = ListKeys({ keys.step(it) }, { keys.move(it) }, { keys.toggleSeen() }, { keys.allSeen() })
+        val here = ListKeys({ keys.step(it) }, { keys.move(it) }, { keys.toggleSeen() }, { keys.allSeen() }, { keys.delete() }, { keys.leaving(it) })
         app.list = here
         onDispose { if (app.list == here) app.list = null }
     }
@@ -237,6 +242,7 @@ private fun DocList(
                         doc.subscriptionId?.takeIf { queue.spec.location == Location.FEED && queue.spec.subscription == null }?.let {
                             RowAction(Glyph.FEED, "Only this feed") { app.navigator.go(visiting(FEED.copy(subscription = it))) }
                         },
+                        RowAction(Glyph.TRASH, "Delete") { app.sheet = Sheet.DeleteDocument(doc.id) },
                     )
                 },
                 pictures = app.pictures,

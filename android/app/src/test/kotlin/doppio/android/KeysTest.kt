@@ -49,6 +49,9 @@ class KeysTest {
         assertEquals("M", keyOf(KeyEvent.KEYCODE_M, 'm'.code, shift = true))
         assertEquals("?", keyOf(KeyEvent.KEYCODE_SLASH, '?'.code, shift = true))
         assertEquals("Shift+Space", keyOf(KeyEvent.KEYCODE_SPACE, ' '.code, shift = true))
+        assertEquals("#", keyOf(KeyEvent.KEYCODE_3, '#'.code, shift = true))
+        assertEquals("Delete", keyOf(KeyEvent.KEYCODE_FORWARD_DEL, 0, shift = false))
+        assertNull(keyOf(KeyEvent.KEYCODE_DEL, 0, shift = false))
         assertNull(keyOf(KeyEvent.KEYCODE_ENTER, '\n'.code, shift = false))
         assertNull(keyOf(KeyEvent.KEYCODE_SHIFT_LEFT, 0, shift = true))
     }

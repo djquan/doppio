@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import doppio.android.api.Reply
 import doppio.android.api.SearchHit
 import doppio.android.api.SearchResults
@@ -76,10 +77,18 @@ fun Session.search(query: String): Flow<Results> = channelFlow {
     send(answer.await() ?: Results(query, here, offline = true))
 }
 
+private val SearchHit.document get() = when (this) {
+    is SearchHit.Doc -> document.id
+    is SearchHit.Mark -> highlight.documentId
+}
+
 @Composable
 fun SearchScreen(app: AppState) {
     var text by rememberSaveable { mutableStateOf("") }
     val results = app.results?.takeIf { text.isNotBlank() }
+    // The server may not know of a deletion yet. A highlight from elsewhere can bring an article back.
+    val back by remember(app.deleted) { app.session.db.documents().watch(app.deleted) }.collectAsStateWithLifecycle(emptyList())
+    val hits = results?.hits.orEmpty().filter { hit -> hit.document !in app.deleted || back.any { it.id == hit.document } }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { if (text.isEmpty() && app.navigator.open == null) focus.requestFocus() }
@@ -109,9 +118,9 @@ fun SearchScreen(app: AppState) {
         when {
             text.isBlank() -> Empty("Type a few words. Every word has to match, and the last one can be the start of a word.")
             results == null -> {}
-            results.hits.isEmpty() -> if (results.searching) Empty("Searching.") else if (results.query == text) Empty("Nothing matches $text. Try fewer words, or the start of a word.")
+            hits.isEmpty() -> if (results.searching) Empty("Searching.") else if (results.query == text) Empty("Nothing matches $text. Try fewer words, or the start of a word.")
             else -> LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp)) {
-                items(results.hits) { Hit(app, it) }
+                items(hits) { Hit(app, it) }
                 item { BottomRoom() }
             }
         }
@@ -121,10 +130,7 @@ fun SearchScreen(app: AppState) {
 @Composable
 private fun Hit(app: AppState, hit: SearchHit) {
     val palette = LocalPalette.current
-    val document = when (hit) {
-        is SearchHit.Doc -> hit.document.id
-        is SearchHit.Mark -> hit.highlight.documentId
-    }
+    val document = hit.document
     val mark = (hit as? SearchHit.Mark)?.highlight
     Column(
         Modifier

@@ -80,6 +80,9 @@ sealed interface Op {
         }
         override fun rewrite(from: String, to: String) = if (id == from) copy(id = to) else this
 
+        /** A person never asked for their place to be kept, so nobody misses it. */
+        override val goneIsDone get() = isProgressOnly
+
         val isProgressOnly get() = body == PatchDocument(at = body.at, progress = body.progress) && body.progress != null
     }
 

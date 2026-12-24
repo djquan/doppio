@@ -24,7 +24,15 @@ class Shortcut(
 )
 
 /** What a list on screen offers to the keyboard. */
-class ListKeys(val step: (Int) -> Unit, val move: (Location) -> Unit, val toggleSeen: () -> Unit, val allSeen: () -> Unit)
+class ListKeys(
+    val step: (Int) -> Unit,
+    val move: (Location) -> Unit,
+    val toggleSeen: () -> Unit,
+    val allSeen: () -> Unit,
+    val delete: () -> Unit,
+    /** This article is about to go from the list. */
+    val leaving: (String) -> Unit,
+)
 
 /** The keys of web/src/app/keys.ts. Android's own list of shortcuts shows them. */
 val SHORTCUTS: List<Shortcut> = listOf(
@@ -35,6 +43,7 @@ val SHORTCUTS: List<Shortcut> = listOf(
     Shortcut("i", Scope.LIST, "Move to inbox") { list?.move?.invoke(Location.INBOX) },
     Shortcut("m", Scope.LIST, "Mark as seen or unseen") { list?.toggleSeen?.invoke() },
     Shortcut("M", Scope.LIST, "Mark everything in the list as seen") { list?.allSeen?.invoke() },
+    Shortcut("#", Scope.LIST, "Delete, after asking", "Delete") { list?.delete?.invoke() },
 
     Shortcut("j", Scope.READER, "Next article") { step(1) },
     Shortcut("k", Scope.READER, "Previous article") { step(-1) },
@@ -48,9 +57,8 @@ val SHORTCUTS: List<Shortcut> = listOf(
     Shortcut("e", Scope.READER, "Archive") { moveOpen(Location.ARCHIVE) },
     Shortcut("l", Scope.READER, "Read later") { moveOpen(Location.LATER) },
     Shortcut("i", Scope.READER, "Move to inbox") { moveOpen(Location.INBOX) },
-    Shortcut("m", Scope.READER, "Mark as seen or unseen") {
-        article?.let { doc -> session.scope.launch { session.triage.mark(listOf(doc), !doc.seen, shownList()) } }
-    },
+    Shortcut("m", Scope.READER, "Mark as seen or unseen") { article?.let(::toggleSeen) },
+    Shortcut("#", Scope.READER, "Delete, after asking", "Delete") { article?.let { sheet = Sheet.DeleteDocument(it.id) } },
     Shortcut("[", Scope.READER, "Show or hide the list beside the article") {
         if (layout.twoPanes) prefs.change { it.copy(beside = !it.beside) }
     },
@@ -99,6 +107,7 @@ class Matcher(private val shortcuts: List<Shortcut> = SHORTCUTS, private val now
 fun keyOf(code: Int, typed: Int, shift: Boolean): String? = when (code) {
     KeyEvent.KEYCODE_DPAD_DOWN -> "Down"
     KeyEvent.KEYCODE_DPAD_UP -> "Up"
+    KeyEvent.KEYCODE_FORWARD_DEL -> "Delete"
     KeyEvent.KEYCODE_SPACE -> if (shift) "Shift+Space" else "Space"
     else -> typed.takeIf { it > ' '.code }?.toChar()?.let { if (it.isLetter()) (if (shift) it.uppercase() else it.lowercase()) else "$it" }
 }

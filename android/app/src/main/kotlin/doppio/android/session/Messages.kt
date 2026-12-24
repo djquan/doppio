@@ -71,6 +71,12 @@ class Messages {
         sayOne(said, undoing("Undo", entry))
     }
 
+    /** Say that something was done for good. The key for undo must not take back an older change in its place. */
+    fun sayFinal(said: String) {
+        done = emptyList()
+        sayOne(said)
+    }
+
     suspend fun undoLast() = inTurn {
         val newest = done.lastOrNull()
         if (newest != null) takeBack(newest) else sayOne("Nothing to undo.")

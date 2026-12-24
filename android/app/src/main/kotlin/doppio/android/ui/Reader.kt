@@ -115,6 +115,7 @@ fun ReaderScreen(app: AppState, place: Read, beside: Boolean) {
     }
     when {
         doc != null -> Article(app, place, doc, beside)
+        place.id in app.deleted -> Box(Modifier.fillMaxSize())
         found == Found.Nowhere -> Column(Modifier.fillMaxSize()) {
             TopBar(app, place, null, beside, past = false)
             Empty("This article is not in your library. It may have been deleted, or it belongs to someone else.") {
@@ -335,6 +336,7 @@ private fun TopBar(app: AppState, place: Read, doc: Document?, beside: Boolean, 
         )
         GlyphButton(Glyph.TEXT, "Appearance", { app.sheet = Sheet.Appearance })
         if (doc.url != null) GlyphButton(Glyph.OPEN, "Open original", { app.browse(doc.url) })
+        GlyphButton(Glyph.MORE, "More actions", { app.sheet = Sheet.DocumentActions(doc.id) })
     }
 }
 

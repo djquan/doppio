@@ -47,6 +47,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -59,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import doppio.android.DoppioApp
+import doppio.android.api.Document
 import doppio.android.api.Location
 import doppio.android.api.WireJson
 import doppio.android.session.Action
@@ -67,6 +70,7 @@ import doppio.android.session.ListSpec
 import doppio.android.session.Session
 import doppio.android.session.TextSize
 import doppio.android.session.Theme
+import doppio.android.store.currentId
 import doppio.android.text.Limit
 import doppio.android.text.PageAddress
 import doppio.android.text.address
@@ -77,6 +81,7 @@ import doppio.android.text.pageAddress
 import doppio.android.text.plural
 import doppio.android.text.tooLong
 import java.util.Locale
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
@@ -88,6 +93,8 @@ sealed interface Sheet {
     @Serializable data object PickFeed : Sheet
     @Serializable data class EditFeed(val id: String) : Sheet
     @Serializable data class EditHighlight(val id: String, val note: Boolean = false) : Sheet
+    @Serializable data class DocumentActions(val id: String) : Sheet
+    @Serializable data class DeleteDocument(val id: String) : Sheet
     @Serializable data class DocumentTags(val id: String) : Sheet
     @Serializable data class Marks(val document: String, val unplaced: Set<String>) : Sheet
     @Serializable data object Appearance : Sheet
@@ -110,6 +117,8 @@ fun Sheets(app: AppState) {
             Sheet.PickFeed -> FeedPicker(app, close)
             is Sheet.EditFeed -> FeedForm(app, open.id, close)
             is Sheet.EditHighlight -> HighlightEditor(app, open, close)
+            is Sheet.DocumentActions -> DocumentActions(app, open.id, close)
+            is Sheet.DeleteDocument -> DeleteForm(app, open.id, close)
             is Sheet.DocumentTags -> DocumentTags(app, open.id)
             is Sheet.Marks -> Marks(app, open.document, open.unplaced, onGo = close)
             Sheet.Appearance -> Appearance(app)
@@ -346,6 +355,49 @@ fun <T> Choices(options: List<T>, value: T, label: (T) -> String, modifier: Modi
             }
         }
     }
+
+@Composable
+private fun DocumentActions(app: AppState, id: String, onClose: () -> Unit) {
+    val watched by remember(id) { app.session.db.documents().watch(id) }.collectAsStateWithLifecycle(null)
+    val doc = watched ?: return
+    SheetColumn {
+        Option(if (doc.seen) Glyph.UNSEEN else Glyph.CHECK, if (doc.seen) "Mark as unseen" else "Mark as seen") { onClose(); app.toggleSeen(doc) }
+        Option(Glyph.TRASH, "Delete") { app.sheet = Sheet.DeleteDocument(id) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DeleteForm(app: AppState, id: String, onClose: () -> Unit) {
+    val db = app.session.db
+    var asked by remember(id) { mutableStateOf<Pair<Document, Int>?>(null) }
+    var sure by remember(id) { mutableStateOf(false) }
+    LaunchedEffect(id) {
+        val doc = db.documents().get(db.currentId(id)) ?: return@LaunchedEffect onClose()
+        asked = doc to db.highlights().of(doc.id).first().size
+    }
+    val (doc, marks) = asked ?: return
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    SheetForm("Delete “${doc.title}”?") {
+        val too = when (marks) {
+            0 -> ""
+            1 -> "The highlight you made in it goes too. "
+            else -> "The $marks highlights you made in it go too. "
+        }
+        Text("${too}This cannot be undone.")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button({
+                if (!sure) {
+                    sure = true
+                    onClose()
+                    app.delete(doc)
+                }
+            }, Modifier.focusRequester(focus)) { Text("Delete") }
+            TextButton(onClose) { Text("Cancel") }
+        }
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

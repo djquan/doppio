@@ -115,6 +115,10 @@ class AppState(
     /** The last search, so the way back from an article leads to its results at once. */
     var results by mutableStateOf<Results?>(null)
 
+    /** What was deleted here, so no screen shows it again before the server knows. */
+    var deleted by mutableStateOf(emptySet<String>())
+        private set
+
     val beside get() = layout.besides(prefs.reading.value.beside)
 
     fun buttonFocused() = focused && page?.hasFocus() != true
@@ -152,13 +156,26 @@ class AppState(
         else session.messages.say(if (by > 0) "This is the last article in the list." else "This is the first article in the list.")
     }
 
-    /** Moving the article that is open also leaves it: for the next one, or for the list. */
     fun move(document: Document, to: Location) {
-        if (document.location == to) return
+        if (document.location != to) takeOut(document) { session.triage.move(document, to) }
+    }
+
+    fun delete(document: Document) {
+        if (navigator.open?.id != document.id) list?.leaving?.invoke(document.id)
+        deleted += document.id
+        takeOut(document) { session.triage.delete(document).also { if (!it) deleted -= document.id } }
+    }
+
+    fun toggleSeen(document: Document) {
+        session.scope.launch { session.triage.mark(listOf(document), !document.seen, shownList()) }
+    }
+
+    /** Taking the article that is open out of its list also leaves it: for the next one, or for the list. */
+    private fun takeOut(document: Document, act: suspend () -> Boolean) {
         val place = navigator.open?.takeIf { it.id == document.id }
         val next = place?.let { near(it)?.next }
         session.scope.launch {
-            if (!session.triage.move(document, to) || place == null) return@launch
+            if (!act() || place == null) return@launch
             activity.mainExecutor.execute {
                 when {
                     navigator.open != place -> {}

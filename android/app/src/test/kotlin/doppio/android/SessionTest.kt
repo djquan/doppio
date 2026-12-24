@@ -61,6 +61,18 @@ class MessagesTest {
         assertEquals(listOf("one"), undone)
     }
 
+    @Test fun afterWhatIsDoneForGoodThereIsNothingOlderToTakeBack() = runBlocking {
+        did("one")
+        val button = messages.shown.value.last().action as Action.Run
+        messages.sayFinal("Deleted.")
+        assertEquals("the button for undo is gone", listOf("Deleted."), messages.texts())
+        assertNull(messages.shown.value.last().action)
+        button.run()
+        messages.undoLast()
+        assertEquals(emptyList<String>(), undone)
+        assertEquals(listOf("Nothing to undo."), messages.texts())
+    }
+
     @Test fun saysSoWhenItWasChangedAgainAndKeepsWhatFailed() = runBlocking {
         did("lost", Undone.CHANGED)
         messages.undoLast()

@@ -62,6 +62,12 @@ class ClassifyTest {
 
     @Test fun `deleting what is gone is done`() = assertEquals(Verdict.Done, classify(delete, refused(404, "not_found")))
 
+    @Test fun `nobody hears of the place in an article that is gone`() {
+        val place = Op.PatchDoc("a", PatchDocument(at = 1, progress = 0.4))
+        assertEquals(Verdict.Done, classify(place, refused(404, "not_found")))
+        assertEquals(Verdict.Drop("The server refused a change to an article, so it was undone."), classify(place, refused(400, "invalid")))
+    }
+
     @Test fun `a feed that cannot be reached is not tried forever`() =
         assertEquals(Verdict.Drop("That feed could not be reached, so it was not followed."), classify(follow, refused(502, "upstream")))
 

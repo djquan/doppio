@@ -53,6 +53,11 @@ class Triage(private val db: Library, private val mutations: Mutations, private 
         true
     }
 
+    /** Nothing brings a deleted article back, so the person is asked first. */
+    suspend fun delete(document: Document): Boolean = messages.inTurn {
+        changeAndSay { deleteDocument(document.id) }.also { if (it) messages.sayFinal("Deleted.") }
+    }
+
     /** Marked as seen, an article also leaves the list that kept it because it was opened there. */
     suspend fun mark(documents: List<Document>, seen: Boolean, queue: Queue?): Boolean = messages.inTurn {
         val marked = documents.filter { it.seen != seen }

@@ -5,6 +5,7 @@ import android.os.ParcelFileDescriptor
 import android.view.KeyEvent.KEYCODE_DPAD_DOWN
 import android.view.KeyEvent.KEYCODE_E
 import android.view.KeyEvent.KEYCODE_ENTER
+import android.view.KeyEvent.KEYCODE_FORWARD_DEL
 import android.view.KeyEvent.KEYCODE_G
 import android.view.KeyEvent.KEYCODE_H
 import android.view.KeyEvent.KEYCODE_J
@@ -40,6 +41,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
@@ -56,6 +58,7 @@ import doppio.android.session.Reading
 import doppio.android.sync.Phase
 import doppio.android.text.name
 import doppio.android.ui.Page
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
@@ -701,6 +704,100 @@ class AppTest {
         tap("Go there")
         see("Later").assertIsDisplayed()
         onServer("the page is saved") { (documents) -> documents.values.any { it.url == "${server.site.url}/home/shared" && it.location == Location.LATER } }
+    }
+
+    /** Every message from here on, also if it is gone a moment later. */
+    private fun hearing(): () -> Set<String> {
+        val heard = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+        val job = session.scope.launch { session.messages.shown.collect { all -> heard += all.map { it.text } } }
+        return { job.cancel(); heard }
+    }
+
+    private fun askInList(title: String) {
+        see(title).performTouchInput { longClick() }
+        tap("Delete")
+        see("Delete “$title”?")
+    }
+
+    @Test fun deletesAnArticleAndItsHighlightsFromTheListOnlyAfterAYes() {
+        start()
+        val quotes = server.site.saved.single { it.title == COFFEE }.quotes
+        assertTrue(quotes.isNotEmpty())
+        askInList(COFFEE)
+        see(if (quotes.size == 1) "The highlight you made in it goes too. This cannot be undone." else "The ${quotes.size} highlights you made in it go too. This cannot be undone.")
+        tap("Cancel")
+        gone("Delete “$COFFEE”?")
+        see(COFFEE)
+        askInList(COFFEE)
+        tap("Delete")
+        see("Deleted.")
+        gone(COFFEE)
+        assertTrue("there is no way back", !shows("Undo"))
+        onServer("it is gone with its highlights") { (documents, highlights) ->
+            documents.values.none { it.title == COFFEE } && highlights.values.none { it.quote in quotes }
+        }
+        see(SLOW)
+    }
+
+    @Test fun deletesTheArticleThatIsReadAndLeavesWithoutAComplaint() {
+        start()
+        see(COFFEE).touch()
+        reading(COFFEE)
+        onServer("the article is seen") { (documents) -> documents.values.single { it.title == COFFEE }.seen }
+        val heard = hearing()
+        page().string("scrollTo(0, 600), 'ok'")
+        gone("More actions")
+        page().string("scrollTo(0, 500), 'ok'")
+        tap("More actions")
+        see("Mark as unseen")
+        tap("Delete")
+        see("Delete “$COFFEE”?")
+        tap("Delete")
+        gone("Delete “$COFFEE”?")
+        see("Deleted.")
+        onServer("it is gone") { (documents) -> documents.values.none { it.title == COFFEE } }
+        Thread.sleep(2_000)
+        runBlocking { session.sync() }
+        assertEquals(setOf("Deleted."), heard())
+        assertTrue(!shows("Go back"))
+    }
+
+    @Test fun deletesFromTheKeyboardAndGoesOnWithTheNext() {
+        start()
+        val at = { title: String -> until("the keyboard is at \"$title\"") { compose.onAllNodes(isFocused() and hasText(title)).fetchSemanticsNodes().isNotEmpty() } }
+        see("A long article")
+        press(KEYCODE_J)
+        at("A long article")
+        press(KEYCODE_E)
+        see("Archived.")
+        press(KEYCODE_J)
+        at(COFFEE)
+        press(KEYCODE_FORWARD_DEL)
+        at("Delete")
+        press(KEYCODE_ENTER)
+        gone(COFFEE)
+        at(SLOW)
+        press(KEYCODE_Z)
+        see("Nothing to undo.")
+    }
+
+    @Test fun aDeletionWithoutAConnectionIsKeptFromSearchAndSentLater() {
+        start()
+        runBlocking { eventually("the articles are stored") { session.offline.stored() >= 5 } }
+        go("Search")
+        type("Articles and highlights", "portafilter")
+        see(COFFEE).touch()
+        reading(COFFEE)
+        server.way(Way.REFUSE)
+        tap("More actions")
+        tap("Delete")
+        see("Delete “$COFFEE”?")
+        tap("Delete")
+        see("Nothing matches portafilter. Try fewer words, or the start of a word.")
+        assertTrue(!shows(COFFEE))
+        server.way(Way.OPEN)
+        runBlocking { session.sync() }
+        onServer("the deletion arrived") { (documents) -> documents.values.none { it.title == COFFEE } }
     }
 
     @Test fun searchesOnTheServerAndOnTheDevice() {

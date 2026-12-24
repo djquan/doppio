@@ -2,7 +2,7 @@
 
 A native app for phones and foldables, for Android 15 and later. It keeps the library on the device, so everything works offline, and it speaks the same `/api/v1` as the web app.
 
-Some things are only in the web app: sending a PDF or an EPUB, connecting a mailbox for newsletters, and the pages of a PDF as they were printed. The Android app shows the text of all of them.
+Some things are only in the web app: sending a PDF or an EPUB, connecting a mailbox for newsletters or a Kindle, and the pages of a PDF as they were printed. The Android app shows what came of all of them: the text, and for a book from Kindle its highlights.
 
 ```mermaid
 flowchart LR
@@ -44,7 +44,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 
 You can also copy the file to the phone and open it there. Then enter the address of your server, such as `https://doppio.example.com`, and sign in. Android asks for access to the local network. If the server is at home, allow it.
 
-Update the server before the app. An older server passes over what only the newer app knows, such as the daily review.
+Update the server before the app. An older server passes over what only the newer app knows, such as the daily review or books from Kindle.
 
 The build is signed with the debug key of the machine it was made on (`~/.android/debug.keystore`). Android takes an update only with the same key. After a build from another machine, remove the app first. That discards changes it has not sent yet; everything else is on the server.
 

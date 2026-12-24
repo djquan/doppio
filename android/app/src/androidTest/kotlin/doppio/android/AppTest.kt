@@ -43,6 +43,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
@@ -828,6 +829,136 @@ class AppTest {
         device.pressBack()
         tap("The Mill at the Bend")
         until("it opens there again") { kotlin.math.abs(reading("The Mill at the Bend").eyeOffset() / length - stored) < 0.005 }
+    }
+
+    private val harbor = "The Harbor Clock: A History of Keeping Time by Water, Wind and Bell"
+
+    /** From the top down, what is on screen of these. */
+    private fun order(vararg texts: String) = texts.sortedBy { compose.onAllNodes(hasText(it)).onFirst().fetchSemanticsNode().positionOnScreen.y }
+
+    @Test fun showsABookFromKindleAsItsHighlightsAndEditsThem() {
+        size("475x751")
+        start { server.forgetHighlights(); server.giveBooks() }
+        go("Archive")
+        see("Archive")
+        until("the list is there") { runBlocking { session.library() }.first.values.any { it.title == harbor } }
+        assertTrue("a book is not something to read", !shows(harbor) && !shows("Small Gears"))
+        go("Highlights")
+        see("Ingrid Vale")
+        see("Location 28")
+        val (first, second, note) = listOf(
+            "A town without a clock is not a town without time. It only has to agree on it out loud.",
+            "The bell was rung by whoever stood nearest, and so the hour belonged to nobody.",
+            "Compare with the chapter on tides. The argument is the same one, turned around.",
+        )
+        tap(harbor)
+        see("5 highlights from Kindle").assertIsDisplayed()
+        see("Good opening for the talk.")
+        assertEquals(listOf(first, second), order(second, first))
+        tap(second)
+        type("Note", "the commons, again")
+        tap("Done")
+        onServer("the note is there") { (_, highlights) -> highlights.values.single { it.quote == second }.note == "the commons, again" }
+        see("the commons, again")
+        tap("Add a tag")
+        see("Book tags")
+        type("Add a tag", "clocks")
+        tap("Add this tag")
+        onServer("the tag is there") { (documents) -> documents.values.single { it.title == harbor }.tags == listOf("clocks") }
+        device.pressBack()
+        see("Tags: clocks. Edit")
+        device.pressBack()
+
+        val far = "What we call precision is mostly a promise that someone else is looking at the same dial."
+        compose.onNode(hasScrollToKeyAction()).performScrollToNode(hasText(far, substring = true))
+        compose.onAllNodes(hasText(far, substring = true)).onFirst().touch()
+        see("Location 3,034").assertIsDisplayed()
+        see(note).assertIsDisplayed()
+        see("Back to the list")
+        assertTrue("a book is in no list that it could leave", !shows("Read later") && !shows("Mark as unseen"))
+    }
+
+    /** The second book among the highlights, further down than the screen goes. */
+    private fun openSmallGears() {
+        until("the book is in the list") { runCatching { compose.onNode(hasScrollToKeyAction()).performScrollToNode(hasText("Small Gears")) }.isSuccess }
+        tap("Small Gears")
+    }
+
+    @Test fun deletesABookFromKindleForGood() {
+        start { server.giveBooks() }
+        go("Highlights")
+        openSmallGears()
+        see("2 highlights from Kindle")
+        tap("More actions")
+        assertTrue(!shows("Mark as seen") && !shows("Mark as unseen"))
+        tap("Delete book")
+        see("The 2 highlights you made in it go too. This cannot be undone, and the book will not come again from Kindle.")
+        tap("Delete")
+        see("Deleted.")
+        onServer("only the other book is left") { (documents) -> documents.values.mapNotNull { it.author }.let { "Ingrid Vale" in it && "Tomas Reyn" !in it } }
+        gone("Small Gears")
+    }
+
+    @Test fun aBookFromKindleWorksFromTheKeyboard() {
+        start { server.forgetHighlights(); server.giveBooks() }
+        go("Highlights")
+        openSmallGears()
+        see("2 highlights from Kindle")
+        press(KEYCODE_E, KEYCODE_L, KEYCODE_U)
+        gone("2 highlights from Kindle")
+        assertEquals("it is where it was", Location.ARCHIVE, runBlocking { session.library() }.first.values.single { it.title == "Small Gears" }.location)
+        assertTrue(!shows("Saved for later.") && !shows("Archived."))
+        openSmallGears()
+        see("2 highlights from Kindle")
+        val oil = "Oil is patience, sold by the can."
+        until("the arrows reach the last highlight") {
+            compose.onAllNodes(isFocused() and hasText(oil)).fetchSemanticsNodes().isNotEmpty().also { if (!it) press(KEYCODE_DPAD_DOWN) }
+        }
+        press(KEYCODE_ENTER)
+        see("Done")
+        device.pressBack()
+        gone("Done")
+        press(KEYCODE_FORWARD_DEL)
+        see("Delete “Small Gears”?")
+    }
+
+    @Test fun aNoteFromKindleWithoutAQuoteComesUpInTheReview() {
+        start { server.forgetHighlights(); server.giveBooks(); server.forgetHighlights("quote != ''") }
+        val note = "Compare with the chapter on tides. The argument is the same one, turned around."
+        startReview(1)
+        see(note)
+        see("Ingrid Vale")
+        tap(harbor)
+        see("1 highlight from Kindle")
+        see("Location 407")
+        assertTrue("no empty text anywhere", compose.onAllNodes(hasText("")).fetchSemanticsNodes().isEmpty())
+        see(if (shows("Back to the list")) "Back to the list" else "Close the book").touch()
+        tap("Finish")
+        see("You looked at 1 highlight. You have seen everything you kept.")
+    }
+
+    @Test fun findsABookFromKindleByItsAuthorAndAPassage() {
+        start { server.giveBooks() }
+        go("Search")
+        type("Articles and highlights", "reyn")
+        see("Small Gears")
+        type("reyn", "patience")
+        see("Small Gears").touch()
+        see("2 highlights from Kindle")
+        see("Oil is patience, sold by the can.").assertIsDisplayed()
+    }
+
+    @Test fun aBookFromKindleFitsEverySize() {
+        start { server.forgetHighlights(); server.giveBooks() }
+        go("Highlights")
+        tap(harbor)
+        see("5 highlights from Kindle")
+        for ((dp, font) in listOf("475x751" to 1f, "932x704" to 1f, "915x412" to 1f, "360x400" to 1f, "412x915" to 2f)) {
+            size(dp, font)
+            Thread.sleep(700)
+            see("5 highlights from Kindle")
+            audit("a book at $dp, font $font")
+        }
     }
 
     @Test fun saysWhatIsWrongWithAFile() {

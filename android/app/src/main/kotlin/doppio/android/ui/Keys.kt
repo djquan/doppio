@@ -50,10 +50,10 @@ val SHORTCUTS: List<Shortcut> = listOf(
 
     Shortcut("j", Scope.READER, "Next article") { step(1) },
     Shortcut("k", Scope.READER, "Previous article") { step(-1) },
-    Shortcut("Space", Scope.READER, "Read on, and open the next article at the end") { page?.turnPage(1) },
-    Shortcut("Shift+Space", Scope.READER, "Read back") { page?.turnPage(-1) },
-    Shortcut("Down", Scope.READER, "Next paragraph", held = true) { page?.stepBlock(1) },
-    Shortcut("Up", Scope.READER, "Previous paragraph", held = true) { page?.stepBlock(-1) },
+    Shortcut("Space", Scope.READER, "Read on, and open the next article at the end") { turn(1) },
+    Shortcut("Shift+Space", Scope.READER, "Read back") { turn(-1) },
+    Shortcut("Down", Scope.READER, "Next paragraph", held = true) { stepBlock(1) },
+    Shortcut("Up", Scope.READER, "Previous paragraph", held = true) { stepBlock(-1) },
     Shortcut("h", Scope.READER, "Highlight the selection or the paragraph") { page?.take(note = false) },
     Shortcut("n", Scope.READER, "Highlight with a note") { page?.take(note = true) },
     Shortcut("u", Scope.READER, "Back to the list") { navigator.back() },
@@ -88,6 +88,8 @@ val SHORTCUTS: List<Shortcut> = listOf(
     Shortcut("A", Scope.EVERYWHERE, "Add and manage feeds") { navigator.go(Settings(SettingsTab.FEEDS)) },
 )
 
+private fun AppState.turn(by: Int) = book?.turn(by) ?: page?.turnPage(by)
+private fun AppState.stepBlock(by: Int) = book?.step(by) ?: page?.stepBlock(by)
 private fun AppState.moveOpen(to: Location) = article?.let { move(it, to) }
 private fun AppState.size(by: Int) = prefs.change { it.copy(size = TextSize.entries.near(it.size, by)) }
 private fun AppState.lines(by: Int) = prefs.change { it.copy(width = LineLength.entries.near(it.width, by)) }

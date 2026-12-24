@@ -10,7 +10,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { Doppio, type Way } from './doppio.ts';
-import { giveFiles, giveNewsletter, seed } from './seed.ts';
+import { giveBooks, giveFiles, giveNewsletter, seed } from './seed.ts';
 import { startSite } from './site.ts';
 
 /** The port that the device knows. Another one here lets several devices be tested at once. */
@@ -31,6 +31,7 @@ const actions: Record<string, (server: Doppio, body: string) => unknown> = {
   sql: (server, body) => server.sql(body),
   seed: (server) => seed(server, site),
   files: (server) => giveFiles(server),
+  books: (server) => giveBooks(server, site),
   newsletter: (server) => giveNewsletter(server),
   requests: (server) => server.requests,
   close: (server) => (servers.delete(new URL(server.url).port), server.close()),

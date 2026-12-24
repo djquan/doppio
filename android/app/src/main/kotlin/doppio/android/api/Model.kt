@@ -228,6 +228,10 @@ data class SaveDocument(
     val tags: List<String>? = null,
 )
 
+/** Gives the server a book from Kindle that it lost, or what it lost of one. */
+@Serializable
+data class ReturnBook(val title: String, val at: Long, val author: String? = null, val tags: List<String>? = null)
+
 @Serializable
 data class PatchDocument(
     val at: Long,

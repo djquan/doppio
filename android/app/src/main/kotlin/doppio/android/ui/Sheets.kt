@@ -74,7 +74,9 @@ import doppio.android.store.currentId
 import doppio.android.text.Limit
 import doppio.android.text.PageAddress
 import doppio.android.text.address
+import doppio.android.text.byPlace
 import doppio.android.text.foldersOf
+import doppio.android.text.fromKindle
 import doppio.android.text.isNewsletter
 import doppio.android.text.name
 import doppio.android.text.pageAddress
@@ -244,7 +246,7 @@ private fun DocumentTags(app: AppState, id: String) {
     val doc by remember(id) { session.db.documents().watch(id) }.collectAsStateWithLifecycle(null)
     val lists by remember { session.db.documents().tagLists() }.collectAsStateWithLifecycle(emptyList())
     val here = doc ?: return
-    SheetForm("Article tags") {
+    SheetForm(if (here.fromKindle) "Book tags" else "Article tags") {
         TagEditor(session, here.tags, tagsIn(lists)) { tags -> session.triage.change { setDocumentTags(id, tags) } }
     }
 }
@@ -306,7 +308,7 @@ fun Marks(app: AppState, document: String, unplaced: Set<String>, modifier: Modi
         if (highlights.isEmpty()) item {
             Quiet("Select text in the article to highlight it. Your highlights collect here.", Modifier.padding(20.dp))
         }
-        items(highlights.sortedBy { it.anchor?.start ?: Int.MAX_VALUE }, key = { it.id }) { highlight ->
+        items(highlights.sortedWith(byPlace), key = { it.id }) { highlight ->
             val lost = highlight.id in unplaced
             Row(
                 Modifier
@@ -361,8 +363,8 @@ private fun DocumentActions(app: AppState, id: String, onClose: () -> Unit) {
     val watched by remember(id) { app.session.db.documents().watch(id) }.collectAsStateWithLifecycle(null)
     val doc = watched ?: return
     SheetColumn {
-        Option(if (doc.seen) Glyph.UNSEEN else Glyph.CHECK, if (doc.seen) "Mark as unseen" else "Mark as seen") { onClose(); app.toggleSeen(doc) }
-        Option(Glyph.TRASH, "Delete") { app.sheet = Sheet.DeleteDocument(id) }
+        if (!doc.fromKindle) Option(if (doc.seen) Glyph.UNSEEN else Glyph.CHECK, if (doc.seen) "Mark as unseen" else "Mark as seen") { onClose(); app.toggleSeen(doc) }
+        Option(Glyph.TRASH, if (doc.fromKindle) "Delete book" else "Delete") { app.sheet = Sheet.DeleteDocument(id) }
     }
 }
 
@@ -385,7 +387,7 @@ private fun DeleteForm(app: AppState, id: String, onClose: () -> Unit) {
             1 -> "The highlight you made in it goes too. "
             else -> "The $marks highlights you made in it go too. "
         }
-        Text("${too}This cannot be undone.")
+        Text("${too}This cannot be undone${if (doc.fromKindle) ", and the book will not come again from Kindle" else ""}.")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button({
                 if (!sure) {

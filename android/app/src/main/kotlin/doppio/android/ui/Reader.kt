@@ -80,6 +80,7 @@ import doppio.android.store.currentId
 import doppio.android.sync.Body
 import doppio.android.sync.Phase
 import doppio.android.text.ago
+import doppio.android.text.fromKindle
 import doppio.android.text.name
 import doppio.android.text.noticeFor
 import doppio.android.text.plural
@@ -114,6 +115,7 @@ fun ReaderScreen(app: AppState, place: Read, beside: Boolean) {
         if (now != place.id) app.navigator.renamed(place, now)
     }
     when {
+        doc != null && doc.fromKindle -> Book(app, place, doc, beside)
         doc != null -> Article(app, place, doc, beside)
         place.id in app.deleted -> Box(Modifier.fillMaxSize())
         found == Found.Nowhere -> Column(Modifier.fillMaxSize()) {
@@ -321,11 +323,11 @@ private fun rememberNeighbours(app: AppState, place: Read): Neighbours? {
 }
 
 @Composable
-private fun TopBar(app: AppState, place: Read, doc: Document?, beside: Boolean, past: Boolean, inset: Boolean = true) {
+fun TopBar(app: AppState, place: Read, doc: Document?, beside: Boolean, past: Boolean, inset: Boolean = true) {
     val palette = LocalPalette.current
     val above = if (inset) WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding() else 0.dp
     Row(Modifier.fillMaxWidth().background(palette.ground).padding(top = above).height(BAR).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        GlyphButton(if (beside) Glyph.CLOSE else Glyph.BACK, if (beside) "Close the article" else "Back to the list", { app.navigator.leave(place) })
+        GlyphButton(if (beside) Glyph.CLOSE else Glyph.BACK, if (beside) "Close the ${if (doc?.fromKindle == true) "book" else "article"}" else "Back to the list", { app.navigator.leave(place) })
         if (doc == null) return@Row
         if (app.layout.twoPanes && !app.layout.book) {
             GlyphButton(Glyph.LIST, if (beside) "Hide the list" else "Show the list", { app.prefs.change { it.copy(beside = !it.beside) } })

@@ -16,6 +16,7 @@ import doppio.android.api.PatchHighlight
 import doppio.android.api.PatchSubscription
 import doppio.android.api.Reply
 import doppio.android.api.Req
+import doppio.android.api.ReturnBook
 import doppio.android.api.SaveDocument
 import doppio.android.api.Subscribe
 import doppio.android.api.Subscription
@@ -59,6 +60,16 @@ sealed interface Op {
         override fun effect(rows: Rows) {
             if (id !in rows.documents) rows.documents[id] = blankDocument(id, body)
         }
+        override fun rewrite(from: String, to: String) = this
+    }
+
+    @Serializable
+    @SerialName("returnBook")
+    data class PutBook(val id: String, val body: ReturnBook) : Op {
+        override val label get() = "book"
+        override val touches get() = listOf(doc(id))
+        override suspend fun send(api: Api) = api.document(Req("PUT", "/books/$id", json(body)))
+        override fun effect(rows: Rows) = Unit
         override fun rewrite(from: String, to: String) = this
     }
 

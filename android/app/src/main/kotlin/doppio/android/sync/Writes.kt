@@ -3,8 +3,10 @@ package doppio.android.sync
 import androidx.room3.withWriteTransaction
 import doppio.android.api.Change
 import doppio.android.api.CreateHighlight
+import doppio.android.api.Document
 import doppio.android.api.Highlight
 import doppio.android.api.PatchHighlight
+import doppio.android.api.ReturnBook
 import doppio.android.api.WireJson
 import doppio.android.store.IfDeleted
 import doppio.android.store.Library
@@ -13,6 +15,7 @@ import doppio.android.store.Outbox
 import doppio.android.store.OutboxEntry
 import doppio.android.store.currentId
 import doppio.android.store.replace
+import doppio.android.text.fromKindle
 import doppio.android.text.mergeNote
 import doppio.android.text.uuidv7
 import kotlinx.serialization.Serializable
@@ -82,6 +85,30 @@ class Writes(private val db: Library) {
     suspend fun applyServer(changes: List<Change>, cursor: Long? = null) = db.withWriteTransaction {
         takeRows(changes)
         if (cursor != null) db.meta().put(Meta(Library.CURSOR, cursor.toString()))
+    }
+
+    /**
+     * The server came back from an older backup, and Kindle was read again before this device was heard.
+     * Such a row has the same id as the one here, without what the person did to it. Offer ours: the
+     * server takes only what nobody touched there. Returns whether there was anything to offer.
+     */
+    suspend fun keepOwn(changes: List<Change>, now: Long): Boolean = db.withWriteTransaction {
+        val created = createdBy(db.outbox().all())
+        val offers = changes.mapNotNull { change ->
+            when (change) {
+                is Change.Doc -> change.document.takeIf { it.fromKindle && it.tags.isEmpty() }
+                    ?.let { db.documents().get(it.id) }?.takeIf { it.tags.isNotEmpty() }
+                    ?.let { OutboxEntry(op = returnOf(it), queuedAt = now) }
+                is Change.Mark -> change.highlight.takeIf { it.source == "kindle" && it.id !in created }?.let { theirs ->
+                    db.highlights().get(theirs.id)
+                        ?.takeIf { it.note != theirs.note || it.color != theirs.color || it.tags != theirs.tags }
+                        ?.let { OutboxEntry(op = createOf(it), queuedAt = now, ifDeleted = IfDeleted.STAYS) }
+                }
+                else -> null
+            }
+        }
+        for (offer in offers) db.outbox().put(offer)
+        offers.isNotEmpty()
     }
 
     /**
@@ -210,9 +237,8 @@ class Writes(private val db: Library) {
      */
     private suspend fun createAgain(h: Highlight, waiting: List<OutboxEntry>, now: Long) {
         for (entry in waiting) if ((entry.op as? Op.PatchMark)?.id == h.id) db.outbox().delete(entry.seq)
-        val body = CreateHighlight(h.documentId, h.quote, h.highlightedAt, h.anchor, h.color, h.note, h.tags)
         val ifDeleted = if (typedOn(h, waiting)) IfDeleted.RETURNS else IfDeleted.STAYS
-        db.outbox().put(OutboxEntry(op = Op.PutMark(h.id, body), queuedAt = now, ifDeleted = ifDeleted))
+        db.outbox().put(OutboxEntry(op = createOf(h), queuedAt = now, ifDeleted = ifDeleted))
     }
 
     private suspend fun load(keys: List<Key>): Rows {
@@ -251,6 +277,10 @@ class Writes(private val db: Library) {
 private const val CHUNK = 900
 
 private fun <T> changed(before: Map<String, T>, after: Map<String, T>) = after.filter { (id, row) -> before[id] != row }.values
+
+private fun createOf(h: Highlight) = Op.PutMark(h.id, CreateHighlight(h.documentId, h.quote, h.highlightedAt, h.anchor, h.color, h.note, h.tags))
+
+fun returnOf(book: Document) = Op.PutBook(book.id, ReturnBook(book.title, book.sortAt, book.author, book.tags))
 
 /** Does a note on this highlight wait to be sent? */
 private fun typedOn(h: Highlight, waiting: List<OutboxEntry>) =

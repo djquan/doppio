@@ -85,11 +85,13 @@ class TestServer : ExternalResource() {
     fun seed() = tell("seed")
     /** Give dan a PDF, a scan and a book with a note at its end. */
     fun giveFiles() = tell("files")
+    /** What dan highlighted in two books on a Kindle. */
+    fun giveBooks() = tell("books")
     /** Connect dan to a mailbox with a newsletter in it. */
     fun giveNewsletter() = tell("newsletter")
     /** As when a file cannot be read any more, and nothing of it was kept. */
     fun spoil(title: String) = tell("sql", "UPDATE users SET rev = rev + 1; UPDATE documents SET content_state = 'failed', rev = (SELECT rev FROM users WHERE id = user_id) WHERE title = '$title'")
-    fun forgetHighlights() = tell("sql", "DELETE FROM highlights")
+    fun forgetHighlights(which: String = "TRUE") = tell("sql", "DELETE FROM highlights WHERE $which")
     fun stop() = tell("stop")
     fun run() = tell("run")
     fun backUp() = tell("backup")

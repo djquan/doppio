@@ -65,9 +65,9 @@ import doppio.android.api.Location
 import doppio.android.session.ListSpec
 import doppio.android.text.DAILY
 import doppio.android.text.ago
+import doppio.android.text.origin
 import doppio.android.text.plural
 import doppio.android.text.reviewOf
-import doppio.android.text.site
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.delay
@@ -187,12 +187,14 @@ private fun Card(highlight: Highlight, document: Document?, onOpen: () -> Unit, 
             .padding(start = 20.dp),
         Arrangement.spacedBy(16.dp),
     ) {
-        Text(highlight.quote, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, fontFamily = Literata, fontSize = 22.sp, lineHeight = 33.sp)
-        if (highlight.note.isNotEmpty()) Text(highlight.note)
+        Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, Arrangement.spacedBy(16.dp)) {
+            if (highlight.quote.isNotEmpty()) Text(highlight.quote, fontFamily = Literata, fontSize = 22.sp, lineHeight = 33.sp)
+            if (highlight.note.isNotEmpty()) Text(highlight.note)
+        }
         Column {
-            Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Go to it in the article", onClick = onOpen).padding(vertical = 6.dp)) {
+            Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Go to it", onClick = onOpen).padding(vertical = 6.dp)) {
                 Text(document?.title ?: "Untitled", style = MaterialTheme.typography.titleMedium)
-                document?.site?.takeIf { it.isNotEmpty() }?.let { Quiet(it) }
+                document?.origin?.takeIf { it.isNotEmpty() }?.let { Quiet(it) }
                 Quiet("Highlighted ${ago(highlight.highlightedAt)}")
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

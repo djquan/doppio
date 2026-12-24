@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { book, paper, scan } from '../../web/e2e/support/files.ts';
+import { BOOKS, reported } from '../../web/e2e/support/books.ts';
 import { MAILBOX, type Doppio } from './doppio.ts';
 import type { Site } from './site.ts';
 
@@ -34,6 +35,12 @@ async function asDan(server: Doppio): Promise<Ask> {
 export async function giveFiles(server: Doppio): Promise<void> {
   const ask = await asDan(server);
   for (const { name, buffer } of [paper(), scan(), book()]) await ask('PUT', `/documents/${uuid()}/file?name=${name}&at=${Date.now()}`, buffer);
+}
+
+/** What dan highlighted in two books on a Kindle. */
+export async function giveBooks(server: Doppio, site: Site): Promise<void> {
+  const ask = await asDan(server);
+  for (const [i, book] of BOOKS.entries()) await ask('PUT', `/kindle/books/${book.asin}`, reported(book, `${site.url}/drawn/640x960-${i * 160 + 30}.png`));
 }
 
 const LETTER = ['From: Kettle <news@kettle.example>', `To: ${MAILBOX.username}`, 'Subject: Water first', 'Message-ID: <1@kettle.example>', 'Content-Type: text/html; charset=utf-8', '', '<p>Most of a cup is water.</p>'].join('\r\n');

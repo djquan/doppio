@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -42,9 +43,12 @@ import doppio.android.api.Location
 import doppio.android.session.ListSpec
 import doppio.android.store.Library
 import doppio.android.text.age
+import doppio.android.text.byPlace
+import doppio.android.text.fromKindle
+import doppio.android.text.location
+import doppio.android.text.origin
 import doppio.android.text.plural
 import doppio.android.text.reviewOf
-import doppio.android.text.site
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
@@ -65,7 +69,7 @@ private fun collect(all: List<Highlight>, documents: Map<String, Document>, tag:
     val shown = if (tag == null) all else all.filter { tag in it.tags }
     // The newest highlight comes first, so its article does too.
     val groups = shown.groupBy { it.documentId }.map { (id, marks) ->
-        Group(documents[id], id, marks.sortedBy { it.anchor?.start?.toLong() ?: it.position ?: it.highlightedAt })
+        Group(documents[id], id, marks.sortedWith(byPlace))
     }
     return Collected(all, shown.size, all.flatMap { it.tags }.distinct().sorted(), groups)
 }
@@ -97,7 +101,7 @@ fun HighlightsScreen(app: AppState, place: Highlights) {
         when {
             here.count > 0 -> LazyColumn(Modifier.fillMaxSize()) {
                 for (group in here.groups) {
-                    item(group.id) { GroupHead(group) { app.navigator.read(group.id) } }
+                    item(group.id) { GroupHead(app, group) { app.navigator.read(group.id) } }
                     items(group.highlights, key = { it.id }) { HighlightCard(app, it, onTag = show) }
                 }
                 item { BottomRoom() }
@@ -113,11 +117,19 @@ fun HighlightsScreen(app: AppState, place: Highlights) {
 }
 
 @Composable
-private fun GroupHead(group: Group, onOpen: () -> Unit) = Column(
-    Modifier.fillMaxWidth().clickable(onClickLabel = "Open the article", onClick = onOpen).padding(start = 18.dp, end = 18.dp, top = 22.dp, bottom = 6.dp),
-) {
-    Text(group.document?.title ?: "Untitled", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-    group.document?.site?.takeIf { it.isNotEmpty() }?.let { Quiet(it) }
+private fun GroupHead(app: AppState, group: Group, onOpen: () -> Unit) {
+    val book = group.document?.takeIf { it.fromKindle }
+    Row(
+        Modifier.fillMaxWidth().clickable(onClickLabel = if (book == null) "Open the article" else "Open the book", onClick = onOpen)
+            .padding(start = 18.dp, end = 18.dp, top = 22.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (book != null) Thumbnail(book, app.pictures, Modifier.padding(end = 14.dp).size(44.dp, 66.dp))
+        Column {
+            Text(group.document?.title ?: "Untitled", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+            group.document?.origin?.takeIf { it.isNotEmpty() }?.let { Quiet(it) }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -129,16 +141,16 @@ private fun HighlightCard(app: AppState, highlight: Highlight, onTag: (String) -
     Column(
         Modifier
             .fillMaxWidth()
-            .clickable(onClickLabel = "Go to it in the article") { app.readHighlight(highlight.documentId, highlight.id) }
+            .clickable(onClickLabel = "Go to it") { app.readHighlight(highlight.documentId, highlight.id) }
             .background(palette.ground)
             .drawBehind { drawRect(palette.solidMarks.getValue(highlight.color), Offset(18.dp.toPx(), 8.dp.toPx()), Size(3.dp.toPx(), size.height - 16.dp.toPx())) }
             .padding(start = 32.dp, end = 6.dp, top = 8.dp),
     ) {
-        Text(highlight.quote, Modifier.padding(end = 12.dp), fontFamily = Literata)
+        if (highlight.quote.isNotEmpty()) Text(highlight.quote, Modifier.padding(end = 12.dp), fontFamily = Literata)
         if (highlight.note.isNotEmpty()) Text(highlight.note, Modifier.padding(top = 6.dp, end = 12.dp), style = MaterialTheme.typography.bodyMedium)
         Row(verticalAlignment = Alignment.CenterVertically) {
             FlowRow(Modifier.weight(1f), Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                Quiet(age(highlight.highlightedAt))
+                Quiet(highlight.location.ifEmpty { age(highlight.highlightedAt) })
                 for (tag in highlight.tags) SuggestionChip({ onTag(tag) }, { Text(tag) })
             }
             GlyphButton(Glyph.NOTE, "Edit highlight", { app.sheet = Sheet.EditHighlight(highlight.id) }, size = 20.dp)

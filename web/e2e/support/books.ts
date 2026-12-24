@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Browser } from '@playwright/test';
-import type { KindleHighlight } from '../../src/api/types.ts';
+import type { KindleHighlight, SyncKindleBookRequest } from '../../src/api/types.ts';
 import { authed, type Account } from './api.ts';
 
 interface Shelved {
@@ -61,15 +61,16 @@ export async function startCovers(browser: Browser) {
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, stop: () => new Promise<void>((ok) => (server.closeAllConnections(), server.close(() => ok()))) };
 }
 
+/** What the extension sends for a book. */
+export const reported = ({ title, author, at, highlights }: Shelved, cover_url: string): SyncKindleBookRequest => ({
+  title,
+  author,
+  cover_url,
+  marker: null,
+  at,
+  highlights: highlights.map((h) => ({ external_id: `${h.offset}:x`, offset: 0, quote: '', truncated: false, note: '', color: null, position: null, ...h })),
+});
+
 export async function addBooks(server: string, who: Account, covers: string) {
-  for (const { asin, title, author, at, highlights } of BOOKS) {
-    await authed(server, who).put(`/kindle/books/${asin}`, {
-      title,
-      author,
-      cover_url: `${covers}/${asin}.png`,
-      marker: null,
-      at,
-      highlights: highlights.map((h) => ({ external_id: `${h.offset}:x`, quote: '', truncated: false, note: '', color: null, position: null, ...h })),
-    });
-  }
+  for (const book of BOOKS) await authed(server, who).put(`/kindle/books/${book.asin}`, reported(book, `${covers}/${book.asin}.png`));
 }

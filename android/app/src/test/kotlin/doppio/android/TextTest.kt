@@ -1,5 +1,9 @@
 package doppio.android
 
+import doppio.android.api.Anchor
+import doppio.android.api.ContentState
+import doppio.android.api.DocumentKind
+import doppio.android.api.DocumentSource
 import doppio.android.api.SearchHit
 import doppio.android.api.SubscriptionKind
 import doppio.android.text.Limit
@@ -8,14 +12,19 @@ import doppio.android.text.SharedPage
 import doppio.android.text.address
 import doppio.android.text.age
 import doppio.android.text.ago
+import doppio.android.text.asText
 import doppio.android.text.badTags
 import doppio.android.text.byFolder
+import doppio.android.text.byPlace
 import doppio.android.text.clip
 import doppio.android.text.countChars
 import doppio.android.text.foldersOf
+import doppio.android.text.fromKindle
 import doppio.android.text.hostOf
+import doppio.android.text.location
 import doppio.android.text.mergeNote
 import doppio.android.text.name
+import doppio.android.text.origin
 import doppio.android.text.pageAddress
 import doppio.android.text.pageKey
 import doppio.android.text.plural
@@ -172,6 +181,31 @@ class TextTest {
         assertEquals(SharedPage("https://a.test/4", null), sharedPage("https://a.test/4", "https://a.test/4"))
         assertEquals("", sharedPage(null, "just a thought")?.url)
         assertNull(sharedPage(null, null))
+    }
+
+    @Test fun `highlights of a Kindle book go by their location, and at the same one by their id`() {
+        fun at(id: String, position: Long) = highlight(id, "b", highlightedAt = 9).copy(source = "kindle", position = position)
+        assertEquals(listOf("x", "a", "b"), listOf(at("b", 28), at("x", 3), at("a", 28)).sortedWith(byPlace).map { it.id })
+        val anchored = highlight("z", "a").copy(anchor = Anchor(1, 0, 4, "", ""))
+        assertEquals(listOf("z", "m"), listOf(highlight("m", "a", highlightedAt = 5), anchored).sortedWith(byPlace).map { it.id })
+        assertEquals("Location 3,034", at("a", 3034).location)
+        assertEquals("", highlight("a", "d").location)
+    }
+
+    @Test fun `a note without a quote is copied alone`() {
+        assertEquals("only this", highlight("a", "b", quote = "", note = "only this").asText)
+        assertEquals("q", highlight("a", "b").asText)
+        assertEquals("q\n\nn", highlight("a", "b", note = "n").asText)
+    }
+
+    @Test fun `a Kindle book is by its author, and an article from its site`() {
+        val book = document(kind = DocumentKind.BOOK, contentState = ContentState.NONE).copy(source = DocumentSource.KINDLE, url = null, author = "Tomas Reyn")
+        assertEquals("Tomas Reyn", book.origin)
+        assertTrue(book.fromKindle)
+        val epub = book.copy(source = DocumentSource.FILE, siteName = null)
+        assertEquals("", epub.origin)
+        assertTrue("a book that was sent as a file has a text", !epub.fromKindle)
+        assertEquals("a.test", document().copy(author = "Someone").origin)
     }
 
     @Test fun `ids sort by the time they were made`() {

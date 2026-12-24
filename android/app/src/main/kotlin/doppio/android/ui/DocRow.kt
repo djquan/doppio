@@ -143,7 +143,7 @@ fun DocRow(
                     }
                 }
             }
-            Thumbnail(doc, pictures)
+            Thumbnail(doc, pictures, Modifier.padding(start = 10.dp, end = 12.dp, bottom = 11.dp).size(68.dp).alpha(if (doc.seen) 0.72f else 1f))
         }
         HorizontalDivider(Modifier.align(Alignment.BottomCenter), color = palette.rule)
     }
@@ -159,19 +159,15 @@ private fun Meta(doc: Document, origin: String, modifier: Modifier) =
         Text(age(doc.sortAt), color = steel, maxLines = 1, style = style)
     }
 
+/** The picture of an article or the cover of a book, unless there is none. */
 @Composable
-private fun Thumbnail(doc: Document, pictures: ImageLoader) {
+fun Thumbnail(doc: Document, pictures: ImageLoader, modifier: Modifier) {
     val path = doc.imageUrl?.takeIf { it.startsWith(IMAGES) } ?: return
     var missing by remember(path) { mutableStateOf(false) }
     if (missing) return
     AsyncImage(
         Picture(path), null, pictures,
-        Modifier
-            .padding(start = 10.dp, end = 12.dp, bottom = 11.dp)
-            .size(68.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(LocalPalette.current.surface)
-            .alpha(if (doc.seen) 0.72f else 1f),
+        modifier.clip(RoundedCornerShape(6.dp)).background(LocalPalette.current.surface),
         contentScale = ContentScale.Crop,
         onError = { missing = true },
     )

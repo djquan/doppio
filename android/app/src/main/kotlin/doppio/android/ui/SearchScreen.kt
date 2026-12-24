@@ -43,8 +43,8 @@ import doppio.android.api.SearchResults
 import doppio.android.session.Session
 import doppio.android.sync.Phase
 import doppio.android.text.age
+import doppio.android.text.origin
 import doppio.android.text.scanLocal
-import doppio.android.text.site
 import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -146,7 +146,7 @@ private fun Hit(app: AppState, hit: SearchHit) {
             Modifier.padding(vertical = 3.dp), palette.steel, fontFamily = if (mark == null) null else Literata, style = MaterialTheme.typography.bodyMedium,
         )
         Text(
-            if (hit is SearchHit.Doc) "${hit.document.site}  ${age(hit.document.sortAt)}".trim() else "Highlight",
+            if (hit is SearchHit.Doc) "${hit.document.origin}  ${age(hit.document.sortAt)}".trim() else "Highlight",
             color = palette.steel, style = MaterialTheme.typography.bodySmall,
         )
     }

@@ -36,11 +36,12 @@ import doppio.android.api.Ink
 import doppio.android.session.Draft
 import doppio.android.session.Session
 import doppio.android.text.Limit
+import doppio.android.text.asText
 import doppio.android.text.tooLong
 import kotlinx.coroutines.launch
 
 /** What copying a highlight puts on the clipboard. */
-fun Highlight.toCopy(): ClipData = ClipData.newPlainText("Highlight", if (note.isEmpty()) quote else "$quote\n\n$note")
+fun Highlight.toCopy(): ClipData = ClipData.newPlainText("Highlight", asText)
 
 @Composable
 fun HighlightEditor(app: AppState, sheet: Sheet.EditHighlight, onClose: () -> Unit) {
@@ -105,7 +106,7 @@ private fun Editor(session: Session, app: AppState, highlight: Highlight, focusN
 
     SheetColumn {
         Column(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(12.dp)) {
-            Text(highlight.quote, fontFamily = Literata, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            if (highlight.quote.isNotEmpty()) Text(highlight.quote, fontFamily = Literata, maxLines = 4, overflow = TextOverflow.Ellipsis)
             Row(Modifier.selectableGroup(), Arrangement.spacedBy(8.dp)) {
                 for (ink in Ink.entries) Swatch(ink, highlight.color == ink, ink.name.lowercase()) {
                     app.prefs.change { it.copy(ink = ink) }

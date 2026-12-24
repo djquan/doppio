@@ -15,6 +15,7 @@ import doppio.android.api.Subscribe
 import doppio.android.api.SubscriptionKind
 import doppio.android.session.Prefs
 import doppio.android.session.Session
+import doppio.android.store.SeenCount
 import doppio.android.store.currentId
 import doppio.android.sync.Body
 import doppio.android.sync.Mutations
@@ -22,6 +23,8 @@ import doppio.android.sync.Op
 import doppio.android.sync.Phase
 import doppio.android.sync.Refused
 import doppio.android.text.address
+import doppio.android.text.byPlace
+import doppio.android.text.location
 import doppio.android.text.uuidv7
 import java.io.File
 import kotlin.random.Random
@@ -337,6 +340,83 @@ class SyncTest {
         repeat(3) { app.sync() }
         assertEquals(setOf("one", "two"), me.library().second.values.map { it.note }.toSet())
         assertEquals(emptyList<String>(), messages())
+        assertSynced()
+    }
+
+    private suspend fun gears() = app.library().let { (documents, highlights) ->
+        val book = documents.values.single { it.title == "Small Gears" }
+        book to highlights.values.filter { it.documentId == book.id }.sortedWith(byPlace)
+    }
+
+    @Test fun keepsBooksFromKindleOutOfTheLists() = test {
+        server.giveBooks()
+        val article = me.save("/long", Location.ARCHIVE).id
+        app.sync()
+        assertSynced()
+        assertEquals(3, app.library().first.size)
+        assertEquals(listOf(article), app.db.documents().at(Location.ARCHIVE).first().map { it.id })
+        assertEquals(emptyList<SeenCount>(), app.db.documents().unseen().first().filter { it.location != Location.ARCHIVE })
+    }
+
+    @Test fun givesARestoredServerABookFromKindleItLost() = test {
+        app.sync()
+        server.backUp()
+        server.giveBooks()
+        app.sync()
+        val (book, marks) = gears()
+        app.mutations.setDocumentTags(book.id, listOf("machines"))
+        app.mutations.editNote(marks[0].id, "", "a rule for scripts too")
+        app.sync()
+        server.restore()
+        assertEquals(emptySet<String>(), me.library().first.keys)
+        repeat(4) { app.sync() }
+        val (documents, highlights) = me.library()
+        assertEquals(setOf("Small Gears", "The Harbor Clock: A History of Keeping Time by Water, Wind and Bell"), documents.values.map { it.title }.toSet())
+        assertEquals(listOf("machines") to "Tomas Reyn", documents.getValue(book.id).run { tags to author })
+        assertEquals(7, highlights.size)
+        assertEquals("a rule for scripts too", highlights.getValue(marks[0].id).note)
+        assertEquals(emptyList<String>(), messages())
+        assertSynced()
+
+        server.giveBooks()
+        assertEquals("Kindle finds its own again", highlights.keys to documents.keys, me.library().let { it.second.keys to it.first.keys })
+        app.sync()
+        assertEquals(marks.map { it.location }, gears().second.map { it.location })
+        assertSynced()
+    }
+
+    @Test fun keepsWhatWasDoneToABookWhenKindleIsReadFirstAfterARestore() = test {
+        app.sync()
+        server.backUp()
+        server.giveBooks()
+        app.sync()
+        val (book, marks) = gears()
+        app.mutations.setDocumentTags(book.id, listOf("machines"))
+        app.mutations.editNote(marks[0].id, "", "a rule for scripts too")
+        app.mutations.editHighlight(marks[1].id, color = Ink.PINK, tags = listOf("oil"))
+        app.sync()
+        server.restore()
+        server.giveBooks()
+        assertEquals(emptyList<String>(), me.library().first.getValue(book.id).tags)
+        repeat(3) { app.sync() }
+        val (documents, highlights) = me.library()
+        assertEquals(listOf("machines"), documents.getValue(book.id).tags)
+        assertEquals("a rule for scripts too", highlights.getValue(marks[0].id).note)
+        assertEquals(Ink.PINK to listOf("oil"), highlights.getValue(marks[1].id).run { color to tags })
+        assertEquals(7, highlights.size)
+        assertEquals(emptyList<String>(), messages())
+        assertSynced()
+    }
+
+    @Test fun aBookThatWasDeletedStaysDeletedWhenKindleIsReadAgain() = test {
+        server.giveBooks()
+        app.sync()
+        val (book) = gears()
+        app.mutations.deleteDocument(book.id)
+        app.sync()
+        server.giveBooks()
+        app.sync()
+        assertEquals(listOf("Ingrid Vale"), app.library().first.values.map { it.author })
         assertSynced()
     }
 

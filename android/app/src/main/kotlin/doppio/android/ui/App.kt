@@ -67,6 +67,7 @@ import doppio.android.session.StoredJson
 import doppio.android.session.neighbours
 import doppio.android.sync.Phase
 import doppio.android.text.SharedPage
+import doppio.android.text.fromKindle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -103,6 +104,8 @@ class AppState(
     var again by mutableStateOf<String?>(null)
     /** The page of the open article. */
     var page: Page? = null
+    /** The book from Kindle that is open, which has no page. */
+    var book: BookKeys? = null
     /** The article that is open, as it is now. */
     var article: Document? = null
     /** What the list on screen offers to the keyboard. */
@@ -123,7 +126,7 @@ class AppState(
 
     val beside get() = layout.besides(prefs.reading.value.beside)
 
-    fun buttonFocused() = focused && page?.hasFocus() != true
+    fun buttonFocused() = focused && page?.hasFocus() != true && book?.focused != true
     /** TalkBack is on, so nothing on screen may hide by itself. */
     fun speaks() = activity.getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled
     fun showShortcuts() = activity.requestShowKeyboardShortcuts()
@@ -159,7 +162,7 @@ class AppState(
     }
 
     fun move(document: Document, to: Location) {
-        if (document.location != to) takeOut(document) { session.triage.move(document, to) }
+        if (document.location != to && !document.fromKindle) takeOut(document) { session.triage.move(document, to) }
     }
 
     fun delete(document: Document) {
@@ -169,6 +172,7 @@ class AppState(
     }
 
     fun toggleSeen(document: Document) {
+        if (document.fromKindle) return
         session.scope.launch { session.triage.mark(listOf(document), !document.seen, shownList()) }
     }
 

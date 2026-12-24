@@ -20,6 +20,7 @@ import doppio.android.store.Meta
 import doppio.android.store.OutboxEntry
 import doppio.android.text.Limit
 import doppio.android.text.clip
+import doppio.android.text.fromKindle
 import doppio.android.text.uuidv7
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
@@ -326,23 +327,27 @@ class Engine(
             else -> return null
         }
         if (db.outbox().all().none { (it.op as? Op.PutMark)?.body?.documentId == id }) return null
-        return db.documents().get(id)?.takeIf { it.url != null }
+        return db.documents().get(id)?.takeIf { it.url != null || it.fromKindle }
     }
 
     /**
      * The server does not know an article that is about to be highlighted. That happens after an older
-     * backup was restored. Save the article again by its address. Returns why that failed, or null.
+     * backup was restored. Save the article again by its address, or give a book back. Returns why that
+     * failed, or null.
      */
     private suspend fun saveAgain(article: Document): Failure? {
-        val body = SaveDocument(
-            url = article.url!!,
-            // Its own time, so that the changes still queued are later than it.
-            at = article.sortAt,
-            title = clip(article.title, Limit.SAVE_TITLE),
-            location = article.location.takeIf { it != Location.FEED },
-            tags = article.tags,
+        // Its own time, so that the changes still queued are later than it.
+        val save = if (article.url == null) returnOf(article) else Op.SaveDoc(
+            article.id,
+            SaveDocument(
+                url = article.url,
+                at = article.sortAt,
+                title = clip(article.title, Limit.SAVE_TITLE),
+                location = article.location.takeIf { it != Location.FEED },
+                tags = article.tags,
+            ),
         )
-        val (key, row) = when (val answer = Op.SaveDoc(article.id, body).send(api)) {
+        val (key, row) = when (val answer = save.send(api)) {
             is Reply.Failed -> return answer.failure
             is Reply.Ok -> answer.data
         }
@@ -408,6 +413,7 @@ class Engine(
     private suspend fun pull(): Outcome {
         var cursor = db.meta().get(Library.CURSOR)?.toLong() ?: 0
         val onServer = if (cursor == 0L) mutableSetOf<Key>() else null
+        val restored = onServer != null && db.meta().get(Library.RESTORED) != null
         while (true) {
             val page = when (val reply = api.sync(cursor, PAGE)) {
                 is Reply.Failed -> return failedPull(reply.failure)
@@ -415,6 +421,7 @@ class Engine(
             }
             val changes = page.changes.mapNotNull(::readChange)
             onServer?.addAll(page.changes.mapNotNull(::keyIn))
+            if (restored && writes.keepOwn(changes, System.currentTimeMillis())) cycleAgain()
             // The cursor is only ever stored along with the rows it stands for.
             writes.applyServer(changes, cursor = if (onServer == null) page.cursor else null)
             noteUnfetched(changes)
@@ -422,6 +429,7 @@ class Engine(
             if (!page.hasMore) break
         }
         if (onServer != null && writes.sweepMissing(onServer, cursor, System.currentTimeMillis())) cycleAgain()
+        if (restored) db.meta().delete(Library.RESTORED)
         return Outcome.DONE
     }
 
@@ -429,6 +437,7 @@ class Engine(
 
     private suspend fun failedPull(failure: Failure): Outcome = when {
         (failure as? Failure.Refused)?.code == "cursor_gone" -> {
+            db.meta().put(Meta(Library.RESTORED, "true"))
             db.meta().put(Meta(Library.CURSOR, "0"))
             pull()
         }

@@ -69,7 +69,8 @@ class Converters {
 
 @Dao
 interface Documents {
-    @Query("SELECT * FROM documents WHERE location = :location ORDER BY sortAt DESC, id DESC")
+    /** A book from Kindle has nothing to read, so it is in none of the lists. */
+    @Query("SELECT * FROM documents WHERE location = :location AND source != 'KINDLE' ORDER BY sortAt DESC, id DESC")
     fun at(location: Location): Flow<List<Document>>
 
     @Query("SELECT * FROM documents WHERE id = :id")
@@ -249,6 +250,8 @@ abstract class Library : RoomDatabase() {
         const val CURSOR = "cursor"
         /** Rows whose request was dropped or may have lost, to be read again. */
         const val REFETCH = "refetch"
+        /** Set while the library is read again from a server that came back from an older backup. */
+        const val RESTORED = "restored"
         /** Starts the names of rows that hold what the person has yet to hear. */
         const val NOTICE = "notice:"
 

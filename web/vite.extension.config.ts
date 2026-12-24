@@ -46,7 +46,7 @@ export default defineConfig({
     emptyOutDir: true,
     modulePreload: false,
     rollupOptions: {
-      input: { popup: resolve(root, 'popup.html'), options: resolve(root, 'options.html'), background: resolve(root, 'background.ts') },
+      input: { popup: resolve(root, 'popup.html'), options: resolve(root, 'options.html'), background: resolve(root, 'background.ts'), 'kindle-reader': resolve(root, 'kindle/reader.html'), 'kindle-visit': resolve(root, 'kindle/visit.ts') },
       output: { entryFileNames: '[name].js' },
     },
   },

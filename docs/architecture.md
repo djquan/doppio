@@ -40,12 +40,12 @@ flowchart LR
 | `crates/doppio-ingest` | Feed parsing, feed discovery, article extraction, reading and drawing PDFs, reading EPUBs, reading mails, sanitizing, the canonical text, anchoring, OPML. Pure functions | Any IO |
 | `crates/doppio-server` | The `doppio` binary: HTTP API, the tools for assistants, auth, store, fetching, polling, OPML import, the image proxy, serving the built web app | Parsing rules |
 | `web` | The web app: local replica, outbox, sync engine, UI | Any rule the server does not also enforce |
-| `web/extension` | The Chrome extension: takes the open page and saves it with an API token, and lets a person highlight on it. Built into a zip that the server serves with the web app, next to a file that says its version | Extraction. It sends the page and the server reads it. It has no offline copy and no outbox |
+| `web/extension` | The Chrome extension: takes the open page and saves it with an API token, and lets a person highlight on it. Built into a zip that the server serves with the web app, next to a file that says its version | Extraction. It sends the page and the server reads it. Kindle's notebook is the one page that it reads itself. It has no offline copy and no outbox |
 | `android` | The Android app: the same replica, outbox and sync rules, with native screens. It draws articles with `web/src/reader/anchor.ts` | Any rule the server does not also enforce, or an anchor calculation of its own |
 
 The web app has no private endpoints. Anything it can do, an extension or app can do with an API token.
 
-The extension reads a page only when its button is pressed (`activeTab`), and holds a lasting permission for the origin of its own Doppio and no other. Before it sends the page it removes scripts, form fields and what else commonly holds a site's secrets. That is care and no guarantee: what the page shows goes to Doppio, and the server's sanitizer decides what is stored.
+The extension reads a page only when its button is pressed (`activeTab`), and holds a lasting permission for the origin of its own Doppio and no other, except for [Kindle](#kindle) when a person connects it. Before it sends the page it removes scripts, form fields and what else commonly holds a site's secrets. That is care and no guarantee: what the page shows goes to Doppio, and the server's sanitizer decides what is stored.
 
 Highlighting on a page works in two halves:
 
@@ -128,7 +128,46 @@ Each user has a counter, `users.rev`. A write to a synced row increments it and 
 - The web app syncs when it opens, regains focus or changes something, and once a minute. While a page it knows of is `pending`, it also looks again after 1, 2, 4, 8, 16 and 32 seconds.
 - A highlight for a document that was deleted meanwhile brings the document back, because it may have been made offline. If the person has the page again under another id, the highlight joins that one. If the body is gone, the page is fetched again and the highlight is placed in it.
 - Deleting an article takes its highlights with it and cannot be undone, because a deleted id is never taken again. So the apps ask first and say how many highlights go. Afterwards the key for undo has nothing older to take back, or it would seem to bring the article back and change another one instead. Search asks the server, which may not know of the deletion yet, so the apps leave out what was deleted on this device.
-- A cursor this library never handed out gets a 410, and the client bootstraps again. Its outbox survives. That happens after an older backup is restored. To tell such a cursor from its own, the server moves every counter ahead by a random step when it starts, and records the gap in `revision_gaps`. A cursor inside a gap, or ahead of the counter, came from the lost state. The client sends its outbox first. If a highlight in it is for an article the server no longer knows, the client saves the article again by its url and then sends the highlight. After the fresh download, every highlight the server did not send is queued as a create in the same way, not deleted. If the server refuses one because a person had deleted it, the client accepts that and says nothing. For a highlight the server did send, the server's note, color and tags count.
+- A cursor this library never handed out gets a 410, and the client bootstraps again. Its outbox survives. That happens after an older backup is restored. To tell such a cursor from its own, the server moves every counter ahead by a random step when it starts, and records the gap in `revision_gaps`. A cursor inside a gap, or ahead of the counter, came from the lost state. The client sends its outbox first. If a highlight in it is for an article the server no longer knows, the client saves the article again by its url and then sends the highlight. After the fresh download, every highlight the server did not send is queued as a create in the same way, not deleted. If the server refuses one because a person had deleted it, the client accepts that and says nothing. For a highlight the server did send, the server's note, color and tags count, except on one from Kindle (see below).
+
+## Kindle
+
+The server never talks to Amazon. A client that can read the person's Kindle notebook sends each book to `PUT /kindle/books/{asin}`, and the server merges it. A book is a document of kind `book` and source `kindle`, without a url or a body, in `archive`. Its content row holds only its title and author, so search finds it.
+
+- **The same highlight always gets the same id.** It is a UUIDv7 made from a hash of the person, the book and Kindle's own name for the highlight, with its place in the book where the time goes. So ids sort in reading order, a repeated read adds nothing, and a highlight that a device gave back after an older backup was restored is recognized.
+- **Kindle never takes anything away.** Whatever a request leaves out stays as it is. A highlight that is missing from Kindle is kept, because a page that loaded badly looks the same as one where it was deleted. An empty note changes nothing, and a quote that the publisher's limit cut short does not replace a longer one.
+- **What a person did here wins.** Each highlight keeps the note that Kindle last had (`kindle_note`). A color follows Kindle until someone here picks one, even the same one: the clock of a color from Kindle is 0. A note that changed on both sides keeps both texts, by the same rule as a note that was edited on two devices. Tags are never touched. A highlight that was deleted here stays deleted, and so does a book, with whatever is highlighted in it later.
+- A row in Kindle that is only a note is stored with an empty quote. Kindle's orange becomes green, which Kindle does not have, so its four colors stay apart.
+- Kindle gives one date for each book and none for a highlight. New highlights get that date.
+- `kindle_books` holds the marker and time of the last complete read of each book. The server only gives them back, so a restored backup makes a client read again what was lost.
+- **After an older backup was restored**, a device gives back the books it still has with `PUT /books/{id}`, as it saves lost articles again, and then its highlights with their notes, tags and colors. The next read of the notebook knows the book by its id. If the notebook is read first, the rows are there already, with the same ids and without what the person did. The device then offers its own, and the server takes a note, color or tags as long as nobody touched it since Kindle made the row. If someone did write another note there first, both texts are kept. Two things are not told apart: a color from Kindle that a device gives back counts as picked by the person, and a note that changed in Kindle since the backup gives way to the one that the device has.
+
+The extension is that client (`web/extension/kindle`):
+
+```mermaid
+sequenceDiagram
+    participant W as Worker (control.ts)
+    participant R as Hidden page (sync.ts)
+    participant D as Doppio
+    participant A as read.amazon.com
+    W->>R: opens it, once a day or on request
+    R->>W: ready
+    W->>R: what to read
+    R->>D: GET /kindle/books
+    R->>A: the list of books
+    loop each book that changed
+        R->>A: its pages, 2 s apart
+        R->>D: PUT /kindle/books/{asin}
+    end
+    R->>W: how it went
+```
+
+- `notebook.ts` alone knows Amazon's page. Whatever is not as expected throws `PageChanged`, so a changed page is never taken for a book without highlights. A book that cannot be read is named and tried again. Three new ones in a row end the sync, and so does one in which nothing could be read and something failed for the first time. An empty list ends it too when the server has Kindle books, and so does a list with none of them, because someone else may be signed in to Amazon.
+- A book is sent only after all of its pages were read, and its marker goes with the last part. The marker (`marker.ts`) is the day of the last note. While that day is less than two days old, the marker says so and the book is read again. A day in words that are not known counts as over when it was the same a day before.
+- The row id in the notebook contains the person's customer number. It is cut off in the browser. No cookie is read: Chrome adds them to the requests itself.
+- The hidden page is an offscreen document, because a worker has no HTML parser and Chrome ends it after some minutes. It has no access to storage, so it asks the worker what to read. Paging ends with a page that has no row that is new, because Amazon's tokens can lead in circles. Each request it makes is a sign of life. After three minutes without one the worker takes it for dead, and the next sync starts anew. A sync has an id, and its result counts only for the connection it was started with.
+- A redirect means a sign-in, and is not followed. After a sign-in or a check for robots, nothing is asked until the next day, or until the person opens their notebook. A small script in that page only tells the worker that it shows books.
+- The address, `alarms` and `offscreen` are optional permissions, asked for when a person connects Kindle, and given back when they disconnect. `declarativeNetRequestWithHostAccess` cannot be optional, because Chrome does not make it work after a later grant. It has no warning, does nothing without the address, and only adds `Agent/Doppio` to the extension's own requests.
 
 ## Background work
 
@@ -222,6 +261,8 @@ All paths are under `/api/v1`. Times are integer milliseconds since the Unix epo
 | `POST /documents/seen` | Mark up to 1000 ids seen, or unseen with `seen: false` |
 | `GET /highlights` | List, newest first, with filters |
 | `PUT`, `PATCH`, `DELETE /highlights/{id}` | One highlight |
+| `GET /kindle/books` | Every Kindle book that was ever sent, and how far each was read |
+| `PUT /kindle/books/{asin}` | Merge a book and its highlights, as read in Kindle |
 | `POST /subscriptions/discover` | Feeds found at a URL |
 | `GET /subscriptions` | List |
 | `PUT`, `PATCH`, `DELETE /subscriptions/{id}` | Follow, rename or refile, unfollow |
@@ -288,7 +329,3 @@ Checked by `scripts/bench.sh` against 50,000 documents and 20,000 highlights.
 | Search, p95 | 50 ms |
 | Web app JavaScript for the first screen, compressed | 70 KB |
 | Opening an article that is in the replica | 50 ms |
-
-## Not in the first version
-
-Kindle sync.

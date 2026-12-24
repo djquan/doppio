@@ -6,6 +6,7 @@
   import { go, hrefFor, route } from '../app/router.ts';
   import { today } from '../app/today.svelte.ts';
   import { ago, plural, siteOf } from '../lib/format.ts';
+  import { fromKindle } from '../lib/highlight.ts';
   import { DAILY, reviewOf } from '../lib/review.ts';
   import { allTags, highlightsAndArticles } from '../replica/queries.ts';
   import { changeAndSay } from './change.ts';
@@ -29,6 +30,7 @@
   });
   const current = $derived(review.list[place]);
   const doc = $derived(current && found.value.docs.get(current.document_id));
+  const source = $derived(doc && (fromKindle(doc) ? doc.author : siteOf(doc)));
   const href = $derived(current && hrefFor({ name: 'read', id: current.document_id, highlight: current.id }));
 
   /** The next one is on screen only a moment after this one was stored. */
@@ -69,12 +71,12 @@
       {#each review.list as h, i (h.id)}<span class={[i < review.done && 'seen', i === place && 'here']}></span>{/each}
     </div>
     <article aria-live="polite" data-ink={current.color}>
-      <blockquote>{current.quote}</blockquote>
+      {#if current.quote}<blockquote>{current.quote}</blockquote>{/if}
       {#if current.note}<p class="note">{current.note}</p>{/if}
       <footer>
         <a class="from" {href} aria-current={at.current.name === 'read' && at.current.highlight === current.id ? 'true' : undefined}>{doc?.title ?? 'Untitled'}</a>
         <p class="meta">
-          {#if doc && siteOf(doc)}<span>{siteOf(doc)}</span>{/if}
+          {#if source}<span>{source}</span>{/if}
           <span>Highlighted {ago(current.highlighted_at)}</span>
           {#each current.tags as t (t)}<a class="tag" href={hrefFor({ name: 'highlights', tag: t })}>{t}</a>{/each}
         </p>

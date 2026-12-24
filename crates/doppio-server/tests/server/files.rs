@@ -174,6 +174,11 @@ async fn a_book_has_its_cover_its_pictures_and_no_pages() {
     let html = content["html"].as_str().unwrap();
     assert!(html.contains("Steam rises.") && html.contains("Milk."));
     let mut pictures = image_addresses(html);
+    let nothing = json!({"document_id": id, "quote": " ", "at": 10});
+    let refused = alice
+        .put(&format!("/highlights/{}", Uuid::now_v7()), &nothing)
+        .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
     assert_eq!(pictures.len(), 1);
     pictures.push(sent.json["image_url"].as_str().unwrap().to_owned());
     for path in &pictures {

@@ -7,6 +7,7 @@ mod documents;
 mod feeds;
 mod files;
 mod highlights;
+mod kindle;
 mod mailboxes;
 mod pages;
 mod retention;
@@ -32,6 +33,7 @@ pub use documents::*;
 pub use feeds::*;
 pub use files::*;
 pub use highlights::*;
+pub use kindle::*;
 pub use mailboxes::*;
 pub use pages::*;
 pub use retention::*;
@@ -48,6 +50,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0003_files.sql"),
     include_str!("../../migrations/0004_newsletters.sql"),
     include_str!("../../migrations/0005_review.sql"),
+    include_str!("../../migrations/0006_kindle.sql"),
 ];
 
 const READERS: usize = 4;

@@ -8,6 +8,7 @@ mod files;
 mod fixtures;
 mod highlights;
 mod isolation;
+mod kindle;
 mod mailbox;
 mod mcp;
 mod network;

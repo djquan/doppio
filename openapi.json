@@ -784,6 +784,148 @@
         ],
         "type": "object"
       },
+      "KindleBook": {
+        "description": "A Kindle book this server has heard of.",
+        "properties": {
+          "asin": {
+            "type": "string"
+          },
+          "document_id": {
+            "description": "Null when the person deleted the book here. It then stays deleted, with whatever is\nhighlighted in it later.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "marker": {
+            "description": "The `marker` of the last request that had one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "read_at": {
+            "oneOf": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "asin"
+        ],
+        "type": "object"
+      },
+      "KindleBookResult": {
+        "properties": {
+          "added": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "deleted": {
+            "description": "Highlights that the person deleted here, which stay deleted.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "document": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Document",
+                "description": "Null when the person deleted the book here."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unchanged": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "added",
+          "updated",
+          "unchanged",
+          "deleted"
+        ],
+        "type": "object"
+      },
+      "KindleBooks": {
+        "properties": {
+          "books": {
+            "items": {
+              "$ref": "#/components/schemas/KindleBook"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "books"
+        ],
+        "type": "object"
+      },
+      "KindleHighlight": {
+        "properties": {
+          "color": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HighlightColor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "external_id": {
+            "description": "What Kindle calls it. The same highlight has the same one every time.",
+            "type": "string"
+          },
+          "note": {
+            "description": "An empty one changes nothing.",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Where it starts in the book, finer than `position`. Orders highlights at one location.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "position": {
+            "description": "The Kindle location.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "quote": {
+            "description": "Empty for a note on its own, or when the publisher hides the text.",
+            "type": "string"
+          },
+          "truncated": {
+            "description": "Whether the quote is cut short. It then does not replace a longer one.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "external_id",
+          "quote",
+          "truncated",
+          "note",
+          "offset"
+        ],
+        "type": "object"
+      },
       "Location": {
         "enum": [
           "feed",
@@ -1109,6 +1251,38 @@
         },
         "type": "object"
       },
+      "ReturnBookRequest": {
+        "description": "A book that a device still has and this server does not, after an older backup was restored.",
+        "properties": {
+          "at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "at"
+        ],
+        "type": "object"
+      },
       "SaveDocumentRequest": {
         "properties": {
           "at": {
@@ -1367,6 +1541,51 @@
         ],
         "type": "string"
       },
+      "SyncKindleBookRequest": {
+        "description": "What a client read in a Kindle notebook. Whatever is left out stays as it is, so a book can come\nin several requests, and a highlight that is gone from Kindle is kept.",
+        "properties": {
+          "at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cover_url": {
+            "description": "The web address of the cover.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "highlights": {
+            "description": "At most 200.",
+            "items": {
+              "$ref": "#/components/schemas/KindleHighlight"
+            },
+            "type": "array"
+          },
+          "marker": {
+            "description": "Sent once every highlight of the book is here, with this request or before it. The server\nonly gives it back. A client uses it to see that the book has not changed since.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "at",
+          "highlights"
+        ],
+        "type": "object"
+      },
       "SyncPage": {
         "properties": {
           "changes": {
@@ -1450,6 +1669,127 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/books/{id}": {
+      "put": {
+        "operationId": "returnBook",
+        "parameters": [
+          {
+            "description": "The id that the book had",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReturnBookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            },
+            "description": "Already there"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            },
+            "description": "Taken back"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body or a parameter is malformed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not allowed: the action needs the admin, or a cookie request came from another site"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such row, or it belongs to someone else"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Gives back a book that this server lost, so that the highlights of a device can follow. The next\nread of the Kindle notebook fills in the rest. A book that is here\nalready takes the tags if nobody changed them here.",
+        "tags": [
+          "kindle"
+        ]
+      }
+    },
     "/api/v1/documents": {
       "get": {
         "operationId": "listDocuments",
@@ -2898,7 +3238,7 @@
             "bearer": []
           }
         ],
-        "summary": "Creates a highlight, once. Repeating it returns the stored row and changes nothing.\nA quote that is not at its anchor is stored unanchored, never refused.",
+        "summary": "Creates a highlight, once. Repeating it returns the stored row and changes nothing.\nA quote that is not at its anchor is stored unanchored, never refused. Only in a book from Kindle can\nit be empty, because a note there can stand alone.",
         "tags": [
           "highlights"
         ]
@@ -3154,6 +3494,155 @@
         "summary": "Makes an account from an invite code and signs in.",
         "tags": [
           "accounts"
+        ]
+      }
+    },
+    "/api/v1/kindle/books": {
+      "get": {
+        "operationId": "listKindleBooks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KindleBooks"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Every Kindle book that was ever sent, deleted ones too, so a client can tell what to read.",
+        "tags": [
+          "kindle"
+        ]
+      }
+    },
+    "/api/v1/kindle/books/{asin}": {
+      "put": {
+        "operationId": "syncKindleBook",
+        "parameters": [
+          {
+            "description": "What Amazon calls the book",
+            "in": "path",
+            "name": "asin",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncKindleBookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KindleBookResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body or a parameter is malformed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not allowed: the action needs the admin, or a cookie request came from another site"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Adds the book and its highlights, and applies what changed in Kindle since. Repeating it changes\nnothing. A person's own notes, colors, tags and deletions stay: when a note changed on both\nsides, both texts are kept.",
+        "tags": [
+          "kindle"
         ]
       }
     },
@@ -5032,6 +5521,9 @@
     },
     {
       "name": "highlights"
+    },
+    {
+      "name": "kindle"
     },
     {
       "name": "subscriptions"

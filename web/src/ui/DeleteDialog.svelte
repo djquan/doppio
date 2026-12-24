@@ -16,10 +16,10 @@
 </script>
 
 {#if asked.current}
-  <Popup label="Delete article" width={340} onclose={() => deleteDialog.set(null)}>
+  <Popup label={asked.current.fromKindle ? 'Delete book' : 'Delete article'} width={340} onclose={() => deleteDialog.set(null)}>
     <div class="ask">
       <h2>Delete “{asked.current.title}”?</h2>
-      <p class="hint">{marks ? `${marks === 1 ? 'The highlight you made in it goes' : `The ${marks} highlights you made in it go`} too. ` : ''}This cannot be undone.</p>
+      <p class="hint">{marks ? `${marks === 1 ? 'The highlight you made in it goes' : `The ${marks} highlights you made in it go`} too. ` : ''}This cannot be undone{asked.current.fromKindle ? ', and the book will not come again from Kindle' : ''}.</p>
       <div class="row">
         <button type="button" class="btn primary" onclick={confirm}>Delete</button>
         <button type="button" class="btn quiet" onclick={() => deleteDialog.set(null)}>Cancel</button>

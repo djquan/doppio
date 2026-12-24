@@ -72,6 +72,7 @@ impl Modify for Security {
         (name = "sync"),
         (name = "documents"),
         (name = "highlights"),
+        (name = "kindle"),
         (name = "subscriptions"),
         (name = "mailbox"),
         (name = "search"),

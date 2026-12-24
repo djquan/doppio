@@ -134,6 +134,7 @@ pub struct NewHighlight {
 }
 
 /// Creates a highlight, or returns the one this id already made. The boolean says which.
+/// One that a Kindle made again after a restore takes what the device still has of the person's.
 /// An id that is someone else's, or was deleted, is not found. A deleted document comes back:
 /// the highlight may have been made offline, before the device heard of the deletion.
 pub fn put_highlight(
@@ -153,6 +154,7 @@ pub fn put_highlight(
         .optional()?;
     match existing {
         Some((owner, None)) if owner == user => {
+            super::kindle::take_back(tx, user_id, &new)?;
             let highlight =
                 get_highlight(tx.conn(), user_id, new.id)?.ok_or_else(Error::not_found)?;
             return Ok((highlight, false));
@@ -171,10 +173,16 @@ pub fn put_highlight(
         }
     };
 
+    let blank = new.quote.trim().is_empty();
+    if blank && !is_from_kindle(tx.conn(), document_id)? {
+        return Err(Error::invalid("the quote is empty"));
+    }
+
     let given = new
         .anchor
         .unwrap_or_else(|| somewhere_in(content_id, String::new(), String::new()));
     let anchor = text_of(tx.conn(), content_id)?
+        .filter(|_| !blank)
         .and_then(|text| anchoring::resolve(&text, content_id, &new.quote, &given));
     let around = anchor.as_ref().unwrap_or(&given);
 
@@ -208,6 +216,14 @@ pub fn put_highlight(
     )?;
     let highlight = get_highlight(tx.conn(), user_id, new.id)?.ok_or_else(Error::not_found)?;
     Ok((highlight, true))
+}
+
+fn is_from_kindle(conn: &Connection, document_id: Uuid) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT source = 'kindle' FROM documents WHERE id = ?1",
+        [document_id.to_string()],
+        |row| row.get(0),
+    )?)
 }
 
 /// Where to look for a quote when only the words around it are known, if that.
@@ -276,7 +292,7 @@ pub struct HighlightChange {
 
 /// The note to keep when `new`, typed over `was`, arrives and `stored` is here. Texts written
 /// apart are both kept, the stored one first. `mergeNote` in the web app follows the same rule.
-fn merge_note(stored: &str, was: &str, new: &str) -> String {
+pub(super) fn merge_note(stored: &str, was: &str, new: &str) -> String {
     const GAP: &str = "\n\n";
     let before = |ending: &str| stored.strip_suffix(ending)?.strip_suffix(GAP);
     let join = |first: &str, second: &str| {
@@ -491,7 +507,7 @@ pub(super) fn delete_highlight_in(
     tx.conn().execute(
         "UPDATE highlights SET deleted_at = ?2, rev = ?3, quote = '', note = '', tags = '[]',
             content_id = NULL, anchor_start = NULL, anchor_end = NULL, anchor_prefix = NULL,
-            anchor_suffix = NULL WHERE id = ?1",
+            anchor_suffix = NULL, kindle_note = NULL WHERE id = ?1",
         params![id, now, rev],
     )?;
     Ok(())

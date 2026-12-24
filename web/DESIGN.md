@@ -66,6 +66,8 @@ The article fills the space it has, and what is left goes to the list it came fr
   the dialog closes, so it survives a sign in.
 - All tabs share one session. When someone else signs in, every tab follows, and nothing is sent
   or stored for the wrong person. See `src/app/identity.ts`.
+- A book from Kindle has no text here. Its page is the highlights themselves in the order of the
+  book, with cover and author on top. It is in no list, so it has no buttons to move it.
 - Empty states say what to do next.
 - Motion is limited to short fades and the sheet. `prefers-reduced-motion` removes it.
 - Focus is always visible. Every keyboard shortcut is in one table (`src/app/keys.ts`) that

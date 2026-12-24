@@ -37,6 +37,8 @@ export interface Extension {
   /** Run this where the extension's own script on a page runs, out of reach of the page. */
   besideThe(page: Page, script: string): Promise<any>;
   badge(page: Page): Promise<string>;
+  /** Run this in the worker, which can do everything that the extension may. */
+  inWorker<T>(work: () => Promise<T>): Promise<T>;
   stop(): Promise<void>;
 }
 
@@ -45,7 +47,10 @@ export interface Extension {
  * reach Doppio cannot be answered from a test, so these servers are allowed from the start. Pages
  * to save must be on `localhost`, where only the press of the button lets the extension in.
  */
-export async function startExtension(...servers: string[]): Promise<Extension> {
+export const startExtension = (...servers: string[]) => startExtensionWith([], servers);
+
+/** The same, in a Chrome that is started with these switches too. */
+export async function startExtensionWith(args: string[], servers: string[]): Promise<Extension> {
   const home = mkdtempSync(join(tmpdir(), 'doppio-extension-'));
   execFileSync('unzip', ['-q', zip, '-d', home]);
   const path = join(home, 'doppio-extension');
@@ -55,7 +60,7 @@ export async function startExtension(...servers: string[]): Promise<Extension> {
   const context = await chromium.launchPersistentContext(join(home, 'profile'), {
     ...launchOptions,
     ignoreDefaultArgs: ['--disable-extensions', '--disable-back-forward-cache'],
-    args: ['--enable-unsafe-extension-debugging'],
+    args: ['--enable-unsafe-extension-debugging', ...args],
   });
   const cdp = await context.browser()!.newBrowserCDPSession();
   const send = cdp.send.bind(cdp) as (method: string, params?: object) => Promise<any>;
@@ -102,6 +107,9 @@ export async function startExtension(...servers: string[]): Promise<Extension> {
       await session.detach();
       if (exceptionDetails) throw new Error(JSON.stringify(exceptionDetails));
       return result.value;
+    },
+    async inWorker(work) {
+      return (await worker()).evaluate(work);
     },
     async badge(page) {
       await page.bringToFront();

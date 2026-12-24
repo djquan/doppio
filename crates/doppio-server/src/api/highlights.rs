@@ -11,7 +11,7 @@ use super::types::*;
 use super::validate;
 use crate::app::AppState;
 use crate::auth::Auth;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::store::{self, HighlightChange, HighlightFilter, NewHighlight};
 
 /// One edit of a note is bounded, but merging adds edits up. A device that makes a highlight again
@@ -58,7 +58,8 @@ async fn list_highlights(
 }
 
 /// Creates a highlight, once. Repeating it returns the stored row and changes nothing.
-/// A quote that is not at its anchor is stored unanchored, never refused.
+/// A quote that is not at its anchor is stored unanchored, never refused. Only in a book from Kindle can
+/// it be empty, because a note there can stand alone.
 #[utoipa::path(
     put, path = "/highlights/{id}", operation_id = "putHighlight", tag = "highlights",
     security(("cookie" = []), ("bearer" = [])),
@@ -77,9 +78,6 @@ async fn put_highlight(
     ApiJson(request): ApiJson<CreateHighlightRequest>,
 ) -> Result<(StatusCode, Json<Highlight>)> {
     validate::client_id(id)?;
-    if request.quote.trim().is_empty() {
-        return Err(Error::invalid("the quote is empty"));
-    }
     validate::text_at_most("the quote", &request.quote, validate::MAX_QUOTE_CHARS)?;
     let note = request.note.unwrap_or_default();
     validate::text_at_most("the note", &note, MAX_WHOLE_NOTE_CHARS)?;

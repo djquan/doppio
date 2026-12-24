@@ -8,6 +8,7 @@
   import TagEditor from '../src/ui/TagEditor.svelte';
   import { apiOf, connection, hasNewer, type Connection } from './connection.ts';
   import { tell, type Answer, type Saved, type SaveRequest } from './messages.ts';
+  import KindleNotice from './kindle/KindleNotice.svelte';
 
   const PLACES = [['inbox', 'Inbox'], ['later', 'Later'], ['archive', 'Archive']] as const satisfies readonly (readonly [Location, string])[];
 
@@ -142,6 +143,7 @@
     <footer><button type="button" class="btn primary" onclick={() => chrome.runtime.openOptionsPage()}>Connect</button></footer>
   {/if}
   {#if newer}<p class="hint">Your Doppio has a newer version of this extension. <a href="{to!.server}/#/settings/account" target="_blank" rel="noopener">Get it in the settings</a></p>{/if}
+  {#if to}<KindleNotice {to} />{/if}
 </main>
 
 <style>

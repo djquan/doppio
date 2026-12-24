@@ -604,6 +604,40 @@ async fn a_page_of_a_text_that_was_replaced_is_not_mixed_with_the_new_one() {
 }
 
 #[tokio::test]
+async fn a_book_from_kindle_leads_to_its_highlights_and_one_that_was_sent_has_its_text() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let assistant = Assistant::of(&server, &alice);
+    let book = json!({
+        "title": "Small Gears", "at": 5,
+        "highlights": [{
+            "external_id": "1:NOTE:1", "quote": "", "truncated": false, "note": "on its own",
+            "offset": 1,
+        }],
+    });
+    alice.put("/kindle/books/B0GEARS", &book).await;
+    let sent = crate::fixtures::epub("Slow Bars", &["<p>Steam rises.</p>"], &[]);
+    let path = format!("/documents/{}/file?name=slow.epub&at=6", Uuid::now_v7());
+    let kept = alice
+        .send(alice.request(Method::PUT, &path).body(sent))
+        .await;
+    assert_eq!(kept.status, StatusCode::CREATED);
+
+    let listed = assistant.call("list_articles", json!({})).await;
+    let said: Vec<(&str, &Value)> = listed["articles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|article| (text_of(article, "title"), &article["text_is"]))
+        .collect();
+    assert_eq!(said[0], ("Slow Bars", &Value::Null));
+    assert_eq!(said[1].0, "Small Gears");
+    assert!(said[1].1.as_str().unwrap().contains("read its highlights"));
+    let marks = assistant.call("list_highlights", json!({})).await;
+    assert_eq!(marks["highlights"][0]["note"], "on its own");
+}
+
+#[tokio::test]
 async fn an_article_without_its_text_says_so_and_one_that_is_gone_is_not_found() {
     let server = TestServer::start().await;
     let alice = server.admin("alice").await;

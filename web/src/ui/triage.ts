@@ -3,6 +3,7 @@ import { app } from '../app/session.svelte.ts';
 import { deleteDialog } from '../app/dialogs.ts';
 import { inTurn, sayFinal, sayUndoable } from '../app/undo.ts';
 import { plural } from '../lib/format.ts';
+import { fromKindle } from '../lib/highlight.ts';
 import { store } from '../lib/store.ts';
 import { findDocument, highlightsOf } from '../replica/queries.ts';
 import type { Mutations } from '../sync/mutations.ts';
@@ -31,7 +32,7 @@ export const markArticles = (docs: Document[], seen: boolean, queue: Queue | nul
 /** Ask first, because nothing brings a deleted article back. `run` does it, and what the screen has to do around it. */
 export async function askToDelete(doc: Document, run: () => void): Promise<void> {
   const highlights = await highlightsOf(app.replica!.db, doc.id);
-  deleteDialog.set({ title: doc.title, highlights: highlights.length, run });
+  deleteDialog.set({ title: doc.title, highlights: highlights.length, fromKindle: fromKindle(doc), run });
 }
 
 export const deleteArticle = ({ id }: Document): Promise<boolean> =>

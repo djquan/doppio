@@ -6,6 +6,7 @@
   import { rememberInk } from '../app/prefs.ts';
   import { app } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
+  import { asText } from '../lib/highlight.ts';
   import { tooLong } from '../lib/limits.ts';
   import { change } from './change.ts';
   import { pressOutside } from './outside.ts';
@@ -132,9 +133,8 @@
   });
 
   async function copy() {
-    const text = note ? `${highlight.quote}\n\n${note}` : highlight.quote;
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(asText({ quote: highlight.quote, note }));
       copied = true;
       setTimeout(() => (copied = false), 1600);
     } catch {
@@ -164,7 +164,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <dialog bind:this={root} class={['editor', pos ? 'float' : 'sheet']} aria-label="Edit highlight" {onkeydown} {onclose} oncancel={(e) => (e.preventDefault(), close())} {@attach pressOutside(close)} style:left={pos ? `${pos.left}px` : null} style:width={pos ? `${pos.w}px` : null} style:top={pos?.top} style:bottom={pos?.bottom} style:max-height={pos?.max}>
-  <blockquote>{highlight.quote.length > 160 ? highlight.quote.slice(0, 160) + '…' : highlight.quote}</blockquote>
+  {#if highlight.quote}<blockquote>{highlight.quote.length > 160 ? highlight.quote.slice(0, 160) + '…' : highlight.quote}</blockquote>{/if}
   <div class="inks" role="radiogroup" aria-label="Color">
     {#each COLORS as c (c)}
       <input type="radio" name="ink" class="swatch" data-ink={c} aria-label={c} checked={highlight.color === c} onchange={() => paint(c)} />

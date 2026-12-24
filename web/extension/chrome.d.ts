@@ -20,6 +20,9 @@ declare namespace chrome {
     type Target = { tabId: number; documentIds?: string[] };
     function executeScript<T>(of: { target: Target; func: () => T; injectImmediately?: boolean }): Promise<{ result?: T; documentId: string }[]>;
     function executeScript(of: { target: Target; files: string[]; injectImmediately?: boolean }): Promise<unknown>;
+    function registerContentScripts(scripts: { id: string; matches: string[]; js: string[] }[]): Promise<void>;
+    function unregisterContentScripts(of: { ids: string[] }): Promise<void>;
+    function getRegisteredContentScripts(of: { ids: string[] }): Promise<unknown[]>;
     function insertCSS(of: { target: Target; files: string[] }): Promise<void>;
   }
   namespace storage {
@@ -33,14 +36,38 @@ declare namespace chrome {
     const local: Area;
     /** In memory, until the browser closes. */
     const session: Area;
+    const onChanged: Event<() => void> & { removeListener(listener: () => void): void };
   }
   namespace permissions {
-    function request(of: { origins: string[] }): Promise<boolean>;
-    function remove(of: { origins: string[] }): Promise<boolean>;
+    interface Of {
+      origins: string[];
+      permissions?: string[];
+    }
+    function request(of: Of): Promise<boolean>;
+    function remove(of: Of): Promise<boolean>;
+    function contains(of: Of): Promise<boolean>;
+    const onAdded: Event<() => void>;
+  }
+  /** Not there until the person connects Kindle. */
+  const alarms:
+    | undefined
+    | {
+        create(name: string, of: { periodInMinutes: number }): Promise<void>;
+        get(name: string): Promise<unknown>;
+        clear(name: string): Promise<boolean>;
+        onAlarm: Event<(alarm: { name: string }) => void> & { hasListener(listener: unknown): boolean };
+      };
+  namespace offscreen {
+    function createDocument(of: { url: string; reasons: 'DOM_PARSER'[]; justification: string }): Promise<void>;
+    function closeDocument(): Promise<void>;
+  }
+  namespace declarativeNetRequest {
+    function updateSessionRules(of: { removeRuleIds: number[]; addRules?: object[] }): Promise<void>;
   }
   namespace runtime {
     interface Sender {
       origin?: string;
+      url?: string;
       documentId?: string;
       tab?: tabs.Tab;
     }
@@ -49,6 +76,9 @@ declare namespace chrome {
     function getManifest(): { version: string };
     function openOptionsPage(): Promise<void>;
     const onMessage: Event<(message: unknown, sender: Sender, reply: (answer: unknown) => void) => boolean | undefined>;
+    function getURL(path: string): string;
+    function getContexts(of: { contextTypes: 'OFFSCREEN_DOCUMENT'[] }): Promise<unknown[]>;
+    const onStartup: Event<() => void>;
     const onInstalled: Event<(details: { reason: string }) => void>;
   }
   namespace commands {

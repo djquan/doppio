@@ -382,6 +382,82 @@ pub struct PatchHighlightRequest {
     pub at: Millis,
 }
 
+// Kindle
+
+/// A Kindle book this server has heard of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct KindleBook {
+    pub asin: String,
+    /// Null when the person deleted the book here. It then stays deleted, with whatever is
+    /// highlighted in it later.
+    pub document_id: Option<Uuid>,
+    /// The `marker` of the last request that had one.
+    pub marker: Option<String>,
+    /// When that was.
+    pub read_at: Option<Millis>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct KindleBooks {
+    pub books: Vec<KindleBook>,
+}
+
+/// What a client read in a Kindle notebook. Whatever is left out stays as it is, so a book can come
+/// in several requests, and a highlight that is gone from Kindle is kept.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct SyncKindleBookRequest {
+    pub title: String,
+    pub author: Option<String>,
+    /// The web address of the cover.
+    pub cover_url: Option<String>,
+    /// Sent once every highlight of the book is here, with this request or before it. The server
+    /// only gives it back. A client uses it to see that the book has not changed since.
+    pub marker: Option<String>,
+    /// When the person last annotated the book. New highlights get this time, because Kindle tells
+    /// none of their own.
+    pub at: Millis,
+    /// At most 200.
+    pub highlights: Vec<KindleHighlight>,
+}
+
+/// A book that a device still has and this server does not, after an older backup was restored.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ReturnBookRequest {
+    pub title: String,
+    pub author: Option<String>,
+    pub tags: Option<Vec<String>>,
+    /// The `sort_at` of the book.
+    pub at: Millis,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct KindleHighlight {
+    /// What Kindle calls it. The same highlight has the same one every time.
+    pub external_id: String,
+    /// Empty for a note on its own, or when the publisher hides the text.
+    pub quote: String,
+    /// Whether the quote is cut short. It then does not replace a longer one.
+    pub truncated: bool,
+    /// An empty one changes nothing.
+    pub note: String,
+    pub color: Option<HighlightColor>,
+    /// The Kindle location.
+    pub position: Option<i64>,
+    /// Where it starts in the book, finer than `position`. Orders highlights at one location.
+    pub offset: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct KindleBookResult {
+    /// Null when the person deleted the book here.
+    pub document: Option<Document>,
+    pub added: i64,
+    pub updated: i64,
+    pub unchanged: i64,
+    /// Highlights that the person deleted here, which stay deleted.
+    pub deleted: i64,
+}
+
 // Subscriptions
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

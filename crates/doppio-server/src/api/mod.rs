@@ -8,6 +8,7 @@ pub(crate) mod documents;
 mod files;
 mod highlights;
 mod images;
+mod kindle;
 mod mailbox;
 mod search;
 pub(crate) mod subscriptions;
@@ -29,6 +30,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .merge(documents::routes())
         .merge(files::routes())
         .merge(highlights::routes())
+        .merge(kindle::routes())
         .merge(subscriptions::routes())
         .merge(mailbox::routes())
         .merge(search::routes())

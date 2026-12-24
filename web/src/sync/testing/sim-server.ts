@@ -1,4 +1,5 @@
 import type { Document, Highlight, Subscription } from '../../api/types.ts';
+import { fromKindle } from '../../lib/highlight.ts';
 import { mergeNote } from '../../lib/notes.ts';
 
 /**
@@ -109,7 +110,6 @@ export class SimServer {
     return (
       long(body?.note, typeof body?.quote === 'string' ? 200_000 : 20_000) ||
       long(body?.quote, 20_000) ||
-      (typeof body?.quote === 'string' && !body.quote.trim()) ||
       (body?.progress != null && !(body.progress >= 0 && body.progress <= 1)) ||
       body?.ids?.length > 1000 ||
       SimServer.tags(body?.tags).some((t) => [...t].length > 64) ||
@@ -151,16 +151,22 @@ export class SimServer {
       }
       if (method === 'DELETE') return this.remove('document', id, this.documents);
     }
+    if (method === 'PUT' && (m = path.match(/^\/books\/([^/]+)$/))) return this.returnBook(m[1]!, body);
     if ((m = path.match(/^\/highlights\/([^/]+)$/))) {
       const id = m[1]!;
       if (method === 'PUT') {
         const have = this.highlights.get(id);
-        if (have) return this.json(200, have.value);
-        const documentId = this.deleted.has(id) ? undefined : this.highlightable(body.document_id);
-        if (!documentId) return this.err(404, 'not_found');
+        if (have) {
+          this.takeBack(have, body);
+          return this.json(200, have.value);
+        }
+        const document = this.deleted.has(id) ? undefined : this.highlightable(body.document_id);
+        if (!document) return this.err(404, 'not_found');
+        if (!body.quote.trim() && !fromKindle(document.value)) return this.err(400, 'invalid');
+        this.comeBack(document);
         const value: Highlight = {
           id,
-          document_id: documentId,
+          document_id: document.value.id,
           source: 'doppio',
           quote: body.quote,
           note: body.note ?? '',
@@ -231,6 +237,20 @@ export class SimServer {
     return this.err(404, 'not_found');
   }
 
+  /** A row as Kindle made it takes what a device still has of the person's. */
+  private takeBack(row: Row<Highlight>, body: any): void {
+    const { value, clocks } = row;
+    if (value.source !== 'kindle') return;
+    const took: Partial<Highlight> = {};
+    if (clocks.note === value.highlighted_at && body.note?.trim() && body.note !== value.note) took.note = body.note;
+    if (clocks.color === 0 && body.color !== value.color) took.color = body.color;
+    if (clocks.tags === value.highlighted_at && !value.tags.length && body.tags?.length) took.tags = SimServer.tags(body.tags);
+    if (!Object.keys(took).length) return;
+    for (const field in took) clocks[field] = value.highlighted_at + 1;
+    row.value = { ...value, ...took };
+    this.bump(row);
+  }
+
   private saveDocument(id: string, body: any): Response {
     if (String(body.url).includes('bad') || body.title?.trim().length > 500 || body.location === 'feed') return this.err(400, 'invalid');
     if (this.deleted.has(id)) return this.err(404, 'not_found');
@@ -272,6 +292,28 @@ export class SimServer {
     return this.json(201, value);
   }
 
+  private returnBook(id: string, body: any): Response {
+    if (this.deleted.has(id)) return this.err(404, 'not_found');
+    const known = this.documents.get(id);
+    if (known) {
+      if (!known.value.tags.length && known.clocks.tags === known.value.sort_at && body.tags?.length) {
+        known.value = { ...known.value, tags: SimServer.tags(body.tags) };
+        this.bump(known);
+      }
+      return this.json(200, known.value);
+    }
+    const at = this.clamp(body.at);
+    const value: Document = {
+      id, kind: 'book', source: 'kindle', subscription_id: null, url: null, title: body.title, author: body.author ?? null, site_name: null,
+      image_url: null, excerpt: '', word_count: 0, published_at: null, content_id: 1, content_state: 'none', location: 'archive', seen: false,
+      progress: 0, tags: SimServer.tags(body.tags), sort_at: at,
+    };
+    const row: Row<Document> = { value, rev: 0, clocks: { location: at, seen: at, progress: at, tags: at } };
+    this.bump(row);
+    this.documents.set(id, row);
+    return this.json(201, value);
+  }
+
   patchDocument(id: string, body: any): Row<Document> | undefined {
     const row = this.documents.get(id);
     if (!row) return undefined;
@@ -280,17 +322,19 @@ export class SimServer {
   }
 
   /** The live document a highlight on `id` belongs to. A removed one comes back, or its newer copy is used. */
-  private highlightable(id: string): string | undefined {
-    if (this.documents.has(id)) return id;
-    const row = this.removedDocuments.get(id);
-    if (!row) return undefined;
-    const copy = [...this.documents.values()].find((r) => r.value.url === row.value.url);
-    if (copy) return copy.value.id;
+  private highlightable(id: string): Row<Document> | undefined {
+    const row = this.documents.get(id) ?? this.removedDocuments.get(id);
+    if (!row || this.documents.has(id)) return row;
+    return [...this.documents.values()].find((r) => r.value.url && r.value.url === row.value.url) ?? row;
+  }
+
+  private comeBack(row: Row<Document>): void {
+    const { id } = row.value;
+    if (this.documents.has(id)) return;
     this.deleted.delete(id);
     this.tombs = this.tombs.filter((t) => t.id !== id);
     this.bump(row);
     this.documents.set(id, row);
-    return id;
   }
 
   private remove<T>(kind: Tomb['kind'], id: string, rows: Map<string, Row<T>>): Response {
@@ -346,7 +390,14 @@ export class SimServer {
       row.value = { ...row.value, content_state: 'ready' };
       this.bump(row);
     },
-    highlight: (id: string, document_id: string) =>
-      void this.route('PUT', `/highlights/${id}`, new URLSearchParams(), { document_id, quote: id, at: this.now }),
+    book: (id: string, title: string, tags = ['kept']) => void this.returnBook(id, { title, tags, at: this.now }),
+    fromKindle: (id: string, document_id: string, note = '') => {
+      this.external.highlight(id, document_id, { quote: 'words', note });
+      const row = this.highlights.get(id)!;
+      row.value = { ...row.value, source: 'kindle' };
+      row.clocks.color = 0;
+    },
+    highlight: (id: string, document_id: string, body: any = {}) =>
+      void this.route('PUT', `/highlights/${id}`, new URLSearchParams(), { document_id, quote: id, at: this.now, ...body }),
   };
 }

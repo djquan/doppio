@@ -1,4 +1,5 @@
 import type { Change, Document, Highlight, Subscription } from '../api/types.ts';
+import { fromKindle } from '../lib/highlight.ts';
 import { mergeNote } from '../lib/notes.ts';
 import { same } from '../lib/same.ts';
 import { currentId, REFETCH, replacedBy, type Db, type OutboxEntry } from '../replica/db.ts';
@@ -164,6 +165,15 @@ export async function addNote(r: Replica, id: string, note: string, now: number)
 const typedOn = (h: Highlight, waiting: OutboxEntry[]): boolean =>
   h.note !== '' && waiting.some((e) => e.op.type === 'patchHighlight' && e.op.id === h.id && e.op.body.note != null);
 
+/** Gives the server a book from Kindle that it lost, or what it lost of one. */
+export const returnOf = ({ id, title, author, tags, sort_at: at }: Document): Op => ({ type: 'returnBook', id, body: { title, author, tags, at } });
+
+const createOf = ({ id, document_id, quote, anchor, note, color, tags, highlighted_at: at }: Highlight): Op => ({
+  type: 'putHighlight',
+  id,
+  body: { document_id, quote, anchor, note, color, tags, at },
+});
+
 /**
  * Make this highlight again as this device shows it. The create replaces the queued edits, which
  * the row already holds.
@@ -171,9 +181,36 @@ const typedOn = (h: Highlight, waiting: OutboxEntry[]): boolean =>
 async function createAgain(tx: Tx, h: Highlight, waiting: OutboxEntry[]): Promise<void> {
   const outbox = tx.objectStore('outbox');
   for (const e of waiting) if (e.op.type === 'patchHighlight' && e.op.id === h.id) await outbox.delete(e.seq!);
-  const { document_id, quote, anchor, note, color, tags, highlighted_at: at } = h;
-  const op: Op = { type: 'putHighlight', id: h.id, body: { document_id, quote, anchor, note, color, tags, at } };
-  await outbox.add({ op, rev: 0, ifDeleted: typedOn(h, waiting) ? 'returns' : 'stays' });
+  await outbox.add({ op: createOf(h), rev: 0, ifDeleted: typedOn(h, waiting) ? 'returns' : 'stays' });
+}
+
+/**
+ * The server came back from an older backup and Kindle was read again before this device was heard.
+ * Such a row has the same id as the one here, without what the person did to it. Offer ours: the
+ * server takes only what nobody touched there. Returns whether there was anything to offer.
+ */
+export async function keepOwn(r: Replica, changes: Change[]): Promise<boolean> {
+  const offered = await inTx(r.db, async (tx) => {
+    const created = createdBy(await pendingOps(tx));
+    let any = false;
+    for (const change of changes) {
+      if (change.type === 'document' && fromKindle(change.document) && !change.document.tags.length) {
+        const ours = await tx.objectStore('documents').get(change.document.id);
+        if (!ours?.tags.length) continue;
+        await tx.objectStore('outbox').add({ op: returnOf(ours), rev: 0 });
+        any = true;
+      }
+      if (change.type !== 'highlight' || change.highlight.source !== 'kindle' || created.has(change.highlight.id)) continue;
+      const theirs = change.highlight;
+      const ours = await tx.objectStore('highlights').get(theirs.id);
+      if (!ours || (ours.note === theirs.note && ours.color === theirs.color && ours.tags.join('\n') === theirs.tags.join('\n'))) continue;
+      await tx.objectStore('outbox').add({ op: createOf(ours), rev: 0, ifDeleted: 'stays' });
+      any = true;
+    }
+    return any;
+  });
+  if (offered) r.bus.emit(['outbox']);
+  return offered;
 }
 
 const createdBy = (waiting: OutboxEntry[]): Set<string> =>

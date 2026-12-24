@@ -1,9 +1,11 @@
 import type { Document, Highlight, Location, Subscription } from '../api/types.ts';
+import { fromKindle } from '../lib/highlight.ts';
 import { replacementOf, type Db } from './db.ts';
 
+/** What there is to read at a place. A book from Kindle has no text, and is among the highlights. */
 export async function listByLocation(db: Db, location: Location): Promise<Document[]> {
   const range = IDBKeyRange.bound([location, 0], [location, Number.MAX_SAFE_INTEGER]);
-  return (await db.getAllFromIndex('documents', 'by-location', range)).reverse();
+  return (await db.getAllFromIndex('documents', 'by-location', range)).reverse().filter((d) => !fromKindle(d));
 }
 
 /** The document with this id, or the one that replaced it when a save found it already there. */

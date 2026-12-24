@@ -6,6 +6,7 @@ import type {
   PatchDocumentRequest,
   PatchHighlightRequest,
   PatchSubscriptionRequest,
+  ReturnBookRequest,
   SaveDocumentRequest,
   Subscription,
   SubscribeRequest,
@@ -17,6 +18,7 @@ import { removeDocument, type Key, type Rows } from './rows.ts';
 /** One API request waiting to be sent. The outbox is an ordered list of these. */
 export type Op =
   | { type: 'saveDocument'; id: string; body: SaveDocumentRequest }
+  | { type: 'returnBook'; id: string; body: ReturnBookRequest }
   | { type: 'patchDocument'; id: string; body: PatchDocumentRequest }
   | { type: 'markSeen'; body: MarkSeenRequest }
   | { type: 'deleteDocument'; id: string }
@@ -124,6 +126,15 @@ export const OPS: Table = {
     effect(rows, op) {
       if (!rows.documents.has(op.id)) rows.documents.set(op.id, blankDocument(op.id, op.body));
     },
+    touches: (op) => [doc(op.id)],
+    rewrite: (op) => op,
+  },
+  returnBook: {
+    label: 'book',
+    gone404: false,
+    answer: DOCUMENT,
+    request: (op) => ({ method: 'PUT', path: `/books/${op.id}`, body: op.body }),
+    effect: () => {},
     touches: (op) => [doc(op.id)],
     rewrite: (op) => op,
   },

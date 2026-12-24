@@ -1,5 +1,7 @@
 import { settle } from '../src/api/client.ts';
 import { apiOf, connection } from './connection.ts';
+import { watchKindle } from './kindle/control.ts';
+import { isKindleMessage } from './kindle/messages.ts';
 import type { Answer, OwnMessage, PageMessage, Refusal, Saved, SaveRequest } from './messages.ts';
 import { answer, isOpen, letIn, shortcut, start, stop } from './pages.ts';
 import { problem, read, save } from './save.ts';
@@ -43,6 +45,7 @@ function obey(message: OwnMessage): Promise<unknown> {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (isKindleMessage(message)) return;
   const work = sender.origin === location.origin ? obey(message as OwnMessage) : answer(message as PageMessage, sender);
   void work.catch((e): Refusal => ({ ok: false, why: 'refused', message: String(e) })).then(reply);
   return true;
@@ -51,6 +54,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 chrome.commands.onCommand.addListener((command, tab) => {
   if (command === 'highlight') void shortcut(tab);
 });
+
+watchKindle();
 
 chrome.runtime.onInstalled.addListener(({ reason }) => {
   if (reason === 'install') void chrome.runtime.openOptionsPage();

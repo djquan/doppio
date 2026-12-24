@@ -412,6 +412,73 @@ describe('the engine', () => {
       expect(server.snapshot().highlights).toEqual(before);
     });
 
+    it('gives back a book from Kindle, with a note that has no quote and all that was done here', async () => {
+      const server = new SimServer();
+      const backup = server.rev;
+      server.external.book('b1', 'Small Gears');
+      server.external.highlight('h1', 'b1', { quote: 'patience', note: 'mine', tags: ['oil'], color: 'pink' });
+      server.external.highlight('h2', 'b1', { quote: '', note: 'alone' });
+      const c = await connect(server);
+      await c.engine.cycle({ force: true });
+      server.documents.clear();
+      server.highlights.clear();
+      server.rev = backup;
+      await loseTheState(server, c);
+      await c.engine.cycle({ force: true });
+      expect(server.documents.get('b1')!.value).toMatchObject({ kind: 'book', title: 'Small Gears', tags: ['kept'] });
+      expect(server.highlights.get('h1')!.value).toMatchObject({ quote: 'patience', note: 'mine', tags: ['oil'], color: 'pink' });
+      expect(server.highlights.get('h2')!.value).toMatchObject({ quote: '', note: 'alone' });
+      expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+      expect(c.notices).toEqual([]);
+    });
+
+    it('keeps what was done here when Kindle was read again before this device was heard', async () => {
+      const server = new SimServer();
+      const readKindle = () => {
+        server.external.book('b1', 'Small Gears', []);
+        server.external.fromKindle('h1', 'b1', 'from Kindle');
+        server.external.fromKindle('h2', 'b1', 'from Kindle');
+      };
+      readKindle();
+      server.now += 1;
+      server.external.patchDocument('b1', { tags: ['shelf'] });
+      server.external.patchHighlight('h1', { note: 'mine', tags: ['oil'], color: 'pink' });
+      server.external.patchHighlight('h2', { note: 'old', tags: ['old'] });
+      const [c, other] = [await connect(server), await connect(server)];
+      for (const each of [c, other]) await each.engine.cycle({ force: true });
+      server.documents.clear();
+      server.highlights.clear();
+      readKindle();
+      server.now += 1;
+      server.external.patchHighlight('h2', { note: 'newer', tags: ['newer'] });
+      for (const each of [c, other]) {
+        await loseTheState(server, each);
+        await each.engine.cycle({ force: true });
+      }
+      expect(server.highlights.get('h1')!.value).toMatchObject({ note: 'mine', tags: ['oil'], color: 'pink' });
+      expect(server.documents.get('b1')!.value.tags).toEqual(['shelf']);
+      expect(server.highlights.get('h2')!.value).toMatchObject({ note: 'newer\n\nold', tags: ['newer'] });
+      expect(await replicaSnapshot(other.r)).toEqual(server.snapshot());
+      expect(await c.r.db.count('outbox')).toBe(0);
+      const { rev } = server;
+      await c.engine.cycle({ force: true });
+      expect(server.rev).toBe(rev);
+      expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+    });
+
+    it('keeps what was typed on a note without a quote that was deleted elsewhere', async () => {
+      const server = new SimServer();
+      server.external.book('b1', 'Small Gears');
+      server.external.highlight('h1', 'b1', { quote: '', note: 'alone' });
+      const c = await connect(server);
+      await c.engine.cycle({ force: true });
+      await c.m.editNote('h1', 'alone', 'alone, and longer');
+      server.external.deleteHighlight('h1');
+      await c.engine.cycle({ force: true });
+      expect([...server.highlights.values()].map((h) => h.value.note)).toEqual(['alone, and longer']);
+      expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+    });
+
     it('accepts without a word that a highlight was deleted, alone or with its article', async () => {
       const { server, c } = await synced();
       server.external.deleteHighlight('h1');

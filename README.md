@@ -47,7 +47,36 @@ Doppio only reads. It never changes, marks, moves or deletes a mail. It looks ev
 
 Your Doppio serves the extension that fits it, for Chrome on a computer. Settings, Account has the download, the steps to load it, and the API token it needs. Chrome does not update an extension that is loaded this way. To update it, replace the folder's contents and press the reload button in `chrome://extensions`. The connection stays, because Chrome knows the extension by its folder. The popup says when your Doppio has a newer version than the one that runs.
 
-One press of the button, or Alt+Shift+D, saves the page as you see it to your inbox. A page that is in Doppio already keeps the copy you sent before, until you press Replace copy. The extension can read a page only at that moment, and asks Chrome for lasting access to one place, your Doppio. It cannot save the pictures that need your login, or what a page keeps inside frames and web components.
+One press of the button, or Alt+Shift+D, saves the page as you see it to your inbox. A page that is in Doppio already keeps the copy you sent before, until you press Replace copy. The extension can read a page only at that moment, and asks Chrome for lasting access to one place, your Doppio. Connecting Kindle adds one more, below. It cannot save the pictures that need your login, or what a page keeps inside frames and web components.
+
+## Kindle highlights
+
+The browser extension can bring your highlights and notes from Kindle books. It needs a token that may change things, not a read-only one.
+
+1. Open the settings of the extension (press the button, then connect Doppio if you have not yet).
+2. Under Kindle highlights, choose your Amazon and press Connect Kindle. Chrome asks whether the extension may read that one address.
+3. If you are not signed in there, the extension says so. Open your notebook from its settings and sign in on Amazon's own page. The sync goes on by itself.
+
+The first sync reads every book, at one page every two seconds, so a large library takes some minutes. After that the extension syncs once a day while Chrome runs, and reads only the books with new notes. Each book is read again after 30 days. Sync now does it at once, and Read every book again finds what Amazon's dates do not show, such as a changed note.
+
+Your books are under Highlights, with cover, author and passages in the order of the book. Search finds them too.
+
+What happens to a change:
+
+- What you edit, tag or delete in Doppio stays that way. If you change a note both in Kindle and in Doppio, both texts are kept.
+- What you delete in Kindle stays in Doppio. A page that loaded badly looks the same as a deletion, and must not cost you a highlight. Delete it in Doppio too.
+- If you delete a highlight in Doppio, it does not come back.
+
+What it cannot do:
+
+- Publishers limit how much of a book Amazon hands out, often to a tenth. Past that, Amazon shows a highlight cut short or without text. The extension says how many it could not read.
+- Books and documents that you sent to your Kindle yourself are not in Amazon's notebook, so they do not come.
+- Amazon gives one date for a whole book. New highlights get that date.
+- It keeps one Amazon account apart from another only roughly. If the notebook shows none of the books it knows, it stops and asks. Someone else's notebook that shares a book with yours is not noticed, so sync in your own Chrome profile.
+- It never signs in for you, never sees your password, and stops when Amazon asks whether you are a person. Only you can answer that, on Amazon's page.
+- It reads a web page that Amazon can change on any day. Then it stops and says so, and needs an update. Nothing in Doppio is lost.
+
+**What Amazon says about this.** Its conditions of use do not allow "data mining, robots, or similar data gathering and extraction tools", and this likely counts as one, even though it reads only your own notes. The extension goes slowly and gives its name (`Agent/Doppio`) with each request, as Amazon asks of software that acts for a person. Amazon could still block it, or limit or close your account. Connect only if you accept that.
 
 Once a page is saved, select text on it to highlight it. A small bar offers the four colors, a note, and a way to stop. Click a highlight to change its color, write a note, delete it or open it in Doppio. Highlights you made before are painted when you press the button again. Alt+Shift+H highlights the selection at once, and saves the page first if you have not. Highlighting goes on until you leave the page. What is not saved after two seconds is underlined with a wave until it is, and the browser asks before you leave the page with it. It is kept in the page only, so do not close it before you tried again. If you deleted a highlight in Doppio in the meantime, it stays deleted, unless you typed a note on the page that was not saved yet.
 
@@ -85,7 +114,7 @@ To restore a backup:
 2. Delete `doppio.db-wal` and `doppio.db-shm` if they exist. They belong to the old database and can damage the restored one.
 3. Put the backup in place as `doppio.db`, owned by the user the container runs as.
 4. If the `files` directory next to the database is lost too, copy `files` from the backup directory there, with the same owner.
-5. Start the container. Each device notices on its next sync and loads the library again. Changes a device had not sent yet are kept. A device also gives back the highlights it has that the backup does not, with their notes and tags, and saves their articles again. That works only for articles with a web address; for the others, the person is told. Everything else that is newer than the backup is lost, on the devices too. That includes later changes to a note, color or tags if the highlight itself is in the backup.
+5. Start the container. Each device notices on its next sync and loads the library again. Changes a device had not sent yet are kept. A device also gives back the highlights it has that the backup does not, with their notes and tags, and saves their articles again. That works for articles with a web address and for Kindle books; for other articles, the person is told. Everything else that is newer than the backup is lost, on the devices too. That includes later changes to a note, color or tags if the highlight itself is in the backup, except on a Kindle highlight on which the backup has none of your changes.
 
 ## Release, upgrade and go back
 

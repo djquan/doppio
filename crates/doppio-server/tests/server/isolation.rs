@@ -154,6 +154,19 @@ fn table() -> Vec<(&'static str, &'static str, Kind)> {
             "/api/v1/highlights/{id}",
             Id(|f| (Method::DELETE, format!("/highlights/{}", f.highlight), None)),
         ),
+        ("GET", "/api/v1/kindle/books", Collection),
+        ("PUT", "/api/v1/kindle/books/{asin}", Collection),
+        (
+            "PUT",
+            "/api/v1/books/{id}",
+            Id(|f| {
+                (
+                    Method::PUT,
+                    format!("/books/{}", f.feed_doc),
+                    Some(json!({"title": "mine now", "at": 1})),
+                )
+            }),
+        ),
         ("POST", "/api/v1/subscriptions/discover", Open),
         ("GET", "/api/v1/subscriptions", Collection),
         (
@@ -285,6 +298,13 @@ async fn setup() -> (TestServer, Account, Account, Fixture) {
         )
         .await;
     assert_eq!(made.status, StatusCode::CREATED);
+    let book = alice
+        .put(
+            "/kindle/books/B0ALICE",
+            &json!({"title": "Alice only", "at": 1, "marker": "private text", "highlights": []}),
+        )
+        .await;
+    assert_eq!(book.status, StatusCode::OK);
     let token = alice.post("/tokens", &json!({"name": "alice's"})).await;
     let (bobs_doc, _) = add_saved_document(
         &server.store(),
@@ -410,6 +430,7 @@ async fn a_second_user_sees_none_of_the_first_users_rows_in_any_collection() {
         "/highlights",
         "/subscriptions",
         "/tokens",
+        "/kindle/books",
         "/sync",
         "/search?q=private",
         "/search?q=alice",

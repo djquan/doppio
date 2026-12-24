@@ -294,9 +294,12 @@ async fn a_malformed_body_is_a_json_400() {
 #[tokio::test]
 async fn stopping_the_server_finishes_cleanly_and_frees_the_port() {
     let mut server = TestServer::start().await;
-    let addr = server.server().addr;
+    let alice = server.admin("alice").await;
+    assert_eq!(alice.get("/tokens").await.status, StatusCode::OK);
     server.server.take().unwrap().stop().await.unwrap();
-    assert!(tokio::net::TcpStream::connect(addr).await.is_err());
+    // Another program may have the port already, but it does not know alice.
+    let answer = alice.request(Method::GET, "/tokens").send().await;
+    assert!(answer.is_err() || answer.unwrap().status() != StatusCode::OK);
 }
 
 #[tokio::test]

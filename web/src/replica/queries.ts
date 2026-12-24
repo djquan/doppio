@@ -19,6 +19,13 @@ export async function allHighlights(db: Db): Promise<Highlight[]> {
   return (await db.getAllFromIndex('highlights', 'by-time')).reverse();
 }
 
+/** Every highlight, the newest first, and the articles they are in by id. */
+export async function highlightsAndArticles(db: Db): Promise<{ highlights: Highlight[]; docs: Map<string, Document> }> {
+  const highlights = await allHighlights(db);
+  const docs = await findDocuments(db, [...new Set(highlights.map((h) => h.document_id))]);
+  return { highlights, docs: new Map(docs.map((d) => [d.id, d])) };
+}
+
 export const allSubscriptions = (db: Db): Promise<Subscription[]> => db.getAll('subscriptions');
 
 export interface Counts {

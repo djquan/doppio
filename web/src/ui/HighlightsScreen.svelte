@@ -9,9 +9,11 @@
   import { live } from '../app/live.svelte.ts';
   import { fromStore } from 'svelte/store';
   import { hrefFor, route, spot } from '../app/router.ts';
+  import { today } from '../app/today.svelte.ts';
   import { toast } from '../app/toasts.ts';
   import { age, host, plural } from '../lib/format.ts';
-  import { allHighlights, findDocuments } from '../replica/queries.ts';
+  import { reviewOf } from '../lib/review.ts';
+  import { highlightsAndArticles } from '../replica/queries.ts';
   import ScreenHead from './ScreenHead.svelte';
 
   let { tag }: { tag?: string } = $props();
@@ -21,15 +23,10 @@
   const open = $derived(at.current.name === 'read' ? hrefFor(at.current) : '');
 
   // Together, because a title that comes later moves everything below it.
-  const found = live(
-    () => 0,
-    async (r) => {
-      const highlights = await allHighlights(r.db);
-      const docs = await findDocuments(r.db, [...new Set(highlights.map((h) => h.document_id))]);
-      return { highlights, docs: new Map(docs.map((d) => [d.id, d])) };
-    },
-    { highlights: [] as Highlight[], docs: new Map<string, Document>() },
-  );
+  const found = live(() => 0, (r) => highlightsAndArticles(r.db), { highlights: [] as Highlight[], docs: new Map<string, Document>() });
+  const day = today();
+  const review = $derived(reviewOf(found.value.highlights, day.start));
+  const due = $derived(review.list.length - review.done);
   const tags = $derived([...new Set(found.value.highlights.flatMap((h) => h.tags))].sort((a, b) => a.localeCompare(b)));
   const filtered = $derived(tag ? found.value.highlights.filter((h) => h.tags.includes(tag)) : found.value.highlights);
 
@@ -85,7 +82,11 @@
   }
 </script>
 
-<ScreenHead title="Highlights" note={found.ready ? plural(filtered.length, 'highlight') : ''} showSave={false} />
+<ScreenHead title="Highlights" note={found.ready ? plural(filtered.length, 'highlight') : ''} showSave={false}>
+  {#if review.list.length}
+    <a class={['btn small review', due ? 'primary' : 'quiet']} href="#/review">{due ? `Review ${due} today` : 'Reviewed today'}</a>
+  {/if}
+</ScreenHead>
 
 {#if tags.length}
   <nav class="filters" aria-label="Filter by tag">
@@ -135,6 +136,7 @@
 </div>
 
 <style>
+  .review { text-decoration: none; }
   .filters { display: flex; gap: 0.4rem; padding: 0.3rem 1.1rem 1.2rem; overflow-x: auto; scrollbar-width: none; }
   .filters a { flex: none; text-decoration: none; padding: 0 0.85rem; min-height: 2.25rem; display: inline-flex; align-items: center; border-radius: 1.2rem; border: 1px solid var(--rule); font-size: 0.9rem; }
   .filters a[aria-current='true'] { background: var(--enamel); color: var(--on-enamel); border-color: var(--enamel); font-weight: 600; }

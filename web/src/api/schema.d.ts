@@ -178,7 +178,7 @@ export interface paths {
         head?: never;
         /**
          * Each of note, color and tags has its own last-writer-wins clock. A note sent with `note_was` is
-         *     merged instead: if it changed meanwhile, both texts are kept.
+         *     merged instead: if it changed meanwhile, both texts are kept. `reviewed_at` only moves forward.
          */
         patch: operations["patchHighlight"];
         trace?: never;
@@ -771,6 +771,7 @@ export interface components {
             /** Format: int64 */
             position?: number | null;
             quote: string;
+            reviewed_at?: number | null;
             source: components["schemas"]["HighlightSource"];
             tags: string[];
         };
@@ -867,6 +868,7 @@ export interface components {
             note?: string | null;
             /** @description The note this edit started from. If it changed meanwhile, both texts are kept. */
             note_was?: string | null;
+            reviewed_at?: number | null;
             tags?: string[] | null;
         };
         /** @description Absent fields stay as they are. An empty string clears one. */

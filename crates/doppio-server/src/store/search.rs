@@ -47,8 +47,8 @@ pub fn fts_query(input: &str) -> Option<String> {
 fn document_sql() -> String {
     format!(
         "SELECT {DOCUMENT_COLUMNS},
-            snippet(contents_fts, -1, char(1), char(2), '…', 24),
-            top.rank
+            snippet(contents_fts, -1, char(1), char(2), '…', 24) AS snippet,
+            top.rank AS rank
          FROM (
             SELECT * FROM (
                 SELECT mine.id, mine.content_id, bm25(contents_fts, 8.0, 1.0) AS rank
@@ -66,9 +66,9 @@ fn document_sql() -> String {
 
 fn highlight_sql() -> String {
     format!(
-        "SELECT {HIGHLIGHT_COLUMNS}, doc.title,
-            snippet(highlights_fts, -1, char(1), char(2), '…', 24),
-            top.rank
+        "SELECT {HIGHLIGHT_COLUMNS}, doc.title AS document_title,
+            snippet(highlights_fts, -1, char(1), char(2), '…', 24) AS snippet,
+            top.rank AS rank
          FROM (
             SELECT * FROM (
                 SELECT mine.seq, bm25(highlights_fts, 2.0, 1.0) AS rank
@@ -107,9 +107,9 @@ pub fn search(
     let rows = stmt.query_map(params![query, user, limit], |row| {
         let hit = SearchHit::Document {
             document: document_from_row(row)?,
-            snippet: snippet_parts(&row.get::<_, String>(19)?),
+            snippet: snippet_parts(&row.get::<_, String>("snippet")?),
         };
-        Ok((row.get::<_, f64>(20)?, hit))
+        Ok((row.get::<_, f64>("rank")?, hit))
     })?;
     for row in rows {
         ranked.push(row?);
@@ -118,10 +118,10 @@ pub fn search(
     let rows = stmt.query_map(params![query, user, limit], |row| {
         let hit = SearchHit::Highlight {
             highlight: highlight_from_row(row)?,
-            document_title: row.get(14)?,
-            snippet: snippet_parts(&row.get::<_, String>(15)?),
+            document_title: row.get("document_title")?,
+            snippet: snippet_parts(&row.get::<_, String>("snippet")?),
         };
-        Ok((row.get::<_, f64>(16)?, hit))
+        Ok((row.get::<_, f64>("rank")?, hit))
     })?;
     for row in rows {
         ranked.push(row?);

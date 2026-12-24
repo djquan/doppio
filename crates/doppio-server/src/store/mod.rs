@@ -47,6 +47,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0002_read_only_tokens.sql"),
     include_str!("../../migrations/0003_files.sql"),
     include_str!("../../migrations/0004_newsletters.sql"),
+    include_str!("../../migrations/0005_review.sql"),
 ];
 
 const READERS: usize = 4;

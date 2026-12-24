@@ -103,6 +103,7 @@ function patchedHighlight(h: Highlight, patch: PatchHighlightRequest): Highlight
     note: patch.note != null && patch.note_was != null ? mergeNote(h.note, patch.note_was, patch.note) : (patch.note ?? h.note),
     color: patch.color ?? h.color,
     tags: patch.tags ?? h.tags,
+    reviewed_at: patch.reviewed_at == null ? h.reviewed_at : Math.max(h.reviewed_at ?? 0, patch.reviewed_at),
   };
 }
 
@@ -182,6 +183,7 @@ export const OPS: Table = {
         anchor: op.body.anchor ?? null,
         position: null,
         highlighted_at: op.body.at,
+        reviewed_at: null,
       });
     },
     touches: (op) => [hl(op.id), doc(op.body.document_id)],
@@ -269,14 +271,14 @@ export const touchesOf = (op: Op): Key[] => def(op).touches(op);
 export const effectOf = (rows: Rows, op: Op): void => def(op).effect(rows, op);
 export const rewriteOp = (op: Op, from: string, to: string): Op => def(op).rewrite(op, from, to);
 export const answerOf = (op: Op): Expected => def(op).answer;
-export function isProgressOnly(op: Op): op is Extract<Op, { type: 'patchDocument' }> {
-  if (op.type !== 'patchDocument') return false;
-  const { at: _at, progress, ...rest } = op.body;
-  return progress !== undefined && Object.values(rest).every((v) => v === undefined);
-}
+/** Does the patch change this field and nothing else? */
+const changesOnly = (body: object, field: string): boolean =>
+  field in body && Object.entries(body).every(([key, v]) => key === 'at' || (key === field) === (v !== undefined));
+export const isProgressOnly = (op: Op): op is OpOf<'patchDocument'> => op.type === 'patchDocument' && changesOnly(op.body, 'progress');
+const isReviewOnly = (op: Op): boolean => op.type === 'patchHighlight' && changesOnly(op.body, 'reviewed_at');
 
-/** A 404 means the work is done, or that nobody misses it: a person never asked for their place to be kept. */
-export const goneIs404 = (op: Op): boolean => def(op).gone404 || isProgressOnly(op);
+/** A 404 means the work is done, or that nobody misses it: a person never asked for their place or their review to be kept. */
+export const goneIs404 = (op: Op): boolean => def(op).gone404 || isProgressOnly(op) || isReviewOnly(op);
 
 /**
  * Show the server's rows with every pending request applied again on top, in order. A note edit

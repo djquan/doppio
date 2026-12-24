@@ -12,6 +12,7 @@
   const Reader = () => import('./Reader.svelte');
   const FeedScreen = () => import('./FeedScreen.svelte');
   const Highlights = () => import('./HighlightsScreen.svelte');
+  const Review = () => import('./ReviewScreen.svelte');
   const Search = () => import('./SearchScreen.svelte');
   const Settings = () => import('./SettingsScreen.svelte');
 
@@ -117,6 +118,8 @@
           {#await FeedScreen() then m}<m.default sub={side.sub} folder={side.folder} seen={side.seen} />{:catch}<ScreenMissing />{/await}
         {:else if side.name === 'highlights'}
           {#await Highlights() then m}<m.default tag={side.tag} />{:catch}<ScreenMissing />{/await}
+        {:else if side.name === 'review'}
+          {#await Review() then m}<m.default />{:catch}<ScreenMissing />{/await}
         {:else if side.name === 'search'}
           {#await Search() then m}<m.default q={side.q} />{:catch}<ScreenMissing />{/await}
         {:else if side.name === 'settings'}

@@ -41,6 +41,7 @@ export function makeHighlight(over: Partial<Highlight> = {}): Highlight {
     anchor: null,
     position: null,
     highlighted_at: n,
+    reviewed_at: null,
     ...over,
   };
 }

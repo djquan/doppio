@@ -6,7 +6,7 @@ A double shot: a feed reader and a highlight manager in one cup. Self-hosted, fo
 - Read your newsletters next to your feeds, from a mailbox that receives them.
 - Save the page you are on from Chrome, also when it is behind a login.
 - Read PDFs and EPUBs, as text that fits the screen or as the original pages.
-- Highlight and annotate while you read.
+- Highlight and annotate while you read, and see five of your highlights again each day.
 - Everything the web app does goes through a documented API.
 - Let an AI assistant such as Claude search, read and file your library.
 

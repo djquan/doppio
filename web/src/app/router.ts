@@ -12,6 +12,7 @@ export type Route =
   | { name: 'feed'; sub?: string; folder?: string; seen?: true }
   | { name: 'read'; id: string; highlight?: string }
   | { name: 'highlights'; tag?: string }
+  | { name: 'review' }
   | { name: 'search'; q: string }
   | { name: 'settings'; tab: SettingsTab };
 
@@ -48,6 +49,8 @@ export function parseRoute(hash: string): Route {
       return b ? { name: 'read', id: b, highlight: q.get('h') ?? undefined } : { name: 'list', place: 'inbox' };
     case 'highlights':
       return { name: 'highlights', tag: q.get('tag') ?? undefined };
+    case 'review':
+      return { name: 'review' };
     case 'search':
       return { name: 'search', q: q.get('q') ?? '' };
     case 'settings':
@@ -75,6 +78,8 @@ export function hrefFor(route: Route): string {
       return `#/read/${enc(route.id)}${route.highlight ? `?h=${enc(route.highlight)}` : ''}`;
     case 'highlights':
       return route.tag ? `#/highlights?tag=${enc(route.tag)}` : '#/highlights';
+    case 'review':
+      return '#/review';
     case 'search':
       return route.q ? `#/search?q=${enc(route.q)}` : '#/search';
     case 'settings':
@@ -90,7 +95,7 @@ interface Entry {
   depth: number;
   /** The list on this screen, or the one its article was opened from. */
   list?: string;
-  /** The search or the highlights that an article was opened from. */
+  /** The search, the highlights or the review that an article was opened from. */
   from?: string;
 }
 const entry = () => history.state as Entry | null;
@@ -112,7 +117,7 @@ function arrive(first = false): void {
   // One address per screen, so that a link to the screen on show does not add another entry.
   const href = hrefFor(to);
   const last = route.get();
-  const from = to.name === 'read' && !first && (last.name === 'search' || last.name === 'highlights') ? hrefFor(last) : undefined;
+  const from = to.name === 'read' && !first && ['search', 'highlights', 'review'].includes(last.name) ? hrefFor(last) : undefined;
   again = !!known;
   depth = known?.depth ?? (first ? 0 : depth + 1);
   if (!known || location.hash !== href) history.replaceState({ from, ...known, depth } satisfies Entry, '', href);

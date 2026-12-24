@@ -39,6 +39,12 @@ describe('classify', () => {
     expect(classify(place, refused(404, 'not_found')).kind).toBe('done');
     expect(classify(place, refused(400, 'invalid')).kind).toBe('drop');
   });
+  it('does not bother a person with the review of a highlight that is gone, only with an edit of it', () => {
+    const review: Op = { type: 'patchHighlight', id: 'h', body: { reviewed_at: 1, at: 1 } };
+    expect(classify(review, refused(404, 'not_found')).kind).toBe('done');
+    const edit: Op = { type: 'patchHighlight', id: 'h', body: { reviewed_at: 1, color: 'blue', at: 1 } };
+    expect(classify(edit, refused(404, 'not_found')).kind).toBe('drop');
+  });
   it('drops a follow that failed upstream instead of retrying forever', () => {
     expect(classify(follow, refused(502, 'upstream')).kind).toBe('drop');
   });

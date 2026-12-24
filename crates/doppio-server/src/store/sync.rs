@@ -38,13 +38,12 @@ fn changes(
     conn: &Connection,
     sql: &str,
     args: [&dyn rusqlite::ToSql; 4],
-    width: usize,
     read: impl Fn(&rusqlite::Row<'_>, bool) -> rusqlite::Result<Change>,
 ) -> Result<Vec<Revved>> {
     let mut stmt = conn.prepare_cached(sql)?;
     let rows = stmt.query_map(args, |row| {
-        let deleted: Option<Millis> = row.get(width)?;
-        let rev: i64 = row.get(width + 1)?;
+        let deleted: Option<Millis> = row.get("deleted_at")?;
+        let rev: i64 = row.get("rev")?;
         Ok((rev, read(row, deleted.is_some())?))
     })?;
     Ok(rows.collect::<std::result::Result<_, _>>()?)
@@ -81,7 +80,7 @@ pub fn sync_page(
     let [documents, highlights, subscriptions] = sync_queries();
 
     let args: [&dyn rusqlite::ToSql; 4] = [&user, &cursor, &fetch, &never_had];
-    let mut all = changes(conn, &documents, args, 19, |row, deleted| {
+    let mut all = changes(conn, &documents, args, |row, deleted| {
         Ok(if deleted {
             Change::DocumentDeleted {
                 id: uuid_col(row, 0)?,
@@ -92,7 +91,7 @@ pub fn sync_page(
             }
         })
     })?;
-    all.extend(changes(conn, &highlights, args, 14, |row, deleted| {
+    all.extend(changes(conn, &highlights, args, |row, deleted| {
         Ok(if deleted {
             Change::HighlightDeleted {
                 id: uuid_col(row, 0)?,
@@ -103,7 +102,7 @@ pub fn sync_page(
             }
         })
     })?);
-    all.extend(changes(conn, &subscriptions, args, 8, |row, deleted| {
+    all.extend(changes(conn, &subscriptions, args, |row, deleted| {
         Ok(if deleted {
             Change::SubscriptionDeleted {
                 id: uuid_col(row, 0)?,

@@ -1,6 +1,6 @@
 /** Every keyboard shortcut, in one table. The help screen renders from it. */
 
-export type Scope = 'everywhere' | 'list' | 'reader';
+export type Scope = 'everywhere' | 'list' | 'reader' | 'review';
 
 /** What the current screen offers to the keyboard. */
 export interface KeyActions {
@@ -31,6 +31,12 @@ export interface KeyActions {
     pages(): void;
     size(delta: 1 | -1): void;
     width(delta: 1 | -1): void;
+  };
+  review?: {
+    next(): void;
+    back(): void;
+    open(): void;
+    edit(): void;
   };
 }
 
@@ -86,6 +92,11 @@ export const BINDINGS: Binding[] = [
   { keys: '>', scope: 'reader', label: 'Longer lines', run: (a) => a.reader?.width(1) },
   { keys: '<', scope: 'reader', label: 'Shorter lines', run: (a) => a.reader?.width(-1) },
 
+  { keys: 'j', also: 'Space', scope: 'review', label: 'Next highlight', run: (a) => a.review?.next() },
+  { keys: 'k', scope: 'review', label: 'Previous highlight', run: (a) => a.review?.back() },
+  { keys: 'o', also: 'Enter', scope: 'review', label: 'Open the article', run: (a) => a.review?.open() },
+  { keys: 'n', scope: 'review', label: 'Write a note', run: (a) => a.review?.edit() },
+
   { keys: 'z', scope: 'everywhere', label: 'Undo, again and again', run: (a) => a.undo() },
   { keys: '/', scope: 'everywhere', label: 'Search', run: (a) => a.focusSearch() },
   { keys: '?', scope: 'everywhere', label: 'Show these shortcuts', run: (a) => a.help() },
@@ -94,6 +105,7 @@ export const BINDINGS: Binding[] = [
   goTo('Go to the archive', 'a', '#/archive'),
   goTo('Go to feeds', 'f', '#/feed'),
   goTo('Go to highlights', 'h', '#/highlights'),
+  goTo('Go to the daily review', 'r', '#/review'),
   goTo('Go to settings', 's', '#/settings/feeds'),
   { keys: 'A', scope: 'everywhere', label: 'Add and manage feeds', run: (a) => a.go('#/settings/feeds') },
 ];
@@ -101,6 +113,7 @@ export const BINDINGS: Binding[] = [
 export const SCOPE_TITLES: Record<Scope, string> = {
   list: 'In a list',
   reader: 'While reading',
+  review: 'In the daily review',
   everywhere: 'Anywhere',
 };
 

@@ -334,6 +334,8 @@ pub struct Highlight {
     pub anchor: Option<Anchor>,
     pub position: Option<i64>,
     pub highlighted_at: Millis,
+    /// When the person last looked at it in a review.
+    pub reviewed_at: Option<Millis>,
 }
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
@@ -374,6 +376,8 @@ pub struct PatchHighlightRequest {
     pub note_was: Option<String>,
     pub color: Option<HighlightColor>,
     pub tags: Option<Vec<String>>,
+    /// When the person looked at it in a review. The latest one is kept.
+    pub reviewed_at: Option<Millis>,
     /// When the person acted. A highlight edited later than this keeps its values.
     pub at: Millis,
 }

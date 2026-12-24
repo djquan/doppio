@@ -697,6 +697,17 @@
           "quote": {
             "type": "string"
           },
+          "reviewed_at": {
+            "oneOf": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source": {
             "$ref": "#/components/schemas/HighlightSource"
           },
@@ -1052,6 +1063,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "reviewed_at": {
+            "oneOf": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "tags": {
@@ -2757,7 +2779,7 @@
             "bearer": []
           }
         ],
-        "summary": "Each of note, color and tags has its own last-writer-wins clock. A note sent with `note_was` is\nmerged instead: if it changed meanwhile, both texts are kept.",
+        "summary": "Each of note, color and tags has its own last-writer-wins clock. A note sent with `note_was` is\nmerged instead: if it changed meanwhile, both texts are kept. `reviewed_at` only moves forward.",
         "tags": [
           "highlights"
         ]

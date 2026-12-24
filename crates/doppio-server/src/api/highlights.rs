@@ -111,7 +111,7 @@ async fn put_highlight(
 }
 
 /// Each of note, color and tags has its own last-writer-wins clock. A note sent with `note_was` is
-/// merged instead: if it changed meanwhile, both texts are kept.
+/// merged instead: if it changed meanwhile, both texts are kept. `reviewed_at` only moves forward.
 #[utoipa::path(
     patch, path = "/highlights/{id}", operation_id = "patchHighlight", tag = "highlights",
     security(("cookie" = []), ("bearer" = [])),
@@ -133,6 +133,7 @@ async fn patch_highlight(
         note_was: request.note_was,
         color: request.color,
         tags: request.tags.map(validate::tags).transpose()?,
+        reviewed_at: request.reviewed_at.map(validate::clamp_at),
         at: validate::clamp_at(request.at),
     };
     let user = auth.user.id;

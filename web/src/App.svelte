@@ -36,8 +36,8 @@
 
   function onKey(e: KeyboardEvent) {
     if (e.defaultPrevented || !pageHasKeys() || e.metaKey || e.ctrlKey || e.altKey || ownsKey(e.target, e.key)) return;
-    const { reader, list } = screens.current;
-    const scopes: Scope[] = [...(reader ? (['reader'] as const) : []), ...(list ? (['list'] as const) : []), 'everywhere'];
+    const { reader, list, review } = screens.current;
+    const scopes: Scope[] = [...(reader ? (['reader'] as const) : []), ...(list ? (['list'] as const) : []), ...(review ? (['review'] as const) : []), 'everywhere'];
     const actions: KeyActions = {
       go: (href) => go(href),
       help: () => helpDialog.set(true),

@@ -9,6 +9,7 @@ const samples: Route[] = [
   { name: 'feed', folder: 'Art & craft', seen: true },
   { name: 'read', id: 'x1', highlight: 'h1' },
   { name: 'highlights', tag: 'to read' },
+  { name: 'review' },
   { name: 'search', q: 'a b&c' },
   { name: 'settings', tab: 'account' },
   { name: 'settings', tab: 'newsletters' },

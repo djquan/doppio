@@ -39,7 +39,8 @@
   ];
 
   function active(i: Item): boolean {
-    return at.name === 'list' ? at.place === i.name : at.name === i.name;
+    const name = at.name === 'review' ? 'highlights' : at.name;
+    return at.name === 'list' ? at.place === i.name : name === i.name;
   }
 
   let menuOpen = $state(false);

@@ -241,6 +241,55 @@ async fn note_color_and_tags_each_have_their_own_last_writer_wins_clock() {
 }
 
 #[tokio::test]
+async fn a_review_only_moves_forward_and_leaves_the_words_and_their_clocks_alone() {
+    let w = world().await;
+    let path = format!("/highlights/{}", Uuid::now_v7());
+    let t = now_ms() - 20_000;
+    let made = json!({"document_id": w.document, "quote": "fox", "at": t - 1000});
+    let made = w.alice.put(&path, &made).await;
+    assert_eq!(made.json["reviewed_at"], json!(null), "never reviewed");
+
+    let review = json!({"reviewed_at": t + 5000, "at": t + 5000});
+    let first = w.alice.patch(&path, &review).await;
+    assert_eq!(first.status, StatusCode::OK);
+    assert_eq!(first.json["reviewed_at"], t + 5000);
+    let cursor = w.alice.get("/sync").await.json["cursor"].as_i64().unwrap();
+    for late in [review, json!({"reviewed_at": t, "at": t + 9000})] {
+        let answer = w.alice.patch(&path, &late).await;
+        assert_eq!(answer.json, first.json, "the latest review stands");
+    }
+    let changes = format!("/sync?cursor={cursor}");
+    assert_eq!(w.alice.get(&changes).await.json["changes"], json!([]));
+
+    let edit = json!({"note": "typed before the review was sent", "at": t + 1000});
+    let edited = w.alice.patch(&path, &edit).await;
+    assert_eq!(edited.json["note"], "typed before the review was sent");
+    assert_eq!(edited.json["reviewed_at"], t + 5000);
+
+    let ahead = json!({"reviewed_at": now_ms() + 86_400_000, "at": t});
+    let clamped = w.alice.patch(&path, &ahead).await;
+    assert!(
+        clamped.json["reviewed_at"].as_i64().unwrap() <= now_ms(),
+        "a clock that runs ahead does not hide a highlight from later reviews"
+    );
+    let synced = w.alice.get(&changes).await;
+    assert_eq!(synced.json["changes"][0]["highlight"], clamped.json);
+}
+
+#[tokio::test]
+async fn nobody_reviews_the_highlights_of_someone_else() {
+    let w = world().await;
+    let bob = w.server.member(&w.alice, "bob").await;
+    let path = format!("/highlights/{}", Uuid::now_v7());
+    w.alice.put(&path, &create(&w, "fox", None)).await;
+    let review = json!({"reviewed_at": now_ms(), "at": now_ms()});
+    let attempt = bob.patch(&path, &review).await;
+    assert_eq!(attempt.status, StatusCode::NOT_FOUND);
+    let kept = w.alice.get("/highlights").await;
+    assert_eq!(kept.json["highlights"][0]["reviewed_at"], json!(null));
+}
+
+#[tokio::test]
 async fn notes_written_apart_on_two_devices_are_both_kept_whatever_their_clocks_say() {
     let w = world().await;
     let path = format!("/highlights/{}", Uuid::now_v7());

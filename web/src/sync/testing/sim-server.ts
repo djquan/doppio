@@ -88,6 +88,13 @@ export class SimServer {
     this.bump(row);
   }
 
+  /** A review only moves forward. */
+  private review(row: Row<Highlight>, at: number | null | undefined): void {
+    if (at == null || this.clamp(at) <= (row.value.reviewed_at ?? -1)) return;
+    row.value = { ...row.value, reviewed_at: this.clamp(at) };
+    this.bump(row);
+  }
+
   private clamp(at: number): number {
     return Math.min(Math.max(at, 0), this.now);
   }
@@ -162,6 +169,7 @@ export class SimServer {
           anchor: body.anchor ?? null,
           position: null,
           highlighted_at: this.clamp(body.at),
+          reviewed_at: null,
         };
         const at = value.highlighted_at;
         const row: Row<Highlight> = { value, rev: 0, clocks: { note: at, color: at, tags: at } };
@@ -174,6 +182,7 @@ export class SimServer {
         if (!row) return this.err(404, 'not_found');
         const merges = body.note != null && body.note_was != null;
         if (merges) this.merge(row, body);
+        this.review(row, body.reviewed_at);
         this.lww(row, merges ? ['color', 'tags'] : ['note', 'color', 'tags'], body.tags ? { ...body, tags: SimServer.tags(body.tags) } : body);
         return this.json(200, row.value);
       }

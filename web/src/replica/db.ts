@@ -29,7 +29,7 @@ interface Schema extends DBSchema {
   documents: {
     key: string;
     value: Document;
-    indexes: { 'by-location': [string, number]; 'by-subscription': [string, number] };
+    indexes: { 'by-location': [string, number] };
   };
   highlights: {
     key: string;
@@ -59,7 +59,7 @@ const SLOW_MS = 8000;
  * that the last version ignored, or queues a new kind of request. Upgrading reads the whole library
  * again. An app that is older than the copy then leaves it alone.
  */
-export const VERSION = 3;
+export const VERSION = 4;
 
 /** Every version has to let go when a later one wants to upgrade, or that one never opens. */
 export async function openReplica(userId: string, onTrouble: (t: Trouble) => void = () => {}, version = VERSION): Promise<Db> {
@@ -84,12 +84,13 @@ function open(userId: string, onTrouble: (t: Trouble) => void, version: number):
     terminated: () => onTrouble('closed'),
     async upgrade(db, from, _to, tx) {
       if (from > 0) {
+        const docs = tx.objectStore('documents') as unknown as IDBObjectStore;
+        if (docs.indexNames.contains('by-subscription')) docs.deleteIndex('by-subscription');
         await tx.objectStore('meta').put(0, 'cursor');
         return;
       }
       const docs = db.createObjectStore('documents', { keyPath: 'id' });
       docs.createIndex('by-location', ['location', 'sort_at']);
-      docs.createIndex('by-subscription', ['subscription_id', 'sort_at']);
       const hls = db.createObjectStore('highlights', { keyPath: 'id' });
       hls.createIndex('by-document', 'document_id');
       hls.createIndex('by-time', 'highlighted_at');

@@ -1159,6 +1159,16 @@ describe('a change to a highlight that was deleted elsewhere', () => {
     });
   }
 
+  it('says nothing when a highlight that was reviewed here is gone', async () => {
+    const { server, c } = await synced();
+    await c.m.markReviewed('h1');
+    server.external.deleteHighlight('h1');
+    await c.engine.cycle({ force: true });
+    expect(await c.r.db.count('outbox')).toBe(0);
+    expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+    expect(c.notices).toEqual([]);
+  });
+
   it('sends what is typed next to the highlight that was made again', async () => {
     const { server, c } = await synced();
     await c.m.editNote('h1', 'old', 'typed');
@@ -1220,6 +1230,7 @@ describe('convergence', () => {
           const h = pick(hls);
           await c.m.editNote(h.id, rng() < 0.3 ? '' : h.note, 'n' + step).catch((e) => expect(e).toBeInstanceOf(HighlightGone));
         }
+        else if (roll < 0.615 && hls.length) await c.m.markReviewed(pick(hls).id);
         else if (roll < 0.63 && hls.length) await c.m.deleteHighlight(pick(hls).id);
         else if (roll < 0.67) heldSubs.push(await c.m.follow(rng() < 0.2 ? 'https://dead.test/f' : pick(feeds)));
         else if (roll < 0.7 && subId) await c.m.editSubscription(subId, { folder: pick(['', 'News', 'Tech']) });

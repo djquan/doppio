@@ -81,7 +81,7 @@ export function buildLibrary(): Library {
       const hl: Highlight = {
         id: id(), document_id: docId, source: 'doppio', quote: h.quote, note: h.note ?? '', color: h.color, tags: h.tags ?? [],
         anchor: { content_id: 1, start, end, prefix: text.slice(Math.max(0, start - 32), start), suffix: text.slice(end, end + 32) },
-        position: null, highlighted_at: now - (ARTICLES.length - i) * HOUR + n * 1000,
+        position: null, highlighted_at: now - (ARTICLES.length - i) * HOUR + n * 1000, reviewed_at: null,
       };
       put(sim.highlights, hl.id, hl);
     }

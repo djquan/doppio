@@ -42,6 +42,8 @@ export interface Mutations {
    * holds both texts. Returns the note as stored.
    */
   editNote(id: string, from: string, to: string): Promise<string>;
+  /** The person looked at it in the review. */
+  markReviewed(id: string): Promise<void>;
   deleteHighlight(id: string): Promise<void>;
   /** The feed names itself. A site's label for its feed is often just "Atom". */
   follow(feedUrl: string): Promise<string>;
@@ -104,6 +106,10 @@ export function createMutations(r: Replica, afterWrite: () => void, now: () => n
       if (stored === undefined) throw new HighlightGone('This highlight was deleted.');
       afterWrite();
       return stored;
+    },
+    async markReviewed(id) {
+      const at = now();
+      await run([{ type: 'patchHighlight', id, body: { reviewed_at: at, at } }]);
     },
     deleteHighlight: (id) => run([{ type: 'deleteHighlight', id }]),
     async follow(feedUrl) {

@@ -5,7 +5,7 @@
 
   const open = fromStore(helpDialog);
   let dialog = $state<HTMLDialogElement>();
-  const scopes: Scope[] = ['list', 'reader', 'everywhere'];
+  const scopes: Scope[] = ['list', 'reader', 'review', 'everywhere'];
 
   $effect(() => {
     if (open.current && !dialog?.open) dialog?.showModal();

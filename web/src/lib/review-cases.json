@@ -1,0 +1,48 @@
+[
+  { "name": "nothing to look at", "highlights": [], "goal": 5, "list": [], "done": 0, "more": 0 },
+  {
+    "name": "what was not seen for the longest comes first, and making a highlight counts as seeing it",
+    "highlights": [["new", "a", 90, null], ["old", "b", 10, null], ["seen", "c", 5, 50], ["seen long ago", "d", 1, 20]],
+    "goal": 5, "list": ["old", "seen long ago", "seen", "new"], "done": 0, "more": 0
+  },
+  {
+    "name": "articles take turns",
+    "highlights": [["a1", "a", 1, null], ["a2", "a", 2, null], ["a3", "a", 3, null], ["b1", "b", 30, null], ["b2", "b", 31, null], ["c1", "c", 40, null]],
+    "goal": 5, "list": ["a1", "b1", "c1", "a2", "b2"], "done": 0, "more": 1
+  },
+  {
+    "name": "one that came up before does not come back while others of a long article wait",
+    "highlights": [["a1", "a", 1, 50], ["b1", "b", 10, null], ["b2", "b", 11, null], ["b3", "b", 12, null], ["b4", "b", 13, null]],
+    "goal": 3, "list": ["b1", "b2", "b3"], "done": 0, "more": 2
+  },
+  {
+    "name": "it comes back once everything from before then came up, and before what is newer",
+    "highlights": [["a1", "a", 1, 50], ["b1", "b", 10, null], ["b2", "b", 60, null], ["c1", "c", 70, null]],
+    "goal": 3, "list": ["b1", "a1", "c1"], "done": 0, "more": 1
+  },
+  {
+    "name": "the same ones are left once some were looked at",
+    "highlights": [["a1", "a", 1, 105], ["a2", "a", 2, null], ["a3", "a", 3, null], ["b1", "b", 30, 101], ["b2", "b", 31, null], ["c1", "c", 40, null]],
+    "goal": 5, "list": ["b1", "a1", "c1", "a2", "b2"], "done": 2, "more": 1
+  },
+  {
+    "name": "the day begins at its first moment",
+    "highlights": [["before", "a", 1, 99], ["at", "b", 1, 100]],
+    "goal": 5, "list": ["at", "before"], "done": 1, "more": 0
+  },
+  {
+    "name": "done for today",
+    "highlights": [["a", "a", 1, 101], ["b", "b", 2, 102], ["c", "c", 3, null]],
+    "goal": 2, "list": ["a", "b"], "done": 2, "more": 1
+  },
+  {
+    "name": "looked at more than the goal, as on another device",
+    "highlights": [["a", "a", 1, 101], ["b", "b", 2, 102], ["c", "c", 3, 103], ["d", "d", 4, null]],
+    "goal": 2, "list": ["a", "b", "c"], "done": 3, "more": 1
+  },
+  {
+    "name": "of the same age, by id",
+    "highlights": [["z", "a", 7, null], ["m", "b", 7, null], ["b", "c", 7, null]],
+    "goal": 2, "list": ["b", "m"], "done": 0, "more": 1
+  }
+]

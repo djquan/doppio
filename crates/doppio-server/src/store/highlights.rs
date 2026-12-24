@@ -14,7 +14,7 @@ use crate::error::{Error, Result};
 /// The columns `highlight_from_row` reads, in order.
 pub(super) const HIGHLIGHT_COLUMNS: &str = "h.id, h.document_id, h.source, h.quote, h.note, \
      h.color, h.tags, h.content_id, h.anchor_start, h.anchor_end, h.anchor_prefix, \
-     h.anchor_suffix, h.position, h.highlighted_at";
+     h.anchor_suffix, h.position, h.highlighted_at, h.reviewed_at";
 
 pub(super) fn highlight_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Highlight> {
     let content_id: Option<i64> = row.get(7)?;
@@ -41,6 +41,7 @@ pub(super) fn highlight_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Hi
         anchor,
         position: row.get(12)?,
         highlighted_at: row.get(13)?,
+        reviewed_at: row.get(14)?,
     })
 }
 
@@ -269,6 +270,7 @@ pub struct HighlightChange {
     pub note_was: Option<String>,
     pub color: Option<HighlightColor>,
     pub tags: Option<Vec<String>>,
+    pub reviewed_at: Option<Millis>,
     pub at: Millis,
 }
 
@@ -305,10 +307,10 @@ pub fn change_highlight(
     change: HighlightChange,
 ) -> Result<Highlight> {
     let (user, id_text) = (user_id.to_string(), id.to_string());
-    let (mut note, mut note_at, mut color, mut color_at, mut tags, mut tags_at) = tx
+    let (mut note, mut note_at, mut color, mut color_at, mut tags, mut tags_at, reviewed_at) = tx
         .conn()
         .query_row(
-            "SELECT note, note_at, color, color_at, tags, tags_at FROM highlights
+            "SELECT note, note_at, color, color_at, tags, tags_at, reviewed_at FROM highlights
              WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
             params![id_text, user],
             |row| {
@@ -319,6 +321,7 @@ pub fn change_highlight(
                     row.get::<_, Millis>(3)?,
                     tags_col(row, 4)?,
                     row.get::<_, Millis>(5)?,
+                    row.get::<_, Option<Millis>>(6)?,
                 ))
             },
         )
@@ -340,11 +343,13 @@ pub fn change_highlight(
     };
     changed |= last_writer_wins(&mut color, &mut color_at, change.color, at);
     changed |= last_writer_wins(&mut tags, &mut tags_at, change.tags, at);
+    let reviewed_now = reviewed_at.max(change.reviewed_at);
+    changed |= reviewed_now != reviewed_at;
     if changed {
         let rev = tx.bump(&user)?.get();
         tx.conn().execute(
             "UPDATE highlights SET note = ?2, note_at = ?3, color = ?4, color_at = ?5,
-                tags = ?6, tags_at = ?7, rev = ?8 WHERE id = ?1",
+                tags = ?6, tags_at = ?7, reviewed_at = ?8, rev = ?9 WHERE id = ?1",
             params![
                 id_text,
                 note,
@@ -353,6 +358,7 @@ pub fn change_highlight(
                 color_at,
                 tags_json(&tags),
                 tags_at,
+                reviewed_now,
                 rev
             ],
         )?;
@@ -386,6 +392,7 @@ pub fn annotate_highlight(
         note_was: Some(String::new()),
         color: None,
         tags: (tags != had).then_some(tags),
+        reviewed_at: None,
         at: now.max(tags_at + 1),
     };
     let highlight = change_highlight(tx, user_id, id, change)?;

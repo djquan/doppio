@@ -118,6 +118,9 @@ test('the simulator of the sync tests answers as the real server does', async ({
     // A merged note is as new as the edit that was merged.
     await ask('PATCH', `/highlights/${note}`, { note: 'y', note_was: '', at: start + 20 });
     await ask('PATCH', `/highlights/${note}`, { note: 'z', at: start + 10 });
+    // A review only moves forward, whatever the request says of its own time.
+    await ask('PATCH', `/highlights/${note}`, { reviewed_at: start + 30, at: start + 30 });
+    await ask('PATCH', `/highlights/${note}`, { reviewed_at: start + 20, at: start + 40 });
     // A clock that is ahead counts as now, so it cannot win over what comes later.
     await ask('PATCH', `/documents/${copy}`, { seen: true, at: start + 2_000_000 });
     await ask('PATCH', `/documents/${copy}`, { seen: false, at: start + 1_000_000 });
@@ -149,7 +152,7 @@ test('the simulator of the sync tests answers as the real server does', async ({
       [7, () => ['POST', '/documents/seen', { ids: [document(), document()], seen: maybe(roll() < 0.5), at: ahead() }]],
       [8, () => ['DELETE', `/documents/${document()}`]],
       [15, () => ['PUT', `/highlights/${highlight()}`, { document_id: document(), quote: pick(['q', 'q', ' ']), note: words(), color: maybe('pink'), tags: tags(), at: at() }]],
-      [25, () => ['PATCH', `/highlights/${highlight()}`, { note: words(), note_was: words(), color: maybe(pick(['blue', 'green'])), tags: tags(), at: ahead() }]],
+      [25, () => ['PATCH', `/highlights/${highlight()}`, { note: words(), note_was: words(), color: maybe(pick(['blue', 'green'])), tags: tags(), reviewed_at: maybe(at()), at: ahead() }]],
       [8, () => ['DELETE', `/highlights/${highlight()}`]],
       [10, () => ['PUT', `/subscriptions/${subscription()}`, { feed_url: `${site.url}/${pick(['feed', 'feed', 'dead'])}`, title: maybe(' F '), folder: maybe(pick(['', 'N'])) }]],
       [5, () => ['PATCH', `/subscriptions/${subscription()}`, { title: maybe(pick(['', 'G'])), folder: maybe(pick(['', 'N'])) }]],

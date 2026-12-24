@@ -128,6 +128,24 @@ pub enum PageOutcome {
     },
 }
 
+/// Before migration 7 a feed could stop fetching a teaser but leave the article waiting for it.
+pub(super) fn finish_abandoned_fetches(tx: &mut WriteTx<'_>) -> Result<()> {
+    let waiting: Vec<(String, String)> = {
+        let mut stmt = tx.conn().prepare(
+            "SELECT d.user_id, d.id FROM documents d
+             WHERE d.deleted_at IS NULL AND d.source = 'feed' AND d.content_state = 'pending'
+               AND NOT EXISTS (SELECT 1 FROM page_fetches p WHERE p.document_id = d.id)
+               AND NOT EXISTS (SELECT 1 FROM page_fetches p WHERE p.feed_entry_id = d.feed_entry_id)",
+        )?;
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<std::result::Result<_, _>>()?
+    };
+    for (user, doc) in waiting {
+        set_state(tx, &user, &doc, ContentState::Ready)?;
+    }
+    Ok(())
+}
+
 pub(super) fn set_state(
     tx: &mut WriteTx<'_>,
     user: &str,
@@ -137,8 +155,8 @@ pub(super) fn set_state(
     let current: Option<String> = tx
         .conn()
         .query_row(
-            "SELECT content_state FROM documents WHERE id = ?1 AND deleted_at IS NULL",
-            [doc],
+            "SELECT content_state FROM documents WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+            [doc, user],
             |row| row.get(0),
         )
         .optional()?;
@@ -147,8 +165,8 @@ pub(super) fn set_state(
     }
     let rev = tx.bump(user)?.get();
     tx.conn().execute(
-        "UPDATE documents SET content_state = ?2, rev = ?3 WHERE id = ?1",
-        params![doc, state.as_str(), rev],
+        "UPDATE documents SET content_state = ?2, rev = ?3 WHERE id = ?1 AND user_id = ?4",
+        params![doc, state.as_str(), rev, user],
     )?;
     Ok(())
 }
@@ -324,8 +342,10 @@ fn apply_to_entry(
             let new_content_id = if better {
                 let id = insert_content(tx, &new_content(&title, &body), now)?;
                 tx.conn().execute(
-                    "UPDATE feed_entries SET content_id = ?2 WHERE id = ?1",
-                    params![entry, id],
+                    "UPDATE feed_entries SET content_id = ?2, excerpt = ?3,
+                        author = COALESCE(?4, author), image_url = COALESCE(?5, image_url)
+                     WHERE id = ?1",
+                    params![entry, id, body.excerpt, body.author, body.image_url],
                 )?;
                 Some(id)
             } else {

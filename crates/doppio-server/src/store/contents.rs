@@ -13,12 +13,43 @@ pub struct NewContent<'a> {
     pub word_count: i64,
 }
 
-pub fn insert_content(tx: &mut WriteTx<'_>, content: &NewContent<'_>, now: Millis) -> Result<i64> {
-    tx.conn().execute(
-        "INSERT INTO contents (title, html, text, word_count, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![content.title, content.html, content.text, content.word_count, now],
+fn last_content_id(conn: &Connection) -> Result<i64> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT max(COALESCE((SELECT max(id) FROM contents), 0),
+                        COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'content_id_floor'), 0))",
+        )?
+        .query_row([], |row| row.get(0))?)
+}
+
+/// Offline readers use the id to decide whether their cached text still matches. Remember the
+/// largest id before cleanup, and skip ahead on startup as we do for revisions after a restore.
+pub(super) fn reserve_content_ids(conn: &Connection, step: i64) -> Result<()> {
+    let floor = last_content_id(conn)? + step;
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES ('content_id_floor', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE value <> excluded.value",
+        [floor.to_string().into_bytes()],
     )?;
-    Ok(tx.conn().last_insert_rowid())
+    Ok(())
+}
+
+pub fn insert_content(tx: &mut WriteTx<'_>, content: &NewContent<'_>, now: Millis) -> Result<i64> {
+    let id = last_content_id(tx.conn())? + 1;
+    tx.conn()
+        .prepare_cached(
+            "INSERT INTO contents (id, title, html, text, word_count, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )?
+        .execute(params![
+            id,
+            content.title,
+            content.html,
+            content.text,
+            content.word_count,
+            now
+        ])?;
+    Ok(id)
 }
 
 /// The id of the body of one of the user's documents.

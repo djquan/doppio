@@ -943,28 +943,35 @@ fn refresh_documents(
     content_id: i64,
     entry: &PreparedEntry,
 ) -> Result<()> {
-    let docs: Vec<(String, String)> = {
+    let docs: Vec<(String, String, bool)> = {
         let mut stmt = tx.conn().prepare(
-            "SELECT id, user_id FROM documents
+            "SELECT id, user_id, content_state = 'pending' AND NOT EXISTS (
+                 SELECT 1 FROM page_fetches p WHERE p.document_id = documents.id
+             ) FROM documents
              WHERE feed_entry_id = ?1 AND deleted_at IS NULL AND own_body = 0",
         )?;
-        stmt.query_map([entry_id], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<std::result::Result<_, _>>()?
+        stmt.query_map([entry_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<std::result::Result<_, _>>()?
     };
     let state = if entry.teaser && entry.url.is_some() {
         ContentState::Pending
     } else {
         ContentState::Ready
     };
-    for (doc, user) in docs {
+    for (doc, user, awaiting_entry) in docs {
         if body_is_highlighted(tx.conn(), &doc)? {
+            if awaiting_entry && state == ContentState::Ready {
+                set_state(tx, &user, &doc, state)?;
+            }
             continue;
         }
         let rev = tx.bump(&user)?.get();
         tx.conn().execute(
             "UPDATE documents SET content_id = ?2, title = ?3, author = ?4, image_url = ?5,
                 excerpt = ?6, word_count = ?7, published_at = ?8, url = ?9, content_state = ?10,
-                rev = ?11 WHERE id = ?1",
+                rev = ?11 WHERE id = ?1 AND user_id = ?12",
             params![
                 doc,
                 content_id,
@@ -976,7 +983,8 @@ fn refresh_documents(
                 entry.published_at,
                 entry.url,
                 state.as_str(),
-                rev
+                rev,
+                user
             ],
         )?;
         // A teaser gives way to its page, which places them.

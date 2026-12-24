@@ -250,6 +250,15 @@ async fn the_whole_loop_feed_entry_to_document_to_content_to_anchored_highlight_
     let content = alice.get(&format!("/documents/{id}/content")).await.json;
     assert!(content["html"].as_str().unwrap().contains("quasarium"));
 
+    let bob = server.member(&alice, "bob").await;
+    subscribe(&bob, &origin.url("/feed")).await;
+    let later = documents(&bob, "?location=feed").await.remove(0);
+    assert_eq!(later["content_id"], doc["content_id"]);
+    assert_eq!(
+        later["excerpt"], doc["excerpt"],
+        "a later subscriber sees the same preview"
+    );
+
     let quote = "paragraph 2 of the article about quasarium";
     let made = alice
         .put(

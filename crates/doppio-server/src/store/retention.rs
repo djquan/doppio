@@ -78,6 +78,7 @@ pub fn compact_entries(tx: &mut WriteTx<'_>, cutoff: Option<Millis>, now: Millis
 
 /// Removes bodies that no document, entry or highlight refers to. Returns how many.
 pub fn delete_unreferenced_contents(tx: &mut WriteTx<'_>) -> Result<usize> {
+    super::contents::reserve_content_ids(tx.conn(), 0)?;
     Ok(tx.conn().execute(
         "DELETE FROM contents WHERE id IN (
             SELECT c.id FROM contents c

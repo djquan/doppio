@@ -51,6 +51,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0004_newsletters.sql"),
     include_str!("../../migrations/0005_review.sql"),
     include_str!("../../migrations/0006_kindle.sql"),
+    include_str!("../../migrations/0007_obsolete_page_fetches.sql"),
 ];
 
 const READERS: usize = 4;
@@ -203,8 +204,12 @@ fn migrate(conn: &mut Connection, path: &Path, backups: &Path, migrations: &[&st
     conn.execute_batch("PRAGMA foreign_keys = OFF")?;
     for (index, sql) in migrations.iter().enumerate().skip(version) {
         let number = index + 1;
-        let tx = conn.transaction()?;
-        tx.execute_batch(sql)?;
+        let mut tx = WriteTx::new(conn.transaction()?);
+        tx.conn().execute_batch(sql)?;
+        if number == 7 {
+            pages::finish_abandoned_fetches(&mut tx)?;
+        }
+        let tx = tx.into_inner();
         let broken: Option<String> = tx
             .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))
             .optional()?;
@@ -233,6 +238,7 @@ fn skip_revisions(conn: &mut Connection) -> Result<()> {
         [step],
     )?;
     tx.execute("UPDATE users SET rev = rev + ?1", [step])?;
+    contents::reserve_content_ids(&tx, step)?;
     tx.commit()?;
     Ok(())
 }

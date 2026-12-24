@@ -323,6 +323,96 @@ async fn two_pages_that_a_site_tells_apart_by_the_fragment_are_two_documents() {
 }
 
 #[tokio::test]
+async fn deleting_a_saved_page_stops_its_scheduled_retries() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    let path = format!("/documents/{}", Uuid::now_v7());
+    origin.set("/gone", Route::status(503));
+    alice
+        .put(&path, &json!({"url": origin.url("/gone"), "at": 1}))
+        .await;
+    server.settle().await;
+    assert_eq!(origin.hit_count("/gone"), 1);
+    assert!(alice.delete(&path).await.status.is_success());
+    server.advance(2 * HOUR);
+    server.settle().await;
+    assert_eq!(origin.hit_count("/gone"), 1);
+    assert_eq!(alice.get(&path).await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_refetch_of_an_old_address_cannot_overwrite_a_corrected_feed_article() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set("/old", Route::status(503));
+    origin.set(
+        "/feed",
+        Route::feed(teaser_feed(&origin.url("/old"), &long_body())),
+    );
+    subscribe(&alice, &origin.url("/feed")).await;
+    let doc = documents(&alice, "").await.remove(0);
+    let id = doc["id"].as_str().unwrap();
+    let path = format!("/documents/{id}");
+    assert_eq!(
+        alice
+            .post(&format!("{path}/refetch"), &json!({}))
+            .await
+            .status,
+        StatusCode::ACCEPTED
+    );
+    server.settle().await;
+    assert_eq!(origin.hit_count("/old"), 1);
+
+    origin.set(
+        "/feed",
+        Route::feed(teaser_feed(
+            &origin.url("/new"),
+            &long_body().replace("entry", "corrected"),
+        )),
+    );
+    server.advance(HOUR / 2);
+    server.settle().await;
+    assert_eq!(alice.get(&path).await.json["url"], origin.url("/new"));
+    origin.set("/old", Route::html(article_page("Old", "obsolete")));
+    server.advance(HOUR);
+    server.settle().await;
+    assert!(body_of(&alice, id).await.contains("corrected"));
+    assert_eq!(origin.hit_count("/old"), 1);
+}
+
+#[tokio::test]
+async fn a_highlighted_teaser_stops_waiting_when_the_feed_supplies_the_full_article() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    let link = origin.url("/post");
+    origin.set("/post", Route::status(503));
+    origin.set(
+        "/feed",
+        Route::feed(teaser_feed(&link, "<p>Keep this teaser</p>")),
+    );
+    subscribe(&alice, &origin.url("/feed")).await;
+    server.settle().await;
+    let doc = documents(&alice, "").await.remove(0);
+    assert_eq!(doc["content_state"], "pending");
+    let id = doc["id"].as_str().unwrap();
+    let (_, mark) = highlight(&alice, id, "Keep this teaser").await;
+    assert_eq!(mark["anchor"]["content_id"], doc["content_id"]);
+    let cursor = alice.get("/sync").await.json["cursor"].clone();
+    origin.set("/feed", Route::feed(teaser_feed(&link, &long_body())));
+    server.advance(HOUR / 2);
+    server.settle().await;
+    let after = alice.get(&format!("/documents/{id}")).await.json;
+    assert_eq!(after["content_state"], "ready");
+    assert_eq!(after["content_id"], doc["content_id"]);
+    assert!(body_of(&alice, id).await.contains("Keep this teaser"));
+    let changes = alice.get(&format!("/sync?cursor={cursor}")).await.json;
+    assert_eq!(changes["changes"][0]["document"], after);
+}
+
+#[tokio::test]
 async fn a_saved_page_that_cannot_be_fetched_keeps_the_url_and_ends_failed_after_three_retries() {
     let server = TestServer::start().await;
     let origin = Origin::start().await;

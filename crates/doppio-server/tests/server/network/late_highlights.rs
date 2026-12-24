@@ -6,7 +6,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::{HOUR, documents, feed_xml, highlight, long_body, subscribe};
-use crate::fixtures::article_page;
+use crate::fixtures::{article_page, pdf};
 use crate::origin::{Origin, Route};
 
 #[tokio::test]
@@ -56,6 +56,69 @@ async fn a_highlight_made_offline_brings_back_an_article_that_unfollowing_remove
 }
 
 #[tokio::test]
+async fn a_late_highlight_on_a_pdf_from_a_feed_brings_back_the_file_and_its_pages() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    let feed = feed_xml("Papers", "p", 1, "<p>In short.</p>")
+        .replace("https://site.test/p/0", &origin.url("/paper.pdf"));
+    origin.set("/feed", Route::feed(feed));
+    origin.set(
+        "/paper.pdf",
+        Route::new(200, "application/pdf", pdf("Keep this line.", "")),
+    );
+    subscribe(&alice, &origin.url("/feed")).await;
+    server.settle().await;
+    let doc = documents(&alice, "").await.remove(0);
+    let id = doc["id"].as_str().unwrap();
+    let path = format!("/documents/{id}");
+    alice.post(&format!("{path}/refetch"), &json!({})).await;
+    server.settle().await;
+    assert_eq!(alice.get(&path).await.json["kind"], "pdf");
+    alice.delete(&path).await;
+
+    let (status, _) = highlight(&alice, id, "Keep this line.").await;
+    assert_eq!(status, StatusCode::CREATED);
+    server.settle().await;
+    let pages = alice.get(&format!("{path}/pages")).await;
+    assert_eq!(pages.status, StatusCode::OK);
+    let marks = alice.get("/highlights").await.json;
+    assert_eq!(
+        marks["highlights"][0]["anchor"]["content_id"],
+        pages.json["content_id"]
+    );
+}
+
+#[tokio::test]
+async fn a_late_highlight_brings_back_the_address_and_title_of_the_body_it_uses() {
+    let server = TestServer::start().await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    let bob = server.member(&alice, "bob").await;
+    origin.set("/feed", Route::feed(feed_xml("News", "n", 1, &long_body())));
+    subscribe(&alice, &origin.url("/feed")).await;
+    subscribe(&bob, &origin.url("/feed")).await;
+    let doc = documents(&alice, "").await.remove(0);
+    let id = doc["id"].as_str().unwrap();
+    let path = format!("/documents/{id}");
+    alice.delete(&path).await;
+    let body = format!("<p>Corrected opening paragraph.</p>{}", long_body());
+    let corrected = feed_xml("News", "n", 1, &body)
+        .replace("n title 0", "Corrected headline")
+        .replace("site.test/n/0", "site.test/corrected");
+    origin.set("/feed", Route::feed(corrected));
+    server.advance(HOUR);
+    server.settle().await;
+    let current = documents(&bob, "").await.remove(0);
+    let (_, made) = highlight(&alice, id, "Corrected opening paragraph.").await;
+    assert_eq!(made["anchor"]["content_id"], current["content_id"]);
+    let back = alice.get(&path).await.json;
+    for field in ["url", "title", "word_count", "excerpt", "content_id"] {
+        assert_eq!(back[field], current[field], "{field}");
+    }
+}
+
+#[tokio::test]
 async fn a_late_highlight_joins_the_copy_that_following_again_made() {
     let server = TestServer::start().await;
     let origin = Origin::start().await;
@@ -91,13 +154,15 @@ async fn a_late_highlight_on_a_deleted_page_fetches_the_page_again_and_finds_its
         .put(&path, &json!({"url": origin.url("/a"), "at": 1}))
         .await;
     server.settle().await;
-    let html = alice.get(&format!("{path}/content")).await.json["html"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let before = alice.get(&format!("{path}/content")).await.json;
+    let html = before["html"].as_str().unwrap();
     let start = html.find("<p>").unwrap() + 3;
     let quote: String = html[start..].chars().take(30).collect();
     alice.delete(&path).await;
+    origin.set(
+        "/a",
+        Route::html(article_page("Kept", "kettles").replace("paragraph 5", "updated paragraph 5")),
+    );
     server.advance(2 * 24 * HOUR);
     server.settle().await;
 
@@ -110,6 +175,12 @@ async fn a_late_highlight_on_a_deleted_page_fetches_the_page_again_and_finds_its
     server.settle().await;
     let back = alice.get(&path).await.json;
     assert_eq!(back["content_state"], "ready");
+    let after = alice.get(&format!("{path}/content")).await.json;
+    assert_ne!(after["html"], before["html"]);
+    assert_ne!(
+        after["content_id"], before["content_id"],
+        "an offline reader must fetch the changed body"
+    );
     assert!(back["word_count"].as_i64().unwrap() > 0);
     let kept = alice
         .get(&format!("/highlights?document_id={id}"))

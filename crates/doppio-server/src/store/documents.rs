@@ -486,24 +486,6 @@ pub(super) fn restore_document(
         return Uuid::parse_str(&copy).map_err(|_| Error::internal("a stored id is not a uuid"));
     }
 
-    let empty = super::contents::empty_content(tx, now)?;
-    let body: Option<i64> = tx
-        .conn()
-        .query_row(
-            "SELECT content_id FROM feed_entries WHERE id = ?1 AND content_id <> ?2",
-            params![entry, empty],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let page = file.map(|hash| original_address(&hash)).or(url);
-    let state = match (body, &page) {
-        (Some(_), _) => ContentState::Ready,
-        (None, Some(url)) if source != DocumentSource::Newsletter => {
-            super::pages::queue_document_page(tx, id, url, now)?;
-            ContentState::Pending
-        }
-        (None, _) => ContentState::None,
-    };
     // The person may have deleted a later copy. That one keeps the entry, so the feed does not
     // bring it back, and this one goes on without.
     let entry_is_held: bool = tx.conn().query_row(
@@ -512,16 +494,45 @@ pub(super) fn restore_document(
         params![user, entry, id_text],
         |row| row.get(0),
     )?;
+    let linked_entry = entry.filter(|_| !entry_is_held);
+    let empty = super::contents::empty_content(tx, now)?;
     let rev = tx.bump(&user)?.get();
+    // A file opened from a feed needs its own text and page layout, even if the teaser is still here.
+    if file.is_none() && entry.is_some() {
+        let restored = tx.conn().execute(
+            "UPDATE documents SET deleted_at = NULL, released = 0, own_body = 0,
+                feed_entry_id = ?4, rev = ?5, content_id = e.content_id, word_count = c.word_count,
+                title = e.title, url = e.url, author = e.author, image_url = e.image_url,
+                excerpt = e.excerpt, published_at = e.published_at,
+                content_state = CASE WHEN EXISTS (SELECT 1 FROM page_fetches p WHERE p.feed_entry_id = ?4)
+                                     THEN 'pending' ELSE 'ready' END
+             FROM feed_entries e JOIN contents c ON c.id = e.content_id
+             WHERE documents.id = ?1 AND documents.user_id = ?2 AND e.id = ?3 AND e.content_id <> ?6",
+            params![id_text, user, entry, linked_entry, rev, empty],
+        )?;
+        if restored > 0 {
+            return Ok(id);
+        }
+    }
+    let page = file.as_deref().map(original_address).or(url);
+    let state = match page {
+        Some(url) if source != DocumentSource::Newsletter => {
+            super::pages::queue_document_page(tx, id, &url, now)?;
+            ContentState::Pending
+        }
+        _ => ContentState::None,
+    };
     tx.conn().execute(
-        "UPDATE documents SET deleted_at = NULL, released = 0, own_body = 0, content_id = ?2,
-            content_state = ?3, rev = ?4, feed_entry_id = ?5 WHERE id = ?1",
+        "UPDATE documents SET deleted_at = NULL, released = 0, own_body = ?6, content_id = ?2,
+            content_state = ?3, rev = ?4, feed_entry_id = ?5 WHERE id = ?1 AND user_id = ?7",
         params![
             id_text,
-            body.unwrap_or(empty),
+            empty,
             state.as_str(),
             rev,
-            entry.filter(|_| !entry_is_held)
+            linked_entry,
+            file.is_some(),
+            user
         ],
     )?;
     Ok(id)

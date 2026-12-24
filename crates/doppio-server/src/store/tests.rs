@@ -17,6 +17,7 @@ const SHIPPED: &[&str] = &[
     "4496a50aa663814d6a0689b93c397b5ce7ccea96875b22172b060227bbc5293d",
     "95700e6a5e5308dda665d43468357786f258e228a2ec05b61cb55bcf6d397d74",
     "5aca768146a3631d789871d2329dcf94d73a9be75f43fb895713a414969593f6",
+    "e0a3f63c91be6536a9521b54f8cd8fad9f2495521d0afd931fb21a6a39d82040",
 ];
 
 struct Dir(PathBuf);
@@ -167,6 +168,42 @@ fn a_token_from_before_there_were_read_only_ones_keeps_full_access() {
     let store = dir.open();
     let found = find_token(&lock(&store.inner.writer), &[0; 32]).expect("a query");
     assert!(!found.expect("the token still works").read_only);
+}
+
+#[test]
+fn upgrading_clears_obsolete_fetches_and_finishes_only_articles_with_nothing_to_wait_for() {
+    for (change, jobs, state) in [
+        ("source = 'feed'", 1, "pending"),
+        ("source = 'feed', url = 'https://new.test/'", 0, "ready"),
+        ("deleted_at = 10", 0, "pending"),
+    ] {
+        let dir = Dir::new();
+        let old = dir.open_at(&MIGRATIONS[..6]).expect("version 6");
+        lock(&old.inner.writer)
+            .execute_batch(&format!(
+                "{LIBRARY}
+                 UPDATE users SET rev = 3 WHERE id = 'u';
+                 UPDATE documents SET {change}, rev = 3 WHERE id = 'd' AND user_id = 'u';"
+            ))
+            .expect("an article with a queued fetch");
+        drop(old);
+        let store = dir.open();
+        let conn = lock(&store.inner.writer);
+        assert_eq!(count(&conn, "page_fetches"), jobs, "{change}");
+        let (actual, rev): (String, i64) = conn
+            .query_row(
+                "SELECT content_state, rev FROM documents WHERE id = 'd' AND user_id = 'u'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("the article");
+        assert_eq!(actual, state, "{change}");
+        assert_eq!(
+            rev > 3,
+            state == "ready",
+            "only the repair reaches other devices"
+        );
+    }
 }
 
 #[test]

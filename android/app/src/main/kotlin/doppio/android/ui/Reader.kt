@@ -255,8 +255,8 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
     }
 
     val controls = @Composable {
-        val chosen = picked
-        if (chosen != null) SelectionBar(reading.ink, { ink, note -> highlight(chosen, ink, note) }) { app.deselect() }
+        // A tap can come after the selection is gone and before the bar is, so it takes what is selected now.
+        if (picked != null) SelectionBar(reading.ink, { ink, note -> highlight(picked, ink, note) }) { app.deselect() }
         else AnimatedVisibility(!tucked || table != null, enter = expandVertically(), exit = shrinkVertically()) { BottomBar(app, doc, near, marks.orEmpty().size, unplaced) }
     }
     Column(Modifier.fillMaxSize().background(palette.ground).semantics { paneTitle = doc.title }) {

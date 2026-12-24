@@ -1,9 +1,11 @@
 package doppio.android
 
 import doppio.android.api.SearchHit
+import doppio.android.api.SubscriptionKind
 import doppio.android.text.Limit
 import doppio.android.text.PageAddress
 import doppio.android.text.SharedPage
+import doppio.android.text.address
 import doppio.android.text.age
 import doppio.android.text.ago
 import doppio.android.text.badTags
@@ -135,6 +137,12 @@ class TextTest {
         assertEquals("Pour", feed("Pour – all posts – Pour").name)
         assertEquals("Pour", feed("Pour | Pour").name)
         for (title in listOf("Bench Notes", "Pour - Coffee | Water", "Rock-and-roll", "A - B", "", " | ")) assertEquals(title, feed(title).name)
+    }
+
+    @Test fun `a newsletter is known by who sends it`() {
+        val sender = feed("Kettle", kind = SubscriptionKind.NEWSLETTER, feedUrl = "mail:1/news@kettle.example")
+        assertEquals("news@kettle.example", sender.address)
+        assertEquals("https://Pour.example.org/feed", feed("Pour").address)
     }
 
     @Test fun `searching here needs every word, in any order, ignoring case`() {

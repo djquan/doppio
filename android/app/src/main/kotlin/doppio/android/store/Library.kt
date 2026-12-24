@@ -92,7 +92,7 @@ interface Documents {
 
     @Query(
         """SELECT location, subscriptionId, COUNT(*) AS unseen FROM documents
-           WHERE NOT seen AND kind != 'BOOK' GROUP BY location, subscriptionId""",
+           WHERE NOT seen AND contentState != 'NONE' GROUP BY location, subscriptionId""",
     )
     fun unseen(): Flow<List<SeenCount>>
 
@@ -175,9 +175,6 @@ interface Contents {
 interface Outbox {
     @Query("SELECT * FROM outbox ORDER BY seq")
     suspend fun all(): List<OutboxEntry>
-
-    @Query("SELECT * FROM outbox WHERE seq > :seq ORDER BY seq")
-    suspend fun after(seq: Long): List<OutboxEntry>
 
     @Query("SELECT * FROM outbox ORDER BY seq LIMIT 1")
     suspend fun first(): OutboxEntry?

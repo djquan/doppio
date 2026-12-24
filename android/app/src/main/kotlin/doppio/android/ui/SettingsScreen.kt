@@ -79,6 +79,7 @@ import doppio.android.session.LineLength
 import doppio.android.session.TextSize
 import doppio.android.session.Theme
 import doppio.android.text.PASSWORD_MIN
+import doppio.android.text.address
 import doppio.android.text.ago
 import doppio.android.text.byFolder
 import doppio.android.text.fullDate
@@ -135,7 +136,7 @@ private fun FeedSettings(app: AppState) {
             for (feed in folder.feeds) Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).clickable(onClickLabel = "Show its articles") { app.navigator.go(visiting(FEED.copy(subscription = feed.id))) }.padding(vertical = 8.dp)) {
                     Text(feed.name)
-                    Quiet(feed.feedUrl)
+                    Quiet(feed.address)
                     feed.problem?.let { Problem("Problem: $it") }
                 }
                 GlyphButton(Glyph.SETTINGS, "Edit ${feed.name}", { app.sheet = Sheet.EditFeed(feed.id) }, size = 20.dp)

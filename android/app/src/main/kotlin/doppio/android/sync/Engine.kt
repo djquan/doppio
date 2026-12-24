@@ -1,5 +1,6 @@
 package doppio.android.sync
 
+import android.os.SystemClock
 import android.util.Log
 import doppio.android.api.Api
 import doppio.android.api.Change
@@ -66,10 +67,14 @@ class Engine(
     private var again = false
     private var force = false
 
+    /** In the time since the device started, which no change of the clock moves. */
     private var retryAt = 0L
     private var attempt = 0
     private var retry: Job? = null
     private var kick: Job? = null
+
+    /** Where the last attempt broke off because too many requests failed. The next one starts behind it. */
+    private var brokeOffAt = 0L
 
     /** There is a new token, and the round that is running may not know it. */
     private var renewed = false
@@ -149,14 +154,18 @@ class Engine(
     private suspend fun round(force: Boolean) {
         if (force) synchronized(turn) { renewed = false }
         val signedOut = phase == Phase.SIGNED_OUT
-        if (!force && (signedOut || System.currentTimeMillis() < retryAt)) return
+        if (!force && (signedOut || SystemClock.elapsedRealtime() < retryAt)) return
         if (!signedOut) enter(Phase.SYNCING)
         try {
             val sent = flush()
             if (sent == Outcome.PAUSED || sent == Outcome.OFFLINE) return
             settleRefetches()
             if (pull() != Outcome.DONE) return
-            if (sent == Outcome.DONE) retryAt = 0
+            if (sent == Outcome.DONE) {
+                retry?.cancel()
+                retryAt = 0
+                attempt = 0
+            }
             progress.update {
                 it.copy(phase = if (sent == Outcome.DONE) Phase.IDLE else Phase.RETRYING, lastSyncedAt = System.currentTimeMillis())
             }
@@ -183,7 +192,7 @@ class Engine(
         // The screen asks for a new sign in until there is one.
         if (phase != Phase.SIGNED_OUT) enter(if (offline) Phase.OFFLINE else Phase.RETRYING)
         val ms = backoffMs(attempt++, afterMs, Random.nextDouble())
-        retryAt = System.currentTimeMillis() + ms
+        retryAt = SystemClock.elapsedRealtime() + ms
         retry?.cancel()
         retry = scope.launch {
             delay(ms)
@@ -195,17 +204,18 @@ class Engine(
     /**
      * Send the outbox in order. A change that Doppio fails on is never dropped. It stays queued, along
      * with every later change to the same rows, and the changes to other rows go ahead. When several
-     * in a row fail, the trouble is the server and not a change, so the rest waits.
+     * in a row fail, the trouble may be the server and not a change, so the rest waits. The next
+     * attempt starts with that rest, or a few bad changes in front would block it for ever.
      */
     private suspend fun flush(): Outcome {
-        val held = mutableSetOf<String>()
+        val failed = mutableSetOf<Long>()
         /** Articles that were saved again, and whether the server has or had them. */
         val savedAgain = mutableMapOf<String, Boolean>()
-        var after = 0L
+        var after = brokeOffAt
         var failures = 0
         var retryAfterMs: Long? = null
         while (failures < FAILURES) {
-            val entry = (if (held.isEmpty()) db.outbox().first() else nextAfter(after, held)) ?: break
+            val entry = nextAfter(after, failed) ?: break
             val op = entry.op
             val answer = op.send(api)
             var verdict = when (answer) {
@@ -244,21 +254,31 @@ class Engine(
                     failures += 1
                     retryAfterMs = maxOf(retryAfterMs ?: 0, verdict.afterMs ?: 0)
                     after = entry.seq
-                    op.touches.mapTo(held) { it.id }
+                    failed += after
                 }
             }
         }
-        return if (held.isEmpty()) Outcome.DONE else wait(offline = false, retryAfterMs)
+        brokeOffAt = if (failures < FAILURES) 0 else after
+        return if (failed.isEmpty()) Outcome.DONE else wait(offline = false, retryAfterMs)
     }
 
-    /** The first request after `seq` that touches none of the rows in `held`. */
-    private suspend fun nextAfter(seq: Long, held: MutableSet<String>): OutboxEntry? {
-        for (entry in db.outbox().after(seq)) {
+    /**
+     * The first request behind `seq` that may go now, or else the first of all. One that `failed`
+     * may not, and neither may any that has an earlier one on the same row in front of it.
+     */
+    private suspend fun nextAfter(seq: Long, failed: Set<Long>): OutboxEntry? {
+        if (seq == 0L && failed.isEmpty()) return db.outbox().first()
+        val earlier = mutableSetOf<String>()
+        var first: OutboxEntry? = null
+        for (entry in db.outbox().all()) {
             val ids = entry.op.touches.map { it.id }
-            if (ids.none { it in held }) return entry
-            held += ids
+            if (entry.seq !in failed && ids.none { it in earlier }) {
+                if (entry.seq > seq) return entry
+                if (first == null) first = entry
+            }
+            earlier += ids
         }
-        return null
+        return first
     }
 
     /** A save or a follow of something already there answers with the existing row, under its own id. */

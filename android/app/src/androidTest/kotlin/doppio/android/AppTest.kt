@@ -111,8 +111,9 @@ class AppTest {
 
     private val density get() = server.context.resources.configuration.densityDpi
 
-    private fun start(intent: Intent = Intent(server.context, MainActivity::class.java)) {
+    private fun start(intent: Intent = Intent(server.context, MainActivity::class.java), prepare: () -> Unit = {}) {
         server.seed()
+        prepare()
         runBlocking {
             app.accounts.signIn(server.url.toHttpUrl(), Req("POST", "/session", WireJson.encodeToString(Login("dan", PASSWORD)))).data
             session.mutations.saveUrl("${server.site.url}/long")
@@ -142,6 +143,12 @@ class AppTest {
         val match = (hasText(text) or hasContentDescription(text)) and hasClickAction()
         until("\"$text\" can be tapped") { compose.onAllNodes(match).fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodes(match).onLast().touch()
+    }
+
+    /** In a row with a picture, the middle is the button that archives it. */
+    private fun tapTitle(title: String) {
+        see(title)
+        compose.onAllNodes(hasText(title), useUnmergedTree = true).onFirst().touch()
     }
 
     /** A real touch, once the node is in view and stands still. The keyboard may be on its way and cover it. */
@@ -178,6 +185,27 @@ class AppTest {
         until("its text is there") { page().number("document.getElementById('body').textContent.length") > 0 }
         return page()
     }
+
+    private fun Page.scrollDown() = until("it is scrolled") {
+        string("scrollTo(0, 9000), 'ok'")
+        Thread.sleep(500)
+        number("scrollY") > 1000
+    }
+
+    /** Where in the text the eye is. */
+    private fun Page.eyeOffset() = number(
+        """(() => {
+            const at = document.caretRangeFromPoint(innerWidth / 2, innerHeight / 3);
+            const body = document.getElementById('body');
+            if (!at || !body.contains(at.startContainer)) return -1;
+            const before = document.createRange();
+            before.selectNodeContents(body);
+            before.setEnd(at.startContainer, at.startOffset);
+            return before.toString().length;
+        })()""",
+    )
+
+    private fun notice() = page().string("document.getElementById('notice')?.textContent ?? ''")
 
     /** The words a third down the screen, where the eye is. */
     private fun Page.eyeLine() = string(
@@ -260,8 +288,7 @@ class AppTest {
         start()
         see("A long article").touch()
         val open = reading("A long article")
-        open.string("scrollTo(0, 9000), 'ok'")
-        Thread.sleep(500)
+        open.scrollDown()
         val line = open.eyeLine()
         try {
             var folded = false
@@ -287,8 +314,7 @@ class AppTest {
         start()
         see("A long article").touch()
         val open = reading("A long article")
-        open.string("scrollTo(0, 9000), 'ok'")
-        Thread.sleep(500)
+        open.scrollDown()
         val line = open.eyeLine()
         for ((dp, font) in listOf("475x751" to 1f, "751x475" to 1f, "932x704" to 1f, "932x704" to 1.5f, "360x640" to 1f)) {
             size(dp, font)
@@ -301,8 +327,7 @@ class AppTest {
     @Test fun aNewActivityContinuesAtTheLine() {
         start()
         see("A long article").touch()
-        reading("A long article").string("scrollTo(0, 9000), 'ok'")
-        Thread.sleep(500)
+        reading("A long article").scrollDown()
         val line = page().eyeLine()
         val before = page()
         scenario!!.recreate()
@@ -612,6 +637,51 @@ class AppTest {
         tap("Find feeds")
         tap("Follow")
         onServer("it is followed again") { (_, _, feeds) -> feeds.values.any { it.feedUrl == feed.feedUrl } }
+    }
+
+    @Test fun readsABookAndKeepsThePlaceInIt() {
+        start { server.giveFiles() }
+        tap("The Mill at the Bend")
+        val page = reading("The Mill at the Bend")
+        until("the note is there") { page.string("String([...document.querySelectorAll('#body a')].length)") != "0" }
+        page.string("[...document.querySelectorAll('#body h1, #body h2, #body h3')].find(h => h.textContent === 'Chapter 3').scrollIntoView(), 'ok'")
+        val length = page.number("document.getElementById('body').textContent.length")
+        val chapter = page.number("document.getElementById('body').textContent.indexOf('Chapter 3')") / length
+        var stored = 0.0
+        onServer("a place is stored") { (documents) ->
+            stored = documents.values.single { it.title == "The Mill at the Bend" }.progress
+            stored > 0
+        }
+        assertEquals("the place is that of the chapter in the text", chapter, stored, 0.06)
+        device.pressBack()
+        tap("The Mill at the Bend")
+        until("it opens there again") { kotlin.math.abs(reading("The Mill at the Bend").eyeOffset() / length - stored) < 0.005 }
+    }
+
+    @Test fun saysWhatIsWrongWithAFile() {
+        start { server.giveFiles(); server.spoil("Reading Pages in Order") }
+        tapTitle("scan")
+        until("a scan has no text") { "This PDF is a scan." in notice() }
+        device.pressBack()
+        tapTitle("Reading Pages in Order")
+        until("the file could not be read") { "The file could not be read" in notice() }
+        assertEquals("a file has no page to open", "Try again", page().string("[...document.querySelectorAll('#notice button')].map(b => b.textContent).join()"))
+        assertTrue(!shows("Open original"))
+    }
+
+    @Test fun readsANewsletterAndStopsShowingItsSender() {
+        start { server.giveNewsletter() }
+        go("Feed")
+        tap("Water first")
+        assertEquals("Most of a cup is water.", reading("Water first").string("document.getElementById('body').textContent.trim()"))
+        device.pressBack()
+        go("Settings")
+        see("news@kettle.example")
+        see("Edit Kettle").touch()
+        tap("Stop showing")
+        tap("Stop showing Kettle")
+        see("Doppio no longer shows Kettle. You can bring it back in the web app, under Settings, Newsletters.")
+        onServer("the sender is gone") { (_, _, feeds) -> feeds.values.none { it.name == "Kettle" } }
     }
 
     /** The place may be on the bar, on the rail or behind "More". */

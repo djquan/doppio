@@ -25,6 +25,7 @@ import kotlin.random.Random
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -61,17 +62,17 @@ class PageTest {
         until("the page is ready") { last<PageEvent.Ready>() != null }
     }
 
-    private fun show(html: String, marks: List<PageMark> = emptyList(), start: Start = Start(), contentId: Long = 1, top: Float = 0f) = scenario.onActivity {
+    private fun show(html: String, marks: List<PageMark> = emptyList(), start: Start = Start(), contentId: Long = 1, top: Float = 0f, book: Boolean = false) = scenario.onActivity {
         val state = PageState(
-            title = "Title", byline = emptyList(), feed = null, tags = emptyList(), notice = null, body = PageBody("d", contentId), highlights = marks,
+            title = "Title", byline = emptyList(), feed = null, tags = emptyList(), notice = null, body = PageBody("d", contentId), book = book, highlights = marks,
             next = null, archivable = false, look = Look("light", "m", "m", 1f, top, 0f), start = start,
         )
         page.show(state, Body.Ready(contentId, html))
     }
 
-    private fun begin(html: String, marks: List<PageMark> = emptyList(), start: Start = Start(), contentId: Long = 1) {
+    private fun begin(html: String, marks: List<PageMark> = emptyList(), start: Start = Start(), contentId: Long = 1, book: Boolean = false) {
         load()
-        show(html, marks, start, contentId)
+        show(html, marks, start, contentId, book = book)
         until("the text is there") { last<PageEvent.Started>() != null }
     }
 
@@ -193,6 +194,89 @@ class PageTest {
         until("it is narrow") { page.number("innerWidth * devicePixelRatio").toInt() in 697..703 }
         Thread.sleep(300)
         assertEquals("it stays at the top", 0.0, page.number("scrollY"), 0.0)
+    }
+
+    /** Two halves that are drawn very differently, so that a part of the text is not that part of the page. */
+    private val book = (1..60).joinToString("") { "<h2>$it</h2>" } +
+        (1..60).joinToString("") { "<p>Paragraph $it of a book, with <a href=\"#n$it\">$it</a> notes at its end and enough words that it runs over more than a line.</p>" } +
+        (1..60).joinToString("") { "<p id=\"n$it\">Note $it, which says a little more about it.</p>" }
+
+    private fun offsetOf(words: String) = text.indexOf(words)
+
+    @Test fun inABookThePlaceIsAPartOfTheText() {
+        begin(book, book = true)
+        val (at, back) = listOf(offsetOf("Paragraph 40 "), offsetOf("Paragraph 20 ")).map { it.toDouble() / text.length }
+        begin(book, start = Start(progress = at), book = true)
+        assertEquals("it opens at the words", 0.0, topAt(offsetOf("Paragraph 40 ")) - page.number("innerHeight") / 3, 30.0)
+        assertEquals("opening it is no move", at, last<PageEvent.Started>()!!.progress!!, 0.002)
+        page.ask("scrollBy(0, ${topAt(offsetOf("Paragraph 20 "))} - innerHeight / 3 + 2)")
+        until("going back counts too") { last<PageEvent.At>()?.progress?.let { kotlin.math.abs(it - back) < 0.01 } == true }
+        page.ask("scrollTo(0, document.documentElement.scrollHeight)")
+        until("the end is the end") { last<PageEvent.At>()?.progress == 1.0 }
+        begin(book)
+        page.ask("scrollBy(0, 400)")
+        until("the line is known") { last<PageEvent.At>()?.line != null }
+        assertNull("an article counts by scrolling", last<PageEvent.At>()!!.progress)
+    }
+
+    @Test fun aNoteLeadsBackToWhereItWasReadFrom() {
+        begin(book, start = Start(progress = 0.3), book = true)
+        page.ask("scrollBy(0, 100)")
+        until("the page said how far it is") { last<PageEvent.Scroll>() != null }
+        Thread.sleep(300)
+        val before = page.number("scrollY")
+        val line = last<PageEvent.At>()!!.line!!.offset
+        val reached = last<PageEvent.Scroll>()!!.progress
+        val hidden = { page.string("String(document.getElementById('back').hidden)") }
+        assertEquals("true", hidden())
+        page.ask("[...document.querySelectorAll('#body a')].find(a => a.getBoundingClientRect().top > innerHeight / 2).click()")
+        until("the way back shows") { hidden() == "false" }
+        assertTrue("it went to the note", page.number("scrollY") > before + 1000)
+        until("the page said where it is") { last<PageEvent.At>()!!.progress == null }
+        assertEquals("a look at a note is not reading on", reached, last<PageEvent.Scroll>()!!.progress, 0.01)
+        assertEquals("another start of the app goes to the text and not to the note", line.toDouble(), last<PageEvent.At>()!!.line!!.offset.toDouble(), 200.0)
+        page.ask("document.getElementById('back').click()")
+        until("it is gone again") { hidden() == "true" }
+        assertEquals(before, page.number("scrollY"), 2.0)
+        until("the place counts again") { last<PageEvent.At>()!!.progress != null }
+    }
+
+    @Test fun unfoldingAtANoteKeepsTheWayBack() {
+        begin(book, start = Start(progress = 0.3), book = true)
+        val link = "[...document.querySelectorAll('#body a')].find(a => a.textContent === '30')"
+        page.ask("$link.scrollIntoView({ block: 'center' })")
+        until("the place is known") { last<PageEvent.Scroll>() != null }
+        page.ask("$link.click()")
+        until("it is at the note") { last<PageEvent.At>()!!.progress == null }
+        for (width in listOf(500, 1100)) {
+            scenario.onActivity { page.layoutParams = page.layoutParams.apply { this.width = width } }
+            until("it is $width wide") { page.number("innerWidth * devicePixelRatio").toInt() in width - 3..width + 3 }
+            Thread.sleep(400)
+            assertEquals("false", page.string("String(document.getElementById('back').hidden)"))
+            assertNull("the place is not that of the note", last<PageEvent.At>()!!.progress)
+        }
+        page.ask("document.getElementById('back').click()")
+        until("the link is on the screen") { page.number("$link.getBoundingClientRect().top") in 0.0..page.number("innerHeight") }
+    }
+
+    @Test fun aLinkBackFromANoteEndsTheDetour() {
+        val filler = (1..40).joinToString("") { "<p>Paragraph $it of a book, with enough words in it that it runs over more than a line.</p>" }
+        begin("""$filler<p id="from">Text<a id="up" href="#note">1</a></p>$filler<p id="note">Note <a id="down" href="#from">back</a></p>$filler""", book = true)
+        page.ask("document.getElementById('up').scrollIntoView({ block: 'center' })")
+        until("the place is known") { last<PageEvent.Scroll>() != null }
+        val before = page.number("scrollY")
+        page.ask("document.getElementById('up').click()")
+        until("the way back shows") { page.string("String(document.getElementById('back').hidden)") == "false" }
+        page.ask("document.getElementById('down').click()")
+        until("it is gone") { page.string("String(document.getElementById('back').hidden)") == "true" }
+        assertEquals(before, page.number("scrollY"), 2.0)
+    }
+
+    @Test fun aBookThatFitsOnTheScreenIsNotReadByOpeningIt() {
+        begin("<p>One page.</p>", book = true)
+        until("the place is known") { last<PageEvent.At>() != null }
+        assertEquals(0.0, last<PageEvent.Started>()!!.progress!!, 0.0)
+        assertEquals(0.0, last<PageEvent.At>()!!.progress!!, 0.0)
     }
 
     private fun topAt(offset: Int) = page.number(

@@ -2,6 +2,7 @@ package doppio.android
 
 import androidx.compose.runtime.mutableStateListOf
 import doppio.android.api.ContentState
+import doppio.android.api.DocumentKind
 import doppio.android.api.DocumentSource
 import doppio.android.api.Location
 import doppio.android.session.Action
@@ -137,8 +138,8 @@ class QueueTest {
 
 class NoticeTest {
     private val text = Body.Ready(1, "<p>Text</p>")
-    private fun of(state: ContentState, body: Body?, offline: Boolean = false, source: DocumentSource = DocumentSource.SAVED) =
-        noticeFor(document().copy(contentState = state, source = source), body, offline)
+    private fun of(state: ContentState, body: Body?, offline: Boolean = false, source: DocumentSource = DocumentSource.SAVED, kind: DocumentKind = DocumentKind.ARTICLE) =
+        noticeFor(document(kind = kind).copy(contentState = state, source = source), body, offline)
 
     @Test fun saysNothingAboveATextThatIsThere() = assertNull(of(ContentState.READY, text))
 
@@ -154,6 +155,19 @@ class NoticeTest {
         assertTrue("when Doppio can reach" in of(ContentState.PENDING, Body.Missing, offline = true)!!.text)
         assertTrue("what the feed sent" in of(ContentState.PENDING, text, source = DocumentSource.FEED)!!.text)
         assertTrue("Kindle" in of(ContentState.NONE, null)!!.text)
+        assertTrue("this mail" in of(ContentState.NONE, null, source = DocumentSource.NEWSLETTER)!!.text)
+        assertTrue("a mail cannot be fetched again", !of(ContentState.READY, Body.Missing, source = DocumentSource.NEWSLETTER)!!.failed)
+    }
+
+    @Test fun aFileIsReadAndNotFetched() {
+        fun file(state: ContentState, body: Body?) = of(state, body, source = DocumentSource.FILE, kind = DocumentKind.PDF)
+        assertEquals("The file is being read. It will appear here when that is done.", file(ContentState.PENDING, null)!!.text)
+        assertTrue("the copy from before" in file(ContentState.PENDING, text)!!.text)
+        assertEquals("The file could not be read.", file(ContentState.FAILED, Body.Missing)!!.text)
+        assertTrue(file(ContentState.FAILED, text)!!.failed)
+        assertTrue("is a scan" in file(ContentState.READY, Body.Ready(1, ""))!!.text)
+        assertEquals("Loading the article.", file(ContentState.READY, null)!!.text)
+        assertNull(file(ContentState.READY, text))
     }
 }
 

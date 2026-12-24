@@ -1,5 +1,5 @@
 import type { Anchor, HighlightColor } from '../../web/src/api/types.ts';
-import { anchorFor, blockAt, blocksOf, paintMarks, resolveSpan, spanOfRange, textNodesOf, type Placement, type Span } from '../../web/src/reader/anchor.ts';
+import { anchorFor, blocksOf, blockSpan, paintMarks, rangeAt, resolveSpan, spanOfRange, textNodesOf, type Placement, type Span } from '../../web/src/reader/anchor.ts';
 import './reader.css';
 
 /** What the app shows here. The names are those of `PageState` in Page.kt. */
@@ -9,8 +9,10 @@ interface State {
   /** The feed the article is from, which can be opened. */
   feed: string | null;
   tags: string[];
-  notice: { text: string; hint: string | null; failed: boolean } | null;
+  notice: { text: string; hint: string | null; failed: boolean; original: boolean } | null;
   body: { document: string; content_id: number } | null;
+  /** A book or a PDF, where progress is a place in the text. In an article it is how far the page was scrolled. */
+  book: boolean;
   highlights: { id: string; quote: string; anchor: Anchor | null; color: HighlightColor }[];
   next: string | null;
   archivable: boolean;
@@ -29,7 +31,7 @@ declare const native: { postMessage(message: string): void };
 const tell = (type: string, rest: object = {}) => native.postMessage(JSON.stringify({ type, ...rest }));
 
 const el = (id: string) => document.getElementById(id)!;
-const [title, byline, tags, notice, body, end] = ['title', 'byline', 'tags', 'notice', 'body', 'end'].map(el) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+const [title, byline, tags, notice, body, end, back] = ['title', 'byline', 'tags', 'notice', 'body', 'end', 'back'].map(el) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
 const page = document.documentElement;
 
 let state: State | null = null;
@@ -37,6 +39,8 @@ let drawn = '';
 let started = false;
 let blocks: Element[] = [];
 let line: Line | null = null;
+/** How long the text is. */
+let length = 0;
 
 const make = (tag: string, text: string, onclick?: () => void) => Object.assign(document.createElement(tag), { textContent: text, onclick: onclick ?? null });
 
@@ -59,10 +63,11 @@ async function show(next: State): Promise<void> {
   if (next.tags.length) tags.firstElementChild!.ariaLabel = `Tags: ${next.tags.join(', ')}. Edit`;
   notice.hidden = !next.notice;
   if (next.notice) {
-    const { text, hint, failed } = next.notice;
+    const { text, hint, failed, original } = next.notice;
     const said = [make('p', text)];
     if (hint) said.push(Object.assign(make('p', hint), { className: 'hint' }));
-    if (failed) said.push(make('button', 'Try again', () => tell('refetch')), make('button', 'Open original', () => tell('original')));
+    if (failed) said.push(make('button', 'Try again', () => tell('refetch')));
+    if (failed && original) said.push(make('button', 'Open original', () => tell('original')));
     if (notice.textContent !== said.map((p) => p.textContent).join('')) notice.replaceChildren(...said);
   }
   end.replaceChildren(...(next.archivable ? [make('button', 'Archive', () => tell('archive'))] : []));
@@ -80,6 +85,8 @@ async function show(next: State): Promise<void> {
     drawn = key;
     block = null;
     blocks = blocksOf(body);
+    length = body.textContent!.length;
+    endDetour();
   }
   if (!drawn) return;
   mark();
@@ -124,29 +131,38 @@ function jump(id: string): boolean {
 }
 
 function begin(at: State['start']): void {
-  if (at.highlight && jump(at.highlight)) {
-    // The highlight is where the person wants to be.
-  } else if (at.line) {
-    line = at.line;
-    goToLine();
-  } else if (at.progress > 0.02 && at.progress < 0.97) {
-    scrollTo(0, at.progress * (page.scrollHeight - innerHeight));
-  }
+  const led = lead(at);
   noteLine();
-  tell('started');
+  const here = placeInBook();
+  // The person may have scrolled before the fonts were here. That is a move, and not where the book opened.
+  tell('started', { progress: here === null || led ? here : 0 });
+  tell('line', { line, progress: here });
+}
+
+/** Go to where the person wants to start. False if that is the top, where the page is anyway. */
+function lead(at: State['start']): boolean {
+  if (at.highlight && jump(at.highlight)) return true;
+  const inBook = state!.book && at.progress > 0 && at.progress < 1;
+  if (at.line || inBook) {
+    line = at.line ?? { offset: Math.floor(at.progress * length), below: 0 };
+    goToLine();
+    return true;
+  }
+  if (state!.book || at.progress <= 0.02 || at.progress >= 0.97) return false;
+  scrollTo(0, at.progress * lowest());
+  return true;
+}
+
+const lowest = () => page.scrollHeight - innerHeight;
+
+/** How far into a book the person is, as in web/src/reader/place.svelte.ts. */
+function placeInBook(): number | null {
+  if (!state!.book || !length || detour) return null;
+  return lowest() > 0 && scrollY >= lowest() - 2 ? 1 : (line?.offset ?? 0) / length;
 }
 
 /** The words a person is about at, a third down the screen. */
 const eye = () => innerHeight / 3;
-
-function rectAt(offset: number): DOMRect | null {
-  let left = offset;
-  for (const node of textNodesOf(body)) {
-    if (left < node.data.length) return rectOf(node, left);
-    left -= node.data.length;
-  }
-  return null;
-}
 
 function rectOf(node: Text, offset: number): DOMRect {
   const range = document.createRange();
@@ -191,7 +207,7 @@ const isMoved = () => Math.abs(scrollY - put) > 24;
 /** Unfolding a phone, turning it or changing the size of the text moves every line. This one stays. */
 function goToLine(): void {
   if (!line) return;
-  const at = rectAt(line.offset);
+  const at = rangeAt(body, line.offset)?.getBoundingClientRect();
   if (at) scrollBy(0, at.top - eye() - line.below);
   put = scrollY;
 }
@@ -207,18 +223,46 @@ new ResizeObserver(() => {
   if (resized && started) goToLine();
 }).observe(body);
 
+/** The person followed a link to a note, and may want to go back. Until then they are still where the link is. */
+let detour: { link: Element; top: number; note: Element; progress: number; line: Line | null } | null = null;
+
+function endDetour(): void {
+  detour = null;
+  back.hidden = true;
+}
+
+/** Follow a link inside the article. A link back to where the detour began ends it. */
+function follow(link: Element, target: Element): void {
+  if (detour && target.contains(detour.link)) return comeBack();
+  noteLine();
+  const from = detour ?? { link, top: link.getBoundingClientRect().top, progress: scrolledTo(), line };
+  scrollBy(0, target.getBoundingClientRect().top - state!.look.top - 16);
+  detour = { ...from, note: target };
+  back.hidden = false;
+}
+
+function comeBack(): void {
+  if (!detour) return;
+  scrollBy(0, detour.link.getBoundingClientRect().top - detour.top);
+  endDetour();
+}
+back.addEventListener('click', comeBack);
+
+const scrolledTo = () => (lowest() > 0 ? Math.min(1, Math.max(0, scrollY / lowest())) : 1);
+
 let turn = 0;
 let last = 0;
 let tucked = false;
 let due = false;
 function report(): void {
   due = false;
-  const max = page.scrollHeight - innerHeight;
   if ((scrollY - last) * (last - turn) < 0) turn = last;
   last = scrollY;
-  if (scrollY < 80 || scrollY > max - 80 || turn - scrollY > 24) tucked = false;
+  if (scrollY < 80 || scrollY > lowest() - 80 || turn - scrollY > 24) tucked = false;
   else if (scrollY - turn > 40) tucked = true;
-  tell('scroll', { progress: max > 0 ? Math.min(1, Math.max(0, scrollY / max)) : 1, tucked, past: title.getBoundingClientRect().bottom < state!.look.top });
+  // While every line moves, the note is elsewhere until the page went back to it.
+  if (detour && !isResized() && Math.abs(detour.note.getBoundingClientRect().top) > 2 * innerHeight) endDetour();
+  tell('scroll', { progress: detour?.progress ?? scrolledTo(), tucked, past: title.getBoundingClientRect().bottom < state!.look.top });
 }
 let still: ReturnType<typeof setTimeout> | undefined;
 addEventListener('scroll', () => {
@@ -228,7 +272,7 @@ addEventListener('scroll', () => {
   clearTimeout(still);
   still = setTimeout(() => {
     noteLine();
-    tell('line', { line });
+    tell('line', { line: detour ? detour.line : line, progress: placeInBook() });
   }, 120);
 }, { passive: true });
 
@@ -261,7 +305,8 @@ body.addEventListener('click', (e) => {
   const href = link?.getAttribute('href');
   if (href?.startsWith('#')) {
     e.preventDefault();
-    body.querySelector(`[id="${CSS.escape(decodeURIComponent(href.slice(1)))}"]`)?.scrollIntoView();
+    const target = body.querySelector(`[id="${CSS.escape(decodeURIComponent(href.slice(1)))}"]`);
+    if (target) follow(link!, target);
   } else if (!link && getSelection()?.isCollapsed !== false) {
     const mark = at.closest<HTMLElement>('mark[data-hid]');
     if (mark) tell('mark', { id: mark.dataset.hid });
@@ -294,7 +339,7 @@ function stepBlock(by: 1 | -1): void {
 
 function take(note: boolean): void {
   const chosen = selected();
-  const span = chosen ?? (block && blockAt(body, block)?.span) ?? null;
+  const span = chosen ?? (block && blockSpan(body, block));
   const made = chosen ? undefined : marks.find((m) => m.start === span?.start && m.end === span.end)?.id;
   tell('take', { picked: pick(span), note, made: made ?? null });
 }

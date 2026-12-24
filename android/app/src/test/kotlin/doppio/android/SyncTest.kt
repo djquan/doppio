@@ -1,6 +1,7 @@
 package doppio.android
 
 import doppio.android.api.Change
+import doppio.android.api.ContentState
 import doppio.android.api.CreateHighlight
 import doppio.android.api.DocumentKind
 import doppio.android.api.Failure
@@ -152,8 +153,9 @@ class OfflineTest {
         val old = document(location = Location.FEED, sortAt = 50)
         val seen = document(location = Location.FEED, seen = true, sortAt = 200)
         val archived = document(location = Location.ARCHIVE)
-        val book = document(kind = DocumentKind.BOOK)
-        assertEquals(listOf(later, inbox, new, old), wantedOffline(listOf(old, archived, seen, inbox, book, later, new)))
+        val book = document(kind = DocumentKind.BOOK, location = Location.LATER, sortAt = 4)
+        val kindle = document(kind = DocumentKind.BOOK, contentState = ContentState.NONE)
+        assertEquals(listOf(later, book, inbox, new, old), wantedOffline(listOf(old, archived, seen, inbox, kindle, book, later, new)))
     }
 
     private val wanted = List(5) { document("w$it") }

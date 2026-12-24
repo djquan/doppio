@@ -3,11 +3,14 @@ package doppio.android
 import doppio.android.api.Change
 import doppio.android.api.ContentState
 import doppio.android.api.CreateHighlight
+import doppio.android.api.DocumentKind
+import doppio.android.api.DocumentSource
 import doppio.android.api.Ink
 import doppio.android.api.Location
 import doppio.android.api.PatchDocument
 import doppio.android.api.PatchHighlight
 import doppio.android.api.Subscribe
+import doppio.android.api.SubscriptionKind
 import doppio.android.session.Prefs
 import doppio.android.session.Session
 import doppio.android.store.currentId
@@ -16,6 +19,7 @@ import doppio.android.sync.Mutations
 import doppio.android.sync.Op
 import doppio.android.sync.Phase
 import doppio.android.sync.Refused
+import doppio.android.text.address
 import doppio.android.text.uuidv7
 import kotlin.random.Random
 import kotlinx.coroutines.async
@@ -85,7 +89,7 @@ class SyncTest {
     @Test fun keepsAStuckChangeOnTopAndLetsTheOthersPass() = test {
         val (stuck, free) = listOf(me.save("/a").id, me.save("/b").id)
         app.sync()
-        server.breakRow("documents", stuck)
+        server.breakRows("documents", stuck)
         app.mutations.moveDocument(stuck, Location.LATER)
         app.mutations.setProgress(stuck, 0.4)
         app.mutations.moveDocument(free, Location.LATER)
@@ -99,6 +103,73 @@ class SyncTest {
         app.sync()
         assertEquals(0.4, me.api.document(stuck).data.progress, 0.0)
         assertSynced()
+    }
+
+    @Test fun fiveChangesThatAlwaysFailDoNotHoldUpALaterOne() = test {
+        val stuck = (1..5).map { me.save("/p/$it").id }
+        val (free, later) = listOf(me.save("/a").id, me.save("/b").id)
+        app.sync()
+        server.breakRows("documents", *stuck.toTypedArray())
+        for (id in stuck) app.mutations.moveDocument(id, Location.LATER)
+        app.mutations.moveDocument(free, Location.ARCHIVE)
+        val mark = app.mutations.mark(stuck.first(), "behind the move of its article")
+        app.sync()
+        assertEquals("the first round breaks off", Location.INBOX, me.api.document(free).data.location)
+        app.sync()
+        assertEquals(Location.ARCHIVE, me.api.document(free).data.location)
+        app.mutations.moveDocument(later, Location.ARCHIVE)
+        repeat(2) { app.sync() }
+        assertEquals(Location.ARCHIVE, me.api.document(later).data.location)
+        assertEquals("what fails waits, with what comes behind it on the same row", 6, app.queued().size)
+        server.mendRows()
+        repeat(2) { app.sync() }
+        assertEquals(stuck.toSet(), me.library().first.values.filter { it.location == Location.LATER }.map { it.id }.toSet())
+        assertEquals(setOf(mark), me.library().second.keys)
+        assertSynced()
+    }
+
+    @Test fun keepsWhatWasDeletedAndThenWantedAgain() = test {
+        val article = me.save("/long").id
+        val feed = server.site.feeds.first().url
+        elsewhere(Op.Follow(uuidv7(), 1, Subscribe(feed)))
+        app.sync()
+        val mark = app.mutations.mark(article, "mine")
+        app.sync()
+        server.way(Way.UNDELETABLE)
+        app.mutations.deleteDocument(article)
+        app.mutations.saveUrl(server.site.url + "/long")
+        app.mutations.unfollow(app.library().third.keys.single())
+        app.mutations.follow(feed)
+        app.sync()
+        server.way(Way.OPEN)
+        repeat(2) { app.sync() }
+        val (documents, highlights, feeds) = me.library()
+        assertTrue(article in documents)
+        assertEquals("mine", highlights[mark]?.note)
+        assertEquals(listOf(feed), feeds.values.map { it.feedUrl })
+        assertSynced()
+    }
+
+    @Test fun keepsFilesAndNewslettersToReadOffline() = test {
+        server.giveFiles()
+        server.giveNewsletter()
+        app.sync()
+        eventually("stored") { app.offline.stored() == 4 }
+        assertSynced()
+        server.way(Way.REFUSE)
+        val (documents, _, feeds) = app.library()
+        val sender = feeds.values.single()
+        assertEquals("news@kettle.example" to SubscriptionKind.NEWSLETTER, sender.address to sender.kind)
+        suspend fun textOf(title: String) = documents.values.single { it.title == title }.let { it to (app.offline.open(it) as Body.Ready).html }
+        val (paper, paperText) = textOf("Reading Pages in Order")
+        assertEquals(DocumentKind.PDF to DocumentSource.FILE, paper.kind to paper.source)
+        assertTrue(paperText.isNotBlank())
+        val (book, bookText) = textOf("The Mill at the Bend")
+        assertEquals(DocumentKind.BOOK to DocumentSource.FILE, book.kind to book.source)
+        assertTrue("The river has no name in the book." in bookText)
+        val (letter, letterText) = textOf("Water first")
+        assertEquals(DocumentSource.NEWSLETTER to sender.id, letter.source to letter.subscriptionId)
+        assertTrue("Most of a cup is water." in letterText)
     }
 
     @Test fun joinsAPageThatWasSavedBefore() = test {

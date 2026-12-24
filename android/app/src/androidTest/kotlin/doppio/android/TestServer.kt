@@ -49,7 +49,7 @@ data class Site(val url: String, val saved: List<SavedPage>, val feeds: List<Sit
 @Serializable
 private data class Started(val url: String, val setupToken: String, val site: Site)
 
-enum class Way { OPEN, REFUSE, PORTAL, LOSE, NEWER }
+enum class Way { OPEN, REFUSE, PORTAL, LOSE, NEWER, UNDELETABLE }
 
 /** Articles, highlights and feeds, by id. */
 typealias Library = Triple<Map<String, Document>, Map<String, Highlight>, Map<String, Subscription>>
@@ -83,15 +83,21 @@ class TestServer : ExternalResource() {
     fun way(way: Way) = tell("way", way.name.lowercase())
     /** Give this server an account called dan, with everything on the test site in its library. */
     fun seed() = tell("seed")
+    /** Give dan a PDF, a scan and a book with a note at its end. */
+    fun giveFiles() = tell("files")
+    /** Connect dan to a mailbox with a newsletter in it. */
+    fun giveNewsletter() = tell("newsletter")
+    /** As when a file cannot be read any more, and nothing of it was kept. */
+    fun spoil(title: String) = tell("sql", "UPDATE users SET rev = rev + 1; UPDATE documents SET content_state = 'failed', rev = (SELECT rev FROM users WHERE id = user_id) WHERE title = '$title'")
     fun stop() = tell("stop")
     fun run() = tell("run")
     fun backUp() = tell("backup")
     fun restore() = tell("restore")
     fun requests(): List<String> = WireJson.decodeFromString(tell("requests"))
 
-    /** Doppio fails on every change to a row with this id, as with a broken disk. */
-    fun breakRow(table: String, id: String) =
-        tell("sql", "CREATE TRIGGER broken BEFORE UPDATE ON $table WHEN NEW.id = '$id' BEGIN SELECT RAISE(ABORT, 'broken'); END")
+    /** Doppio fails on every change to rows with these ids, as with a broken disk. */
+    fun breakRows(table: String, vararg ids: String) =
+        tell("sql", "CREATE TRIGGER broken BEFORE UPDATE ON $table WHEN NEW.id IN (${ids.joinToString { "'$it'" }}) BEGIN SELECT RAISE(ABORT, 'broken'); END")
 
     fun mendRows() = tell("sql", "DROP TRIGGER broken")
 

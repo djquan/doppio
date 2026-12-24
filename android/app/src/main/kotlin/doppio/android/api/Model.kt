@@ -19,6 +19,7 @@ enum class Location {
 enum class DocumentKind {
     @SerialName("article") ARTICLE,
     @SerialName("book") BOOK,
+    @SerialName("pdf") PDF,
 }
 
 @Serializable
@@ -26,6 +27,14 @@ enum class DocumentSource {
     @SerialName("feed") FEED,
     @SerialName("saved") SAVED,
     @SerialName("kindle") KINDLE,
+    @SerialName("file") FILE,
+    @SerialName("newsletter") NEWSLETTER,
+}
+
+@Serializable
+enum class SubscriptionKind {
+    @SerialName("feed") FEED,
+    @SerialName("newsletter") NEWSLETTER,
 }
 
 @Serializable
@@ -100,6 +109,7 @@ data class Highlight(
 @Entity(tableName = "subscriptions")
 data class Subscription(
     @PrimaryKey val id: String,
+    val kind: SubscriptionKind,
     val feedUrl: String,
     val siteUrl: String? = null,
     val title: String,

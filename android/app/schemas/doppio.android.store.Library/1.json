@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "d7dbb8d54a3c09516d14cd074f1345ed",
+    "identityHash": "05455b1bc4577e523582841dba01e81c",
     "entities": [
       {
         "tableName": "documents",
@@ -238,11 +238,17 @@
       },
       {
         "tableName": "subscriptions",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `feedUrl` TEXT NOT NULL, `siteUrl` TEXT, `title` TEXT NOT NULL, `folder` TEXT, `problem` TEXT, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `kind` TEXT NOT NULL, `feedUrl` TEXT NOT NULL, `siteUrl` TEXT, `title` TEXT NOT NULL, `folder` TEXT, `problem` TEXT, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
             "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "kind",
+            "columnName": "kind",
             "affinity": "TEXT",
             "notNull": true
           },
@@ -391,7 +397,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'd7dbb8d54a3c09516d14cd074f1345ed')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '05455b1bc4577e523582841dba01e81c')"
     ]
   }
 }

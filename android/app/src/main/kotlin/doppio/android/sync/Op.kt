@@ -19,6 +19,7 @@ import doppio.android.api.Req
 import doppio.android.api.SaveDocument
 import doppio.android.api.Subscribe
 import doppio.android.api.Subscription
+import doppio.android.api.SubscriptionKind
 import doppio.android.api.WireJson
 import doppio.android.api.map
 import doppio.android.text.hostOf
@@ -175,6 +176,7 @@ sealed interface Op {
             if (id in rows.subscriptions) return
             rows.subscriptions[id] = Subscription(
                 id = id,
+                kind = SubscriptionKind.FEED,
                 feedUrl = body.feedUrl,
                 title = body.title?.trim().orEmpty().ifEmpty { hostOf(body.feedUrl) }.ifEmpty { body.feedUrl },
                 folder = body.folder?.trim()?.ifEmpty { null },

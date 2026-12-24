@@ -10,12 +10,14 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { Doppio, type Way } from './doppio.ts';
-import { seed } from './seed.ts';
+import { giveFiles, giveNewsletter, seed } from './seed.ts';
 import { startSite } from './site.ts';
 
+/** The port that the device knows. Another one here lets several devices be tested at once. */
 const CONTROL = 8099;
+const HERE = Number(process.env.DOPPIO_TEST_PORT ?? CONTROL);
 const adb = join(process.env.ANDROID_HOME ?? join(homedir(), 'Android/Sdk'), 'platform-tools/adb');
-const reverse = (port: string | number) => execFileSync(adb, ['reverse', `tcp:${port}`, `tcp:${port}`]);
+const reverse = (port: string | number, here = port) => execFileSync(adb, ['reverse', `tcp:${port}`, `tcp:${here}`]);
 
 const site = await startSite();
 const servers = new Map<string, Doppio>();
@@ -28,6 +30,8 @@ const actions: Record<string, (server: Doppio, body: string) => unknown> = {
   restore: (server) => server.restore(),
   sql: (server, body) => server.sql(body),
   seed: (server) => seed(server, site),
+  files: (server) => giveFiles(server),
+  newsletter: (server) => giveNewsletter(server),
   requests: (server) => server.requests,
   close: (server) => (servers.delete(new URL(server.url).port), server.close()),
 };
@@ -61,11 +65,11 @@ async function end(code: number): Promise<void> {
 process.on('SIGINT', () => void end(130));
 process.on('SIGTERM', () => void end(143));
 
-await new Promise<void>((ok) => control.listen(CONTROL, '127.0.0.1', ok));
-reverse(CONTROL);
+await new Promise<void>((ok) => control.listen(HERE, '127.0.0.1', ok));
+reverse(CONTROL, HERE);
 const at = process.argv.indexOf('--');
 if (at < 0) {
-  console.log(`Ready. Start a server with: curl -X POST http://127.0.0.1:${CONTROL}/new`);
+  console.log(`Ready. Start a server with: curl -X POST http://127.0.0.1:${HERE}/new`);
 } else {
   const [command, ...args] = process.argv.slice(at + 1);
   spawn(command!, args, { stdio: 'inherit' }).on('exit', (code) => void end(code ?? 1));

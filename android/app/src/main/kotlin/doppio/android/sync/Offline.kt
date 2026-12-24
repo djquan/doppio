@@ -6,7 +6,6 @@ import doppio.android.api.Api
 import doppio.android.api.ContentState
 import doppio.android.api.Document
 import doppio.android.api.DocumentContent
-import doppio.android.api.DocumentKind
 import doppio.android.api.Location
 import doppio.android.api.Reply
 import doppio.android.api.offline
@@ -26,7 +25,7 @@ import kotlinx.coroutines.withContext
 /** Documents worth keeping offline, best first: read later, then the inbox, then the newest unseen feed items. */
 fun wantedOffline(documents: List<Document>): List<Document> {
     val readable = documents
-        .filter { it.kind == DocumentKind.ARTICLE && it.contentState != ContentState.NONE }
+        .filter { it.contentState != ContentState.NONE }
         .sortedByDescending { it.sortAt }
         .groupBy { it.location }
     return readable[Location.LATER].orEmpty() + readable[Location.INBOX].orEmpty() + readable[Location.FEED].orEmpty().filter { !it.seen }

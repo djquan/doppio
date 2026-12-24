@@ -95,13 +95,14 @@ class Writes(private val db: Library) {
             if (unedited) {
                 db.outbox().delete(sent.seq)
                 if (notice != null) db.meta().put(Meta(Library.NOTICE + uuidv7(System.currentTimeMillis()), WireJson.encodeToString(notice)))
-                if (refetch.isNotEmpty()) {
-                    db.meta().put(Meta(Library.REFETCH, WireJson.encodeToString(refetches() + refetch)))
-                }
+                if (refetch.isNotEmpty()) askAgainFor(refetch)
             }
             if (row != null) takeRows(listOf(row))
             unedited
         }
+
+    /** Remember rows that this device may show wrongly, until the server was asked for them. */
+    private suspend fun askAgainFor(keys: List<Key>) = db.meta().put(Meta(Library.REFETCH, WireJson.encodeToString(refetches() + keys)))
 
     suspend fun refetches(): List<Key> =
         db.meta().get(Library.REFETCH)?.let { WireJson.decodeFromString<List<Key>>(it) }.orEmpty()
@@ -109,12 +110,17 @@ class Writes(private val db: Library) {
     /**
      * A save or a follow returned a row that already existed. Take the request off the queue if it was
      * on it, replace the temporary row, repoint the queue, and remember the real id for screens and
-     * edits that still hold the temporary one.
+     * edits that still hold the temporary one. A deletion of that row that was asked for before is off,
+     * because the person wants it again. This device has dropped its highlights, so they are read anew.
      */
     suspend fun adoptExisting(finished: OutboxEntry?, tempId: String, real: Key, existing: Change?) = db.withWriteTransaction {
         finished?.let { db.outbox().delete(it.seq) }
         db.replace(tempId, real.id)
-        val waiting = db.outbox().all()
+        val (undone, waiting) = db.outbox().all().partition { finished != null && it.seq < finished.seq && it.op.deletes(real.id) }
+        if (undone.isNotEmpty()) {
+            for (entry in undone) db.outbox().delete(entry.seq)
+            askAgainFor(listOf(real))
+        }
         val abandoned = abandonedWith(tempId, waiting.map { it.op })
         val pending = waiting.mapNotNull { entry ->
             val op = withoutRows(entry.op, abandoned)?.rewrite(tempId, real.id)
@@ -252,13 +258,14 @@ private fun typedOn(h: Highlight, waiting: List<OutboxEntry>) =
 
 private fun createdBy(waiting: List<OutboxEntry>) = waiting.mapNotNull { (it.op as? Op.PutMark)?.id }.toSet()
 
+private fun Op.deletes(id: String) = this is Op.DeleteDoc && this.id == id || this is Op.Unfollow && this.id == id
+
 /**
  * The temporary row and its highlights, if the person deleted it again before it was sent.
  * They took back their save or follow, so none of it may reach the row that was already there.
  */
 private fun abandonedWith(tempId: String, waiting: List<Op>): Set<String> {
-    val deleted = waiting.any { it is Op.DeleteDoc && it.id == tempId || it is Op.Unfollow && it.id == tempId }
-    if (!deleted) return emptySet()
+    if (waiting.none { it.deletes(tempId) }) return emptySet()
     return waiting.mapNotNullTo(mutableSetOf(tempId)) { op -> (op as? Op.PutMark)?.takeIf { it.body.documentId == tempId }?.id }
 }
 

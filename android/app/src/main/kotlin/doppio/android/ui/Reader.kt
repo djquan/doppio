@@ -69,6 +69,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import doppio.android.api.ContentState
 import doppio.android.api.Document
+import doppio.android.api.DocumentKind
 import doppio.android.api.Ink
 import doppio.android.api.Location
 import doppio.android.session.Neighbours
@@ -85,7 +86,6 @@ import doppio.android.text.plural
 import doppio.android.text.readingTime
 import doppio.android.text.site
 import kotlin.math.abs
-import kotlin.math.round
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -163,10 +163,12 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
     var unplaced by remember(doc.id) { mutableStateOf(emptySet<String>()) }
     var ready by remember(doc.id, pages) { mutableStateOf(false) }
     var started by remember(doc.id, pages) { mutableStateOf(false) }
-    val progress = remember(doc.id) { Progress(doc) { session.triage.change { setProgress(doc.id, it) } } }
+    val latest = remember(doc.id) { mutableStateOf(doc) }
+    SideEffect { latest.value = doc }
+    val progress = remember(doc.id) { Progress(latest::value) { session.triage.change { setProgress(doc.id, it) } } }
     LaunchedEffect(progress, started) {
         if (started) snapshotFlow { scroll.progress }.collectLatest {
-            progress.reach(it)
+            progress.scrolledTo(it)
             delay(1_500)
             progress.save()
         }
@@ -204,9 +206,15 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
     val hear by rememberUpdatedState { event: PageEvent ->
         when (event) {
             PageEvent.Ready -> ready = true
-            PageEvent.Started -> started = true
+            is PageEvent.Started -> {
+                event.progress?.let(progress::begin)
+                started = true
+            }
             is PageEvent.Scroll -> scroll = event
-            is PageEvent.At -> line = event.line
+            is PageEvent.At -> {
+                line = event.line
+                event.progress?.let(progress::at)
+            }
             is PageEvent.Selection -> {
                 if (event.picked != taken) taken = null
                 picked = event.picked
@@ -222,7 +230,7 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
             PageEvent.Feed -> feed?.let { app.navigator.go(visiting(FEED.copy(subscription = it.id))) } ?: Unit
             PageEvent.Tags -> app.sheet = Sheet.DocumentTags(doc.id)
             PageEvent.Refetch -> app.refetch(doc)
-            PageEvent.Original -> app.browse(doc.url!!)
+            PageEvent.Original -> doc.url?.let(app::browse) ?: Unit
             PageEvent.Archive -> app.move(doc, Location.ARCHIVE)
             PageEvent.Next, PageEvent.End -> app.step(1)
         }
@@ -241,8 +249,9 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
             ).filter { it.isNotEmpty() },
             feed = feed?.name,
             tags = doc.tags,
-            notice = noticeFor(doc, body, status.phase == Phase.OFFLINE)?.let { PageNotice(it.text, it.hint, it.failed) },
+            notice = noticeFor(doc, body, status.phase == Phase.OFFLINE)?.let { PageNotice(it.text, it.hint, it.failed, original = doc.url != null) },
             body = (body as? Body.Ready)?.let { PageBody(doc.id, it.contentId) },
+            book = doc.kind != DocumentKind.ARTICLE,
             highlights = all.map { PageMark(it.id, it.quote, it.anchor, it.color) },
             next = nextTitle?.title,
             archivable = doc.location != Location.ARCHIVE,
@@ -301,23 +310,6 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
 }
 
 private val SIZES = TextSize.entries.zip(listOf("s", "m", "l", "xl")).toMap()
-
-/** The furthest point a person got to. It never goes back, and small steps are not worth a request. */
-private class Progress(document: Document, private val store: suspend (Double) -> Unit) {
-    private var saved = document.progress
-    private var furthest = 0.0
-
-    fun reach(to: Double) {
-        furthest = maxOf(furthest, to)
-    }
-
-    suspend fun save() {
-        val now = round(furthest * 100) / 100
-        if (now <= saved || (now - saved < 0.02 && now < 0.98)) return
-        saved = now
-        store(now)
-    }
-}
 
 @Composable
 private fun rememberNeighbours(app: AppState, place: Read): Neighbours? {

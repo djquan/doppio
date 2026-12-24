@@ -11,7 +11,7 @@ flowchart LR
     subgraph Clients
         Web[Web app, installable]
         Extension[Chrome extension]
-        Later[Apps, later]
+        Android[Android app]
         Assistant[AI assistant, with a token]
     end
     subgraph doppio process
@@ -25,7 +25,7 @@ flowchart LR
     Net((Feeds, pages, images, mailboxes))
     Web <--> API
     Extension --> API
-    Later <-.-> API
+    Android <--> API
     Assistant --> MCP
     API --> Store
     MCP --> Store

@@ -50,6 +50,7 @@ import doppio.android.session.Queue
 import doppio.android.session.Rows
 import doppio.android.session.refresh
 import doppio.android.session.rowsOf
+import doppio.android.text.isNewsletter
 import doppio.android.text.name
 import doppio.android.text.plural
 import doppio.android.text.site
@@ -92,7 +93,7 @@ fun ArticlesScreen(app: AppState, place: Articles) {
     }
     Column(Modifier.fillMaxSize()) {
         Head(title, note) {
-            if (feed != null) GlyphButton(Glyph.SETTINGS, "Edit feed", { app.sheet = Sheet.EditFeed(feed.id) })
+            if (feed != null) GlyphButton(Glyph.SETTINGS, if (feed.isNewsletter) "Edit newsletter" else "Edit feed", { app.sheet = Sheet.EditFeed(feed.id) })
             if (spec.location == Location.FEED && unseen > 0) {
                 GlyphButton(Glyph.CHECKS, "Mark all as seen", { session.scope.launch { session.triage.mark(rows!!.rows, true, queue) } })
             }

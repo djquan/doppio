@@ -25,6 +25,7 @@ button { font: inherit; color: inherit; background: none; border: 0; }
 #notice { margin-bottom: 1.6rem; padding: 0.9rem 1rem; background: var(--surface); border: 1px solid var(--rule); border-radius: 0.5rem; }
 #notice .hint { color: var(--steel); font-size: 0.9rem; margin-top: 0.3rem; }
 #notice button, #end button { min-height: 3rem; margin: 0.7rem 0.6rem 0 0; padding: 0.55rem 1rem; font-weight: 600; text-align: left; background: var(--raise); border: 1px solid var(--rule); border-radius: 0.5rem; }
+#back { position: sticky; bottom: calc(var(--bottom, 0px) + 0.8rem); display: block; width: max-content; max-width: 100%; min-height: 3rem; margin: -3rem auto 0; padding: 0 1.1rem; font-weight: 600; background: var(--raise); border: 1px solid var(--rule); border-radius: 0.5rem; box-shadow: 0 6px 20px rgb(0 0 0 / 0.18); }
 #end { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
 #end small { display: block; color: var(--steel); font-weight: 400; }
 

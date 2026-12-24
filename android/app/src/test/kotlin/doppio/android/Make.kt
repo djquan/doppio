@@ -8,6 +8,7 @@ import doppio.android.api.Highlight
 import doppio.android.api.Ink
 import doppio.android.api.Location
 import doppio.android.api.Subscription
+import doppio.android.api.SubscriptionKind
 
 private var made = 0
 
@@ -21,10 +22,11 @@ fun document(
     sortAt: Long = 0,
     contentId: Long = 1,
     subscriptionId: String? = null,
+    contentState: ContentState = ContentState.READY,
 ) = Document(
     id = id, kind = kind, source = DocumentSource.SAVED, subscriptionId = subscriptionId, url = "https://a.test/$id",
     title = title, excerpt = excerpt, wordCount = 0, contentId = contentId,
-    contentState = if (kind == DocumentKind.BOOK) ContentState.NONE else ContentState.READY,
+    contentState = contentState,
     location = location, seen = seen, progress = 0.0, tags = emptyList(), sortAt = sortAt,
 )
 
@@ -32,5 +34,5 @@ fun highlight(id: String, documentId: String, quote: String = "q", note: String 
     id = id, documentId = documentId, source = "doppio", quote = quote, note = note, color = Ink.YELLOW, tags = emptyList(), highlightedAt = 0,
 )
 
-fun feed(title: String, folder: String? = null) =
-    Subscription(id = title, feedUrl = "https://$title.example.org/feed", title = title, folder = folder, createdAt = 0)
+fun feed(title: String, folder: String? = null, kind: SubscriptionKind = SubscriptionKind.FEED, feedUrl: String = "https://$title.example.org/feed") =
+    Subscription(id = title, kind = kind, feedUrl = feedUrl, title = title, folder = folder, createdAt = 0)

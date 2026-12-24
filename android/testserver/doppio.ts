@@ -3,7 +3,7 @@ import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer, request, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { text } from 'node:stream/consumers';
 
@@ -12,9 +12,14 @@ const root = resolve(import.meta.dirname, '../..');
 /**
  * What lies between the device and Doppio. `refuse` hangs up, `portal` answers itself like the
  * sign in page of a hotel, and `lose` passes a write on and then loses the answer. `newer` answers
- * writes with a color that this version of the app has never heard of.
+ * writes with a color that this version of the app has never heard of. `undeletable` fails every deletion.
  */
-export type Way = 'open' | 'refuse' | 'portal' | 'lose' | 'newer';
+export type Way = 'open' | 'refuse' | 'portal' | 'lose' | 'newer' | 'undeletable';
+
+const doppio = process.env.DOPPIO_BIN ?? join(root, 'target/debug/doppio');
+/** The same server next to a mail server that it trusts. It takes orders for that one on its standard input. */
+const withMail = join(dirname(doppio), 'examples/with_mail');
+export const MAILBOX = { username: 'reader@example.org', password: 'only-for-the-tests' };
 
 /** The real `doppio` binary with a data folder of its own, reached through a proxy that stays when it stops. */
 export class Doppio {
@@ -40,6 +45,9 @@ export class Doppio {
     if (this.way === 'refuse') return void req.socket.destroy();
     if (this.way === 'portal') return void res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Sign in to WiFi</title>');
     const { method, url, headers } = req;
+    if (this.way === 'undeletable' && method === 'DELETE') {
+      return void res.writeHead(500, { 'content-type': 'application/json' }).end('{"error":{"code":"internal","message":"broken"}}');
+    }
     if (this.way === 'newer') delete headers['accept-encoding'];
     const onward = request({ host: '127.0.0.1', port: this.port, method, path: url, headers }, (answer) => {
       this.requests.push(`${method} ${url!.split('?')[0]}`);
@@ -55,9 +63,9 @@ export class Doppio {
     req.pipe(onward);
   }
 
-  async run(): Promise<void> {
+  async run(command = [doppio, 'serve']): Promise<void> {
     this.port ||= await freePort();
-    const child = spawn(process.env.DOPPIO_BIN ?? join(root, 'target/debug/doppio'), ['serve'], {
+    const child = spawn(command[0]!, command.slice(1), {
       env: {
         ...process.env,
         NO_COLOR: '1',
@@ -66,7 +74,7 @@ export class Doppio {
         DOPPIO_WEB_DIR: join(root, 'web'),
         DOPPIO_ALLOW_PRIVATE_NETWORK: '1',
       },
-      stdio: ['ignore', 'pipe', 'inherit'],
+      stdio: ['pipe', 'pipe', 'inherit'],
     });
     this.child = child;
     child.stdout!.on('data', (data: Buffer) => {
@@ -86,6 +94,22 @@ export class Doppio {
     if (!child || child.exitCode !== null) return;
     child.kill('SIGTERM');
     await new Promise((ok) => child.once('exit', ok));
+  }
+
+  /** Start again with a mail server, and put these mails in the mailbox. Returns the port of that server. */
+  async runWithMail(mails: string[]): Promise<number> {
+    await this.stop();
+    let printed = '';
+    const running = this.run([withMail]);
+    this.child!.stdout!.on('data', (data: Buffer) => (printed += data));
+    await running;
+    const orders = [{ add_account: MAILBOX }, ...mails.map((raw) => ({ deliver: { username: MAILBOX.username, folder: 'INBOX', raw, age_ms: 60_000 } }))];
+    for (const order of orders) this.child!.stdin!.write(`${JSON.stringify(order)}\n`);
+    for (let i = 0; i < 100; i++) {
+      if (printed.match(/^done$/gm)?.length === orders.length) return Number(/mail server: (\d+)/.exec(printed)![1]);
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
+    throw new Error('the mail server did not take its orders');
   }
 
   /** Copy the data folder, as a backup does. */

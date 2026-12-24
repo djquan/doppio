@@ -22,7 +22,13 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class PageNotice(val text: String, val hint: String? = null, val failed: Boolean = false)
+data class PageNotice(
+    val text: String,
+    val hint: String? = null,
+    val failed: Boolean = false,
+    /** There is an original page to open instead. A file has none. */
+    val original: Boolean = false,
+)
 
 @Serializable
 data class PageBody(val document: String, val contentId: Long)
@@ -50,6 +56,8 @@ data class PageState(
     val tags: List<String>,
     val notice: PageNotice?,
     val body: PageBody?,
+    /** A book or a PDF, where progress is a place in the text. In an article it is how far the page was scrolled. */
+    val book: Boolean,
     val highlights: List<PageMark>,
     val next: String?,
     val archivable: Boolean,
@@ -65,9 +73,10 @@ data class Picked(val quote: String, val anchor: Anchor)
 @Serializable
 sealed interface PageEvent {
     @Serializable @SerialName("ready") data object Ready : PageEvent
-    @Serializable @SerialName("started") data object Started : PageEvent
+    @Serializable @SerialName("started") data class Started(val progress: Double? = null) : PageEvent
     @Serializable @SerialName("scroll") data class Scroll(val progress: Double, val tucked: Boolean, val past: Boolean) : PageEvent
-    @Serializable @SerialName("line") data class At(val line: Line? = null) : PageEvent
+    /** `progress` is only known in a book. */
+    @Serializable @SerialName("line") data class At(val line: Line? = null, val progress: Double? = null) : PageEvent
     @Serializable @SerialName("selection") data class Selection(val picked: Picked? = null) : PageEvent
     /** To highlight the selection or the paragraph the keyboard is at. `made` is a highlight that is there already. */
     @Serializable @SerialName("take") data class Take(val picked: Picked? = null, val note: Boolean, val made: String? = null) : PageEvent

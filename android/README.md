@@ -2,6 +2,8 @@
 
 A native app for phones and foldables, for Android 15 and later. It keeps the library on the device, so everything works offline, and it speaks the same `/api/v1` as the web app.
 
+Some things are only in the web app: sending a PDF or an EPUB, connecting a mailbox for newsletters, and the pages of a PDF as they were printed. The Android app shows the text of all of them.
+
 ```mermaid
 flowchart LR
     UI[Compose screens] -->|a change| Lib[(Library: Room)]
@@ -47,13 +49,20 @@ The build is signed with the debug key of the machine it was made on (`~/.androi
 ## Test
 
 ```sh
-cargo build                             # The device tests run the real server
+cargo build --bins --examples           # The device tests run the real server
 cd android
 ./gradlew :app:testDebugUnitTest        # Logic, on this computer
 node testserver/main.ts -- ./gradlew :app:connectedDebugAndroidTest
 ```
 
 The second needs one emulator or device. `AppTest` changes the window size, the text size and, on a foldable, the fold, and puts them back. It covers the open and closed sizes of a Galaxy Z Fold8 and of ordinary phones.
+
+The device tests take a while. To share them between several emulators, install both debug builds on each one, and start this once for each, with a port of its own:
+
+```sh
+ANDROID_SERIAL=emulator-5556 DOPPIO_TEST_PORT=8100 node testserver/main.ts -- \
+  adb shell am instrument -w -e numShards 3 -e shardIndex 1 doppio.android.test/androidx.test.runner.AndroidJUnitRunner
+```
 
 To try the app against a test server, run `node testserver/main.ts` and follow what it prints. `curl -X POST http://127.0.0.1:8099/<port>/seed` fills a server with articles and makes the account `dan`; `testserver/seed.ts` has its password.
 

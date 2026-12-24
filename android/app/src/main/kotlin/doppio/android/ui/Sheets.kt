@@ -69,7 +69,9 @@ import doppio.android.session.TextSize
 import doppio.android.session.Theme
 import doppio.android.text.Limit
 import doppio.android.text.PageAddress
+import doppio.android.text.address
 import doppio.android.text.foldersOf
+import doppio.android.text.isNewsletter
 import doppio.android.text.name
 import doppio.android.text.pageAddress
 import doppio.android.text.plural
@@ -195,7 +197,7 @@ private fun FeedForm(app: AppState, id: String, onClose: () -> Unit) {
             for (name in folders) AssistChip({ folder = name }, { Text(name) })
         }
         problem?.let { Problem(it) }
-        Quiet(feed.feedUrl)
+        Quiet(feed.address)
         Button({
             val named = title.trim().takeIf { it.isNotEmpty() && it != known }
             val into = folder.trim().takeIf { it != feed.folder.orEmpty() }
@@ -206,19 +208,23 @@ private fun FeedForm(app: AppState, id: String, onClose: () -> Unit) {
         }) { Text("Save") }
         HorizontalDivider()
         if (sure) {
-            Quiet("New articles stop. What you moved, tagged or highlighted stays.")
+            Quiet(
+                (if (feed.isNewsletter) "Doppio leaves out the mails of this sender from now on. You still receive them in your mailbox. " else "New articles stop. ") +
+                    "What you moved, tagged or highlighted stays.",
+            )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val done = if (feed.isNewsletter) "Doppio no longer shows $known. You can bring it back in the web app, under Settings, Newsletters." else "Unfollowed $known."
                 Button({
                     scope.launch {
-                        if (!app.session.triage.changeAndSay("Unfollowed $known.") { unfollow(id) }) return@launch
+                        if (!app.session.triage.changeAndSay(done) { unfollow(id) }) return@launch
                         onClose()
                         if ((app.navigator.main as? Articles)?.list?.subscription == id) app.navigator.go(visiting(FEED))
                     }
-                }) { Text("Unfollow $known") }
-                TextButton({ sure = false }) { Text("Keep following") }
+                }) { Text(if (feed.isNewsletter) "Stop showing $known" else "Unfollow $known") }
+                TextButton({ sure = false }) { Text(if (feed.isNewsletter) "Keep showing" else "Keep following") }
             }
         } else {
-            TextButton({ sure = true }) { Text("Unfollow") }
+            TextButton({ sure = true }) { Text(if (feed.isNewsletter) "Stop showing" else "Unfollow") }
         }
     }
 }

@@ -75,7 +75,7 @@ async fn get_image(
                 HeaderValue::from_static("private, max-age=31536000, immutable"),
             ),
         ],
-        image.bytes.clone(),
+        image.bytes,
     )
         .into_response())
 }

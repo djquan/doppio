@@ -1,9 +1,10 @@
 //! The image proxy's fetching and its cache on disk.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use axum::body::Bytes;
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
 use sha2::{Digest, Sha256};
@@ -13,10 +14,10 @@ use super::limiter::Limiter;
 use crate::error::{Error, Result};
 use crate::fetch::{Conditional, FetchError, Fetcher, Kind, host_of};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Image {
     pub content_type: &'static str,
-    pub bytes: Vec<u8>,
+    pub bytes: Bytes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +33,7 @@ pub enum ImageError {
 const PLACES: usize = 24;
 const PLACES_PER_HOST: usize = 4;
 
-type Pending = Shared<BoxFuture<'static, std::result::Result<Arc<Image>, ImageError>>>;
+type Pending = Shared<BoxFuture<'static, std::result::Result<Image, ImageError>>>;
 
 struct Shelf {
     dir: PathBuf,
@@ -107,7 +108,7 @@ impl ImageCache {
             std::fs::create_dir_all(&scan)?;
             std::fs::remove_dir_all(scan.join("tmp")).ok();
             std::fs::create_dir_all(scan.join("tmp"))?;
-            Ok::<_, std::io::Error>(listing(&scan)?.iter().map(|file| file.size).sum::<u64>())
+            trim(&scan, cap)
         })
         .await
         .map_err(|_| Error::internal("scanning the image cache panicked"))?
@@ -127,7 +128,7 @@ impl ImageCache {
     }
 
     /// The image at `address`, from disk if it is there, else fetched once however many ask.
-    pub async fn get(&self, address: &str) -> std::result::Result<Arc<Image>, ImageError> {
+    pub async fn get(&self, address: &str) -> std::result::Result<Image, ImageError> {
         let (cache, wanted) = (self.clone(), address.to_owned());
         self.get_made(address, async move { cache.fetch(&wanted).await })
             .await
@@ -138,16 +139,8 @@ impl ImageCache {
         &self,
         address: &str,
         make: impl Future<Output = std::result::Result<Vec<u8>, ImageError>> + Send + 'static,
-    ) -> std::result::Result<Arc<Image>, ImageError> {
+    ) -> std::result::Result<Image, ImageError> {
         let key = key_of(address);
-        if let Ok(bytes) = tokio::fs::read(self.path(&key)).await
-            && let Some(content_type) = sniff(&bytes)
-        {
-            return Ok(Arc::new(Image {
-                content_type,
-                bytes,
-            }));
-        }
         let shared = {
             let mut pending = self
                 .0
@@ -164,6 +157,15 @@ impl ImageCache {
                             cache: cache.clone(),
                             key: owned.clone(),
                         };
+                        // Readers of a cached image can share the disk read as well as a fetch.
+                        if let Ok(bytes) = tokio::fs::read(cache.path(&owned)).await
+                            && let Some(content_type) = sniff(&bytes)
+                        {
+                            return Ok(Image {
+                                content_type,
+                                bytes: bytes.into(),
+                            });
+                        }
                         cache.keep(make.await?, &owned).await
                     });
                     let shared = async move { task.await.unwrap_or(Err(ImageError::Upstream)) }
@@ -205,69 +207,63 @@ impl ImageCache {
         }
     }
 
-    async fn keep(&self, bytes: Vec<u8>, key: &str) -> std::result::Result<Arc<Image>, ImageError> {
+    async fn keep(&self, bytes: Vec<u8>, key: &str) -> std::result::Result<Image, ImageError> {
         let content_type = sniff(&bytes).ok_or(ImageError::Unavailable)?;
-        let size = bytes.len() as u64;
-        let (path, tmp) = (
-            self.path(key),
-            self.0
-                .dir
-                .join("tmp")
-                .join(uuid::Uuid::now_v7().to_string()),
-        );
-        let kept = {
-            let bytes = bytes.clone();
-            tokio::task::spawn_blocking(move || {
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-                std::fs::write(&tmp, &bytes)?;
-                std::fs::rename(&tmp, &path)
-            })
-            .await
-        };
-        if matches!(kept, Ok(Ok(()))) {
-            self.account(size).await;
-        } else {
-            tracing::warn!("an image could not be written to the cache");
+        let bytes = Bytes::from(bytes);
+        if bytes.len() as u64 <= self.0.cap {
+            let shelf = Arc::clone(&self.0);
+            let path = self.path(key);
+            let copy = bytes.clone();
+            let kept = tokio::task::spawn_blocking(move || shelf.store(&path, &copy)).await;
+            if !matches!(kept, Ok(Ok(()))) {
+                tracing::warn!("an image could not be written to the cache");
+            }
         }
-        Ok(Arc::new(Image {
+        Ok(Image {
             content_type,
             bytes,
-        }))
-    }
-
-    /// Counts a new file and, past the cap, deletes the oldest until the cache is under 90% of it.
-    async fn account(&self, added: u64) {
-        let over = {
-            let mut total = self.0.total.lock().unwrap_or_else(PoisonError::into_inner);
-            *total += added;
-            *total > self.0.cap
-        };
-        if !over {
-            return;
-        }
-        let shelf = Arc::clone(&self.0);
-        let freed = tokio::task::spawn_blocking(move || {
-            let mut files = listing(&shelf.dir).unwrap_or_default();
-            files.sort_by_key(|file| file.modified);
-            let mut total: u64 = files.iter().map(|file| file.size).sum();
-            let target = shelf.cap / 10 * 9;
-            for file in files {
-                if total <= target {
-                    break;
-                }
-                if std::fs::remove_file(&file.path).is_ok() {
-                    total -= file.size;
-                }
-            }
-            total
         })
-        .await;
-        if let Ok(total) = freed {
-            *self.0.total.lock().unwrap_or_else(PoisonError::into_inner) = total;
+    }
+}
+
+impl Shelf {
+    fn store(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let tmp = self.dir.join("tmp").join(uuid::Uuid::now_v7().to_string());
+        let written = std::fs::write(&tmp, bytes);
+        // Only publication and eviction need to agree on the total. Stage large writes in parallel.
+        let mut total = self.total.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Err(err) = written.and_then(|()| std::fs::rename(&tmp, path)) {
+            let _ = std::fs::remove_file(tmp);
+            return Err(err);
+        }
+        *total += bytes.len() as u64;
+        if *total > self.cap {
+            *total = trim(&self.dir, self.cap)?;
+        }
+        Ok(())
+    }
+}
+
+/// When over budget, make room for the next few images too.
+fn trim(dir: &Path, cap: u64) -> std::io::Result<u64> {
+    let mut files = listing(dir)?;
+    let mut total: u64 = files.iter().map(|file| file.size).sum();
+    if total > cap {
+        files.sort_unstable_by_key(|file| file.modified);
+        let target = cap / 10 * 9;
+        for file in files {
+            if total <= target {
+                break;
+            }
+            if std::fs::remove_file(&file.path).is_ok() {
+                total -= file.size;
+            }
         }
     }
+    Ok(total)
 }
 
 struct CachedFile {
@@ -277,15 +273,24 @@ struct CachedFile {
 }
 
 /// Every cached file, not counting the staging directory.
-fn listing(dir: &std::path::Path) -> std::io::Result<Vec<CachedFile>> {
+fn listing(dir: &Path) -> std::io::Result<Vec<CachedFile>> {
     let mut files = Vec::new();
     for shard in std::fs::read_dir(dir)? {
         let shard = shard?;
-        if !shard.file_type()?.is_dir() || shard.file_name() == "tmp" {
+        let prefix = shard.file_name();
+        if prefix.len() != 2 || !shard.file_type()?.is_dir() {
             continue;
         }
         for entry in std::fs::read_dir(shard.path())? {
             let entry = entry?;
+            let name = entry.file_name();
+            let key = name.as_encoded_bytes();
+            if key.len() != 64
+                || !key.starts_with(prefix.as_encoded_bytes())
+                || !key.iter().all(u8::is_ascii_hexdigit)
+            {
+                continue;
+            }
             let meta = entry.metadata()?;
             if meta.is_file() {
                 files.push(CachedFile {

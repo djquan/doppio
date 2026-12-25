@@ -200,6 +200,47 @@ async fn an_image_is_fetched_once_for_many_concurrent_requests_and_then_comes_fr
 }
 
 #[tokio::test]
+async fn an_image_larger_than_the_cache_does_not_push_out_one_that_fits() {
+    let png = crate::fixtures::PNG;
+    let server =
+        TestServer::start_custom(|config, _| config.image_cache_bytes = png.len() as u64).await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set("/small", Route::image(png));
+    origin.set("/large", Route::image([png, png].concat()));
+    let paths = images_of_a_page(
+        &alice,
+        &format!(
+            r#"<img src="{}"><img src="{}">"#,
+            origin.url("/small"),
+            origin.url("/large")
+        ),
+    )
+    .await;
+    assert_eq!(paths.len(), 2);
+    for path in paths.iter().cycle().take(4) {
+        assert_eq!(alice.get(path).await.status, StatusCode::OK);
+    }
+    assert_eq!(origin.hit_count("/small"), 1);
+    assert_eq!(origin.hit_count("/large"), 2);
+}
+
+#[tokio::test]
+async fn an_existing_image_cache_respects_a_smaller_limit_on_startup() {
+    let server = TestServer::start_custom(|config, _| {
+        let dir = config.data_dir.join("images/aa");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a".repeat(64)), crate::fixtures::PNG).unwrap();
+        std::fs::write(dir.join("notes"), b"unrelated").unwrap();
+        config.image_cache_bytes = 0;
+    })
+    .await;
+    let dir = server.dir.join("images/aa");
+    assert!(!dir.join("a".repeat(64)).exists());
+    assert_eq!(std::fs::read(dir.join("notes")).unwrap(), b"unrelated");
+}
+
+#[tokio::test]
 async fn images_asked_for_and_abandoned_do_not_use_up_the_places_for_the_next_image() {
     let server = TestServer::start().await;
     let origin = Origin::start().await;

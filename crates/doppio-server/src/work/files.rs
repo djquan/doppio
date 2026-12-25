@@ -1,7 +1,7 @@
 //! Reading stored files, taking pictures out of them, and keeping copies of them.
 
 use std::path::PathBuf;
-use std::sync::{Arc, PoisonError};
+use std::sync::PoisonError;
 
 use super::{DAY_MS, Image, ImageError, Work, has_passed};
 use crate::api::types::Millis;
@@ -49,10 +49,7 @@ impl Work {
         })
     }
 
-    pub async fn file_image(
-        &self,
-        asked: FileImage,
-    ) -> std::result::Result<Arc<Image>, ImageError> {
+    pub async fn file_image(&self, asked: FileImage) -> std::result::Result<Image, ImageError> {
         let path = self.files().path(&asked.sha256);
         let extractor = self.extractor().clone();
         self.images()

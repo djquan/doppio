@@ -119,6 +119,18 @@ async fn changes_come_oldest_first_and_cover_documents_highlights_and_subscripti
         ["document", "highlight", "subscription"],
         "each row once, at its latest revision"
     );
+
+    let mut cursor = 0;
+    for (index, expected) in page.json["changes"].as_array().unwrap().iter().enumerate() {
+        let one = alice
+            .get(&format!("/sync?cursor={cursor}&limit=1"))
+            .await
+            .json;
+        assert_eq!(one["changes"], json!([expected]));
+        assert_eq!(one["has_more"], index + 1 < types.len());
+        cursor = one["cursor"].as_i64().unwrap();
+    }
+    assert_eq!(page.json["rev"], cursor);
 }
 
 #[tokio::test]

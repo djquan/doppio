@@ -1,4 +1,4 @@
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Row, Statement, params};
 use uuid::Uuid;
 
 use super::documents::{DOCUMENT_COLUMNS, document_from_row};
@@ -11,42 +11,38 @@ use crate::error::{Error, Result};
 type Revved = (i64, Change);
 
 /// The statements, one per synced table. Each reads its table in `rev` order from its index, and
-/// leaves out the deletions up to `?4`.
+/// leaves out the deletions up to `?3`.
 pub fn sync_queries() -> [String; 3] {
-    let wanted = |alias: &str| format!(" AND ({alias}.deleted_at IS NULL OR {alias}.rev > ?4)");
+    let wanted = |alias: &str| format!(" AND ({alias}.deleted_at IS NULL OR {alias}.rev > ?3)");
     [
         format!(
             "SELECT {DOCUMENT_COLUMNS}, d.deleted_at, d.rev FROM documents d
-             WHERE d.user_id = ?1 AND d.rev > ?2{} ORDER BY d.rev LIMIT ?3",
+             WHERE d.user_id = ?1 AND d.rev > ?2{} ORDER BY d.rev",
             wanted("d")
         ),
         format!(
             "SELECT {HIGHLIGHT_COLUMNS}, h.deleted_at, h.rev FROM highlights h
-             WHERE h.user_id = ?1 AND h.rev > ?2{} ORDER BY h.rev LIMIT ?3",
+             WHERE h.user_id = ?1 AND h.rev > ?2{} ORDER BY h.rev",
             wanted("h")
         ),
         format!(
             "SELECT {SUBSCRIPTION_COLUMNS}, s.deleted_at, s.rev
              FROM subscriptions s JOIN feeds f ON f.id = s.feed_id
-             WHERE s.user_id = ?1 AND s.rev > ?2{} ORDER BY s.rev LIMIT ?3",
+             WHERE s.user_id = ?1 AND s.rev > ?2{} ORDER BY s.rev",
             wanted("s")
         ),
     ]
 }
 
-fn changes(
-    conn: &Connection,
-    sql: &str,
-    args: [&dyn rusqlite::ToSql; 4],
-    read: impl Fn(&rusqlite::Row<'_>, bool) -> rusqlite::Result<Change>,
-) -> Result<Vec<Revved>> {
-    let mut stmt = conn.prepare_cached(sql)?;
-    let rows = stmt.query_map(args, |row| {
+fn changes<'s>(
+    stmt: &'s mut Statement<'_>,
+    args: [&dyn rusqlite::ToSql; 3],
+    read: fn(&Row<'_>, bool) -> rusqlite::Result<Change>,
+) -> rusqlite::Result<impl Iterator<Item = rusqlite::Result<Revved>> + 's> {
+    stmt.query_map(args, move |row| {
         let deleted: Option<Millis> = row.get("deleted_at")?;
-        let rev: i64 = row.get("rev")?;
-        Ok((rev, read(row, deleted.is_some())?))
-    })?;
-    Ok(rows.collect::<std::result::Result<_, _>>()?)
+        Ok((row.get("rev")?, read(row, deleted.is_some())?))
+    })
 }
 
 /// Rows of one user with a revision after `cursor`, oldest first. Deletions up to `bootstrap_rev`
@@ -71,7 +67,6 @@ pub fn sync_page(
     if cursor > current || skipped {
         return Err(Error::cursor_gone());
     }
-    let fetch = i64::try_from(limit + 1).unwrap_or(i64::MAX);
     let never_had = if cursor == 0 {
         current
     } else {
@@ -79,8 +74,11 @@ pub fn sync_page(
     };
     let [documents, highlights, subscriptions] = sync_queries();
 
-    let args: [&dyn rusqlite::ToSql; 4] = [&user, &cursor, &fetch, &never_had];
-    let mut all = changes(conn, &documents, args, |row, deleted| {
+    let mut documents = conn.prepare_cached(&documents)?;
+    let mut highlights = conn.prepare_cached(&highlights)?;
+    let mut subscriptions = conn.prepare_cached(&subscriptions)?;
+    let args: [&dyn rusqlite::ToSql; 3] = [&user, &cursor, &never_had];
+    let documents = changes(&mut documents, args, |row, deleted| {
         Ok(if deleted {
             Change::DocumentDeleted {
                 id: uuid_col(row, 0)?,
@@ -91,7 +89,7 @@ pub fn sync_page(
             }
         })
     })?;
-    all.extend(changes(conn, &highlights, args, |row, deleted| {
+    let highlights = changes(&mut highlights, args, |row, deleted| {
         Ok(if deleted {
             Change::HighlightDeleted {
                 id: uuid_col(row, 0)?,
@@ -101,8 +99,8 @@ pub fn sync_page(
                 highlight: highlight_from_row(row)?,
             }
         })
-    })?);
-    all.extend(changes(conn, &subscriptions, args, |row, deleted| {
+    })?;
+    let subscriptions = changes(&mut subscriptions, args, |row, deleted| {
         Ok(if deleted {
             Change::SubscriptionDeleted {
                 id: uuid_col(row, 0)?,
@@ -112,18 +110,32 @@ pub fn sync_page(
                 subscription: subscription_from_row(row)?,
             }
         })
-    })?);
-    all.sort_by_key(|(rev, _)| *rev);
+    })?;
 
-    let has_more = all.len() > limit;
-    all.truncate(limit);
-    let cursor = match (has_more, all.last()) {
-        (true, Some((rev, _))) => *rev,
-        _ => current,
-    };
+    // Keep one row from each index. Only the index that supplied the oldest row advances.
+    let mut pending = Vec::with_capacity(3);
+    for mut rows in [documents, highlights, subscriptions] {
+        if let Some((rev, change)) = rows.next().transpose()? {
+            pending.push((rev, change, rows));
+        }
+    }
+    let mut changes = Vec::new();
+    let mut last = cursor;
+    while changes.len() < limit {
+        let Some((i, _)) = pending.iter().enumerate().min_by_key(|(_, (rev, ..))| *rev) else {
+            break;
+        };
+        let (rev, change, mut rows) = pending.swap_remove(i);
+        changes.push(change);
+        last = rev;
+        if let Some((rev, change)) = rows.next().transpose()? {
+            pending.push((rev, change, rows));
+        }
+    }
+    let has_more = !pending.is_empty();
     Ok(SyncPage {
-        changes: all.into_iter().map(|(_, change)| change).collect(),
-        cursor,
+        changes,
+        cursor: if has_more { last } else { current },
         has_more,
         rev: current,
     })

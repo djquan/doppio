@@ -88,7 +88,7 @@ async fn the_list_and_sync_queries_use_their_index_and_do_not_sort() {
                     explain(
                         conn,
                         &sql,
-                        rusqlite::params![user.to_string(), 0_i64, 201_i64, 5_i64],
+                        rusqlite::params![user.to_string(), 0_i64, 5_i64],
                     )?,
                 ));
             }

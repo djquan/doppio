@@ -263,15 +263,18 @@
   });
   $effect(() => {
     const [reader, column, body] = [root, columnEl, bodyEl];
-    if (!reader || !column || !body) return;
+    if (!reader || !column) return;
     const ro = new ResizeObserver(() => {
       narrow = reader.clientWidth < 520;
       margins = (reader.clientWidth - column.clientWidth) / 2 >= 224;
-      place.resized();
+      if (body) place.resized();
+      updateBars();
       // A newly visible margin has no position until Svelte removes its hidden attribute.
       if (margins) void tick().then(measure);
     });
-    for (const el of [reader, column, body]) ro.observe(el);
+    ro.observe(reader);
+    ro.observe(column);
+    if (body) ro.observe(body);
     return () => ro.disconnect();
   });
 
@@ -304,6 +307,7 @@
     sel = span ? { span, rect: range.getBoundingClientRect() } : null;
   }
   function onScroll() {
+    updateBars();
     place.scrolled();
     const picked = getSelection();
     if (sel && picked?.rangeCount) sel = { ...sel, rect: picked.getRangeAt(0).getBoundingClientRect() };
@@ -534,25 +538,23 @@
   let past = $state(false);
   /** On a touch screen the bars leave while a person reads on, and come back when they look back. */
   let tucked = $state(false);
-  $effect(() => {
-    let turn = scrollY;
-    let last = scrollY;
-    const on = () => {
-      const max = document.documentElement.scrollHeight - innerHeight;
-      progressNow = max > 0 ? Math.min(1, scrollY / max) : 0;
-      past = !!titleEl && titleEl.getBoundingClientRect().bottom < 48;
-      if ((scrollY - last) * (last - turn) < 0) turn = last;
-      last = scrollY;
-      if (scrollY < 80 || scrollY > max - 80 || turn - scrollY > 24) tucked = false;
-      else if (scrollY - turn > 40) tucked = true;
-    };
-    addEventListener('scroll', on, { passive: true });
-    on();
-    return () => removeEventListener('scroll', on);
-  });
+  let turn = 0;
+  let last: number | undefined;
+  // ResizeObserver gives us the first layout without measuring the loading screen.
+  function updateBars() {
+    if (!titleEl) return;
+    const y = scrollY;
+    const max = document.documentElement.scrollHeight - innerHeight;
+    progressNow = max > 0 ? Math.min(1, y / max) : 0;
+    past = titleEl.getBoundingClientRect().bottom < 48;
+    if (last === undefined || (y - last) * (last - turn) < 0) turn = last ?? y;
+    last = y;
+    if (y < 80 || y > max - 80 || turn - y > 24) tucked = false;
+    else if (y - turn > 40) tucked = true;
+  }
 </script>
 
-<svelte:window onscroll={onScroll} />
+<svelte:window onscroll={onScroll} onresize={updateBars} />
 <svelte:document onselectionchange={onSelectionChange} onpointerup={onPointerUp} />
 
 <div class={['reader', paged && 'paged', below && tucked && !sel && !place.detour && 'quiet']} bind:this={root}>
@@ -595,7 +597,7 @@
     {/if}
   </header>
 
-  {#if !doc.ready}
+  {#if !doc.ready || !content.ready || !hls.ready}
     <p class="state" role="status">Opening.</p>
   {:else if !d}
     {#if deleting !== id}

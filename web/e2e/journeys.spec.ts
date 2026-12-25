@@ -63,6 +63,27 @@ test('a saved article has its highlights in place when focus moves to the title'
   await expect(page.locator('.body [data-focused-block]')).toBeFocused();
 });
 
+test('the reading meter follows a change in window height without another scroll', async ({ page, doppio }) => {
+  const dan = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, dan);
+  const html = `<article><h1>Along the river</h1>${'<p>The bridge is just around the bend.</p>'.repeat(60)}</article>`;
+  await api.put(`/documents/${uuidv7()}`, { url: `${origin.url}/meter`, html, at: 1 });
+  await page.setViewportSize({ width: 900, height: 620 });
+  await signInThroughTheUi(page, doppio, dan.username);
+  await page.locator('.row a.open').click();
+  await expect(page.locator('.body p')).toHaveCount(60);
+  const meter = page.locator('.meter i');
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    scrollTo(0, (document.documentElement.scrollHeight - innerHeight) / 2);
+  });
+  await expect.poll(() => meter.evaluate((bar) => bar.style.width)).toBe('50%');
+  await page.setViewportSize({ width: 900, height: 1020 });
+  const expected = await page.evaluate(() => Math.round(100 * scrollY / (document.documentElement.scrollHeight - innerHeight)));
+  expect(expected).toBeGreaterThan(50);
+  await expect.poll(() => meter.evaluate((bar) => bar.style.width)).toBe(`${expected}%`);
+});
+
 test('an emoji at either edge of the surrounding text cannot stop a highlight from syncing', async ({ page, doppio }) => {
   const dan = await setupAdmin(doppio.url, doppio.setupToken);
   const api = authed(doppio.url, dan);

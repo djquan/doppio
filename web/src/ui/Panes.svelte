@@ -63,6 +63,9 @@
   let here = '';
   let stop = () => {};
   onMount(() => {
+    // Start the reading font with the library so the first article can open at its final line breaks.
+    const font = getComputedStyle(document.documentElement).getPropertyValue('--font-read');
+    void document.fonts.load(`1em ${font}`).catch(() => {});
     const off = route.subscribe((r) => {
       stop();
       if (here) spots.set(here, scrollY);

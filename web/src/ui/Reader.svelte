@@ -244,7 +244,8 @@
     surface: () => surface,
     doc: () => d,
     length: () => text.length,
-    layout: () => (columnEl && bodyEl ? `${columnEl.clientWidth} ${getComputedStyle(bodyEl).fontSize}` : ''),
+    // A font or image arriving late can move the words without changing the column width or text size.
+    layout: () => (columnEl && bodyEl ? `${columnEl.clientWidth} ${bodyEl.clientHeight} ${getComputedStyle(bodyEl).fontSize}` : ''),
     toHighlight: async () => {
       if (!focusHighlight || !placements.some((p) => p.id === focusHighlight)) return false;
       await jump(focusHighlight, 'instant');

@@ -95,10 +95,34 @@ test('a PDF is read as text and as its pages, and a highlight is the same in bot
   await expect(page.locator('.pages mark')).toHaveCount(0);
 });
 
+test('a late reading font keeps the same paragraph in view', async ({ page, context, doppio }) => {
+  let release!: () => void;
+  const wait = new Promise<void>((done) => (release = done));
+  await context.route('**/literata-latin-wght-normal-*.woff2', async (route) => {
+    await wait;
+    await route.continue();
+  });
+  const words = 'Words are cut as well.';
+  const paragraph = page.locator('.prose p', { hasText: words });
+  try {
+    await setupThroughTheUi(page, doppio);
+    await saveFiles(page, paper());
+    await open(page, PAPER);
+    await paragraph.evaluate((p) => scrollBy(0, p.getBoundingClientRect().top - innerHeight / 3 + 2));
+    await expect.poll(() => page.evaluate(() => document.fonts.status)).toBe('loading');
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  } finally {
+    release();
+  }
+  await page.evaluate(() => document.fonts.ready);
+  await expect.poll(() => paragraph.evaluate((p) => Math.abs(p.getBoundingClientRect().top - innerHeight / 3))).toBeLessThan(10);
+});
+
 test('changing between text and pages keeps the place, and the choice stays', async ({ page, doppio }) => {
   await setupThroughTheUi(page, doppio);
   await saveFiles(page, paper());
   await open(page, PAPER);
+  await page.evaluate(() => document.fonts.ready);
   const words = 'Words are cut as well.';
   await page.locator('.prose p', { hasText: words }).evaluate((p) => scrollBy(0, p.getBoundingClientRect().top - innerHeight / 3));
   await showBars(page);
@@ -113,6 +137,7 @@ test('the pages open at the line the person was at, also when they were open bef
   await setupThroughTheUi(page, doppio);
   await saveFiles(page, paper());
   await open(page, PAPER);
+  await page.evaluate(() => document.fonts.ready);
   const words = 'Words are cut as well.';
   const paragraph = page.locator('.prose p', { hasText: words });
   for (let time = 0; time < 2; time++) {
@@ -287,10 +312,12 @@ test('a note that is opened right after scrolling does not lose the place before
   await saveFiles(page, book());
   await open(page, BOOK);
   const note = page.locator('.prose a', { hasText: /^1$/ });
-  await note.evaluate((n) => n.scrollIntoView({ block: 'center' }));
-  await page.waitForTimeout(200);
-  await note.click();
-  await page.waitForTimeout(200);
+  await page.evaluate(() => document.fonts.ready);
+  await note.evaluate((n) => {
+    n.scrollIntoView({ block: 'center' });
+    (n as HTMLAnchorElement).click();
+  });
+  await expect(page.locator('.prose p', { hasText: 'The river has no name in the book.' })).toBeInViewport();
   await page.goto(`${doppio.url}/#/inbox`);
   await expect.poll(() => storedProgress(doppio, BOOK)).toBeGreaterThan(0.05);
   expect(await storedProgress(doppio, BOOK)).toBeLessThan(0.9);

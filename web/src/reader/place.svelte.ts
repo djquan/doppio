@@ -113,7 +113,8 @@ export function keepPlace(on: Reading) {
   function resized() {
     const changed = moved();
     laidOut = on.layout();
-    if (!changed || !line?.block.isConnected) return;
+    if (!changed) return;
+    if (!line?.block.isConnected) return note();
     const at = line.block.getBoundingClientRect();
     const by = at.top + at.height * line.part + line.past - Math.min(line.y, eyes());
     if (Math.abs(by) > 2) scrollBy(0, by);
@@ -189,6 +190,8 @@ export function keepPlace(on: Reading) {
   /** Follow a link inside the article. A link back to where the detour began ends it. */
   function follow(link: HTMLElement, target: Element) {
     if (detour && target.contains(detour.link)) return comeBack();
+    // A click can arrive before the browser reports the scroll that brought the link into view.
+    if (!detour) scrolled();
     save();
     const from = detour ?? { link, top: link.getBoundingClientRect().top };
     scrollBy({ top: target.getBoundingClientRect().top - TOP, behavior: 'instant' });

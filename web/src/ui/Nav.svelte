@@ -22,7 +22,10 @@
 
   const status = $derived(app.status);
 
-  const counts = live(() => 0, (r) => unseenCounts(r.db), { inbox: 0, later: 0, feed: 0, bySubscription: {} } as Counts);
+  // Counting every partial download would scan the growing library once per sync page.
+  const ready = $derived(status.ready);
+  const empty: Counts = { inbox: 0, later: 0, feed: 0, bySubscription: {} };
+  const counts = live(() => ready, async (r, loaded) => (loaded ? unseenCounts(r.db) : empty), empty);
   const subs = live(() => 0, (r) => allSubscriptions(r.db), [] as Subscription[]);
 
   interface Item { href: string; label: string; icon: IconName; name: string; count?: () => number }

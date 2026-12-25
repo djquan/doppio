@@ -86,6 +86,21 @@ describe('anchorFor', () => {
 });
 
 describe('paintMarks', () => {
+  it('recolors all parts of a highlight in place but redraws a moved one', () => {
+    const el = body('<p>one <em>two</em> three</p>');
+    const first = { id: 'a', start: 0, end: 7, color: 'pink' } as const;
+    const blue = { ...first, color: 'blue' } as const;
+    paintMarks(el, [first]);
+    const parts = [...el.querySelectorAll('mark')];
+    expect(parts).toHaveLength(2);
+    paintMarks(el, [blue], [first]);
+    expect(el.querySelector('mark')).toBe(parts[0]);
+    expect(parts.map((m) => m.dataset.ink)).toEqual(['blue', 'blue']);
+    paintMarks(el, [{ ...blue, start: 8, end: 13 }], [blue]);
+    expect(el.querySelector('mark')?.textContent).toBe('three');
+    expect(el.textContent).toBe('one two three');
+  });
+
   it('removes the last mark when there is nothing left to paint', () => {
     const el = body('<p>one two three</p>');
     paintMarks(el, [{ id: 'a', start: 4, end: 7, color: 'yellow' }]);

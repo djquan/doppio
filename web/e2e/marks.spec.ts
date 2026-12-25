@@ -1,4 +1,6 @@
 import type { Page } from '@playwright/test';
+import { uuidv7 } from '../src/lib/uuid.ts';
+import { authed, setupAdmin } from './support/api.ts';
 import type { Fixture } from './support/fixture.ts';
 import { changeDocument } from './support/library.ts';
 import { expect, signInThroughTheUi, test } from './support/test.ts';
@@ -63,4 +65,33 @@ test('a highlight that another device changes is shown as it is now', async ({ p
   sim.tombs.push({ rev: ++sim.rev, kind: 'highlight', id: row.value.id });
   await page.evaluate(() => dispatchEvent(new Event('online')));
   await expect(mark).toHaveCount(0);
+});
+
+test('a color change from another device keeps keyboard focus and the selected words', async ({ page, doppio }) => {
+  const api = authed(doppio.url, await setupAdmin(doppio.url, doppio.setupToken));
+  const doc = uuidv7();
+  const id = uuidv7();
+  const html = '<article><p>Walk across the <em>old</em> bridge at sunset.</p></article>';
+  await api.put(`/documents/${doc}`, { url: 'https://example.com/bridge', html, at: 1 });
+  await api.put(`/highlights/${id}`, { document_id: doc, quote: 'across the old bridge', color: 'yellow', at: 2 });
+  await signInThroughTheUi(page, doppio, 'dan');
+  await page.goto(`${doppio.url}/#/read/${doc}`);
+  const pieces = page.locator(`.body mark[data-hid="${id}"]`);
+  await expect(pieces).toHaveText(['across the ', 'old', ' bridge']);
+  await pieces.first().focus();
+  await api.patch(`/highlights/${id}`, { color: 'blue', at: 3 });
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(page.locator('.body mark[data-ink="blue"]')).toHaveCount(3);
+  await expect(pieces.first()).toBeFocused();
+
+  await pieces.evaluateAll(([first, , last]) =>
+    getSelection()!.setBaseAndExtent(first!.firstChild!, 0, last!.firstChild!, 7),
+  );
+  const selected = () => page.evaluate(() => getSelection()!.toString());
+  expect(await selected()).toBe('across the old bridge');
+  await api.patch(`/highlights/${id}`, { color: 'green', at: 4 });
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(page.locator('.body mark[data-ink="green"]')).toHaveCount(3);
+  expect(await selected()).toBe('across the old bridge');
+  await expect(page.getByRole('toolbar', { name: 'Highlight the selection' })).toBeVisible();
 });

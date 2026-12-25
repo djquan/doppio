@@ -18,6 +18,7 @@
   let blocks: Element[] | undefined;
   let spans: Span[] | undefined;
   let rendered = $state(0);
+  let painted: Placement[] | undefined;
   let renderedKey = '';
   $effect(() => {
     if (!row || !el) return;
@@ -25,6 +26,7 @@
     if (key === renderedKey) return;
     renderedKey = key;
     el.innerHTML = row.html;
+    painted = undefined;
     for (const a of el.querySelectorAll<HTMLAnchorElement>('a[href]')) {
       if (!a.getAttribute('href')!.startsWith('#')) {
         a.target = '_blank';
@@ -37,7 +39,9 @@
     untrack(() => (rendered += 1));
   });
   $effect(() => {
-    if (rendered) paintMarks(el!, placements);
+    if (!rendered) return;
+    paintMarks(el!, placements, painted);
+    painted = placements;
   });
 
   export function topOf(offset: number): number | null {

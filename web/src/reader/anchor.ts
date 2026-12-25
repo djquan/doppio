@@ -72,7 +72,19 @@ export function clearMarks(container: Element): void {
 }
 
 /** Wrap each placement in `<mark>` elements. The container's text does not change. */
-export function paintMarks(container: Element, placements: Placement[]): void {
+export function paintMarks(container: Element, placements: Placement[], previous?: Placement[]): void {
+  // Replacing a focused mark or a text node in a selection makes the browser drop it.
+  if (previous?.length === placements.length && placements.every(({ id, start, end }, i) => {
+    const was = previous[i]!;
+    return id === was.id && start === was.start && end === was.end;
+  })) {
+    const colors = new Map(placements.map((p) => [p.id, p.color]));
+    for (const mark of container.querySelectorAll<HTMLElement>('mark[data-hid]')) {
+      const color = colors.get(mark.dataset.hid!);
+      if (color && color !== mark.dataset.ink) mark.dataset.ink = color;
+    }
+    return;
+  }
   clearMarks(container);
   if (!placements.length) return;
   const nodes = textNodesOf(container);

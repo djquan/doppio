@@ -149,9 +149,10 @@ async function store(r: Replica, api: Api, doc: Document, openedAt?: number): Pr
   const { id } = doc;
   const res = await settle<{ document_id: string; content_id: number; html: string }>(
     api.GET('/api/v1/documents/{id}/content', { params: { path: { id } } }),
-    { content_id: 'number', html: 'string' },
+    { document_id: 'string', content_id: 'number', html: 'string' },
   );
   if (!res.ok) return res.failure.status === 'network' ? 'offline' : 'missing';
+  if (res.data.document_id !== id) return 'offline';
   // A sync, a deletion or a download of the PDF pages can finish while the body is on its way.
   const tx = r.db.transaction(['documents', 'content'], 'readwrite');
   const content = tx.objectStore('content');
@@ -196,8 +197,11 @@ export async function ensureContent(r: Replica, api: Api, doc: Document, deps: P
 export async function ensurePages(r: Replica, api: Api, body: ContentRow): Promise<FilePage[] | NoBody> {
   if (body.pages) return body.pages;
   const id = body.document_id;
-  const res = await settle<DocumentPages>(api.GET('/api/v1/documents/{id}/pages', { params: { path: { id } } }), { content_id: 'number', pages: 'list' });
+  const res = await settle<DocumentPages>(api.GET('/api/v1/documents/{id}/pages', { params: { path: { id } } }), {
+    document_id: 'string', content_id: 'number', pages: 'list',
+  });
   if (!res.ok) return res.failure.status === 'network' ? 'offline' : 'missing';
+  if (res.data.document_id !== id) return 'offline';
   const { content_id, pages } = res.data;
   if (content_id !== body.content_id) return 'missing';
   const tx = r.db.transaction('content', 'readwrite');

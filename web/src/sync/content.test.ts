@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createApi } from '../api/client.ts';
 import { deleteReplica } from '../replica/db.ts';
 import { closeReplica, openUserReplica } from '../replica/replica.ts';
-import { ensureContent, imagesIn, planContent, syncContent, wantedOffline } from './content.ts';
+import { ensureContent, ensurePages, imagesIn, planContent, syncContent, wantedOffline } from './content.ts';
 import { createMutations } from './mutations.ts';
 import { makeDoc } from '../testing/factories.ts';
 import { serve } from '../testing/http-server.ts';
@@ -57,6 +57,29 @@ describe('imagesIn', () => {
 });
 
 describe('the bodies on this device', () => {
+  it('never displays or stores text or PDF pages that belong to a different document', async () => {
+    const r = await openUserReplica(crypto.randomUUID());
+    const pdf = doc({ kind: 'pdf' });
+    await r.db.put('documents', pdf);
+    const server = await serve((_, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ document_id: 'other', content_id: pdf.content_id, html: 'other text', pages: [] }));
+    });
+    try {
+      const api = createApi(fetch, server.url);
+      expect(await ensureContent(r, api, pdf)).toBe('offline');
+      expect(await r.db.get('content', pdf.id)).toBeUndefined();
+      const body = { document_id: pdf.id, content_id: pdf.content_id, html: 'my text', images: [], opened_at: 42 };
+      await r.db.put('content', body);
+      expect(await ensurePages(r, api, body)).toBe('offline');
+      expect(await r.db.get('content', pdf.id)).toEqual(body);
+    } finally {
+      server.close();
+      closeReplica(r);
+      await deleteReplica(r.userId);
+    }
+  });
+
   it.each(['deleted', 'updated', 'opened'] as const)('a late download respects a PDF that was %s while it waited', async (action) => {
     const r = await openUserReplica(crypto.randomUUID());
     const pdf = doc({ kind: 'pdf', content_id: 1 });

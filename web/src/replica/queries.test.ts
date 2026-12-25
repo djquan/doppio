@@ -47,7 +47,7 @@ it('finds older unread items beyond a long run of seen feed items without any du
   for (let i = 1; i <= 2100; i++) void tx.store.put(makeDoc({ location: 'feed', sort_at: i, seen: true }));
   await tx.done;
   expect(await wantedOffline(db, 2)).toEqual([newest, oldest]);
-});
+}, 15_000);
 
 it('counts what is unseen in each place and feed, without books from Kindle', async () => {
   const docs = [

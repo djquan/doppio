@@ -35,6 +35,31 @@ test('save a page, read it offline, highlight it, and the highlight survives a r
   await expect(page.locator('mark[data-hid]')).toHaveText('quick brown fox');
 });
 
+test('an emoji at either edge of the surrounding text cannot stop a highlight from syncing', async ({ page, doppio }) => {
+  const dan = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, dan);
+  const id = uuidv7();
+  const quote = 'The bridge is open';
+  const prefix = 'a'.repeat(30) + ' ';
+  const suffix = ' ' + 'b'.repeat(30);
+  await api.put(`/documents/${id}`, {
+    url: `${origin.url}/bridge`,
+    html: `<article><p>🚲${prefix}${quote}${suffix}🚲</p></article>`,
+    at: 1,
+  });
+  await signInThroughTheUi(page, doppio, dan.username);
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await page.goto(`${doppio.url}/#/read/${id}`);
+  await page.locator('.body p').first().evaluate((p, quote) => {
+    const start = p.textContent.indexOf(quote);
+    getSelection()!.setBaseAndExtent(p.firstChild!, start, p.firstChild!, start + quote.length);
+  }, quote);
+  await page.getByRole('button', { name: /yellow/i }).click();
+  await expect.poll(async () => (await api.get('/highlights')).highlights).toMatchObject([{ quote, anchor: { prefix, suffix } }]);
+  await page.reload();
+  await expect(page.locator('mark[data-hid]')).toHaveText(quote);
+});
+
 test('find a feed from a site address, follow it, and read its item', async ({ page, doppio }) => {
   await setupThroughTheUi(page, doppio);
   await page.goto(`${doppio.url}/#/settings/feeds`);

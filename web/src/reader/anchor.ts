@@ -1,4 +1,5 @@
 import type { Anchor, HighlightColor } from '../api/types.ts';
+import { wholeContext } from '../lib/highlight.ts';
 
 /** The canonical text of an article body is the `textContent` of the element it was put in. */
 
@@ -34,6 +35,13 @@ export function trimmed(text: string, span: Span): Span | null {
   return end > start ? { start, end } : null;
 }
 
+export function contextFor(text: string, span: Span) {
+  return wholeContext({
+    prefix: text.slice(Math.max(0, span.start - CONTEXT), span.start),
+    suffix: text.slice(span.end, span.end + CONTEXT),
+  });
+}
+
 export function anchorFor(text: string, span: Span, contentId: number): { quote: string; anchor: Anchor } {
   return {
     quote: text.slice(span.start, span.end),
@@ -41,8 +49,7 @@ export function anchorFor(text: string, span: Span, contentId: number): { quote:
       content_id: contentId,
       start: span.start,
       end: span.end,
-      prefix: text.slice(Math.max(0, span.start - CONTEXT), span.start),
-      suffix: text.slice(span.end, span.end + CONTEXT),
+      ...contextFor(text, span),
     },
   };
 }

@@ -1,8 +1,16 @@
 import { afterEach, expect, it } from 'vitest';
 import type { Scope } from '../replica/events.ts';
 import { countIdb } from '../testing/idb-count.ts';
+import { requestOf } from './ops.ts';
 import { newClient, replicaSnapshot, type Client } from './testing/harness.ts';
 import { SimServer } from './testing/sim-server.ts';
+
+it('repairs split characters in the context of a highlight queued by an older reader', () => {
+  const anchor = { start: 33, end: 37, content_id: 1, prefix: '\ude80' + 'a'.repeat(31), suffix: 'b'.repeat(31) + '\ud83d' };
+  const body = { document_id: 'd', quote: 'tree', note: 'Look up the species.', at: 1, anchor };
+  const sent = requestOf({ type: 'putHighlight', id: 'h', body });
+  expect(sent.body).toEqual({ ...body, anchor: { ...anchor, prefix: 'a'.repeat(31), suffix: 'b'.repeat(31) } });
+});
 
 const clients: Client[] = [];
 afterEach(async () => {

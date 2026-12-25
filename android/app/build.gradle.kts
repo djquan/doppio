@@ -74,7 +74,14 @@ val readerPage = tasks.register<ReaderPage>("readerPage") {
     licenses.from("../../LICENSE", "../../licenses/Literata-OFL.txt", "../../licenses/SchibstedGrotesk-OFL.txt")
     reader = rootProject.layout.projectDirectory.dir("reader")
     vite = web.file("node_modules/.bin/vite")
-    sources.from(reader, web.file("src/reader/anchor.ts"), web.file("src/styles/tokens.css"), web.file("src/styles/prose.css"), web.file("package-lock.json"))
+    sources.from(
+        reader,
+        web.file("src/reader/anchor.ts"),
+        web.file("src/lib/highlight.ts"),
+        web.file("src/styles/tokens.css"),
+        web.file("src/styles/prose.css"),
+        web.file("package-lock.json"),
+    )
 }
 
 androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(readerPage, ReaderPage::out) }

@@ -27,6 +27,7 @@ const PAGES: Record<string, string> = {
 };
 
 PAGES['/strict'] = html('Strict', `<article><h1>Strict</h1><p>This site lets nobody run a script or set a style that it did not send itself.</p><noscript><img src="/cup.jpg" alt="A cup that loads late"></noscript>${filler('strict sites').repeat(3)}</article>`);
+PAGES['/emoji'] = html('On wheels', `<article><p>🚲${'a'.repeat(30)} The bridge is open ${'b'.repeat(30)}🚲</p>${filler('cycling')}</article>`);
 PAGES['/twice'] = html(
   'Twice',
   `<div style="display: none"><p>The same words twice, but these are hidden.</p></div>
@@ -179,6 +180,13 @@ test('a highlight goes over paragraphs, links and emphasis, and leaves out what 
   await page.reload();
   await press(ext, page);
   await expect.poll(async () => (await on.painted()).yellow?.[0]).toMatch(/^second\s+kettle was[^]*The third one$/);
+});
+
+test('a highlight syncs from a page even when its surrounding text cuts through emoji', async ({ ext, doppio, site, dan }) => {
+  const { on } = await reading(ext, `${site.url}/emoji`);
+  await on.select('The bridge is open');
+  await on.press('button', 'Highlight yellow');
+  await expect.poll(() => highlights(doppio.url, dan)).toMatchObject([{ quote: 'The bridge is open', anchor: { prefix: 'a'.repeat(30) + ' ', suffix: ' ' + 'b'.repeat(30) } }]);
 });
 
 test('words that a page has twice are highlighted where they were selected', async ({ ext, doppio, site, dan }) => {

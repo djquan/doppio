@@ -94,7 +94,7 @@ The extension finds out whether its token is read-only by asking to delete a tok
 
 The canonical text of a content row is every text node of its sanitized HTML, in document order, joined with nothing and with whitespace untouched. A browser gets the same string from `textContent` of the element it put the HTML in. The server computes it by parsing the exact HTML it stores, so that parser quirks (such as the newline dropped after `<pre>`) apply on both sides.
 
-An anchor is `start` and `end` into that text, counted in **UTF-16 code units**, plus the quote and up to 32 units of `prefix` and `suffix`.
+An anchor is `start` and `end` into that text, counted in **UTF-16 code units**, plus the quote and up to 32 units of `prefix` and `suffix`. Both ends of the context must fall on whole characters. The web app also drops a split surrogate at the outer edge of context queued by older readers before sending the highlight.
 
 ## Files
 

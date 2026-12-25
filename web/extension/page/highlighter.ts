@@ -1,5 +1,5 @@
 import { COLORS, type HighlightColor } from '../../src/api/types.ts';
-import { trimmed, type Span } from '../../src/reader/anchor.ts';
+import { contextFor, trimmed, type Span } from '../../src/reader/anchor.ts';
 import { tooLong } from '../../src/lib/limits.ts';
 import { pageKey } from '../../src/lib/page-key.ts';
 import type { Order } from '../messages.ts';
@@ -7,7 +7,6 @@ import { follow, gone, isStored, markOf, newMark, recolor, request, store, words
 import { collapse, finderIn, rangeOf, readPage, spanOf } from './text.ts';
 import { createUi, LATE, MERGED, UNPLACED } from './ui.ts';
 
-const CONTEXT = 32;
 const SETTLED = 150;
 /** After this long, a highlight that is on its way looks like one that is not saved. */
 const PATIENCE = 2000;
@@ -146,7 +145,7 @@ function createHighlighter() {
     const long = tooLong('quote', quote);
     if (long) return void ui.say({ text: long, words: range });
 
-    const around = { start: span.start, prefix: page.text.slice(Math.max(0, span.start - CONTEXT), span.start), suffix: page.text.slice(span.end, span.end + CONTEXT) };
+    const around = { start: span.start, ...contextFor(page.text, span) };
     const words = rangeOf(page, span);
     let mark = marks.find((other) => isShown(other) && isIn(other) && other.words === words.toString() && !other.range!.compareBoundaryPoints(Range.START_TO_START, words));
     if (mark) recolor(mark, color);

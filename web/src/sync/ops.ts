@@ -12,6 +12,7 @@ import type {
   SubscribeRequest,
 } from '../api/types.ts';
 import type { Expected } from '../api/client.ts';
+import { wholeContext } from '../lib/highlight.ts';
 import { mergeNote } from '../lib/notes.ts';
 import { removeDocument, type Key, type Rows } from './rows.ts';
 
@@ -180,7 +181,12 @@ export const OPS: Table = {
     label: 'highlight',
     gone404: false,
     answer: HIGHLIGHT,
-    request: (op) => ({ method: 'PUT', path: `/highlights/${op.id}`, body: op.body }),
+    request(op) {
+      // Older readers could queue half a character at either edge of the context.
+      const { anchor } = op.body;
+      const body = anchor ? { ...op.body, anchor: { ...anchor, ...wholeContext(anchor) } } : op.body;
+      return { method: 'PUT', path: `/highlights/${op.id}`, body };
+    },
     effect(rows, op) {
       if (rows.highlights.has(op.id) || !rows.documents.has(op.body.document_id)) return;
       rows.highlights.set(op.id, {

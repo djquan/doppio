@@ -1,4 +1,4 @@
-import type { Document, Highlight } from '../api/types.ts';
+import type { Anchor, Document, Highlight } from '../api/types.ts';
 
 /** A Kindle book is known through its highlights and has no text here, unlike a book that was sent as a file. */
 export const fromKindle = (d: Pick<Document, 'source'> | undefined): boolean => d?.source === 'kindle';
@@ -13,3 +13,8 @@ export const locationOf = (h: Highlight): string => (h.source === 'kindle' && h.
 
 /** To paste elsewhere. A note from a Kindle can stand without a quote. */
 export const asText = (h: Pick<Highlight, 'quote' | 'note'>): string => [h.quote, h.note].filter(Boolean).join('\n\n');
+
+/** A cut through a surrogate pair would make the whole highlight unreadable to the server. */
+export function wholeContext({ prefix, suffix }: Pick<Anchor, 'prefix' | 'suffix'>) {
+  return { prefix: prefix.replace(/^[\uDC00-\uDFFF]/, ''), suffix: suffix.replace(/[\uD800-\uDBFF]$/, '') };
+}

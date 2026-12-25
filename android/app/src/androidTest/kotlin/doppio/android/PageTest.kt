@@ -111,6 +111,15 @@ class PageTest {
         }
     }
 
+    @Test fun theTextAroundASelectionKeepsOnlyWholeCharacters() {
+        val before = "a".repeat(31)
+        val after = "b".repeat(31)
+        begin("<p>🚲${before}tree${after}🚲</p>")
+        val picked = select(33, 37, "tree")
+        assertEquals(before, picked.anchor.prefix)
+        assertEquals(after, picked.anchor.suffix)
+    }
+
     @Test fun aSelectionBecomesTheSameTextAgainInEveryBody() {
         val random = Random(8)
         for (name in fixtures.list("")!!.filter { it.endsWith(".html") }) {

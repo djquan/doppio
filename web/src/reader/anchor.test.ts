@@ -73,6 +73,19 @@ describe('spanOfRange', () => {
   });
 });
 
+describe('anchorFor', () => {
+  it('keeps whole characters within the 32 UTF-16 units on either side', () => {
+    for (const n of [30, 31]) {
+      const side = 'a'.repeat(n);
+      const text = `🚲${side}🌳${side}🚲`;
+      const { quote, anchor } = anchorFor(text, { start: n + 2, end: n + 4 }, 1);
+      expect(quote).toBe('🌳');
+      expect(anchor.prefix).toBe(n === 30 ? '🚲' + side : side);
+      expect(anchor.suffix).toBe(n === 30 ? side + '🚲' : side);
+    }
+  });
+});
+
 describe('resolveSpan', () => {
   const text = 'The cat sat. The cat ran. The cat slept.';
   it('uses the stored offsets when they still match', () => {

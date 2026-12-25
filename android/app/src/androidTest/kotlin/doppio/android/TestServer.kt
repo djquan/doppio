@@ -121,8 +121,8 @@ class TestServer : ExternalResource() {
     }
 
     private suspend fun person(request: Req): Person {
-        val (user, secret) = Api(url.toHttpUrl(), { Credentials.None }).startSession(request).data
-        return Person(user, token(Api(url.toHttpUrl(), { Credentials.Session(secret) })))
+        val session = Api(url.toHttpUrl(), { Credentials.None }).startSession(request).data
+        return Person(session.user, token(Api(url.toHttpUrl(), { Credentials.Session(session.secret) })))
     }
 
     private suspend fun token(api: Api) =

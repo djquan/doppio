@@ -9,6 +9,7 @@ import doppio.android.api.WireJson
 import doppio.android.api.status
 import doppio.android.session.Accounts
 import doppio.android.session.Prefs
+import doppio.android.session.StoredJson
 import doppio.android.sync.Phase
 import java.io.File
 import java.security.KeyStore
@@ -58,6 +59,35 @@ class AccountsTest {
         val again = Accounts(app, app.prefs)
         assertEquals("a restart opens the same library", session.token, again.session.value!!.token)
         again.session.value!!.close()
+    }
+
+    @Test fun dropsCredentialsFromNewAndPreviouslySavedServerAddresses() = runBlocking {
+        server.admin()
+        val root = server.url.toHttpUrl()
+        val pasted = root.newBuilder().username("reader").password("example-only").build()
+        val login = Req("POST", "/session", WireJson.encodeToString(Login("dan", PASSWORD)))
+        accounts.signIn(pasted, login).data
+        val account = accounts.session.value!!.account
+        assertEquals(root.toString(), account.server)
+        assertFalse(everythingStored().contains("example-only"))
+
+        // Reopen the three preferences a previous installation could have saved.
+        app.getSharedPreferences("accounts", 0).edit()
+            .putString("server", pasted.toString())
+            .putString("account", StoredJson.encodeToString(account.copy(server = pasted.toString())))
+            .putString("leaving", """[{"server":"$pasted","tokenId":"old"}]""")
+            .commit()
+        val reopened = Accounts(app, app.prefs)
+        val session = reopened.session.value!!
+        try {
+            assertEquals(root.toString(), reopened.server)
+            assertEquals(account, session.account)
+            assertFalse(everythingStored().contains("example-only"))
+            session.sync()
+            assertEquals(Phase.IDLE, session.engine.phase)
+        } finally {
+            session.close()
+        }
     }
 
     @Test fun signsOutEverywhere() = runBlocking {

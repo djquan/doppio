@@ -12,6 +12,7 @@ import doppio.android.api.Reply
 import doppio.android.api.Req
 import doppio.android.api.Status
 import doppio.android.api.WireJson
+import doppio.android.api.serverRoot
 import doppio.android.api.status
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +28,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** A token of someone who signed out here before the server heard of it. The secret is in the vault. */
 @Serializable
@@ -42,6 +44,7 @@ class Accounts(private val context: Context, private val prefs: Prefs) {
 
     init {
         finishDeleting()
+        cleanStoredAddresses()
         // A sign in that was cut off leaves a secret that nothing names.
         vault.keepOnly((leaving().map { it.tokenId } + listOfNotNull(stored.read<Account>(ACCOUNT)?.tokenId)).toSet())
     }
@@ -59,14 +62,15 @@ class Accounts(private val context: Context, private val prefs: Prefs) {
      * Start a session with this request and trade it for a token of this device, which does not run
      * out and can be revoked by its name. The password is not kept.
      */
-    suspend fun signIn(server: HttpUrl, request: Req): Reply<Unit> = scope.async { turn.withLock { start(server, request) } }.await()
+    suspend fun signIn(server: HttpUrl, request: Req): Reply<Unit> = scope.async { turn.withLock { start(server.serverRoot, request) } }.await()
 
     private suspend fun start(server: HttpUrl, request: Req): Reply<Unit> {
-        val (user, secret) = when (val started = Api(server, { Credentials.None }).startSession(request)) {
+        val session = when (val started = Api(server, { Credentials.None }).startSession(request)) {
             is Reply.Failed -> return started
             is Reply.Ok -> started.data
         }
-        val api = Api(server, { Credentials.Session(secret) })
+        val user = session.user
+        val api = Api(server, { Credentials.Session(session.secret) })
         val before = current.value
         if (before != null && (before.account.user.id != user.id || before.account.server != server.toString())) {
             api.tell(Req("DELETE", "/session"))
@@ -130,6 +134,20 @@ class Accounts(private val context: Context, private val prefs: Prefs) {
         val user = stored.getString(DELETING, null) ?: return
         Session.delete(context, user)
         stored.edit(commit = true) { remove(DELETING) }
+    }
+
+    /** Older versions kept a login pasted as part of a server URL, including on a pending sign out. */
+    private fun cleanStoredAddresses() {
+        fun clean(url: String) = url.toHttpUrlOrNull()?.serverRoot?.toString() ?: url
+        val last = server
+        val account = stored.read<Account>(ACCOUNT)
+        val pending = leaving()
+        if ('@' !in last.orEmpty() && '@' !in account?.server.orEmpty() && pending.none { '@' in it.server }) return
+        stored.edit(commit = true) {
+            if (last != null) putString(SERVER, clean(last))
+            if (account != null) putString(ACCOUNT, StoredJson.encodeToString(account.copy(server = clean(account.server))))
+            putString(LEAVING, StoredJson.encodeToString(pending.map { it.copy(server = clean(it.server)) }))
+        }
     }
 
     private fun leaving(): List<Leaving> = stored.read(LEAVING) ?: emptyList()

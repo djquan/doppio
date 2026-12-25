@@ -15,9 +15,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNamingStrategy
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Headers
@@ -66,7 +64,8 @@ inline fun <T, R> Reply<T>.map(change: (T) -> R): Reply<R> = when (this) {
     is Reply.Failed -> this
 }
 
-data class Req(val method: String, val path: String, val body: String? = null, val type: String = JSON)
+// The body can hold a password or a private article. Keep it out of generated object descriptions.
+class Req(val method: String, val path: String, val body: String? = null, val type: String = JSON)
 
 private const val JSON = "application/json"
 const val API_PREFIX = "/api/v1"
@@ -74,9 +73,11 @@ const val API_PREFIX = "/api/v1"
 /** What a request is sent with: nothing, the cookie of a session being started, or the app's token. */
 sealed interface Credentials {
     data object None : Credentials
-    data class Session(val secret: String) : Credentials
-    data class Token(val secret: String) : Credentials
+    class Session(val secret: String) : Credentials
+    class Token(val secret: String) : Credentials
 }
+
+class StartedSession(val user: User, val secret: String)
 
 class Api(
     val base: HttpUrl,
@@ -157,11 +158,11 @@ class Api(
     }
 
     /** Signs in, joins or sets up. The secret of the session is in the cookie that comes back. */
-    suspend fun startSession(req: Req): Reply<Pair<User, String>> = run(req) { _, headers, text ->
+    suspend fun startSession(req: Req): Reply<StartedSession> = run(req) { _, headers, text ->
         val secret = headers.values("set-cookie").firstNotNullOfOrNull {
             it.substringBefore(';').split('=', limit = 2).takeIf { (name) -> name.trim() == SESSION_COOKIE }?.getOrNull(1)
         }
-        secret?.let { WireJson.decodeFromString(User.serializer(), text) to it }
+        secret?.let { StartedSession(WireJson.decodeFromString(User.serializer(), text), it) }
     }
 
     /** The bytes of an image, or why there are none. */
@@ -209,15 +210,19 @@ class Api(
             }
             val code = (error?.get("code") as? JsonPrimitive)?.takeIf { it.isString }?.content
                 ?: return Failure.Unreachable(after)
-            val message = error["message"]?.jsonPrimitive?.contentOrNull ?: "The server answered ${response.code}."
+            val message = (error["message"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                ?: "The server answered ${response.code}."
             return Failure.Refused(response.code, code, message, after)
         }
     }
 }
 
-/** Scheme, host and any port that is not the usual one, as a browser sends it. */
+/** Only the scheme, host and port belong in a saved server address. */
+val HttpUrl.serverRoot: HttpUrl
+    get() = HttpUrl.Builder().scheme(scheme).host(host).port(port).build()
+
 val HttpUrl.origin: String
-    get() = "$scheme://$host" + if (port == HttpUrl.defaultPort(scheme)) "" else ":$port"
+    get() = serverRoot.toString().removeSuffix("/")
 
 private suspend fun Call.await(): Response = suspendCancellableCoroutine { wait ->
     wait.invokeOnCancellation { cancel() }

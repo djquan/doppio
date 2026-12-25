@@ -173,10 +173,10 @@ data class OpmlResult(val added: Long, val alreadyFollowed: Long, val rejected: 
 data class ApiToken(val id: String, val name: String, val createdAt: Long, val lastUsedAt: Long? = null)
 
 @Serializable
-data class CreatedToken(val id: String, val name: String, val createdAt: Long, val secret: String)
+class CreatedToken(val id: String, val name: String, val createdAt: Long, val secret: String)
 
 @Serializable
-data class Invite(val code: String, val expiresAt: Long)
+class Invite(val code: String, val expiresAt: Long)
 
 @Serializable
 data class SnippetPart(val text: String, val matched: Boolean)
@@ -202,16 +202,16 @@ sealed interface SearchHit {
 data class SearchResults(val hits: List<SearchHit>)
 
 @Serializable
-data class Login(val username: String, val password: String)
+class Login(val username: String, val password: String)
 
 @Serializable
-data class Setup(val setupToken: String, val username: String, val password: String)
+class Setup(val setupToken: String, val username: String, val password: String)
 
 @Serializable
-data class AcceptInvite(val code: String, val username: String, val password: String)
+class AcceptInvite(val code: String, val username: String, val password: String)
 
 @Serializable
-data class ChangePassword(val currentPassword: String, val newPassword: String)
+class ChangePassword(val currentPassword: String, val newPassword: String)
 
 @Serializable
 data class CreateToken(val name: String)

@@ -351,3 +351,42 @@ async fn matches_that_are_not_a_persons_own_do_not_push_theirs_out() {
     );
     assert!(titles(&search(&alice, "coffee").await).is_empty());
 }
+
+#[tokio::test]
+async fn tied_matches_keep_their_own_snippets_across_another_readers_rows() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let bob = server.member(&alice, "bob").await;
+    for (reader, title) in [(&alice, "First"), (&bob, "Private"), (&alice, "Last")] {
+        let (document, _) = add_saved_document(
+            &server.store(),
+            reader.id,
+            title,
+            &format!("{title} railway journey"),
+            Location::Inbox,
+        )
+        .await;
+        reader
+            .put(
+                &format!("/highlights/{}", Uuid::now_v7()),
+                &json!({"document_id": document, "quote": format!("{title} platform"), "at": now_ms()}),
+            )
+            .await;
+    }
+
+    for query in ["railw", "platf"] {
+        let results = search(&alice, query).await;
+        let hits = results["hits"].as_array().unwrap();
+        assert_eq!(hits.len(), 2);
+        for (hit, title) in hits.iter().zip(["Last", "First"]) {
+            let (name, word) = match hit["type"].as_str().unwrap() {
+                "document" => (&hit["document"]["title"], "railway"),
+                "highlight" => (&hit["document_title"], "platform"),
+                other => panic!("unexpected hit {other}"),
+            };
+            assert_eq!(name, title);
+            assert_eq!(hit["snippet"][0]["text"], format!("{title} "));
+            assert_eq!(hit["snippet"][1], json!({"text": word, "matched": true}));
+        }
+    }
+}

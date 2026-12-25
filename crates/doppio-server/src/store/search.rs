@@ -42,46 +42,57 @@ pub fn fts_query(input: &str) -> Option<String> {
     )
 }
 
-// CROSS JOIN pins the order: matches first, then their rows. Left to itself the planner walks every
-// document of the user and builds a temporary index over the matches.
+// An equality lookup on the FTS rowid repeats the whole prefix search for each result.
+// The unary + keeps SQLite from turning IN into those lookups. Scan the matching range
+// once, making snippets only for the winning ids. Both materialized sets have at most 50
+// rows, so the same hint on their join avoids building a temporary index.
+fn snippets(index: &str) -> String {
+    format!(
+        "snippets AS MATERIALIZED (
+            SELECT rowid AS source, snippet({index}, -1, char(1), char(2), '…', 24) AS snippet
+            FROM {index}
+            WHERE {index} MATCH ?1
+              AND rowid BETWEEN (SELECT min(source) FROM top) AND (SELECT max(source) FROM top)
+              AND +rowid IN (SELECT source FROM top)
+         )"
+    )
+}
+
+// CROSS JOIN keeps the FTS matches first so the planner does not walk the person's whole library.
 fn document_sql() -> String {
     format!(
-        "SELECT {DOCUMENT_COLUMNS},
-            snippet(contents_fts, -1, char(1), char(2), '…', 24) AS snippet,
-            top.rank AS rank
-         FROM (
+        "WITH top AS MATERIALIZED (
             SELECT * FROM (
-                SELECT mine.id, mine.content_id, bm25(contents_fts, 8.0, 1.0) AS rank
+                SELECT mine.id, mine.content_id AS source, bm25(contents_fts, 8.0, 1.0) AS rank
                 FROM contents_fts CROSS JOIN documents mine ON mine.content_id = contents_fts.rowid
                 WHERE contents_fts MATCH ?1 AND mine.user_id = ?2 AND mine.deleted_at IS NULL
                 ORDER BY contents_fts.rowid DESC LIMIT {RANKED_CANDIDATES}
             ) ORDER BY rank LIMIT ?3
-         ) top
-         JOIN contents_fts ON contents_fts.rowid = top.content_id
-         JOIN documents d ON d.id = top.id
-         WHERE contents_fts MATCH ?1
-         ORDER BY top.rank"
+         ), {}
+         SELECT {DOCUMENT_COLUMNS}, snippets.snippet, top.rank
+         FROM top JOIN documents d ON d.id = top.id AND d.user_id = ?2
+         CROSS JOIN snippets ON +snippets.source = +top.source
+         ORDER BY top.rank",
+        snippets("contents_fts")
     )
 }
 
 fn highlight_sql() -> String {
     format!(
-        "SELECT {HIGHLIGHT_COLUMNS}, doc.title AS document_title,
-            snippet(highlights_fts, -1, char(1), char(2), '…', 24) AS snippet,
-            top.rank AS rank
-         FROM (
+        "WITH top AS MATERIALIZED (
             SELECT * FROM (
-                SELECT mine.seq, bm25(highlights_fts, 2.0, 1.0) AS rank
+                SELECT mine.seq AS source, bm25(highlights_fts, 2.0, 1.0) AS rank
                 FROM highlights_fts CROSS JOIN highlights mine ON mine.seq = highlights_fts.rowid
                 WHERE highlights_fts MATCH ?1 AND mine.user_id = ?2 AND mine.deleted_at IS NULL
                 ORDER BY highlights_fts.rowid DESC LIMIT {RANKED_CANDIDATES}
             ) ORDER BY rank LIMIT ?3
-         ) top
-         JOIN highlights_fts ON highlights_fts.rowid = top.seq
-         JOIN highlights h ON h.seq = top.seq
-         JOIN documents doc ON doc.id = h.document_id
-         WHERE highlights_fts MATCH ?1
-         ORDER BY top.rank"
+         ), {}
+         SELECT {HIGHLIGHT_COLUMNS}, doc.title AS document_title, snippets.snippet, top.rank
+         FROM top JOIN highlights h ON h.seq = top.source AND h.user_id = ?2
+         JOIN documents doc ON doc.id = h.document_id AND doc.user_id = ?2
+         CROSS JOIN snippets ON +snippets.source = +top.source
+         ORDER BY top.rank",
+        snippets("highlights_fts")
     )
 }
 

@@ -83,7 +83,7 @@
       </footer>
     </article>
     <div class="bar">
-      <button type="button" class="btn quiet" disabled={place === 0} onclick={() => goTo(place - 1)}><Icon name="back" size={20} />Previous</button>
+      <button type="button" class="btn quiet previous" aria-label="Previous" disabled={place === 0} onclick={() => goTo(place - 1)}><Icon name="back" size={20} /><span>Previous</span></button>
       <button type="button" class="btn quiet" onclick={() => edit()}><Icon name="note" size={20} />Edit</button>
       <button type="button" class="btn primary next" onclick={next}>{place === review.list.length - 1 ? 'Finish' : 'Next'}</button>
     </div>
@@ -129,6 +129,11 @@
   @container side (max-width: 21.5rem) {
     .bar :global(svg) { display: none; }
     .next { min-width: 0; }
+  }
+  @container side (max-width: 17rem) {
+    .bar .btn { padding-inline: 0.4rem; }
+    .previous span { display: none; }
+    .previous :global(svg) { display: block; }
   }
   .empty { padding: 1.5rem 1.1rem; max-width: 32rem; color: var(--steel); display: grid; gap: 1rem; }
   .empty h2 { color: var(--ink); font-size: 1.25rem; }

@@ -129,13 +129,44 @@ test('the installed app keeps its license and font notices available offline', a
   }
 });
 
-test('reader controls and an unfinished note stay within reach when the window shrinks', async ({ page, doppio }) => {
+async function savedHighlight(doppio: { url: string; setupToken: string }) {
   const dan = await setupAdmin(doppio.url, doppio.setupToken);
   const api = authed(doppio.url, dan);
   const id = uuidv7();
   const quote = 'A freight train passed the station just before the first light of the morning.';
   await api.put(`/documents/${id}`, { url: `${origin.url}/rail`, html: `<article><h1>The train</h1><p>${quote}</p><p>By the time the train left, the station was full of people on their way to work.</p></article>`, at: 1 });
   await api.put(`/highlights/${uuidv7()}`, { document_id: id, quote, at: 2 });
+  return { dan, id, api };
+}
+
+test('double-size text keeps the reader, review, settings and shortcut controls on screen', async ({ page, doppio }) => {
+  const { dan, id } = await savedHighlight(doppio);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signInThroughTheUi(page, doppio, dan.username);
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(page.getByRole('button', { name: 'More', exact: true })).toBeInViewport({ ratio: 1 });
+  await page.goto(`${doppio.url}/#/read/${id}`);
+  await expect(page.locator('.body mark').first()).toBeVisible();
+  await expect(page.getByRole('toolbar', { name: 'Article' }).getByText('1', { exact: true })).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.soft(page.getByRole('button', { name: 'More actions' })).toBeInViewport({ ratio: 1 });
+
+  await page.goto(`${doppio.url}/#/review`);
+  await expect.soft(page.getByRole('button', { name: 'Finish' })).toBeInViewport({ ratio: 1 });
+
+  await page.goto(`${doppio.url}/#/settings/reading`);
+  const tabs = page.getByRole('navigation', { name: 'Settings sections' });
+  await expect.soft(tabs.getByRole('link', { name: 'Reading' })).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('?');
+  const help = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+  await expect(help).toBeVisible();
+  expect(await help.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+test('reader controls and an unfinished note stay within reach when the window shrinks', async ({ page, doppio }) => {
+  const { dan, id, api } = await savedHighlight(doppio);
   await page.setViewportSize({ width: 1150, height: 780 });
   await signInThroughTheUi(page, doppio, dan.username);
   await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();

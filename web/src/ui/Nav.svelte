@@ -103,11 +103,12 @@
   .main a[aria-current='page']::before { content: ''; position: absolute; background: var(--enamel); }
 
   .tabs { inset: auto 0 0; background: var(--surface); border-top: 1px solid var(--rule); padding-bottom: var(--safe-b); padding-inline: var(--safe-l) var(--safe-r); }
-  .tabs .main { display: grid; grid-template-columns: repeat(5, 1fr); }
+  .tabs .main { container-type: inline-size; display: grid; grid-template-columns: repeat(5, 1fr); }
+  .tabs .label { overflow-wrap: normal; font-size: min(0.72rem, 5.6cqi); }
   .tabs .main a, .more { display: grid; justify-items: center; align-content: center; gap: 0.1rem; min-height: var(--nav-h); width: 100%; color: var(--steel); font-size: 0.72rem; font-weight: 560; }
   .tabs :is(.main a, .more)[aria-current='page'] { color: var(--ink); }
   .tabs :is(.main a, .more)[aria-current='page']::before { content: ''; position: absolute; background: var(--enamel); top: 0; left: 28%; right: 28%; height: 3px; border-radius: 0 0 3px 3px; }
-  .tabs .count { position: absolute; top: 0.3rem; left: calc(50% + 0.5rem); }
+  .tabs .count { position: absolute; top: 0.1rem; right: max(0px, 50% - 1.65rem); }
   .tabs .state { display: none; }
 
   .rail, .sidebar { inset: 0 auto 0 0; width: var(--nav-w); display: flex; flex-direction: column; border-right: 1px solid var(--rule); background: var(--ground); padding-top: var(--safe-t); padding-bottom: var(--safe-b); padding-left: var(--safe-l); }

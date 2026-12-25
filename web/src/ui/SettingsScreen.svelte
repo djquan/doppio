@@ -38,6 +38,10 @@
   .tabs { --pad: clamp(0.3rem, 2vw, 0.9rem); display: flex; padding: 0 calc(1.1rem - var(--pad)); overflow-x: auto; scrollbar-width: none; box-shadow: inset 0 -1px var(--rule); }
   .tabs a { flex: none; text-decoration: none; padding: 0 var(--pad); white-space: nowrap; min-height: 2.75rem; display: inline-flex; align-items: center; color: var(--steel); font-weight: 560; border-bottom: 3px solid transparent; }
   .tabs a[aria-current='page'] { color: var(--ink); border-bottom-color: var(--enamel); }
+  @container side (max-width: 21.5rem) {
+    .tabs { display: grid; grid-template-columns: 0.85fr 1.15fr; padding: 0; }
+    .tabs a { justify-content: center; padding: 0; font-size: 0.94rem; }
+  }
   .pane { padding: 1.4rem 1.1rem 2rem; columns: 2 30rem; column-gap: 4rem; max-width: 96rem; }
   .pane :global(h2) { font-size: 1.15rem; letter-spacing: -0.005em; }
   .pane :global(section) { display: grid; gap: 0.9rem; break-inside: avoid; margin-bottom: 2rem; max-width: 44rem; }

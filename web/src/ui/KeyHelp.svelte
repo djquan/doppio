@@ -32,7 +32,7 @@
 </dialog>
 
 <style>
-  dialog { border: 1px solid var(--rule); border-radius: 0.8rem; background: var(--surface); color: var(--ink); width: min(34rem, calc(100vw - 1.5rem)); max-height: 85dvh; padding: 1.1rem 1.3rem 1.3rem; }
+  dialog { container-type: inline-size; border: 1px solid var(--rule); border-radius: 0.8rem; background: var(--surface); color: var(--ink); width: min(34rem, calc(100vw - 1.5rem)); max-height: 85dvh; padding: 1.1rem 1.3rem 1.3rem; }
   dialog::backdrop { background: var(--scrim); }
   header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.6rem; }
   h2 { font-size: 1.25rem; }
@@ -41,4 +41,10 @@
   dt { white-space: nowrap; }
   dd { margin: 0; }
   kbd { font-family: ui-monospace, Menlo, monospace; font-size: 0.85rem; border: 1px solid var(--rule); border-bottom-width: 2px; border-radius: 0.3rem; padding: 0.05rem 0.4rem; background: var(--raise); margin: 0 0.15rem; }
+  @container (max-width: 19rem) {
+    header { flex-wrap: wrap; gap: 0.5rem; }
+    dl { grid-template-columns: minmax(0, 1fr); }
+    dt { white-space: normal; }
+    dd { margin-bottom: 0.6rem; }
+  }
 </style>

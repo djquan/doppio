@@ -43,7 +43,7 @@
   button { position: relative; display: grid; place-items: center; min-height: var(--bar-h); color: var(--steel); }
   button[aria-pressed='true'] { color: var(--ink); }
   button[aria-pressed='true']::before { content: ''; position: absolute; top: 0; left: 24%; right: 24%; height: 3px; background: var(--enamel); border-radius: 0 0 3px 3px; }
-  .count { position: absolute; top: 0.45rem; left: calc(50% + 0.45rem); font-size: 0.7rem; line-height: 1.1rem; min-width: 1.1rem; padding: 0 0.25rem; text-align: center; background: var(--enamel-soft); color: var(--ink); border-radius: 1rem; }
+  .count { position: absolute; top: 0.2rem; right: max(0px, 50% - 1.55rem); font-size: 0.7rem; line-height: 1.1rem; min-width: 1.1rem; padding: 0 0.25rem; text-align: center; background: var(--enamel-soft); color: var(--ink); border-radius: 1rem; }
   .hint { position: absolute; left: 0; right: 0; bottom: 100%; padding: 0.6rem 1.1rem; background: var(--enamel-soft); color: var(--steel); font-weight: 600; font-size: 0.92rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hint.enough { background: var(--enamel); color: var(--on-enamel); }
   @media (max-height: 480px) { button { min-height: 2.75rem; } }

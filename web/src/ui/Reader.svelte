@@ -692,7 +692,7 @@
   .meter { position: sticky; top: 0; z-index: 12; height: 3px; margin-bottom: -3px; pointer-events: none; }
   .meter i { display: block; height: 100%; background: var(--enamel); transition: width 0.15s linear; }
   .top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 0.1rem; padding: calc(0.3rem + var(--safe-t)) calc(0.4rem + var(--safe-r)) 0.3rem calc(0.4rem + var(--edge-l)); background: var(--ground); border-bottom: 1px solid var(--rule); transition: transform 0.2s ease-out; }
-  .tool { position: relative; flex: none; padding: 0; width: 2.75rem; }
+  .tool { position: relative; padding: 0; width: 2.75rem; min-width: 44px; }
   .tool[aria-pressed='true'] { color: var(--enamel); }
   .count { position: absolute; top: 0.25rem; right: 0.15rem; font-size: 0.68rem; line-height: 1.05rem; min-width: 1.05rem; padding: 0 0.25rem; text-align: center; background: var(--enamel-soft); border-radius: 1rem; }
   .running { flex: 1; min-width: 0; padding: 0 0.6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.92rem; font-weight: 560; color: var(--steel); opacity: 0; transition: opacity 0.15s; }

@@ -1,5 +1,4 @@
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { launch, root, type RunningServer } from './server.ts';
 
 export const MAILBOX = { username: 'reader@example.org', password: 'only-for-the-tests' } as const;
@@ -28,9 +27,11 @@ const raw = ({ from, subject, html }: Mail) =>
   [`From: ${from}`, `To: ${MAILBOX.username}`, `Subject: ${subject}`, `Message-ID: <${++sent}@example.org>`, 'Content-Type: text/html; charset=utf-8', '', html].join('\r\n');
 
 export async function startMailroom(): Promise<Mailroom> {
-  const { server, child, printed } = await launch(join(root, 'target/debug/examples/with_mail'), []);
-  const mailPort = Number(/mail server: (\d+)/.exec(printed())![1]);
-  const lines = createInterface({ input: child.stdout! });
+  const { server, child, mailPort, lines } = await launch(join(root, 'target/debug/examples/with_mail'), []);
+  if (!mailPort) {
+    await server.stop();
+    throw new Error('with_mail did not print its port');
+  }
   const order = (what: object) =>
     new Promise<void>((done) => {
       const onLine = (line: string) => {
@@ -39,7 +40,7 @@ export async function startMailroom(): Promise<Mailroom> {
         done();
       };
       lines.on('line', onLine);
-      child.stdin!.write(`${JSON.stringify(what)}\n`);
+      child.stdin.write(`${JSON.stringify(what)}\n`);
     });
   await order({ add_account: MAILBOX });
   return {

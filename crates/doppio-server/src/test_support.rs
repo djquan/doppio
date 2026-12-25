@@ -203,14 +203,13 @@ impl TestServer {
     /// Stops the server and returns the path of its database, for a test to copy or replace.
     pub async fn stop(&mut self) -> PathBuf {
         if let Some(server) = self.server.take() {
-            // The next one listens on the same port, so an `Account` goes on working.
-            self.config.listen = server.addr;
             server.stop().await.expect("the server stops");
         }
         self.config.database_path()
     }
 
-    /// Stops the server and keeps the data directory, then starts it again on the same files.
+    /// Restart on a fresh port so pooled requests cannot race the old connection closing.
+    /// Use `rejoin` to keep an account's credentials at the new address.
     pub async fn restart(&mut self) {
         self.stop().await;
         self.server = Some(

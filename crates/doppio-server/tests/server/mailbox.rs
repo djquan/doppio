@@ -54,6 +54,11 @@ impl Mailroom {
         }
     }
 
+    async fn restart(&mut self) {
+        self.server.restart().await;
+        self.alice = self.server.rejoin(&self.alice);
+    }
+
     async fn connected() -> Self {
         let room = Self::new().await;
         room.connect().await;
@@ -988,7 +993,7 @@ async fn a_restored_backup_asks_for_the_password_again_and_then_goes_on() {
     for file in room.password_files() {
         std::fs::remove_file(file).unwrap();
     }
-    room.server.restart().await;
+    room.restart().await;
     room.arrive(&mail(SPANS, "Two", "2@x"));
     let start = room.imap.connections();
     room.next_check().await;
@@ -1425,7 +1430,7 @@ async fn shutdown_in_the_middle_of_a_check_keeps_what_is_stored_and_the_rest_fol
         started.elapsed() < Duration::from_secs(2),
         "it does not wait for all of them"
     );
-    room.server.restart().await;
+    room.restart().await;
     let stored = room.documents().await.len();
     assert!(stored < 10, "{stored}");
     room.imap.break_with(Faults::default());
@@ -1585,7 +1590,7 @@ async fn killed_in_the_middle_of_a_check_it_restarts_and_every_mail_arrives_once
     }
     assert!(counts[0] < 40, "it was killed in the middle: {counts:?}");
     room.imap.break_with(Faults::default());
-    room.server.restart().await;
+    room.restart().await;
     room.server.settle().await;
     let titles = room.titles().await;
     assert_eq!(titles.len(), 40, "{titles:?}");

@@ -323,6 +323,31 @@ async fn notes_written_apart_on_two_devices_are_both_kept_whatever_their_clocks_
 }
 
 #[tokio::test]
+async fn retrying_an_edit_after_another_device_wrote_does_not_repeat_it_or_advance_sync() {
+    let w = world().await;
+    let path = format!("/highlights/{}", Uuid::now_v7());
+    let mut body = create(&w, "fox", None);
+    body["note"] = json!("start");
+    w.alice.put(&path, &body).await;
+    let at = now_ms();
+    let edits = ["laptop", "phone", "tablet"]
+        .map(|note| json!({"note": note, "note_was": "start", "at": at}));
+    for edit in &edits {
+        let reply = w.alice.patch(&path, edit).await;
+        assert_eq!(reply.status, StatusCode::OK);
+    }
+    let cursor = w.alice.get("/sync").await.json["cursor"].as_i64().unwrap();
+    for edit in &edits {
+        let reply = w.alice.patch(&path, edit).await;
+        assert_eq!(reply.json["note"], "laptop\n\nphone\n\ntablet");
+    }
+    assert_eq!(
+        w.alice.get(&format!("/sync?cursor={cursor}")).await.json["changes"],
+        json!([])
+    );
+}
+
+#[tokio::test]
 async fn a_merged_note_may_be_longer_than_one_edit_and_can_be_stored_again_whole() {
     let w = world().await;
     let path = format!("/highlights/{}", Uuid::now_v7());

@@ -88,10 +88,12 @@ val readerPage = tasks.register<ReaderPage>("readerPage") {
 androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(readerPage, ReaderPage::out) }
 
 // The web app follows the same cases.
-val reviewCases = rootProject.layout.projectDirectory.file("../web/src/lib/review-cases.json")
-tasks.withType<Test>().configureEach {
-    inputs.file(reviewCases).withPathSensitivity(PathSensitivity.NONE)
-    systemProperty("review.cases", reviewCases.asFile.path)
+for (name in listOf("review", "note")) {
+    val cases = rootProject.layout.projectDirectory.file("../web/src/lib/$name-cases.json")
+    tasks.withType<Test>().configureEach {
+        inputs.file(cases).withPathSensitivity(PathSensitivity.NONE)
+        systemProperty("$name.cases", cases.asFile.path)
+    }
 }
 
 room3 {

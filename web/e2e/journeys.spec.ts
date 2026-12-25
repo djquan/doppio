@@ -88,6 +88,39 @@ test('an emoji at either edge of the surrounding text cannot stop a highlight fr
   await expect(page.locator('mark[data-hid]')).toHaveText(quote);
 });
 
+test('a lost reply and a second device edit leave each note on screen once', async ({ page, doppio }) => {
+  const dan = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, dan);
+  const id = uuidv7();
+  const path = `/highlights/${uuidv7()}`;
+  const quote = 'A quiet morning';
+  await api.put(`/documents/${id}`, { url: `${origin.url}/morning`, html: `<article><p>${quote}</p></article>`, at: 1 });
+  await api.put(path, { document_id: id, quote, note: 'first', at: 2 });
+  await signInThroughTheUi(page, doppio, dan.username);
+  await page.locator('.row a.open').click();
+  const mark = page.locator('mark[data-hid]');
+  await mark.click();
+  const editor = page.getByRole('dialog', { name: 'Edit highlight' });
+  const note = editor.getByRole('textbox', { name: 'Note' });
+  await note.fill('on the phone');
+
+  const endpoint = `${doppio.url}/api/v1${path}`;
+  await page.route(endpoint, async (route) => {
+    const saved = await route.fetch();
+    expect(saved.ok()).toBe(true);
+    await api.patch(path, { note: 'on the laptop', note_was: 'first', at: Date.now() });
+    await route.abort('connectionreset');
+  }, { times: 1 });
+  const replay = page.waitForResponse((response) => response.url() === endpoint && response.request().method() === 'PATCH');
+  await editor.getByRole('button', { name: 'Done' }).click();
+  expect((await replay).ok()).toBe(true);
+  const expected = 'on the phone\n\non the laptop';
+  await expect.poll(async () => (await api.get('/highlights')).highlights).toMatchObject([{ quote, note: expected }]);
+  await page.reload();
+  await mark.click();
+  await expect(note).toHaveValue(expected);
+});
+
 test('find a feed from a site address, follow it, and read its item', async ({ page, doppio }) => {
   await setupThroughTheUi(page, doppio);
   await page.goto(`${doppio.url}/#/settings/feeds`);

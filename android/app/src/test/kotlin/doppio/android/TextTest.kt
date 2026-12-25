@@ -35,8 +35,11 @@ import doppio.android.text.snippet
 import doppio.android.text.terms
 import doppio.android.text.tooLong
 import doppio.android.text.uuidv7
+import java.io.File
 import java.time.Instant
 import java.util.UUID
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
@@ -46,22 +49,14 @@ import org.junit.Test
 
 private const val EMOJI = "😀"
 
+@Serializable
+private data class NoteCase(val name: String, val stored: String, val was: String, val typed: String, val kept: String)
+
 /** The cases of web/src/lib and web/src/app/share.test.ts. */
 class TextTest {
-    /** The same cases are in web/src/lib/notes.test.ts and crates/doppio-server/src/store/highlights.rs. */
     @Test fun `a note keeps texts written apart, also when it is sent twice`() {
-        val cases = listOf(
-            listOf("nothing changed meanwhile", "a", "a", "b", "b"),
-            listOf("the note is cleared", "a", "a", "", ""),
-            listOf("both wrote the same", "b", "a", "b", "b"),
-            listOf("written apart", "theirs", "", "mine", "theirs\n\nmine"),
-            listOf("the same request again", "theirs\n\nmine", "", "mine", "theirs\n\nmine"),
-            listOf("the next edit of a merged note", "theirs\n\nmine", "mine", "more", "theirs\n\nmore"),
-            listOf("my part of a merged note is cleared", "theirs\n\nmine", "mine", "", "theirs"),
-            listOf("clearing loses to a text written apart", "theirs", "old", "", "theirs"),
-            listOf("a text wins over clearing it elsewhere", "", "old", "mine", "mine"),
-            listOf("the end of a word is not my part", "undermine", "mine", "more", "undermine\n\nmore"),
-        )
+        val cases = Json.decodeFromString<List<NoteCase>>(File(System.getProperty("note.cases")!!).readText())
+        assertTrue(cases.isNotEmpty())
         for ((name, stored, was, typed, kept) in cases) {
             assertEquals(name, kept, mergeNote(stored, was, typed))
             assertEquals("$name, sent twice", kept, mergeNote(kept, was, typed))

@@ -1,0 +1,21 @@
+[
+  {"name": "nothing changed meanwhile", "stored": "a", "was": "a", "typed": "b", "kept": "b"},
+  {"name": "the note is cleared", "stored": "a", "was": "a", "typed": "", "kept": ""},
+  {"name": "both wrote the same", "stored": "b", "was": "a", "typed": "b", "kept": "b"},
+  {"name": "written apart", "stored": "theirs", "was": "", "typed": "mine", "kept": "theirs\n\nmine"},
+  {"name": "the same request again", "stored": "theirs\n\nmine", "was": "", "typed": "mine", "kept": "theirs\n\nmine"},
+  {"name": "the next edit of a merged note", "stored": "theirs\n\nmine", "was": "mine", "typed": "more", "kept": "theirs\n\nmore"},
+  {"name": "my part of a merged note is cleared", "stored": "theirs\n\nmine", "was": "mine", "typed": "", "kept": "theirs"},
+  {"name": "clearing loses to a text written apart", "stored": "theirs", "was": "old", "typed": "", "kept": "theirs"},
+  {"name": "a text wins over clearing it elsewhere", "stored": "", "was": "old", "typed": "mine", "kept": "mine"},
+  {"name": "the end of a word is not my part", "stored": "undermine", "was": "mine", "typed": "more", "kept": "undermine\n\nmore"},
+  {"name": "a retry after another device wrote", "stored": "mine\n\ntheirs", "was": "old", "typed": "mine", "kept": "mine\n\ntheirs"},
+  {"name": "a retry between two other contributions", "stored": "one\n\ntwo\n\nthree", "was": "old", "typed": "two", "kept": "one\n\ntwo\n\nthree"},
+  {"name": "a retry of a multi-paragraph contribution", "stored": "one\n\ntwo\n\nthree\n\nfour", "was": "", "typed": "two\n\nthree", "kept": "one\n\ntwo\n\nthree\n\nfour"},
+  {"name": "a matching fragment inside a paragraph is separate", "stored": "some words\n\nmore", "was": "", "typed": "words", "kept": "some words\n\nmore\n\nwords"},
+  {"name": "a single newline is not a merge boundary", "stored": "one\ntwo\nthree", "was": "", "typed": "two", "kept": "one\ntwo\nthree\n\ntwo"},
+  {"name": "a matching prefix of a longer paragraph is separate", "stored": "one\n\ntwo things\n\nthree", "was": "", "typed": "two", "kept": "one\n\ntwo things\n\nthree\n\ntwo"},
+  {"name": "an unchanged edit does not bring back superseded text", "stored": "revised", "was": "draft", "typed": "draft", "kept": "revised"},
+  {"name": "a full explicit edit can still replace a merged note", "stored": "a\n\nb", "was": "a\n\nb", "typed": "b", "kept": "b"},
+  {"name": "a retry after an edit written in another language", "stored": "café\n\n東京\n\n🌊", "was": "旅", "typed": "東京", "kept": "café\n\n東京\n\n🌊"}
+]

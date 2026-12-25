@@ -290,10 +290,23 @@ pub struct HighlightChange {
     pub at: Millis,
 }
 
+const GAP: &str = "\n\n";
+
+// Another device may have appended its text before the first device retries.
+fn contains_edit(stored: &str, edit: &str) -> bool {
+    stored == edit
+        || stored
+            .strip_prefix(edit)
+            .is_some_and(|rest| rest.starts_with(GAP))
+        || stored
+            .strip_suffix(edit)
+            .is_some_and(|rest| rest.ends_with(GAP))
+        || stored.contains(&format!("{GAP}{edit}{GAP}"))
+}
+
 /// The note to keep when `new`, typed over `was`, arrives and `stored` is here. Texts written
 /// apart are both kept, the stored one first. `mergeNote` in the web app follows the same rule.
 pub(super) fn merge_note(stored: &str, was: &str, new: &str) -> String {
-    const GAP: &str = "\n\n";
     let before = |ending: &str| stored.strip_suffix(ending)?.strip_suffix(GAP);
     let join = |first: &str, second: &str| {
         let gap = if first.is_empty() || second.is_empty() {
@@ -306,7 +319,7 @@ pub(super) fn merge_note(stored: &str, was: &str, new: &str) -> String {
     if stored == was {
         return new.to_owned();
     }
-    if !new.is_empty() && (stored == new || before(new).is_some()) {
+    if new == was || (!new.is_empty() && contains_edit(stored, new)) {
         return stored.to_owned();
     }
     match before(was) {
@@ -517,60 +530,30 @@ pub(super) fn delete_highlight_in(
 mod tests {
     use super::merge_note;
 
-    /// The same cases are in web/src/lib/notes.test.ts.
     #[test]
     fn a_note_edit_replaces_what_it_started_from_and_nothing_else() {
-        let cases = [
-            ("nothing changed meanwhile", "a", "a", "b", "b"),
-            ("the note is cleared", "a", "a", "", ""),
-            ("both wrote the same", "b", "a", "b", "b"),
-            ("written apart", "theirs", "", "mine", "theirs\n\nmine"),
-            (
-                "the same request again",
-                "theirs\n\nmine",
-                "",
-                "mine",
-                "theirs\n\nmine",
-            ),
-            (
-                "the next edit of a merged note",
-                "theirs\n\nmine",
-                "mine",
-                "more",
-                "theirs\n\nmore",
-            ),
-            (
-                "my part of a merged note is cleared",
-                "theirs\n\nmine",
-                "mine",
-                "",
-                "theirs",
-            ),
-            (
-                "clearing loses to a text written apart",
-                "theirs",
-                "old",
-                "",
-                "theirs",
-            ),
-            (
-                "a text wins over clearing it elsewhere",
-                "",
-                "old",
-                "mine",
-                "mine",
-            ),
-            (
-                "the end of a word is not my part",
-                "undermine",
-                "mine",
-                "more",
-                "undermine\n\nmore",
-            ),
-        ];
-        for (name, stored, was, new, kept) in cases {
-            assert_eq!(merge_note(stored, was, new), kept, "{name}");
-            assert_eq!(merge_note(kept, was, new), kept, "{name}, sent twice");
+        #[derive(serde::Deserialize)]
+        struct Case {
+            name: String,
+            stored: String,
+            was: String,
+            typed: String,
+            kept: String,
+        }
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../../../../web/src/lib/note-cases.json"))
+                .expect("shared note cases");
+        assert!(!cases.is_empty());
+        for Case {
+            name,
+            stored,
+            was,
+            typed,
+            kept,
+        } in cases
+        {
+            assert_eq!(merge_note(&stored, &was, &typed), kept, "{name}");
+            assert_eq!(merge_note(&kept, &was, &typed), kept, "{name}, sent twice");
         }
     }
 

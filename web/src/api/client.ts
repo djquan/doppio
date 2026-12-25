@@ -56,7 +56,8 @@ export function withTimeout(fetchImpl: typeof fetch, patience: Patience = PATIEN
     try {
       const res = await new Promise<Response>((ok, fail) => {
         onGone(() => fail(gone.signal.reason));
-        fetchImpl(req, { signal: gone.signal }).then(ok, fail);
+        // A redirect could forward a password, a private page or a file to a different destination.
+        fetchImpl(req, { signal: gone.signal, redirect: 'error' }).then(ok, fail);
       });
       // Chrome gives a 204 a body, but refuses to build one with a body.
       if (!res.body || [204, 205, 304].includes(res.status)) {
@@ -129,14 +130,14 @@ export async function settle<T>(call: Promise<Raw>, expected?: Expected): Promis
   if (response.ok) return fits(response, raw.data, expected) ? { ok: true, data: raw.data as T } : unreachable();
   const seconds = Number(response.headers.get('retry-after'));
   const retryAfterMs = seconds > 0 ? seconds * 1000 : undefined;
-  const error = (raw.error as { error?: { code?: unknown; message?: string } } | null | undefined)?.error;
+  const error = (raw.error as { error?: { code?: unknown; message?: unknown } } | null | undefined)?.error;
   if (typeof error?.code !== 'string') return unreachable(retryAfterMs);
   return {
     ok: false,
     failure: {
       status: response.status,
       code: error.code as ErrorCode,
-      message: error.message ?? `The server answered ${response.status}.`,
+      message: typeof error.message === 'string' ? error.message : `The server answered ${response.status}.`,
       retryAfterMs,
     },
   };

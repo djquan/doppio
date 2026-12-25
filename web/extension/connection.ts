@@ -77,7 +77,7 @@ export async function disconnect({ server }: Connection): Promise<void> {
 /** Chrome does not update an extension that was loaded from a folder. Whether this Doppio has a newer one. */
 export async function hasNewer({ server }: Connection): Promise<boolean> {
   try {
-    const { version } = await (await fetch(`${server}/doppio-extension.json`, { credentials: 'omit', cache: 'no-cache' })).json();
+    const { version } = await (await fetch(`${server}/doppio-extension.json`, { credentials: 'omit', cache: 'no-cache', redirect: 'error' })).json();
     return version.localeCompare(chrome.runtime.getManifest().version, 'en', { numeric: true }) > 0;
   } catch {
     // An older Doppio does not say.

@@ -67,3 +67,26 @@ it('sends a file as it is, and gives the server time to read it', async () => {
   expect([url.pathname, url.searchParams.get('name'), url.searchParams.get('location')]).toEqual(['/api/v1/documents/x/file', 'Ü & b.pdf', 'later']);
   expect([got!.type, got!.body]).toEqual(['application/octet-stream', '%PDF-\x00\x01{"a":1}']);
 });
+
+it('does not replay a private upload at a redirected address', async () => {
+  let received = false;
+  const other = await serve((_, res) => {
+    received = true;
+    res.writeHead(201, { 'content-type': 'application/json' }).end('{"id":"x"}');
+  });
+  open.push(other);
+  const client = await api((_, res) => {
+    res.writeHead(307, { location: other.url }).end();
+  });
+  const file = new File(['a private document'], 'paper.pdf');
+  const result = await sendFile(client, file, { id: 'x', location: 'later', signal: new AbortController().signal });
+  expect(received).toBe(false);
+  expect(result).toMatchObject({ ok: false, failure: { status: 'network' } });
+});
+
+it('falls back to plain text when a proxy sends an object as its error message', async () => {
+  const client = await api((_, res) => {
+    res.writeHead(503, { 'content-type': 'application/json' }).end('{"error":{"code":"internal","message":{}}}');
+  });
+  expect(await settle(client.GET('/api/v1/me'))).toMatchObject({ ok: false, failure: { status: 503, message: 'The server answered 503.' } });
+});

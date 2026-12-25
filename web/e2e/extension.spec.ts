@@ -3,6 +3,7 @@ import { createServer, type Server } from 'node:http';
 import { createServer as listen, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { serve } from '../src/testing/http-server.ts';
 import { authed, setupAdmin, type Account } from './support/api.ts';
 import { connect, connected, library, startExtension, type Extension } from './support/extension.ts';
 import { startLine, type Line } from './support/line.ts';
@@ -164,6 +165,30 @@ test('it says why a page was not saved, and what to do', async ({ ext, doppio, s
   popup = await ext.pressOn(page);
   await expect.poll(popup.text).toContain('does not answer');
   expect(await popup.text()).toContain('Try again');
+});
+
+test('a redirected save stays private and can be tried again', async ({ ext, doppio, line, site, dan }) => {
+  await connected(ext, line.url, dan);
+  const page = await ext.context.newPage();
+  await page.goto(`${site.url}/sign-in`);
+  const proxy = await serve((req, res) => {
+    if (req.url === '/elsewhere') return void res.writeHead(503).end();
+    res.writeHead(307, { location: '/elsewhere' }).end();
+  });
+  try {
+    line.to = proxy.url;
+    const popup = await ext.pressOn(page);
+    await expect.poll(popup.text).toContain('Try again');
+    expect(line.sent.some((r) => r.method === 'PUT')).toBe(true);
+    expect(line.sent.some((r) => r.path === '/elsewhere')).toBe(false);
+    expect(await library(doppio.url, dan)).toHaveLength(0);
+    line.to = doppio.url;
+    await popup.press('Try again');
+    await expect.poll(popup.text).toContain('Saved');
+    expect(await library(doppio.url, dan)).toHaveLength(1);
+  } finally {
+    proxy.close();
+  }
 });
 
 test('it does not connect with a wrong token or address, and can be disconnected', async ({ ext, doppio, site, dan }) => {

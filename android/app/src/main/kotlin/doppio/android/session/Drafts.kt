@@ -1,6 +1,7 @@
 package doppio.android.session
 
 import android.content.Context
+import androidx.core.content.edit
 import doppio.android.sync.HighlightGone
 import kotlinx.serialization.Serializable
 
@@ -18,7 +19,7 @@ class Drafts(context: Context, userId: String) {
 
     fun hold(draft: Draft) = prefs.write(draft.highlight, draft)
 
-    fun drop(highlight: String) = prefs.edit().remove(highlight).apply()
+    fun drop(highlight: String) = prefs.edit { remove(highlight) }
 
     /** Store a note. If that fails, say so and keep the text, unless its highlight is gone. */
     suspend fun store(draft: Draft, triage: Triage, messages: Messages): String? {

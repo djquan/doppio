@@ -86,7 +86,7 @@ fun HighlightsScreen(app: AppState, place: Highlights) {
     val show = { tag: String? -> app.navigator.swap(Highlights(tag)) }
 
     Column(Modifier.fillMaxSize()) {
-        Head("Highlights", plural(here.count, "highlight")) {
+        Head("Highlights", note = plural(here.count, "highlight")) {
             val due = review.list.size - review.done
             val open = { app.navigator.go(Review) }
             if (due > 0) Button(open, Modifier.padding(end = 12.dp)) { Text("Review $due today") }

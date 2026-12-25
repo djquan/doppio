@@ -1,5 +1,6 @@
 package doppio.android
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
@@ -34,6 +35,8 @@ class MainActivity : ComponentActivity() {
         take(intent)
     }
 
+    // This is the public Activity callback. AndroidX marks its intermediate override as restricted.
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
         keyboard.press(event, typing = currentFocus?.onCheckIsTextEditor() == true) || super.dispatchKeyEvent(event)
 

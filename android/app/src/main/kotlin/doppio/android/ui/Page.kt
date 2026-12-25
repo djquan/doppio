@@ -8,6 +8,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import doppio.android.R
 import doppio.android.api.Anchor
 import doppio.android.api.Ink
@@ -117,10 +118,15 @@ class Page(
         settings.setSupportZoom(false)
         settings.isAlgorithmicDarkeningAllowed = false
         webViewClient = Client()
+    }
+
+    fun start(): Boolean {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return false
         WebViewCompat.addWebMessageListener(this, "native", setOf("https://$HOST")) { _, message, _, isMainFrame, _ ->
             if (isMainFrame) message.data?.let { hear(WireJson.decodeFromString<PageEvent>(it)) }
         }
         loadUrl("https://$HOST/index.html")
+        return true
     }
 
     fun show(state: PageState, body: Body.Ready?) {

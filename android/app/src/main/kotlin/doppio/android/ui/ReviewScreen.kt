@@ -128,7 +128,7 @@ fun ReviewScreen(app: AppState) {
     }
 
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
-        Head("Daily review", current?.let { "${place + 1} of ${review.list.size}" })
+        Head("Daily review", note = current?.let { "${place + 1} of ${review.list.size}" })
         when {
             current != null -> {
                 Steps(review.list.size, review.done, place)

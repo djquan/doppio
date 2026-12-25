@@ -35,7 +35,7 @@ class Vault(context: Context) {
             KeyStore.getInstance(STORE).apply { load(null) }.deleteEntry(ALIAS)
             seal(secret)
         }
-        return sealed != null && prefs.edit().putString(name, sealed).commit()
+        return sealed != null && prefs.commitChanges { putString(name, sealed) }
     }
 
     private fun seal(secret: String): String? = try {

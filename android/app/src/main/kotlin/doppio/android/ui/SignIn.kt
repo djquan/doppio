@@ -125,7 +125,7 @@ private fun ServerForm(known: String, onFound: (ServerAddress, setup: Boolean) -
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    fun look(mayAsk: Boolean, ask: () -> Unit) {
+    fun look(ask: (() -> Unit)? = null) {
         val address = serverAddress(typed)
         problem = when {
             address == null -> "Enter the address of your Doppio server, such as doppio.example.com."
@@ -140,7 +140,7 @@ private fun ServerForm(known: String, onFound: (ServerAddress, setup: Boolean) -
             busy = false
             when (status) {
                 is Reply.Ok -> onFound(address, status.data.setupRequired)
-                is Reply.Failed -> if (status.failure is Failure.Unreachable && mayAsk) ask() else problem = when (status.failure) {
+                is Reply.Failed -> if (status.failure is Failure.Unreachable && ask != null) ask() else problem = when (status.failure) {
                     is Failure.Unreachable -> "No Doppio server answered at ${address.url.host}. Check the address and your connection. If it is on your home network or a VPN, connect to that first."
                     is Failure.Refused -> "There is no Doppio server at ${address.url.host}."
                 }
@@ -149,11 +149,15 @@ private fun ServerForm(known: String, onFound: (ServerAddress, setup: Boolean) -
     }
 
     // Without this permission, Android 17 hides servers on the home network, as if they were switched off.
-    val asking = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { look(mayAsk = false) {} }
+    val asking = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { look() }
     val submit = {
-        val allowed = Build.VERSION.SDK_INT < 37 ||
-            context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
-        look(mayAsk = !allowed) { asking.launch(Manifest.permission.ACCESS_LOCAL_NETWORK) }
+        if (Build.VERSION.SDK_INT >= 37 &&
+            context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
+        ) {
+            look { asking.launch(Manifest.permission.ACCESS_LOCAL_NETWORK) }
+        } else {
+            look()
+        }
     }
     Form(Modifier.padding(24.dp)) {
         Brand(44.dp)

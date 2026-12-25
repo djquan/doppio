@@ -92,7 +92,7 @@ fun ArticlesScreen(app: AppState, place: Articles) {
         else -> null
     }
     Column(Modifier.fillMaxSize()) {
-        Head(title, note) {
+        Head(title, note = note) {
             if (feed != null) GlyphButton(Glyph.SETTINGS, if (feed.isNewsletter) "Edit newsletter" else "Edit feed", { app.sheet = Sheet.EditFeed(feed.id) })
             if (spec.location == Location.FEED && unseen > 0) {
                 GlyphButton(Glyph.CHECKS, "Mark all as seen", { session.scope.launch { session.triage.mark(rows!!.rows, true, queue) } })

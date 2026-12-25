@@ -67,13 +67,13 @@ fun GlyphButton(
         tooltip = { PlainTooltip { Text(label) } },
         state = rememberTooltipState(),
     ) {
-        IconButton(onClick, modifier.size(48.dp), enabled, colors = colors) { Glyph(glyph, label, size = size) }
+        IconButton(onClick, modifier.size(48.dp), enabled, colors = colors) { Glyph(glyph, label = label, size = size) }
     }
 }
 
 /** The head of a screen. The title gives way to the buttons, and its note goes under it. */
 @Composable
-fun Head(title: String, note: String? = null, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = {}) {
+fun Head(title: String, modifier: Modifier = Modifier, note: String? = null, actions: @Composable RowScope.() -> Unit = {}) {
     Row(
         modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 10.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

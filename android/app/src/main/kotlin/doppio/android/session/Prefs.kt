@@ -1,5 +1,6 @@
 package doppio.android.session
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
@@ -52,5 +53,10 @@ inline fun <reified T> SharedPreferences.read(name: String): T? = getString(name
         null
     }
 }
+
+/** Sign-in can only finish if the write reached disk. The KTX edit block discards that result. */
+@SuppressLint("UseKtx")
+internal inline fun SharedPreferences.commitChanges(changes: SharedPreferences.Editor.() -> Unit): Boolean =
+    edit().apply(changes).commit()
 
 inline fun <reified T> SharedPreferences.write(name: String, value: T) = edit { putString(name, StoredJson.encodeToString(value)) }

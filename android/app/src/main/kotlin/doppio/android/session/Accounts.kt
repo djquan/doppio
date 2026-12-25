@@ -92,11 +92,11 @@ class Accounts(private val context: Context, private val prefs: Prefs) {
         // The account names its token, so whichever of the two is stored, they never mix with those of before.
         val was = listOf(ACCOUNT, SERVER, LEAVING).associateWith { stored.getString(it, null) }
         val replaced = before?.let { Leaving(it.account.server, it.account.tokenId) }
-        val kept = vault.put(token.id, token.secret) && stored.edit()
-            .putString(ACCOUNT, StoredJson.encodeToString(account))
-            .putString(SERVER, account.server)
-            .putString(LEAVING, StoredJson.encodeToString(leaving() + listOfNotNull(replaced)))
-            .commit()
+        val kept = vault.put(token.id, token.secret) && stored.commitChanges {
+            putString(ACCOUNT, StoredJson.encodeToString(account))
+            putString(SERVER, account.server)
+            putString(LEAVING, StoredJson.encodeToString(leaving() + listOfNotNull(replaced)))
+        }
         if (!kept) {
             // What could not be written stays in memory, and the next write would store it after all.
             stored.edit(commit = true) { was.forEach { (name, value) -> putString(name, value) } }

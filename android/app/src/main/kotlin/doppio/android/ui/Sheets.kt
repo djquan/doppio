@@ -349,8 +349,8 @@ private fun Appearance(app: AppState) {
 }
 
 @Composable
-fun <T> Choices(options: List<T>, value: T, label: (T) -> String, modifier: Modifier = Modifier.fillMaxWidth(), onPick: (T) -> Unit) =
-    SingleChoiceSegmentedButtonRow(modifier) {
+fun <T> Choices(options: List<T>, value: T, label: (T) -> String, modifier: Modifier = Modifier, onPick: (T) -> Unit) =
+    SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
         options.forEachIndexed { at, option ->
             SegmentedButton(option == value, { onPick(option) }, SegmentedButtonDefaults.itemShape(at, options.size), contentPadding = PaddingValues(horizontal = 6.dp), icon = {}) {
                 Text(label(option), maxLines = 1, autoSize = TextAutoSize.StepBased(10.sp, LocalTextStyle.current.fontSize))

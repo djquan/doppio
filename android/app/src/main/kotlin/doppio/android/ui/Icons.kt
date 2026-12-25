@@ -56,5 +56,5 @@ enum class Glyph(private val path: String) {
 
 /** Without a label, the words next to the icon have to say what it means. */
 @Composable
-fun Glyph(glyph: Glyph, label: String? = null, modifier: Modifier = Modifier, size: Dp = 22.dp, tint: Color = LocalContentColor.current) =
+fun Glyph(glyph: Glyph, modifier: Modifier = Modifier, label: String? = null, size: Dp = 22.dp, tint: Color = LocalContentColor.current) =
     Icon(glyph.vector, label, modifier.size(size), tint)

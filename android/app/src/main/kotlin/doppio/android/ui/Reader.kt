@@ -275,7 +275,19 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
         // Half folded like a laptop, the upper half is for reading and the lower one for the hands.
         Box(if (table == null) Modifier.weight(1f) else Modifier.height(table)) {
             val context = LocalContext.current
-            val page = remember(doc.id, pages) { Page(context, session.images, app::browse, gone = { pages++ }) { hear(it) } }
+            val page = remember(doc.id, pages) {
+                val view = Page(context, session.images, app::browse, gone = { pages++ }) { hear(it) }
+                if (view.start()) view else {
+                    view.destroy()
+                    null
+                }
+            }
+            if (page == null) {
+                Empty("Update Android System WebView to read this article.") {
+                    OutlinedButton({ app.navigator.leave(place) }) { Text("Go back") }
+                }
+                return@Box
+            }
             page.setBackgroundColor(palette.ground.toArgb())
             LaunchedEffect(page, ready, state) { if (ready && state != null) page.show(state, body as? Body.Ready) }
             LaunchedEffect(page, started, app.jump) {

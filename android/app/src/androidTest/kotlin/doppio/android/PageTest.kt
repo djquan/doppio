@@ -59,6 +59,7 @@ class PageTest {
         heard = said
         scenario.onActivity {
             page = Page(it, session.images, browse = {}, gone = {}) { event -> said += event }
+            assertTrue("the reader can receive WebView messages", page.start())
             it.setContentView(page)
         }
         until("the page is ready") { last<PageEvent.Ready>() != null }

@@ -1,7 +1,8 @@
 import type { Page } from '@playwright/test';
-import { authed, signIn } from './support/api.ts';
+import { uuidv7 } from '../src/lib/uuid.ts';
+import { authed, invite, setupAdmin, signIn } from './support/api.ts';
 import { book, saveFiles } from './support/files.ts';
-import { expect, installApp, setupThroughTheUi, signInThroughTheUi, test } from './support/test.ts';
+import { expect, installApp, setupThroughTheUi, signInThroughTheUi, signOutThroughTheUi, test } from './support/test.ts';
 
 const FIRST = 'The case for slow software that works offline';
 const SHOT = 'One basket, two spouts: how a double shot is pulled';
@@ -31,6 +32,26 @@ async function watchWords(page: Page) {
   });
   return () => page.evaluate(() => ((window as any).seen as string[]).join('\n'));
 }
+
+test('a question about deleting an article stays with the person who asked', async ({ page, context, doppio }) => {
+  const dan = await setupAdmin(doppio.url, doppio.setupToken);
+  const sam = await invite(doppio.url, dan, 'sam');
+  const api = authed(doppio.url, dan);
+  const id = uuidv7();
+  await api.put(`/documents/${id}`, { url: 'https://example.org/notes', title: FIRST, html: `<p>${FIRST}</p>`, at: Date.now() });
+  await signInThroughTheUi(page, doppio, dan.username);
+  await askInList(page, FIRST);
+  await expect(question(page)).toContainText(FIRST);
+
+  const other = await context.newPage();
+  await signOutThroughTheUi(other, doppio.url);
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  await signInThroughTheUi(other, doppio, sam.username);
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await expect(question(page)).toHaveCount(0);
+  await expect(page.getByText(FIRST)).toHaveCount(0);
+  expect((await api.get(`/documents/${id}`)).title).toBe(FIRST);
+});
 
 test('an article is deleted from the list only after a yes, with its highlights and without a way back', async ({ page, fx }) => {
   const { sim, ids } = fx.library;

@@ -31,7 +31,10 @@ export const markArticles = (docs: Document[], seen: boolean, queue: Queue | nul
 
 /** Ask first, because nothing brings a deleted article back. `run` does it, and what the screen has to do around it. */
 export async function askToDelete(doc: Document, run: () => void): Promise<void> {
-  const highlights = await highlightsOf(app.replica!.db, doc.id);
+  const replica = app.replica;
+  if (!replica) return;
+  const highlights = await highlightsOf(replica.db, doc.id);
+  if (replica !== app.replica) return;
   deleteDialog.set({ title: doc.title, highlights: highlights.length, fromKindle: fromKindle(doc), run });
 }
 

@@ -5,6 +5,7 @@ import { closeReplica, openUserReplica, type Replica } from '../replica/replica.
 import { syncContent, sweepImages, DEFAULT_BUDGET, IMAGE_CACHE } from '../sync/content.ts';
 import { createEngine, type Engine, type SyncStatus } from '../sync/engine.ts';
 import { createMutations, type Mutations } from '../sync/mutations.ts';
+import { resetDialogs } from './dialogs.ts';
 import { draftsOf, dropDrafts } from './drafts.ts';
 import { dropFolders, loadFolders } from './folders.ts';
 import {
@@ -121,6 +122,7 @@ async function deactivate(): Promise<void> {
   app.engine?.stop();
   if (app.replica) closeReplica(app.replica);
   app.engine = app.replica = app.mutations = null;
+  if (app.user) resetDialogs();
   app.user = app.trouble = null;
   toasts.set([]);
   forgetUndo();
@@ -272,13 +274,13 @@ function retrySignOut(): void {
 /** Delete this person's local copy and end the session, now here and as soon as possible on the server. */
 export async function logout(): Promise<{ serverReached: boolean }> {
   const user = app.user;
+  app.engine?.stop();
   if (user) {
     // Drafts go first. A window that is still open keeps what is being typed in it for the next sign in.
     dropDrafts(user.id);
     dropFolders(user.id);
-    startSignOut(user.id);
+    await startSignOut(user.id);
   }
-  app.engine?.stop();
   await show(null);
   if (user) await removeLibrary(user.id);
   return { serverReached: await finishSignOut() };

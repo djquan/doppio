@@ -41,6 +41,13 @@ export async function signInThroughTheUi(page: Page, server: { url: string }, us
   await page.getByRole('button', { name: 'Sign in' }).click();
 }
 
+export async function signOutThroughTheUi(page: Page, url: string) {
+  await page.goto(`${url}/#/settings/account`);
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByRole('button', { name: /sign out/i }).last().click();
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+}
+
 /** Drag a finger sideways over an element, starting in its middle. */
 export async function swipeOver(page: Page, target: Locator, dx: number) {
   await target.scrollIntoViewIfNeeded();

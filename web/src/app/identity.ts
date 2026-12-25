@@ -1,5 +1,6 @@
 import { createApi, settle, USER as PERSON, withTimeout, type Result } from '../api/client.ts';
 import type { User } from '../api/types.ts';
+import { forgetAllSharedFiles } from './share.ts';
 
 /**
  * Who this browser is signed in as. The session is one cookie that every tab shares and no script
@@ -28,9 +29,10 @@ export function cachedUser(): User | null {
   }
 }
 
-function remember(user: User | null): void {
-  if (user) localStorage.setItem(USER, JSON.stringify(user));
-  else localStorage.removeItem(USER);
+async function remember(user: User): Promise<void> {
+  const previous = cachedUser();
+  localStorage.setItem(USER, JSON.stringify(user));
+  if (previous && previous.id !== user.id) await forgetAllSharedFiles();
 }
 
 /** Without locks (plain HTTP away from localhost) the checks before and after a request remain. */
@@ -47,7 +49,7 @@ async function ask(): Promise<Result<User>> {
   if (signingOut()) return signedOut;
   const me = await settle<User>(publicApi.GET('/api/v1/me'), PERSON);
   if (signingOut()) return signedOut;
-  if (me.ok) remember(me.data);
+  if (me.ok) await remember(me.data);
   if (me.ok || me.failure.status === 401) localStorage.removeItem(CHANGING);
   return me;
 }
@@ -62,7 +64,7 @@ export function signInWith(request: () => Promise<Result<User>>): Promise<Result
     const res = await request();
     if (res.ok) {
       localStorage.removeItem(SIGNING_OUT);
-      remember(res.data);
+      await remember(res.data);
     }
     if (res.ok || res.failure.status !== 'network') localStorage.removeItem(CHANGING);
     return res;
@@ -73,9 +75,10 @@ export function signInWith(request: () => Promise<Result<User>>): Promise<Result
  * Forget this person here and now, whatever the server says about it later. Their entry goes first,
  * which makes room for the mark when storage is full.
  */
-export function startSignOut(userId: string): void {
-  remember(null);
+export async function startSignOut(userId: string): Promise<void> {
+  localStorage.removeItem(USER);
   localStorage.setItem(SIGNING_OUT, userId);
+  await forgetAllSharedFiles();
 }
 
 async function endSession(): Promise<boolean> {

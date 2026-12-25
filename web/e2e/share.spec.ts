@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
-import { setupAdmin } from './support/api.ts';
+import { invite, setupAdmin } from './support/api.ts';
 import { paper, type FileToGive } from './support/files.ts';
-import { expect, installApp, PASSWORD, setupThroughTheUi, signInThroughTheUi, test } from './support/test.ts';
+import { expect, installApp, PASSWORD, setupThroughTheUi, signInThroughTheUi, signOutThroughTheUi, test } from './support/test.ts';
 
 interface Shared { title?: string; text?: string; url?: string; files?: FileToGive[] }
 
@@ -31,6 +31,7 @@ async function share(page: Page, shared: Shared) {
 
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'Save a link or file' });
 const address = (page: Page) => dialog(page).getByLabel('Web address');
+const pendingFiles = (page: Page) => page.evaluate(async () => (await caches.keys()).filter((name) => name.startsWith('doppio-shared')));
 
 test('a shared link opens a filled in save, and nothing is saved until the person says so', async ({ page, fx }) => {
   await signInThroughTheUi(page, fx, 'dan');
@@ -94,6 +95,7 @@ test('a shared file waits through the sign in, is saved, and leaves nothing behi
   await installApp(page);
   await share(page, { title: 'paper', files: [paper('Üben & lesen.pdf')] });
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  await page.reload();
   await page.getByLabel('Username').fill('dan');
   await page.getByLabel('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();
@@ -103,7 +105,110 @@ test('a shared file waits through the sign in, is saved, and leaves nothing behi
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
   await expect(dialog(page)).toHaveCount(0);
-  expect(await page.evaluate(() => caches.keys())).not.toContain('doppio-shared');
+  await expect.poll(() => pendingFiles(page)).toEqual([]);
+});
+
+test('each tab keeps its own shared files through reloads and cancellations', async ({ page, context, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await installApp(page);
+  const other = await context.newPage();
+  await other.goto(doppio.url);
+  await expect(other.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await share(page, { files: [paper('first.pdf')] });
+  await expect(dialog(page).getByRole('listitem')).toContainText('first.pdf');
+  await share(other, { files: [paper('second.pdf')] });
+  await expect(dialog(other).getByRole('listitem')).toContainText('second.pdf');
+
+  await page.reload();
+  await expect(dialog(page).getByRole('listitem')).toContainText('first.pdf');
+  await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+  await expect(page).toHaveURL(/\/#\/inbox$/);
+  await other.reload();
+  await expect(dialog(other).getByRole('listitem')).toContainText('second.pdf');
+  await dialog(other).getByRole('button', { name: 'Cancel' }).click();
+  await expect.poll(() => pendingFiles(other)).toEqual([]);
+});
+
+test('signing out in another tab keeps a pending file out of the next account', async ({ page, context, doppio }) => {
+  const dan = await setupAdmin(doppio.url, doppio.setupToken);
+  const sam = await invite(doppio.url, dan, 'sam');
+  await signInThroughTheUi(page, doppio, dan.username);
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await installApp(page);
+  await share(page, { files: [paper('private.pdf')] });
+  await expect(dialog(page).getByRole('listitem')).toContainText('private.pdf');
+  const abandoned = await context.newPage();
+  await abandoned.goto(doppio.url);
+  await share(abandoned, { files: [paper('abandoned.pdf')] });
+  await expect(dialog(abandoned).getByRole('listitem')).toContainText('abandoned.pdf');
+  await abandoned.close();
+  expect(await pendingFiles(page)).toHaveLength(2);
+
+  const other = await context.newPage();
+  await signOutThroughTheUi(other, doppio.url);
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  await signInThroughTheUi(other, doppio, sam.username);
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await expect(dialog(page)).toHaveCount(0);
+  expect(new URL(page.url()).search).toBe('');
+  await expect.poll(() => pendingFiles(page)).toEqual([]);
+});
+
+test('switching accounts after a session expires discards files from closed tabs', async ({ page, context, doppio }) => {
+  const dan = await setupAdmin(doppio.url, doppio.setupToken);
+  const sam = await invite(doppio.url, dan, 'sam');
+  await signInThroughTheUi(page, doppio, dan.username);
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await installApp(page);
+  await share(page, { files: [paper('private.pdf')] });
+  await expect(dialog(page).getByRole('listitem')).toContainText('private.pdf');
+  const sharedUrl = page.url();
+  const other = await context.newPage();
+  await page.close();
+  await context.clearCookies();
+  await other.goto(doppio.url);
+  await expect(other.getByRole('heading', { name: 'Your session ended' })).toBeVisible();
+  await other.getByLabel('Username').fill(sam.username);
+  await other.getByLabel('Password').fill(sam.password);
+  await other.getByRole('button', { name: 'Sign in' }).click();
+  await expect(other.getByRole('heading', { name: 'Your session ended' })).toHaveCount(0);
+  await expect.poll(() => pendingFiles(other)).toEqual([]);
+  await other.goto(sharedUrl);
+  await expect(dialog(other).getByRole('alert')).toContainText('did not arrive');
+  await expect(dialog(other).getByRole('listitem')).toHaveCount(0);
+});
+
+test('a file handed over by an older worker can still be opened and discarded', async ({ page, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await page.evaluate(async (data) => {
+    const cache = await caches.open('doppio-shared');
+    await cache.put('/shared/0', new Response(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)), { headers: { 'x-name': 'old%20paper.pdf' } }));
+  }, paper().buffer.toString('base64'));
+  await page.goto(`${doppio.url}/?files`);
+  await expect(dialog(page).getByRole('listitem')).toContainText('old paper.pdf');
+  await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+  await expect.poll(() => pendingFiles(page)).toEqual([]);
+});
+
+test('a new share clears old abandoned files but keeps a share that is still open', async ({ page, context, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await installApp(page);
+  const [kept, abandoned] = await page.evaluate(async () => {
+    const ids = [`1-${crypto.randomUUID()}`, `2-${crypto.randomUUID()}`] as const;
+    for (const id of ids) {
+      const cache = await caches.open(`doppio-shared-${id}`);
+      await cache.put('/shared/0', new Response('%PDF-', { headers: { 'x-name': 'waiting.pdf' } }));
+    }
+    return ids;
+  });
+  const other = await context.newPage();
+  await other.goto(`${doppio.url}/?files=${kept}`);
+  await expect(dialog(other).getByRole('listitem')).toContainText('waiting.pdf');
+  await share(page, { files: [paper()] });
+  await expect(dialog(page).getByRole('listitem')).toContainText('paper.pdf');
+  expect(await pendingFiles(page)).not.toContain(`doppio-shared-${abandoned}`);
+  await other.reload();
+  await expect(dialog(other).getByRole('listitem')).toContainText('waiting.pdf');
 });
 
 test('an address shared the way an older install does it still opens the dialog', async ({ page, fx }) => {

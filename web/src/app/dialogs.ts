@@ -14,6 +14,13 @@ export const openShared = (page: SharedPage) => saveDialog.set({ open: true, sha
 
 export function closeSave(): void {
   saveDialog.set({ open: false, url: '' });
-  void forgetSharedFiles();
+  void forgetSharedFiles(location.search);
   if (location.search) history.replaceState(history.state, '', location.pathname + location.hash);
+}
+
+/** A file may still be loading when another tab changes accounts. */
+export function resetDialogs(): void {
+  if (saveDialog.get().open || new URLSearchParams(location.search).has('files')) closeSave();
+  deleteDialog.set(null);
+  helpDialog.set(false);
 }

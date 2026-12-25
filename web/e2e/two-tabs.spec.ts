@@ -1,5 +1,5 @@
 import { invite, setupAdmin } from './support/api.ts';
-import { expect, PASSWORD, replicaNames, signInThroughTheUi, test } from './support/test.ts';
+import { expect, PASSWORD, replicaNames, signInThroughTheUi, signOutThroughTheUi, test } from './support/test.ts';
 import type { Page } from '@playwright/test';
 
 const FIRST = 'The case for slow software that works offline';
@@ -16,13 +16,6 @@ async function archiveFirst(page: Page) {
   await page.getByRole('listitem').filter({ hasText: FIRST }).getByRole('button', { name: 'Archive' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Archived.' })).toBeVisible();
   await expect(page.getByRole('link', { name: FIRST })).toHaveCount(0);
-}
-
-async function signOutThroughTheUi(page: Page, url: string) {
-  await page.goto(`${url}/#/settings/account`);
-  await page.getByRole('button', { name: 'Sign out' }).click();
-  await page.getByRole('button', { name: /sign out/i }).last().click();
-  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
 }
 
 test('a tab left open for one person sends and stores nothing after another person signs in', async ({ page: a, context, fx }) => {

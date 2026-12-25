@@ -13,9 +13,12 @@ import { sharedFiles, sharedPage } from './app/share.ts';
 
 initPrefs();
 
-const shared = sharedPage(location.search);
+const search = location.search;
+const shared = sharedPage(search);
 if (shared) openShared(shared);
-void sharedFiles(location.search).then((files) => files && openFiles(files, true));
+void sharedFiles(search).then((files) => {
+  if (files && location.search === search) openFiles(files, true);
+});
 startRouter();
 
 mount(App, { target: document.getElementById('app')! });

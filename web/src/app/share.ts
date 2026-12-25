@@ -26,11 +26,20 @@ export function sharedPage(search: string): SharedPage | null {
 /** Where public/share.js, which runs in the service worker, leaves files that were shared. */
 const SHARED = 'doppio-shared';
 
+function sharedCache(search: string): string | null {
+  const id = new URLSearchParams(search).get('files');
+  // A worker installed before shares got their own caches redirects to a bare ?files.
+  if (id === null) return null;
+  return id ? `${SHARED}-${id}` : SHARED;
+}
+
 /** The files that a share left here, or null if this was no share of files. None are left if it did not arrive. */
 export async function sharedFiles(search: string): Promise<File[] | null> {
-  if (!new URLSearchParams(search).has('files')) return null;
+  const name = sharedCache(search);
+  if (!name) return null;
   try {
-    const cache = await caches.open(SHARED);
+    if (!(await caches.has(name))) return [];
+    const cache = await caches.open(name);
     return await Promise.all(
       (await cache.keys()).map(async (key) => {
         const kept = (await cache.match(key))!;
@@ -42,6 +51,15 @@ export async function sharedFiles(search: string): Promise<File[] | null> {
   }
 }
 
-export async function forgetSharedFiles(): Promise<void> {
-  await globalThis.caches?.delete(SHARED).catch(() => false);
+export async function forgetSharedFiles(search: string): Promise<void> {
+  const name = sharedCache(search);
+  if (name) await globalThis.caches?.delete(name).catch(() => false);
+}
+
+/** Signing out also covers shares left behind by tabs that have since closed. */
+export async function forgetAllSharedFiles(): Promise<void> {
+  if (typeof caches === 'undefined') return;
+  const names = await caches.keys().catch(() => []);
+  const shares = names.filter((name) => name === SHARED || name.startsWith(`${SHARED}-`));
+  await Promise.all(shares.map((name) => caches.delete(name).catch(() => false)));
 }

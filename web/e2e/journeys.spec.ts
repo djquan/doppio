@@ -128,3 +128,36 @@ test('the installed app keeps its license and font notices available offline', a
     await expect(page.locator('body')).toContainText(text);
   }
 });
+
+test('reader controls and an unfinished note stay within reach when the window shrinks', async ({ page, doppio }) => {
+  const dan = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, dan);
+  const id = uuidv7();
+  const quote = 'A freight train passed the station just before the first light of the morning.';
+  await api.put(`/documents/${id}`, { url: `${origin.url}/rail`, html: `<article><h1>The train</h1><p>${quote}</p><p>By the time the train left, the station was full of people on their way to work.</p></article>`, at: 1 });
+  await api.put(`/highlights/${uuidv7()}`, { document_id: id, quote, at: 2 });
+  await page.setViewportSize({ width: 1150, height: 780 });
+  await signInThroughTheUi(page, doppio, dan.username);
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await page.goto(`${doppio.url}/#/read/${id}`);
+  await page.getByRole('button', { name: 'Appearance' }).click();
+  const appearance = page.getByRole('dialog', { name: 'Appearance' });
+  await expect(appearance).toBeVisible();
+  await page.setViewportSize({ width: 700, height: 380 });
+  await expect(appearance).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Escape');
+
+  await page.setViewportSize({ width: 1150, height: 780 });
+  await page.locator('.body mark').first().click();
+  const editor = page.getByRole('dialog', { name: 'Edit highlight' });
+  const note = editor.getByRole('textbox', { name: 'Note' });
+  await note.fill('Look up the timetable');
+  for (const size of [{ width: 844, height: 390 }, { width: 360, height: 640 }]) {
+    await page.setViewportSize(size);
+    await expect(editor).toBeInViewport({ ratio: 1 });
+    await expect(editor.getByRole('button', { name: 'Done' })).toBeInViewport({ ratio: 1 });
+    await expect(note).toHaveValue('Look up the timetable');
+  }
+  await editor.getByRole('button', { name: 'Done' }).click();
+  await expect.poll(async () => (await api.get('/highlights')).highlights[0].note).toBe('Look up the timetable');
+});

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import { innerHeight, innerWidth } from 'svelte/reactivity/window';
   import type { Highlight, HighlightColor } from '../api/types.ts';
   import { COLORS } from '../api/types.ts';
   import { draftOf, dropDraft, holdDraft } from '../app/drafts.ts';
@@ -144,13 +145,15 @@
 
   const pos = $derived.by(() => {
     if (layout.nav === 'tabs') return null;
+    const width = innerWidth.current!;
+    const height = innerHeight.current!;
     const w = 340;
-    if (!anchor) return { left: (innerWidth - w) / 2, w, top: '12dvh', bottom: 'auto', max: '80dvh' };
-    const left = Math.min(Math.max(12, anchor.left + anchor.width / 2 - w / 2), innerWidth - w - 12);
+    if (!anchor || anchor.top >= height || anchor.bottom <= 0 || anchor.left >= width || anchor.right <= 0) return { left: (width - w) / 2, w, top: '12dvh', bottom: 'auto', max: '80dvh' };
+    const left = Math.min(Math.max(12, anchor.left + anchor.width / 2 - w / 2), width - w - 12);
     // Next to the words and never on them, unless the window is too low for that.
-    const [above, below] = [anchor.top - 22, innerHeight - anchor.bottom - 22];
+    const [above, below] = [anchor.top - 22, height - anchor.bottom - 22];
     if (below >= 380 || (below >= 300 && below >= above)) return { left, w, top: `${Math.max(12, anchor.bottom + 10)}px`, bottom: 'auto', max: `${below}px` };
-    if (above >= 300) return { left, w, top: 'auto', bottom: `${innerHeight - anchor.top + 10}px`, max: `${above}px` };
+    if (above >= 300) return { left, w, top: 'auto', bottom: `${height - anchor.top + 10}px`, max: `${above}px` };
     return { left, w, top: '12px', bottom: 'auto', max: 'calc(100dvh - 24px)' };
   });
 
@@ -164,21 +167,23 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <dialog bind:this={root} class={['editor', pos ? 'float' : 'sheet']} aria-label="Edit highlight" {onkeydown} {onclose} oncancel={(e) => (e.preventDefault(), close())} {@attach pressOutside(close)} style:left={pos ? `${pos.left}px` : null} style:width={pos ? `${pos.w}px` : null} style:top={pos?.top} style:bottom={pos?.bottom} style:max-height={pos?.max}>
-  {#if highlight.quote}<blockquote>{highlight.quote.length > 160 ? highlight.quote.slice(0, 160) + '…' : highlight.quote}</blockquote>{/if}
-  <div class="inks" role="radiogroup" aria-label="Color">
-    {#each COLORS as c (c)}
-      <input type="radio" name="ink" class="swatch" data-ink={c} aria-label={c} checked={highlight.color === c} onchange={() => paint(c)} />
-    {/each}
-  </div>
-  <label class="field">
-    <span>Note</span>
-    <textarea class="input" bind:this={area} bind:value={note} onblur={saveNote} oninput={() => (failed = '')} placeholder="Why this matters"></textarea>
-  </label>
-  {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
-  {#if keptBoth}<p class="hint" role="status">{KEPT_BOTH}</p>{/if}
-  <div class="field">
-    <span>Tags</span>
-    <TagEditor tags={highlight.tags} {suggestions} label="Highlight tags" onchange={(tags) => change((m) => m.editHighlight(id, { tags }))} />
+  <div class="fields">
+    {#if highlight.quote}<blockquote>{highlight.quote.length > 160 ? highlight.quote.slice(0, 160) + '…' : highlight.quote}</blockquote>{/if}
+    <div class="inks" role="radiogroup" aria-label="Color">
+      {#each COLORS as c (c)}
+        <input type="radio" name="ink" class="swatch" data-ink={c} aria-label={c} checked={highlight.color === c} onchange={() => paint(c)} />
+      {/each}
+    </div>
+    <label class="field">
+      <span>Note</span>
+      <textarea class="input" bind:this={area} bind:value={note} onblur={saveNote} oninput={() => (failed = '')} placeholder="Why this matters"></textarea>
+    </label>
+    {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
+    {#if keptBoth}<p class="hint" role="status">{KEPT_BOTH}</p>{/if}
+    <div class="field">
+      <span>Tags</span>
+      <TagEditor tags={highlight.tags} {suggestions} label="Highlight tags" onchange={(tags) => change((m) => m.editHighlight(id, { tags }))} />
+    </div>
   </div>
   <div class="row">
     <button type="button" class="btn small" onclick={copy}><Icon name="copy" size={18} />{copied ? 'Copied' : 'Copy'}</button>
@@ -188,8 +193,14 @@
 </dialog>
 
 <style>
-  .editor { position: fixed; margin: 0; color: inherit; background: var(--raise); border: 1px solid var(--rule); box-shadow: 0 14px 40px rgb(0 0 0 / 0.22); padding: 0.9rem 1rem 1rem; gap: 0.8rem; max-height: 80dvh; overflow-y: auto; }
-  .editor[open] { display: grid; }
+  .editor { position: fixed; margin: 0; color: inherit; background: var(--raise); border: 1px solid var(--rule); box-shadow: 0 14px 40px rgb(0 0 0 / 0.22); padding: 0.9rem 1rem 1rem; gap: 0.8rem; max-height: 80dvh; overflow: hidden; }
+  .editor[open] { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+  .fields { display: grid; gap: inherit; overflow-y: auto; overscroll-behavior: contain; padding: 0.65rem; margin: -0.65rem; }
+  @media (max-height: 30rem) {
+    .editor { gap: 0.55rem; padding-block: 0.7rem; }
+    .fields { margin-block: -0.4rem; padding-block: 0.4rem; }
+    textarea.input { min-height: 3.75rem; }
+  }
   .editor::backdrop { background: none; }
   .float { border-radius: 0.7rem; }
   .sheet { inset: auto 0 0; width: 100%; max-width: none; border-radius: 1rem 1rem 0 0; padding: 0.9rem calc(1rem + var(--safe-r)) calc(1rem + var(--safe-b)) calc(1rem + var(--safe-l)); animation: up 0.18s ease-out; }

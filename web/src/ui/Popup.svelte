@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, type Snippet } from 'svelte';
+  import { innerHeight, innerWidth } from 'svelte/reactivity/window';
   import { layout } from '../app/layout.svelte.ts';
   import { pressOutside } from './outside.ts';
 
@@ -16,22 +17,25 @@
   let { label, from = null, width = 288, clear = false, onclose, children }: Props = $props();
 
   let root = $state<HTMLDialogElement>();
-  // svelte-ignore state_referenced_locally
-  const at = layout.nav === 'tabs' ? null : (from ?? new DOMRect((innerWidth - width) / 2, innerHeight / 5, width, 0));
-  // svelte-ignore state_referenced_locally
-  const left = at && Math.max(12, Math.min(at.right - width, innerWidth - width - 12));
-  let top = $state(12);
+  let height = $state(0);
+  const pos = $derived.by(() => {
+    if (layout.nav === 'tabs') return null;
+    const w = innerWidth.current!;
+    const h = innerHeight.current!;
+    const at = from ?? new DOMRect((w - width) / 2, h / 5, width, 0);
+    const left = Math.max(12, Math.min(at.right - width, w - width - 12));
+    const last = h - height - 12;
+    const below = at.bottom + 6;
+    const above = at.top - height - 6;
+    const top = below <= last ? below : above >= 12 ? above : last;
+    return { left, top: Math.max(12, Math.min(top, last)) };
+  });
 
   onMount(() => {
     const dialog = root!;
     const opener = document.activeElement;
     dialog.showModal();
-    if (at) {
-      const height = dialog.getBoundingClientRect().height;
-      const below = at.bottom + 6;
-      const above = at.top - height - 6;
-      top = below + height <= innerHeight - 12 ? below : above >= 12 ? above : innerHeight - height - 12;
-    }
+    height = dialog.offsetHeight;
     return () => {
       dialog.close();
       // The browser gives the focus back only when the dialog was still on the page.
@@ -40,7 +44,7 @@
   });
 </script>
 
-<dialog bind:this={root} class={[at ? 'float' : 'sheet', clear && 'clear']} aria-label={label} {onclose} {@attach pressOutside(() => root!.close())} style:left={at ? `${left}px` : null} style:top={at ? `${top}px` : null} style:width={at ? `${width}px` : null}>
+<dialog bind:this={root} bind:offsetHeight={height} class={[pos ? 'float' : 'sheet', clear && 'clear']} aria-label={label} {onclose} {@attach pressOutside(() => root!.close())} style:left={pos ? `${pos.left}px` : null} style:top={pos ? `${pos.top}px` : null} style:width={pos ? `${width}px` : null}>
   {@render children()}
 </dialog>
 

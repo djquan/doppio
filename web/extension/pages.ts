@@ -1,7 +1,7 @@
 import { settle } from '../src/api/client.ts';
 import type { Document, Highlight, HighlightColor } from '../src/api/types.ts';
 import { pageKey } from '../src/lib/page-key.ts';
-import { apiOf, connection, type Connection } from './connection.ts';
+import { apiOf, connection, libraryOf, type Connection } from './connection.ts';
 import type { Answer, Order, PageAnswers, PageHighlight, PageMessage, Refusal } from './messages.ts';
 import { problem, read, save, type Read } from './save.ts';
 
@@ -19,7 +19,6 @@ interface Entry {
 }
 const PREFIX = 'page ';
 const nameOf = (tabId: number, page: string, address: string) => `${PREFIX}${tabId} ${page} ${pageKey(address)}`;
-const libraryOf = ({ server, username }: Connection) => `${username} ${server}`;
 const entries = async () => Object.entries(await chrome.storage.session.get(null)).filter(([name]) => name.startsWith(PREFIX)) as [string, Entry][];
 
 const NO_PAGE: Refusal = { ok: false, why: 'no-page', message: '' };
@@ -58,18 +57,23 @@ export async function stop(document?: string): Promise<void> {
 /** Saves on their way, so that all requests of one page wait for the same one. */
 const saving = new Map<string, Promise<string | Refusal>>();
 
-function saveFor(name: string, tabId: number, reading: Promise<Read>): Promise<string | Refusal> {
+function saveFor(to: Connection, name: string, tabId: number, captured?: Open): Promise<string | Refusal> {
+  const library = libraryOf(to);
+  const key = `${library} ${name}`;
+  const existing = saving.get(key);
+  if (existing) return existing;
+  const reading = captured ? Promise.resolve(captured) : read({ tabId, url: '', title: '' });
   const work = reading
     .then(async (now) => {
       if (!isOpen(now) || nameOf(tabId, now.page, now.url) !== name) return NO_PAGE;
-      const saved = await save(now, { loading: false, replace: false });
+      const saved = await save(to, now, { loading: false, replace: false });
       if (!saved.ok) return saved;
       const entry = (await chrome.storage.session.get(name))[name] as Entry | undefined;
-      if (entry) await chrome.storage.session.set({ [name]: { ...entry, document: saved.document.id } satisfies Entry });
+      if (entry?.library === library) await chrome.storage.session.set({ [name]: { ...entry, document: saved.document.id } satisfies Entry });
       return saved.document.id;
     })
-    .finally(() => saving.delete(name));
-  saving.set(name, work);
+    .finally(() => saving.delete(key));
+  saving.set(key, work);
   return work;
 }
 
@@ -78,15 +82,15 @@ export async function shortcut({ id: tabId, url = '', title = '' }: chrome.tabs.
   if (tabId === undefined) return;
   const press = () => chrome.tabs.sendMessage<boolean>(tabId, 'shortcut' satisfies Order, { frameId: 0 }).catch(() => false);
   if (await press()) return;
-  const now = await read({ tabId, url, title });
   const to = await connection();
+  const now = await read({ tabId, url, title });
   // The popup says why this is not possible, and what to do.
   if (!to || !isOpen(now)) return chrome.action.openPopup().catch(() => chrome.action.setBadgeText({ tabId, text: '!' }));
   const name = nameOf(tabId, now.page, now.url);
   const known = (await chrome.storage.session.get(name))[name] as Entry | undefined;
   if (!known?.document || known.library !== libraryOf(to)) {
     await letIn(to, tabId, now, null);
-    if (!saving.has(name)) void saveFor(name, tabId, Promise.resolve(now));
+    void saveFor(to, name, tabId, now);
   }
   if (await start(tabId, now)) await press();
 }
@@ -99,7 +103,7 @@ async function documentOf(sender: chrome.runtime.Sender, address: string): Promi
   const name = nameOf(tabId, sender.documentId, address);
   const entry = (await chrome.storage.session.get(name))[name] as Entry | undefined;
   if (!entry || entry.library !== libraryOf(to)) return NO_PAGE;
-  const document = entry.document ?? (await (saving.get(name) ?? saveFor(name, tabId, read({ tabId, url: '', title: '' }))));
+  const document = entry.document ?? (await saveFor(to, name, tabId));
   return typeof document === 'string' ? { to, document } : document;
 }
 

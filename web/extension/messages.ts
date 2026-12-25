@@ -14,8 +14,8 @@ export type Answer<T> = ({ ok: true } & T) | Refusal;
 /** The popup and the settings say these. A page may not. */
 export type OwnMessage =
   /** Save what is in this tab. */
-  | ({ kind: 'save' } & SaveRequest)
-  | { kind: 'remove'; document: string }
+  | ({ kind: 'save'; library: string } & SaveRequest)
+  | { kind: 'remove'; library: string; document: string }
   | { kind: 'disconnect' };
 
 export interface SaveRequest {

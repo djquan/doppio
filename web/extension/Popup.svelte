@@ -6,7 +6,7 @@
   import Choices from '../src/ui/Choices.svelte';
   import Icon from '../src/ui/Icon.svelte';
   import TagEditor from '../src/ui/TagEditor.svelte';
-  import { apiOf, connection, hasNewer, type Connection } from './connection.ts';
+  import { apiOf, connection, hasNewer, libraryOf, type Connection } from './connection.ts';
   import { tell, type Answer, type Saved, type SaveRequest } from './messages.ts';
   import KindleNotice from './kindle/KindleNotice.svelte';
 
@@ -23,8 +23,9 @@
   let heading = $state<HTMLElement>();
 
   async function send(replace: boolean): Promise<Saved> {
+    if (!to) return { ok: false, why: 'not-connected', message: '' };
     // Chrome can end the worker that saves, and then the message fails.
-    const answer = await tell<Saved>({ kind: 'save', ...page!, replace }).catch((): Saved => ({ ok: false, why: 'refused', message: 'The browser stopped the save before it was done.' }));
+    const answer = await tell<Saved>({ kind: 'save', library: libraryOf(to), ...page!, replace }).catch((): Saved => ({ ok: false, why: 'refused', message: 'The browser stopped the save before it was done.' }));
     void chrome.action.setBadgeText({ tabId: page!.tabId, text: '' }).catch(() => {});
     return answer;
   }
@@ -81,7 +82,7 @@
   }
   const move = async (location: Location) => void (trouble = await patch({ location }));
   async function remove() {
-    const answer = await tell<Answer<object>>({ kind: 'remove', document: doc!.id });
+    const answer = await tell<Answer<object>>({ kind: 'remove', library: libraryOf(to!), document: doc!.id });
     if (answer.ok) await say(() => (removed = true));
     else trouble = answer.message;
   }

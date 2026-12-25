@@ -242,7 +242,7 @@ Article images load through `/api/v1/images/{signature}/{url}`. The signature is
 - The admin makes single-use invite codes that last seven days.
 - Browsers use an `HttpOnly`, `SameSite=Lax` session cookie. The server adds `Secure` when `X-Forwarded-Proto` is `https`. Sessions last 90 days and renew on use at most once per day. Other clients send `Authorization: Bearer <token>`. The server hashes tokens and session secrets. It uses Argon2id for account passwords.
 - Android saves only the server origin and removes embedded credentials from older saved addresses at startup. It exchanges a temporary session for a revocable device token, ends the session and encrypts the token with a key in the Android Keystore.
-- The extension stores its connection in `chrome.storage.local`. Injected page scripts never receive the token.
+- The extension stores its connection in `chrome.storage.local`. Injected page scripts never receive the token. The toolbar popup and pending page saves stay tied to the server and account that opened them. Switching accounts cannot redirect a save to the next library.
 - Changing an account password ends other sessions and leaves API tokens valid. Revoke tokens separately.
 - A read-only token can read its owner's library. Authenticated REST requests with that token get a 403 unless the method is `GET`, `HEAD`, or `OPTIONS`. MCP separately checks each tool on `POST /mcp`. A token's permissions are fixed at creation.
 - Cookie-authenticated writes require `Sec-Fetch-Site: same-origin`. If that header is absent, the authority in `Origin` must match `X-Forwarded-Host` or, if unset, `Host`. Configure the reverse proxy to overwrite forwarded headers.

@@ -11,6 +11,9 @@ export interface Connection {
 
 const KEY = 'connection';
 
+/** An open page belongs to one library, even when its token is replaced. */
+export const libraryOf = ({ server, username }: Connection) => `${username} ${server}`;
+
 export async function connection(): Promise<Connection | null> {
   return ((await chrome.storage.local.get(KEY))[KEY] as Connection | undefined) ?? null;
 }

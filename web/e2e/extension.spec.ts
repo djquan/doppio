@@ -4,7 +4,7 @@ import { createServer as listen, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { serve } from '../src/testing/http-server.ts';
-import { authed, setupAdmin, type Account } from './support/api.ts';
+import { authed, invite, setupAdmin, type Account } from './support/api.ts';
 import { connect, connected, library, startExtension, type Extension } from './support/extension.ts';
 import { startLine, type Line } from './support/line.ts';
 import { startDoppio } from './support/server.ts';
@@ -308,6 +308,43 @@ test('a page saved before is only replaced when asked, also when its reader is s
   await last.press('Replace copy');
   await expect.poll(last.text).toContain('a highlight is in the text that is saved');
   expect(await text()).toContain('passwords');
+});
+
+test('a popup left open cannot send a private page to a different account', async ({ ext, doppio, site, dan }) => {
+  const eve = await invite(doppio.url, dan, 'eve');
+  await connected(ext, doppio.url, dan);
+  const options = await ext.context.newPage();
+  await options.goto(ext.options);
+  const page = await ext.context.newPage();
+  await page.goto(`${site.url}/sign-in`);
+  const first = await ext.pressOn(page);
+  await expect.poll(first.text).toContain('Saved');
+  await first.close();
+  const popup = await ext.pressOn(page);
+  await expect.poll(popup.text).toContain('Already in Doppio');
+
+  await options.evaluate((connection) => chrome.storage.local.set({ connection }), { server: doppio.url, token: eve.token, username: eve.username });
+  await popup.press('Replace copy');
+  await expect.poll(popup.text).toContain('The connected account changed');
+  expect(await library(doppio.url, eve)).toHaveLength(0);
+  expect(await library(doppio.url, dan)).toHaveLength(1);
+});
+
+test('finishing a save after switching accounts does not enable highlighting for the new account', async ({ ext, doppio, site, line, dan }) => {
+  const eve = await invite(doppio.url, dan, 'eve');
+  await connected(ext, line.url, dan);
+  const options = await ext.context.newPage();
+  await options.goto(ext.options);
+  const page = await ext.context.newPage();
+  await page.goto(`${site.url}/sign-in`);
+
+  line.lag = 1800;
+  const popup = await ext.pressOn(page);
+  await expect.poll(async () => (await library(doppio.url, dan)).length).toBe(1);
+  await options.evaluate((connection) => chrome.storage.local.set({ connection }), { server: line.url, token: eve.token, username: eve.username });
+  await expect.poll(popup.text).toContain('Saved');
+  expect(await popup.text()).not.toContain('Select text on the page to highlight it');
+  expect(await library(doppio.url, eve)).toHaveLength(0);
 });
 
 test('two pages of a site that routes by the fragment are two documents', async ({ ext, doppio, site, dan }) => {

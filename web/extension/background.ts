@@ -1,5 +1,5 @@
 import { settle } from '../src/api/client.ts';
-import { apiOf, connection } from './connection.ts';
+import { apiOf, connection, libraryOf, type Connection } from './connection.ts';
 import { watchKindle } from './kindle/control.ts';
 import { isKindleMessage } from './kindle/messages.ts';
 import type { Answer, OwnMessage, PageMessage, Refusal, Saved, SaveRequest } from './messages.ts';
@@ -9,11 +9,12 @@ import { problem, read, save } from './save.ts';
 // Only the extension's own pages may read the token.
 void chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 
-async function savePage(request: SaveRequest): Promise<Saved> {
+async function savePage(to: Connection, request: SaveRequest): Promise<Saved> {
   const page = await read(request);
-  const saved = await save(page, request);
-  const to = await connection();
-  if (saved.ok && to && isOpen(page)) {
+  const saved = await save(to, page, request);
+  if (saved.ok && isOpen(page)) {
+    const current = await connection();
+    if (!current || libraryOf(current) !== libraryOf(to)) return saved;
     await letIn(to, request.tabId, page, saved.document.id);
     return { ...saved, highlighting: await start(request.tabId, page) };
   }
@@ -23,9 +24,7 @@ async function savePage(request: SaveRequest): Promise<Saved> {
   return saved;
 }
 
-async function remove(document: string): Promise<Answer<object>> {
-  const to = await connection();
-  if (!to) return { ok: false, why: 'not-connected', message: '' };
+async function remove(to: Connection, document: string): Promise<Answer<object>> {
   const res = await settle<undefined>(apiOf(to).DELETE('/api/v1/documents/{id}', { params: { path: { id: document } } }), 'nothing');
   if (!res.ok) return problem(res.failure);
   await stop(document);
@@ -33,15 +32,14 @@ async function remove(document: string): Promise<Answer<object>> {
 }
 
 /** The work is done here and not in the popup, because the popup is gone as soon as it loses focus. */
-function obey(message: OwnMessage): Promise<unknown> {
-  switch (message.kind) {
-    case 'save':
-      return savePage(message);
-    case 'remove':
-      return remove(message.document);
-    case 'disconnect':
-      return stop();
+async function obey(message: OwnMessage): Promise<unknown> {
+  if (message.kind === 'disconnect') return stop();
+  const to = await connection();
+  if (!to || libraryOf(to) !== message.library) {
+    return { ok: false, why: 'refused', message: 'The connected account changed. Close this popup and open it again.' } satisfies Refusal;
   }
+  if (message.kind === 'save') return savePage(to, message);
+  if (message.kind === 'remove') return remove(to, message.document);
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {

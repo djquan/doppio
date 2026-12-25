@@ -2,7 +2,7 @@ import { settle, type ApiFailure } from '../src/api/client.ts';
 import type { Document } from '../src/api/types.ts';
 import { uuidv7 } from '../src/lib/uuid.ts';
 import { capture, type Captured } from './capture.ts';
-import { apiOf, connection } from './connection.ts';
+import { apiOf, type Connection } from './connection.ts';
 import type { Refusal, Saved, SaveRequest } from './messages.ts';
 
 const TITLE_MAX = 500;
@@ -28,9 +28,7 @@ export async function read({ tabId, url, title }: Pick<SaveRequest, 'tabId' | 'u
   return { url, title, html: null };
 }
 
-export async function save({ url, title, html }: Read, { loading, replace }: Pick<SaveRequest, 'loading' | 'replace'>): Promise<Saved> {
-  const to = await connection();
-  if (!to) return { ok: false, why: 'not-connected', message: '' };
+export async function save(to: Connection, { url, title, html }: Read, { loading, replace }: Pick<SaveRequest, 'loading' | 'replace'>): Promise<Saved> {
   // Chrome takes back its permission to read the page if that was given just as the page came in.
   if (!url && loading) return { ok: false, why: 'too-early', message: '' };
   if (!/^https?:/.test(url)) return { ok: false, why: 'not-a-page', message: '' };

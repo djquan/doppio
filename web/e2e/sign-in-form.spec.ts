@@ -1,4 +1,4 @@
-import { expect, PASSWORD, signInThroughTheUi, setupThroughTheUi, test } from './support/test.ts';
+import { expect, PASSWORD, signInThroughTheUi, setupThroughTheUi, submitSignIn, test } from './support/test.ts';
 
 test('the password hint names the length the server asks for', async ({ page, doppio }) => {
   await page.goto(doppio.url);
@@ -19,7 +19,7 @@ test('after too many wrong passwords the wait is given in minutes that are true'
     }
     localStorage.clear();
   });
-  await signInThroughTheUi(page, doppio, 'dan', PASSWORD);
+  await submitSignIn(page, doppio, 'dan', PASSWORD);
   await expect(page.getByRole('alert')).toHaveText('Too many attempts. Wait 15 minutes and try again.');
 });
 

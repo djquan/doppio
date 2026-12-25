@@ -1,5 +1,5 @@
 import { invite, setupAdmin, PASSWORD } from './support/api.ts';
-import { expect, replicaNames, setupThroughTheUi, signInThroughTheUi, test } from './support/test.ts';
+import { expect, replicaNames, setupThroughTheUi, signInThroughTheUi, submitSignIn, test } from './support/test.ts';
 
 test('the first person sets the app up and stays signed in after a reload', async ({ page, doppio }) => {
   await setupThroughTheUi(page, doppio);
@@ -10,7 +10,7 @@ test('the first person sets the app up and stays signed in after a reload', asyn
 
 test('a wrong password says so and the right one gets in', async ({ page, doppio }) => {
   await setupAdmin(doppio.url, doppio.setupToken);
-  await signInThroughTheUi(page, doppio, 'dan', 'not the password');
+  await submitSignIn(page, doppio, 'dan', 'not the password');
   await expect(page.getByRole('alert')).toHaveText('That username and password do not match.');
   await page.getByLabel('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();

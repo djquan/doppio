@@ -35,6 +35,12 @@ export async function setupThroughTheUi(page: Page, server: RunningServer, usern
 }
 
 export async function signInThroughTheUi(page: Page, server: { url: string }, username: string, password = PASSWORD) {
+  await submitSignIn(page, server, username, password);
+  // A test that navigates sooner can lose its destination to the sign-in redirect.
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+}
+
+export async function submitSignIn(page: Page, server: { url: string }, username: string, password: string) {
   await page.goto(server.url);
   await page.getByLabel('Username').fill(username);
   await page.getByLabel('Password').fill(password);

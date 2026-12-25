@@ -93,6 +93,7 @@ it('keeps order and missing positions across replacements and a concurrent delet
   const b = makeDoc();
   await db.put('documents', a);
   await db.put('documents', b);
+  await db.put('documents', makeDoc({ id: 'first', title: 'Superseded copy' }));
   await db.put('meta', a.id, replacedBy('older'));
   await db.put('meta', 'older', replacedBy('first'));
 

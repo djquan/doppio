@@ -15,8 +15,8 @@
   }
   let { row, placements, hidden, el = $bindable(), onrender }: Props = $props();
 
-  let blocks: Element[] = [];
-  let spans: Span[] = [];
+  let blocks: Element[] | undefined;
+  let spans: Span[] | undefined;
   let rendered = $state(0);
   let renderedKey = '';
   $effect(() => {
@@ -31,8 +31,8 @@
         a.rel = 'noopener noreferrer';
       }
     }
-    blocks = blocksOf(el);
-    spans = spansOf(el, blocks);
+    blocks = spans = undefined;
+    picked = null;
     onrender({ text: el.textContent ?? '', headings: headingsOf(el) });
     untrack(() => (rendered += 1));
   });
@@ -44,9 +44,11 @@
     return rangeAt(el!, offset)?.getBoundingClientRect().top ?? null;
   }
   export function offsetAt(y: number): number | null {
+    const blocks = landmarks();
     const i = lastAbove(blocks, y);
     if (i < 0) return null;
     const { top, height } = blocks[i]!.getBoundingClientRect();
+    spans ??= spansOf(el!, blocks);
     const { start, end } = spans[i]!;
     return Math.min(end - 1, Math.round(start + (end - start) * Math.min(1, (y - top) / height)));
   }
@@ -54,7 +56,7 @@
   export const ready = async (): Promise<void> => {};
   export const tops = (): Map<string, number | null> =>
     new Map(Array.from(el!.querySelectorAll<HTMLElement>('mark[data-hid][tabindex="0"]'), (m) => [m.dataset.hid!, m.getBoundingClientRect().top]));
-  export const landmarks = (): Element[] => blocks;
+  export const landmarks = (): Element[] => (blocks ??= blocksOf(el!));
 
   /** The paragraph under the mouse, or the one the arrow keys went to. */
   let picked: Element | null = null;
@@ -73,6 +75,7 @@
     const box = picked?.getBoundingClientRect();
     const page = innerHeight * 0.6;
     if (box && box.height > page && (delta > 0 ? box.bottom > innerHeight : box.top < 0)) return scrollBy(0, delta * page);
+    const blocks = landmarks();
     const next = blocks[picked ? blocks.indexOf(picked) + delta : 0] as HTMLElement | undefined;
     if (!next) return scrollBy(0, delta * page);
     pick(next, 'key');

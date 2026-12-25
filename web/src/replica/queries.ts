@@ -39,8 +39,10 @@ type ArticleRead = ReturnType<typeof readArticles>;
 
 async function articleIn(tx: ArticleRead, id: string): Promise<Document | undefined> {
   const meta = tx.objectStore('meta');
-  const real = await currentId((key) => meta.get(key), id);
-  return tx.objectStore('documents').get(real);
+  const documents = tx.objectStore('documents');
+  // Queue both reads before yielding. Only a replaced id needs another round trip.
+  const [real, doc] = await Promise.all([currentId((key) => meta.get(key), id), documents.get(id)]);
+  return real === id ? doc : documents.get(real);
 }
 
 /** The document with this id, or the one that replaced it when a save found it already there. */

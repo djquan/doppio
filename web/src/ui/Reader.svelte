@@ -200,11 +200,14 @@
     if (!d.seen) void change((m) => m.setSeen([opened], true));
   });
 
-  // The screen before took the focus with it, or the list beside it still has it. Keys that scroll
-  // and screen readers go on from the title.
+  // Focus lays out the article. Let the cached text and its marks settle together first.
   $effect(() => {
-    const active = document.activeElement;
-    if (titleEl && (active === document.body || active?.closest('[data-pane]'))) titleEl.focus({ preventScroll: true });
+    const title = titleEl;
+    if (!title || !content.ready || !hls.ready) return;
+    void tick().then(() => {
+      const active = document.activeElement;
+      if (active === document.body || active?.closest('[data-pane]')) title.focus({ preventScroll: true });
+    });
   });
 
   let rendered = $state.raw<{ text: string; headings: Heading[] } | null>(null);

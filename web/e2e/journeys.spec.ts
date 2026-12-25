@@ -35,6 +35,34 @@ test('save a page, read it offline, highlight it, and the highlight survives a r
   await expect(page.locator('mark[data-hid]')).toHaveText('quick brown fox');
 });
 
+test('a saved article has its highlights in place when focus moves to the title', async ({ page, doppio, context }) => {
+  const dan = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, dan);
+  const id = uuidv7();
+  const quotes = ['The first station', 'The last station'];
+  const html = `<article><h1>The journey</h1><p>${quotes[0]}</p>${'<p>The train rolls on.</p>'.repeat(220)}<p>${quotes[1]}</p></article>`;
+  await api.put(`/documents/${id}`, { url: `${origin.url}/journey`, html, at: 1 });
+  for (const quote of quotes) await api.put(`/highlights/${uuidv7()}`, { document_id: id, quote, at: 2 });
+  await signInThroughTheUi(page, doppio, dan.username);
+  await expect(page.locator('.row a.open')).toBeVisible();
+  await installApp(page);
+  await expect.poll(() => bodiesStored(page)).toBe(1);
+  await context.setOffline(true);
+  const atFocus = await page.locator('.row a.open').evaluate(
+    (link: HTMLAnchorElement) => new Promise<string[]>((resolve) => {
+      document.addEventListener('focusin', (event) => {
+        if (event.target instanceof HTMLHeadingElement) {
+          resolve(Array.from(document.querySelectorAll('.body mark[data-hid]'), (mark) => mark.textContent));
+        }
+      });
+      link.click();
+    }),
+  );
+  expect(atFocus).toEqual(quotes);
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.body [data-focused-block]')).toBeFocused();
+});
+
 test('an emoji at either edge of the surrounding text cannot stop a highlight from syncing', async ({ page, doppio }) => {
   const dan = await setupAdmin(doppio.url, doppio.setupToken);
   const api = authed(doppio.url, dan);

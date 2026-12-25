@@ -12,6 +12,7 @@ const HEADINGS = 'h1, h2, h3, h4';
 
 /** The headings of a body, for a list of contents. None when there are too few to choose from. */
 export function headingsOf(container: Element): Heading[] {
+  if (container.querySelectorAll(HEADINGS).length < 3) return [];
   const found: { el: Element; text: string; start: number }[] = [];
   let at = 0;
   for (const node of textNodesOf(container)) {

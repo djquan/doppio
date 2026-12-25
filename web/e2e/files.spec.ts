@@ -244,14 +244,30 @@ test('a device that only lay there does not undo the reading on another', async 
   await setupThroughTheUi(page, doppio);
   await saveFiles(page, book());
   await open(page, BOOK);
-  await readTo(page, doppio, BOOK, 0.2);
+  const initial = await readTo(page, doppio, BOOK, 0.2);
   await page.goto(`${doppio.url}/#/inbox`);
   await open(page, BOOK);
 
   const other = await (await browser.newContext()).newPage();
-  await signInThroughTheUi(other, doppio, 'dan');
-  await open(other, BOOK);
+  let release!: () => void;
+  const wait = new Promise<void>((done) => (release = done));
+  await other.route('**/api/v1/documents/*/content', async (route) => {
+    await wait;
+    await route.continue();
+  });
+  try {
+    await signInThroughTheUi(other, doppio, 'dan');
+    await open(other, BOOK);
+    await expect(other.getByTestId('body-notice')).toHaveText('Loading the article.');
+    await other.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  } finally {
+    release();
+  }
+  await expect.poll(() => scrolled(other)).toBeGreaterThan(0);
+  await glance(other);
+  expect(await progressHere(other, BOOK)).toBe(initial);
   const further = await readTo(other, doppio, BOOK, 0.6);
+  expect(further).toBeGreaterThan(0.5);
   await other.context().close();
 
   const synced = page.waitForResponse((r) => r.url().includes('/api/v1/sync'));

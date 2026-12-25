@@ -146,6 +146,8 @@ export function keepPlace(on: Reading) {
       else if (!byText() && doc.progress < 0.97) scrollTo(0, doc.progress * lowest());
     }
     if (!byText()) return;
+    // The first resize may have measured the loading notice. Record the restored line in the book itself.
+    laidOut = on.layout();
     note();
     saved = now();
   }

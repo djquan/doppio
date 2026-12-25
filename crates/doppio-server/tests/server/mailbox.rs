@@ -9,6 +9,7 @@ use doppio_server::app::Server;
 use doppio_server::clock::Clock;
 use doppio_server::config::Config;
 use doppio_server::fetch::AddressPolicy;
+use doppio_server::mail::{Password, Passwords};
 use doppio_server::parser::Parser;
 use doppio_server::test_support::imap::{self, Faults, ImapServer, MailFolder};
 use doppio_server::test_support::{Account, Reply, TestServer, built_binary, with_query};
@@ -939,6 +940,44 @@ async fn the_password_is_one_private_file_and_nowhere_else() {
             .any(|part| part == secret.as_bytes());
         assert!(!found, "{}", path.display());
     }
+}
+
+#[tokio::test]
+async fn mailbox_cleanup_only_removes_obsolete_password_files() {
+    let room = Mailroom::connected().await;
+    let dir = room.server.dir.join("mailboxes");
+    let active = room.password_files().pop().unwrap();
+    let old = dir.join(Uuid::now_v7().to_string());
+    let interrupted = dir.join(format!("{}.part", Uuid::now_v7()));
+    let unrelated = dir.join("notes.part");
+    for path in [&old, &interrupted, &unrelated] {
+        std::fs::write(path, "data").unwrap();
+    }
+    let folder = dir.join("other");
+    std::fs::create_dir(&folder).unwrap();
+
+    let gone = room.alice.delete("/mailbox").await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
+    assert!(!active.exists());
+    assert!(!old.exists());
+    assert!(!interrupted.exists());
+    assert_eq!(std::fs::read_to_string(unrelated).unwrap(), "data");
+    assert!(folder.is_dir());
+}
+
+#[tokio::test]
+async fn a_failed_mailbox_password_write_leaves_no_partial_secret() {
+    let room = Mailroom::new().await;
+    let dir = room.server.dir.join("mailboxes");
+    let id = Uuid::now_v7();
+    // Let the write succeed and the final rename fail.
+    let destination = dir.join(id.to_string());
+    std::fs::create_dir_all(&destination).unwrap();
+    let passwords = Passwords::new(dir.clone());
+    let password = Password::new(APP_PASSWORD.to_owned());
+    assert!(passwords.put(id, password).await.is_err());
+    assert!(destination.is_dir());
+    assert!(!dir.join(format!("{id}.part")).exists());
 }
 
 #[tokio::test]

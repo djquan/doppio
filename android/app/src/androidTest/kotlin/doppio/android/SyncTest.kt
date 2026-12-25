@@ -481,9 +481,14 @@ class SyncTest {
         val here = highlightHere(mark)!!
         assertTrue("it shows at once", here.reviewedAt!! >= at)
         assertEquals(before, here.copy(reviewedAt = null))
-        elsewhere(Op.PatchMark(mark, PatchHighlight(at - 5_000, reviewedAt = at - 5_000)))
+        val earlier = minOf(at, before.highlightedAt) - 5_000
+        elsewhere(Op.PatchMark(mark, PatchHighlight(earlier, reviewedAt = earlier)))
         app.sync()
-        assertEquals(here, me.library().second[mark])
+        // The server caps a review at its own time when the device clock runs ahead.
+        val synced = me.library().second.getValue(mark)
+        assertTrue(synced.reviewedAt!! in (earlier + 1)..here.reviewedAt)
+        assertEquals(before, synced.copy(reviewedAt = null))
+        assertEquals(synced, highlightHere(mark))
         assertSynced()
     }
 
@@ -504,7 +509,7 @@ class SyncTest {
     @Test fun anUpdateFromTheFirstVersionKeepsWhatWaitsAndReadsTheRestAgain() = test {
         val id = me.save("/long").id
         val (seen, noted) = List(2) { uuidv7() }
-        val at = System.currentTimeMillis()
+        val at = 1_700_000_000_000L
         for (mark in listOf(seen, noted)) elsewhere(Op.PutMark(mark, CreateHighlight(id, "q", at)))
         elsewhere(Op.PatchMark(seen, PatchHighlight(at, reviewedAt = at)))
         app.sync()

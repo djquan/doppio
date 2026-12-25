@@ -300,13 +300,17 @@ impl Shelf {
     /// Since when nobody needs this file, which is `now` if it was not noted before.
     fn idle_since(&self, sha256: &str, now: Millis) -> io::Result<Millis> {
         let note = self.note(sha256);
-        if let Some(since) = fs::read_to_string(&note)
-            .ok()
-            .and_then(|text| text.parse().ok())
+        let timestamp = now.to_string();
+        // An interrupted write can leave a shorter number that looks decades old.
+        if let Ok(text) = fs::read_to_string(&note)
+            && text.len() == timestamp.len()
+            && let Ok(since) = text.parse::<Millis>()
+            && (0..=now).contains(&since)
+            && text == since.to_string()
         {
             return Ok(since);
         }
-        fs::write(note, now.to_string())?;
+        fs::write(note, timestamp)?;
         Ok(now)
     }
 }

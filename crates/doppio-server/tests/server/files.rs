@@ -698,6 +698,35 @@ async fn files_are_copied_to_the_backups_and_go_two_weeks_after_the_last_documen
 }
 
 #[tokio::test]
+async fn a_torn_idle_timestamp_cannot_expire_a_file_and_its_backup_early() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let paper = pdf("Still needed by yesterday's copy.", "");
+    let id = id_of(&send(&alice, "a.pdf", &paper).await.json);
+    server.advance(DAY);
+    server.settle().await;
+    alice.delete(&format!("/documents/{id}")).await;
+    server.advance(DAY);
+    server.settle().await;
+    let note = &stored(&server.dir.join("files/idle"))[0];
+    let time = std::fs::read(note).unwrap();
+    std::fs::write(note, &time[..time.len() - 1]).unwrap();
+
+    for days in [1, 14] {
+        server.advance(days * DAY);
+        server.settle().await;
+        assert_eq!(on_disk(&server), (1, 1));
+        assert_eq!(
+            std::fs::read(&stored(&server.dir.join("backups/files"))[0]).unwrap(),
+            paper
+        );
+    }
+    server.advance(DAY);
+    server.settle().await;
+    assert_eq!(on_disk(&server), (0, 0));
+}
+
+#[tokio::test]
 async fn an_incomplete_file_backup_is_replaced_only_with_a_complete_original() {
     let mut server = TestServer::start().await;
     let alice = server.admin("alice").await;

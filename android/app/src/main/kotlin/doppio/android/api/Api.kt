@@ -1,5 +1,6 @@
 package doppio.android.api
 
+import doppio.android.text.isUuid
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -162,7 +163,8 @@ class Api(
         val secret = headers.values("set-cookie").firstNotNullOfOrNull {
             it.substringBefore(';').split('=', limit = 2).takeIf { (name) -> name.trim() == SESSION_COOKIE }?.getOrNull(1)
         }
-        secret?.let { StartedSession(WireJson.decodeFromString(User.serializer(), text), it) }
+        val user = WireJson.decodeFromString(User.serializer(), text)
+        if (secret.isNullOrBlank() || !user.id.isUuid()) null else StartedSession(user, secret)
     }
 
     /** The bytes of an image, or why there are none. */
@@ -181,7 +183,12 @@ class Api(
     }
 
     suspend fun document(id: String) = get("/documents/$id", Document.serializer())
-    suspend fun content(id: String) = get("/documents/$id/content", DocumentContent.serializer())
+    suspend fun content(id: String): Reply<DocumentContent> {
+        if (!id.isUuid()) return Reply.Failed(Failure.Unreachable())
+        return run(Req("GET", "/documents/$id/content")) { _, _, text ->
+            WireJson.decodeFromString(DocumentContent.serializer(), text).takeIf { it.documentId == id }
+        }
+    }
     suspend fun refetch(id: String) = call(Req("POST", "/documents/$id/refetch"), Document.serializer())
     suspend fun subscriptions() = get("/subscriptions", ListSerializer(Subscription.serializer()))
     suspend fun sync(cursor: Long, limit: Int) = get("/sync?cursor=$cursor&limit=$limit", SyncPage.serializer())

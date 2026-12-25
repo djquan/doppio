@@ -11,3 +11,10 @@ fun uuidv7(now: Long = System.currentTimeMillis()): String {
     val low = (random.nextLong() and 0x3fffffffffffffffL) or Long.MIN_VALUE
     return UUID(high, low).toString()
 }
+
+/** Server IDs become local file and directory names. Accept only the usual dashed form. */
+fun String.isUuid(): Boolean = try {
+    length == 36 && UUID.fromString(this).toString().equals(this, ignoreCase = true)
+} catch (_: IllegalArgumentException) {
+    false
+}

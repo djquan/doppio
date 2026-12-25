@@ -14,6 +14,7 @@ import doppio.android.api.Status
 import doppio.android.api.WireJson
 import doppio.android.api.serverRoot
 import doppio.android.api.status
+import doppio.android.text.isUuid
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -56,7 +57,10 @@ class Accounts(private val context: Context, private val prefs: Prefs) {
     val server: String? get() = stored.getString(SERVER, null)
 
     /** Without its token a library still opens, and the first request asks for a new sign in. */
-    private fun open(account: Account?): Session? = account?.let { Session(context, it, vault.get(it.tokenId).orEmpty(), prefs) }
+    private fun open(account: Account?): Session? {
+        if (account == null || !account.user.id.isUuid()) return null
+        return Session(context, account, vault.get(account.tokenId).orEmpty(), prefs)
+    }
 
     /**
      * Start a session with this request and trade it for a token of this device, which does not run
@@ -132,7 +136,7 @@ class Accounts(private val context: Context, private val prefs: Prefs) {
     /** Also at the next start, if the app was ended in the middle of signing out. */
     private fun finishDeleting() {
         val user = stored.getString(DELETING, null) ?: return
-        Session.delete(context, user)
+        if (user.isUuid()) Session.delete(context, user)
         stored.edit(commit = true) { remove(DELETING) }
     }
 

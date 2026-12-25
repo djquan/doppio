@@ -35,7 +35,7 @@ fun wantedOffline(documents: List<Document>): List<Document> {
 data class ContentPlan(val fetch: List<String>, val evict: List<String>)
 
 /** Decide what to download and what to drop to stay within `budget` documents. */
-fun planContent(wanted: List<Document>, cached: Map<String, Long>, protected: Set<String>, budget: Int): ContentPlan {
+fun planContent(wanted: List<Document>, cached: Map<String, Long?>, protected: Set<String>, budget: Int): ContentPlan {
     val keep = wanted.take(budget)
     val ids = keep.map { it.id }.toSet()
     return ContentPlan(
@@ -109,7 +109,7 @@ class Offline(
         val recent = System.currentTimeMillis() - RECENTLY_OPENED_MS
         val plan = planContent(
             wanted = wantedOffline(db.documents().all()),
-            cached = cached.associate { it.documentId to it.contentId },
+            cached = texts.available(cached),
             protected = cached.filter { it.openedAt > recent }.map { it.documentId }.toSet(),
             budget = budget(),
         )

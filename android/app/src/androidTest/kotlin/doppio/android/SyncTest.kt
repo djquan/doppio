@@ -636,6 +636,30 @@ class SyncTest {
         assertTrue(body.html, body.html.contains("The wait is a choice"))
     }
 
+    @Test fun syncRestoresAMissingOfflineArticleWithoutDownloadingItsNeighbors() = test {
+        val ids = (1..2).map { me.save("/long/$it").id }
+        eventually("both articles ready") { me.library().first.values.all { it.contentState == ContentState.READY } }
+        app.engine.cycleFully()
+        val first = app.db.contents().get(ids.first())!!
+        val texts = File(server.context.filesDir, "${me.user.id}/texts")
+        val file = File(texts, "${first.documentId}-${first.contentId}")
+        val before = file.readText()
+        assertTrue(file.delete())
+        val requests = server.requests().size
+
+        app.engine.cycleFully()
+        server.way(Way.REFUSE)
+        val restored = app.offline.open(documentHere(first.documentId)!!)
+        assertTrue(restored is Body.Ready)
+        assertEquals(before, (restored as Body.Ready).html)
+        assertEquals(first.contentId, restored.contentId)
+        assertTrue(app.offline.open(documentHere(ids.last())!!) is Body.Ready)
+        assertEquals(
+            listOf("GET /api/v1/documents/${first.documentId}/content"),
+            server.requests().drop(requests).filter { it.endsWith("/content") },
+        )
+    }
+
     @Test fun keepsArticlesOpenedOrHighlightedWhileAnotherDownloadIsInFlight() = test {
         val old = (1..3).map { me.save("/long/$it").id }
         eventually("original articles ready") { me.library().first.values.all { it.contentState == ContentState.READY } }

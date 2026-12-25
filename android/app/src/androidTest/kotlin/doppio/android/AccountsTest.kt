@@ -1,5 +1,6 @@
 package doppio.android
 
+import android.content.Context
 import doppio.android.api.ApiToken
 import doppio.android.api.Login
 import doppio.android.api.Reply
@@ -148,6 +149,28 @@ class AccountsTest {
         assertEquals(Phase.IDLE, session.engine.phase)
         assertEquals(session.token, Accounts(app, Prefs(app)).session.value!!.also { it.close() }.token)
         assertTrue(tokens(me).any { it.id == session.account.tokenId })
+    }
+
+    @Test fun unreadableTokenStorageStillOpensTheLibraryAndAllowsSignIn() = runBlocking {
+        val article = server.admin().save("/long")
+        signIn().data
+        val session = accounts.session.value!!
+        session.engine.cycleFully()
+        val vault = app.getSharedPreferences("vault", Context.MODE_PRIVATE)
+        for (damaged in listOf("not valid base64!", "AQI=")) {
+            assertTrue(vault.edit().putString(session.account.tokenId, damaged).commit())
+            val reopened = Accounts(app, Prefs(app)).session.value!!
+            try {
+                assertEquals("", reopened.token)
+                assertFalse(vault.contains(session.account.tokenId))
+                assertEquals(article.id, reopened.db.documents().get(article.id)?.id)
+            } finally {
+                reopened.close()
+            }
+        }
+        signIn().data
+        accounts.session.value!!.sync()
+        assertEquals(Phase.IDLE, accounts.session.value!!.engine.phase)
     }
 
     @Test fun aSecondSignInReplacesTheTokenOfTheFirst() = runBlocking {

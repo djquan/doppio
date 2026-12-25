@@ -90,7 +90,7 @@ To explore the debug app manually, run `node testserver/main.ts` from `android/`
 ## Storage and credentials
 
 - The app remembers the server's scheme, host and port. It discards any username or password pasted into the address and removes those details from older saved addresses at startup.
-- [Accounts.kt](app/src/main/kotlin/doppio/android/session/Accounts.kt) creates a device token and closes the temporary sign-in session. [Vault.kt](app/src/main/kotlin/doppio/android/session/Vault.kt) encrypts that token with a key in the Android Keystore. You can revoke the token under **Settings > Account** on the web.
+- [Accounts.kt](app/src/main/kotlin/doppio/android/session/Accounts.kt) creates a device token and closes the temporary sign-in session. [Vault.kt](app/src/main/kotlin/doppio/android/session/Vault.kt) encrypts that token with a key in the Android Keystore. If the saved token becomes unreadable, the app keeps the library and queued edits so you can sign in again. You can revoke the old token under **Settings > Account** on the web.
 - Android backups exclude app data. Sync before clearing storage, switching signing keys, or uninstalling. The server cannot recover changes it never received.
-- [Texts.kt](app/src/main/kotlin/doppio/android/store/Texts.kt) stores article bodies in files to avoid Android's SQLite row size limit. Room tracks their document and content IDs.
+- [Texts.kt](app/src/main/kotlin/doppio/android/store/Texts.kt) stores article bodies in files to avoid Android's SQLite row size limit. Room tracks their document and content IDs. Sync downloads a missing file again if the article is still in the offline set.
 - Follow the [migration rules](../AGENTS.md#compatibility) when changing the local schema or consuming new sync fields. Keep the outbox and commit the exported Room schema.

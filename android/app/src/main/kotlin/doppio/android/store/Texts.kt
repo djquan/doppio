@@ -14,6 +14,14 @@ class Texts(private val folder: File) {
 
     private fun nameFor(documentId: String, contentId: Long) = "$documentId-$contentId"
 
+    /** A row can survive an interrupted file restore. Keep its age for eviction, but fetch the text again. */
+    fun available(rows: List<Content>): Map<String, Long?> {
+        val names = folder.list()?.toHashSet().orEmpty()
+        return rows.associate { row ->
+            row.documentId to row.contentId.takeIf { nameFor(row.documentId, it) in names }
+        }
+    }
+
     fun read(documentId: String, contentId: Long): String? = try {
         File(folder, nameFor(documentId, contentId)).readText()
     } catch (_: IOException) {

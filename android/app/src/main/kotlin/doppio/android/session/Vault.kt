@@ -54,7 +54,16 @@ class Vault(context: Context) {
      * with a lost key is deleted. It stays if Android only failed to answer.
      */
     fun get(name: String): String? {
-        val sealed = Base64.decode(prefs.getString(name, null) ?: return null, Base64.NO_WRAP)
+        val encoded = prefs.getString(name, null) ?: return null
+        val sealed = try {
+            Base64.decode(encoded, Base64.NO_WRAP)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+        if (sealed == null || sealed.size < IV_BYTES + TAG_BITS / Byte.SIZE_BITS) {
+            remove(name)
+            return null
+        }
         return try {
             val cipher = Cipher.getInstance(CIPHER)
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, sealed, 0, IV_BYTES))

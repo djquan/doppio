@@ -1,5 +1,6 @@
 package doppio.android
 
+import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import doppio.android.api.AcceptInvite
 import doppio.android.api.Api
@@ -16,6 +17,7 @@ import doppio.android.api.StartedSession
 import doppio.android.api.User
 import doppio.android.api.origin
 import doppio.android.text.serverAddress
+import doppio.android.text.uuidv7
 import java.net.InetSocketAddress
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -52,19 +54,40 @@ class ApiTest {
         for (value in values) assertFalse(value.javaClass.name, value.toString().contains(secret))
     }
 
-    @Test fun anUnexpectedErrorMessageKeepsTheStatusAndRetryDelay() = runBlocking {
+    @Test fun anUnexpectedErrorMessageKeepsTheStatusAndRetryDelay() = against({
+        it.responseHeaders.add("Retry-After", "30")
+        it.answer(503, """{"error":{"code":"internal","message":{}}}""")
+    }) { api ->
+        val reply = api.tell(Req("DELETE", "/session"))
+        assertEquals(Reply.Failed(Failure.Refused(503, "internal", "The server answered 503.", 30_000)), reply)
+    }
+
+    @Test fun aSignInWithAnInvalidLibraryIdCannotOpenLocalStorage() = against({
+        it.responseHeaders.add("Set-Cookie", "doppio_session=test-only")
+        it.answer(200, """{"id":"","username":"reader","is_admin":false}""")
+    }) { api ->
+        val reply = api.startSession(Req("POST", "/session"))
+        assertEquals(Reply.Failed(Failure.Unreachable()), reply)
+    }
+
+    @Test fun anArticleReturnedForAnotherDocumentDoesNotBecomeTheOfflineCopy() = against({
+        it.answer(200, """{"document_id":"${uuidv7()}","content_id":2,"html":"<p>Another article</p>"}""")
+    }) { api ->
+        assertEquals(Reply.Failed(Failure.Unreachable()), api.content(uuidv7()))
+    }
+
+    private fun HttpExchange.answer(status: Int, text: String) {
+        val body = text.toByteArray()
+        sendResponseHeaders(status, body.size.toLong())
+        responseBody.use { it.write(body) }
+    }
+
+    private fun against(answer: (HttpExchange) -> Unit, test: suspend (Api) -> Unit) = runBlocking {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/api/v1/session") { exchange ->
-            val body = """{"error":{"code":"internal","message":{}}}""".toByteArray()
-            exchange.responseHeaders.add("Retry-After", "30")
-            exchange.sendResponseHeaders(503, body.size.toLong())
-            exchange.responseBody.use { it.write(body) }
-        }
+        server.createContext("/api/v1/", answer)
         server.start()
         try {
-            val api = Api("http://127.0.0.1:${server.address.port}/".toHttpUrl(), { Credentials.None })
-            val reply = api.tell(Req("DELETE", "/session"))
-            assertEquals(Reply.Failed(Failure.Refused(503, "internal", "The server answered 503.", 30_000)), reply)
+            test(Api("http://127.0.0.1:${server.address.port}/".toHttpUrl(), { Credentials.None }))
         } finally {
             server.stop(0)
         }

@@ -13,7 +13,7 @@ if [ -n "$(git status --porcelain)" ]; then
   exit 1
 fi
 # These compare with the last release, so they come before a new one takes its place.
-cargo test -q --workspace
+cargo test -q --workspace --locked
 if ! cmp -s openapi.json crates/doppio-server/tests/server/released-openapi.json; then
   cat >&2 <<'EOT'
 The API grew since the last release. From this release on clients rely on it, so run

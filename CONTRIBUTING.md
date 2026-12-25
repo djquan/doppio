@@ -43,7 +43,7 @@ For the shorter CI browser run, use `npm --prefix web run e2e -- journeys.spec.t
 - Follow [Android testing](android/README.md#test) for JVM and device tests. CI runs the unit tests and builds an unsigned release APK.
 - Run `scripts/bench.sh` to check the [server performance budgets](docs/architecture.md#budgets) against 50,000 documents and 20,000 highlights. A slow group of search queries fails the run.
 - After `cargo build --locked --bins` and `npm --prefix web run build`, run `npm --prefix web run bench:reader` to time 320 offline opens in Chrome. Set `CHROME` to the executable if needed. Run each benchmark separately on an idle machine. Compare several runs on the same hardware and browser version.
-- Run `scripts/test-image.sh` to build and exercise the container, including backup and restore. It requires Docker, Bash, `curl`, `jq`, and internet access for a live page fetch.
+- The [image rehearsal](#rehearse-a-release) requires Docker, Bash, `curl`, `jq`, and internet access for a live page fetch.
 
 ## Change the API
 
@@ -58,6 +58,19 @@ cargo test --workspace --locked
 ```
 
 Keep [the last release's schema](crates/doppio-server/tests/server/released-openapi.json) unchanged during development. At release time, run compatibility tests against the old baseline before updating it. [The release script](scripts/release.sh) requires the new baseline and generated types to be committed.
+
+## Rehearse a release
+
+Start from a clean checkout. Run the Rust, web and browser checks above. Build a local image tagged with the commit you tested.
+
+```sh
+revision=$(git rev-parse --short=12 HEAD)
+IMAGE=doppio-rehearsal:$revision DOPPIO_REVISION=$revision scripts/test-image.sh
+```
+
+The script starts a container on a loopback port with separate temporary data and backup directories. It saves a page, a highlight, a note and a PDF, then checks them after a restart and a [restore](README.md#restore-a-snapshot) into an empty directory. It removes the container and test data on exit. The image stays local.
+
+For an actual release, run `scripts/release.sh`. If it stops because the API grew, review the changes and follow the [API release steps](#change-the-api) before running it again.
 
 ## Refresh README screenshots
 

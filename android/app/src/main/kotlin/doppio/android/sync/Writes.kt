@@ -81,42 +81,39 @@ class Writes(private val db: Library) {
         db.highlights().put(listOf(row.copy(id = id)))
     }
 
-    /** Take the server's rows. The cursor, if there is one, is stored along with the rows it stands for. */
-    suspend fun applyServer(changes: List<Change>, cursor: Long? = null) = db.withWriteTransaction {
-        takeRows(changes)
+    enum class Recovery { REVIEWS, RESTORED }
+
+    /** Store the cursor with its rows. Return whether there is anything to send back. */
+    suspend fun applyServer(changes: List<Change>, cursor: Long? = null, recovery: Recovery? = null): Boolean = db.withWriteTransaction {
+        val offered = takeRows(changes, recovery)
         if (cursor != null) db.meta().put(Meta(Library.CURSOR, cursor.toString()))
+        offered
     }
 
-    /**
-     * Give a restored server any later reviews. If Kindle was read again before this device was heard,
-     * also offer our edits. The server takes only what nobody touched there.
-     */
-    suspend fun keepOwn(changes: List<Change>, now: Long): Boolean = db.withWriteTransaction {
-        val waiting = db.outbox().all()
-        val created = createdBy(waiting)
-        val reviewing = waiting.mapNotNull { (it.op as? Op.PatchMark)?.takeIf { op -> op.body.reviewedAt != null }?.id }.toSet()
+    /** A newer review always counts. Only a confirmed restore warrants offering old Kindle edits. */
+    private fun recover(changes: List<Change>, before: Rows, pending: List<Op>, mode: Recovery): List<OutboxEntry> {
+        val reviewing = pending.filterIsInstance<Op.PatchMark>().filter { it.body.reviewedAt != null }.map { it.id }.toSet()
+        val creating = pending.filterIsInstance<Op.PutMark>().map { it.id }.toSet()
+        val books = pending.filterIsInstance<Op.PutBook>().map { it.id }.toSet()
+        val now = System.currentTimeMillis()
         val offers = mutableListOf<OutboxEntry>()
-        for ((book) in changes.filterIsInstance<Change.Doc>()) {
-            if (!book.fromKindle || book.tags.isNotEmpty()) continue
-            val ours = db.documents().get(book.id) ?: continue
+        if (mode == Recovery.RESTORED) for ((book) in changes.filterIsInstance<Change.Doc>()) {
+            if (!book.fromKindle || book.tags.isNotEmpty() || book.id in books) continue
+            val ours = before.documents[book.id] ?: continue
             if (ours.tags.isNotEmpty()) offers += OutboxEntry(op = returnOf(ours), queuedAt = now)
         }
-        val marks = changes.filterIsInstance<Change.Mark>().associate { it.highlight.id to it.highlight }
-        for (ids in marks.keys.chunked(CHUNK)) {
-            for (ours in db.highlights().get(ids)) {
-                val theirs = marks.getValue(ours.id)
-                if (theirs.source == "kindle" && ours.id !in created &&
-                    (ours.note != theirs.note || ours.color != theirs.color || ours.tags != theirs.tags)
-                ) {
-                    offers += OutboxEntry(op = createOf(ours), queuedAt = now, ifDeleted = IfDeleted.STAYS)
-                }
-                if (ours.reviewedAt != null && ours.reviewedAt > (theirs.reviewedAt ?: -1) && ours.id !in reviewing) {
-                    offers += OutboxEntry(op = reviewPatch(ours.id, ours.reviewedAt), queuedAt = now)
-                }
+        for ((theirs) in changes.filterIsInstance<Change.Mark>()) {
+            val ours = before.highlights[theirs.id] ?: continue
+            if (mode == Recovery.RESTORED && theirs.source == "kindle" && ours.id !in creating &&
+                (ours.note != theirs.note || ours.color != theirs.color || ours.tags != theirs.tags)
+            ) {
+                offers += OutboxEntry(op = createOf(ours), queuedAt = now, ifDeleted = IfDeleted.STAYS)
+            }
+            if (ours.reviewedAt != null && ours.reviewedAt > (theirs.reviewedAt ?: -1) && ours.id !in reviewing) {
+                offers += OutboxEntry(op = reviewPatch(ours.id, ours.reviewedAt), queuedAt = now)
             }
         }
-        for (offer in offers) db.outbox().put(offer)
-        offers.isNotEmpty()
+        return offers
     }
 
     /**
@@ -132,7 +129,10 @@ class Writes(private val db: Library) {
                 if (notice != null) db.meta().put(Meta(Library.NOTICE + uuidv7(System.currentTimeMillis()), WireJson.encodeToString(notice)))
                 if (refetch.isNotEmpty()) askAgainFor(refetch)
             }
-            if (row != null) takeRows(listOf(row))
+            // A queued edit can precede the first pull after a restore. A review's own reply
+            // may correct a fast clock, so accept the server time in that case.
+            val edit = sent.op is Op.PatchMark && sent.op.body.reviewedAt == null
+            if (row != null) takeRows(listOf(row), if (edit) Recovery.REVIEWS else null)
             unedited
         }
 
@@ -223,14 +223,17 @@ class Writes(private val db: Library) {
     }
 
     /** Replace rows by the server's, then put every pending request back on top of them. */
-    private suspend fun takeRows(changes: List<Change>) {
+    private suspend fun takeRows(changes: List<Change>, recovery: Recovery?): Boolean {
         keepTyped(changes)
         val pending = db.outbox().all().map { it.op }
         val before = load(changes.map { it.key } + pending.flatMap { it.touches })
+        val offers = recovery?.let { recover(changes, before, pending, it) }.orEmpty()
+        for (offer in offers) db.outbox().put(offer)
         val after = before.copy()
         for (change in changes) after.apply(change)
-        reapply(after, pending, changes.filterIsInstance<Change.Mark>().map { it.highlight.id })
+        reapply(after, pending + offers.map { it.op }, changes.filterIsInstance<Change.Mark>().map { it.highlight.id })
         persist(before, after)
+        return offers.isNotEmpty()
     }
 
     /**

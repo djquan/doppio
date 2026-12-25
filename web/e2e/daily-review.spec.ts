@@ -1,8 +1,11 @@
+import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { uuidv7 } from '../src/lib/uuid.ts';
 import { authed, invite, setupAdmin } from './support/api.ts';
 import type { Fixture } from './support/fixture.ts';
-import { expect, installApp, signInThroughTheUi, test } from './support/test.ts';
+import { Doppio } from './support/restartable.ts';
+import { root } from './support/server.ts';
+import { expect, installApp, replicaNames, signInThroughTheUi, test } from './support/test.ts';
 
 /** The oldest highlight of each article, and then the second one of the first article. */
 const FIVE = [
@@ -123,6 +126,62 @@ test('a review without a connection is kept and sent later', async ({ page, fx }
   await page.evaluate(() => dispatchEvent(new Event('online')));
   await expect.poll(() => reviewed(fx.library), { timeout: 20_000 }).toEqual(FIVE);
   await expect(finished(page)).toBeVisible();
+});
+
+test('completed reviews survive a restored backup, an app upgrade and a pending note', async ({ page }) => {
+  const server = await new Doppio(join(root, 'web/dist')).open();
+  try {
+    const api = authed(server.url, await setupAdmin(server.url, server.setupToken));
+    const doc = uuidv7();
+    const at = Date.now() - 60_000;
+    await api.put(`/documents/${doc}`, { url: 'https://example.com/review', html: '<p>one, two, three</p>', at });
+    for (const [i, quote] of ['one', 'two', 'three'].entries()) {
+      await api.put(`/highlights/${uuidv7()}`, { document_id: doc, quote, at: at + i });
+    }
+    await signInThroughTheUi(page, server, 'dan');
+    await server.backUp();
+    await page.goto(`${server.url}/#/review`);
+    await expect(quote(page)).toHaveText('one');
+    await button(page, 'Next').click();
+    await expect(quote(page)).toHaveText('two');
+    await button(page, 'Next').click();
+    await expect(quote(page)).toHaveText('three');
+    const highlights = async () => (await api.get('/highlights')).highlights as { quote: string; reviewed_at: number | null; note: string }[];
+    const times = async () => (await highlights()).flatMap((h) => h.reviewed_at == null ? [] : [h.reviewed_at]);
+    await expect.poll(times).toHaveLength(2);
+    const before = await times();
+    await button(page, 'Previous').click();
+    await expect(quote(page)).toHaveText('two');
+    server.connect('refuse');
+    await button(page, 'Edit').click();
+    const editor = page.getByRole('dialog', { name: 'Edit highlight' });
+    await editor.getByLabel('Note').fill('On the train');
+    await editor.getByRole('button', { name: 'Done' }).click();
+    await expect(page.locator('.wrap .note')).toHaveText('On the train');
+    const [name] = await replicaNames(page);
+    await page.goto('about:blank');
+    await server.restore();
+    server.connect('open');
+    expect(await times()).toEqual([]);
+    await page.goto(`${server.url}/icon.svg`);
+    // A library upgrade clears the cursor before the server can report a restore.
+    await page.evaluate((name) => new Promise<void>((ok, fail) => {
+      const open = indexedDB.open(name!);
+      open.onerror = () => fail(open.error);
+      open.onsuccess = () => {
+        const tx = open.result.transaction('meta', 'readwrite');
+        tx.objectStore('meta').put(0, 'cursor');
+        tx.oncomplete = () => (open.result.close(), ok());
+        tx.onabort = () => fail(tx.error);
+      };
+    }), name);
+    await page.goto(`${server.url}/#/review`);
+    await expect.poll(async () => (await highlights()).find((h) => h.quote === 'two')?.note).toBe('On the train');
+    await expect.poll(times).toEqual(before);
+    await expect(quote(page)).toHaveText('three');
+  } finally {
+    await server.close();
+  }
 });
 
 test('in a page that stays open, others come up the next day', async ({ page, fx }) => {

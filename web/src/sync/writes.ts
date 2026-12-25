@@ -187,45 +187,36 @@ async function createAgain(tx: Tx, h: Highlight, waiting: OutboxEntry[]): Promis
   if (h.reviewed_at != null) await outbox.add({ op: reviewPatch(h.id, h.reviewed_at), rev: 0 });
 }
 
-/**
- * Give a restored server any later reviews. If Kindle was read again before this device was heard,
- * also offer our edits. The server takes only what nobody touched there.
- */
-export async function keepOwn(r: Replica, changes: Change[]): Promise<boolean> {
-  const offered = await inTx(r.db, async (tx) => {
-    const waiting = await pendingOps(tx);
-    const created = createdBy(waiting);
-    const reviewing = new Set(waiting.flatMap(({ op }) => (op.type === 'patchHighlight' && op.body.reviewed_at != null ? [op.id] : [])));
-    const { highlights } = await loadRows(tx, changes.filter((c) => c.type === 'highlight').map(keyOf));
-    let any = false;
-    for (const change of changes) {
-      if (change.type === 'document' && fromKindle(change.document) && !change.document.tags.length) {
-        const ours = await tx.objectStore('documents').get(change.document.id);
-        if (!ours?.tags.length) continue;
-        await tx.objectStore('outbox').add({ op: returnOf(ours), rev: 0 });
-        any = true;
-      }
-      if (change.type !== 'highlight') continue;
-      const theirs = change.highlight;
-      const ours = highlights.get(theirs.id);
-      if (!ours) continue;
-      if (
-        theirs.source === 'kindle' &&
-        !created.has(theirs.id) &&
-        (ours.note !== theirs.note || ours.color !== theirs.color || !same(ours.tags, theirs.tags))
-      ) {
-        await tx.objectStore('outbox').add({ op: createOf(ours), rev: 0, ifDeleted: 'stays' });
-        any = true;
-      }
-      if (ours.reviewed_at != null && ours.reviewed_at > (theirs.reviewed_at ?? -1) && !reviewing.has(ours.id)) {
-        await tx.objectStore('outbox').add({ op: reviewPatch(ours.id, ours.reviewed_at), rev: 0 });
-        any = true;
-      }
+type Recovery = 'reviews' | 'restored';
+
+/** A newer review always counts. Only a confirmed restore warrants offering old Kindle edits. */
+function recover(changes: Change[], before: Rows, pending: Op[], mode: Recovery): OutboxEntry[] {
+  const reviewing = new Set(pending.flatMap((op) => (op.type === 'patchHighlight' && op.body.reviewed_at != null ? [op.id] : [])));
+  const creating = new Set(pending.flatMap((op) => (op.type === 'putHighlight' ? [op.id] : [])));
+  const books = new Set(pending.flatMap((op) => (op.type === 'returnBook' ? [op.id] : [])));
+  const offers: OutboxEntry[] = [];
+  for (const change of changes) {
+    if (mode === 'restored' && change.type === 'document' && fromKindle(change.document) && !change.document.tags.length) {
+      const ours = before.documents.get(change.document.id);
+      if (ours?.tags.length && !books.has(ours.id)) offers.push({ op: returnOf(ours), rev: 0 });
     }
-    return any;
-  });
-  if (offered) r.bus.emit(['outbox']);
-  return offered;
+    if (change.type !== 'highlight') continue;
+    const theirs = change.highlight;
+    const ours = before.highlights.get(theirs.id);
+    if (!ours) continue;
+    if (
+      mode === 'restored' &&
+      theirs.source === 'kindle' &&
+      !creating.has(theirs.id) &&
+      (ours.note !== theirs.note || ours.color !== theirs.color || !same(ours.tags, theirs.tags))
+    ) {
+      offers.push({ op: createOf(ours), rev: 0, ifDeleted: 'stays' });
+    }
+    if (ours.reviewed_at != null && ours.reviewed_at > (theirs.reviewed_at ?? -1) && !reviewing.has(ours.id)) {
+      offers.push({ op: reviewPatch(ours.id, ours.reviewed_at), rev: 0 });
+    }
+  }
+  return offers;
 }
 
 const createdBy = (waiting: OutboxEntry[]): Set<string> =>
@@ -273,6 +264,7 @@ export async function renewHighlight(r: Replica, seq: number, id: string): Promi
 export interface ApplyOptions {
   /** Store this as the new sync cursor, in the same transaction. */
   cursor?: number;
+  recovery?: Recovery;
 }
 
 /**
@@ -314,23 +306,32 @@ function waitingOn(changes: Change[], pending: Op[]): { ops: Op[]; keys: Key[] }
 }
 
 /** Replace rows by the server's, then put the requests that wait on them back on top. */
-async function takeRows(tx: Tx, changes: Change[]): Promise<Set<Scope>> {
+async function takeRows(tx: Tx, changes: Change[], recovery?: Recovery): Promise<Set<Scope>> {
   await keepTyped(tx, changes);
   const { ops, keys } = waitingOn(changes, (await pendingOps(tx)).map((e) => e.op));
   const before = await loadRows(tx, keys);
+  const offers = recovery ? recover(changes, before, ops, recovery) : [];
+  for (const entry of offers) {
+    await tx.objectStore('outbox').add(entry);
+    ops.push(entry.op);
+  }
   const after = cloneRows(before);
   for (const c of changes) applyChange(after, c);
   reapply(after, ops, changes.flatMap((c) => (c.type === 'highlight' ? [c.highlight.id] : [])));
-  return persist(tx, before, after);
+  const scopes = await persist(tx, before, after);
+  if (offers.length) scopes.add('outbox');
+  return scopes;
 }
 
-export async function applyServer(r: Replica, changes: Change[], opts: ApplyOptions = {}): Promise<void> {
+/** Store the changes and return whether there is anything to send back. */
+export async function applyServer(r: Replica, changes: Change[], opts: ApplyOptions = {}): Promise<boolean> {
   const scopes = await inTx(r.db, async (tx) => {
-    const scopes = await takeRows(tx, changes);
+    const scopes = await takeRows(tx, changes, opts.recovery);
     if (opts.cursor !== undefined) await tx.objectStore('meta').put(opts.cursor, 'cursor');
     return scopes;
   });
   if (scopes.size) r.bus.emit([...scopes]);
+  return scopes.has('outbox');
 }
 
 /** Remember rows that this device may show wrongly, until the server was asked for them. */
@@ -352,7 +353,10 @@ export async function finishEntry(r: Replica, sent: OutboxEntry, answer: { row?:
       await tx.objectStore('outbox').delete(sent.seq!);
       if (answer.refetch?.length) await askAgainFor(tx, answer.refetch);
     }
-    const scopes = answer.row ? await takeRows(tx, [answer.row]) : new Set<Scope>();
+    // A queued edit may reach a restored server before the first pull. Accept the server's
+    // timestamp when answering a review itself, since it can correct a clock that ran fast.
+    const edit = sent.op.type === 'patchHighlight' && sent.op.body.reviewed_at == null;
+    const scopes = answer.row ? await takeRows(tx, [answer.row], edit ? 'reviews' : undefined) : new Set<Scope>();
     return { unedited, scopes };
   });
   r.bus.emit([...scopes, 'outbox']);

@@ -3,13 +3,11 @@ import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer, request, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { text } from 'node:stream/consumers';
-import { listeningPort, loopback } from '../../web/e2e/support/server.ts';
-
-const root = resolve(import.meta.dirname, '../..');
+import { listeningPort, loopback, root } from './server.ts';
 
 /**
  * What lies between the device and Doppio. `refuse` hangs up, `portal` answers itself like the
@@ -26,6 +24,12 @@ export const MAILBOX = { username: 'reader@example.org', password: 'only-for-the
 
 /** The real `doppio` binary with a data folder of its own, reached through a proxy that stays when it stops. */
 export class Doppio {
+  private readonly webDir: string;
+
+  constructor(webDir = join(root, 'web')) {
+    this.webDir = webDir;
+  }
+
   private way: Way = 'open';
   private readonly held: Array<() => void> = [];
 
@@ -38,7 +42,7 @@ export class Doppio {
   setupToken = '';
   /** Every request that reached Doppio, as "GET /api/v1/sync". */
   readonly requests: string[] = [];
-  private readonly dir = mkdtempSync(join(tmpdir(), 'doppio-android-'));
+  private readonly dir = mkdtempSync(join(tmpdir(), 'doppio-restart-'));
   private readonly copy = `${this.dir}-copy`;
   private child: ChildProcess | null = null;
   private port = 0;
@@ -89,7 +93,7 @@ export class Doppio {
         ...process.env,
         ...loopback,
         DOPPIO_DATA_DIR: this.dir,
-        DOPPIO_WEB_DIR: join(root, 'web'),
+        DOPPIO_WEB_DIR: this.webDir,
         DOPPIO_ALLOW_PRIVATE_NETWORK: '1',
       },
       stdio: ['pipe', 'pipe', 'inherit'],

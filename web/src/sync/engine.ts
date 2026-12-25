@@ -9,7 +9,7 @@ import { uuidv7 } from '../lib/uuid.ts';
 import { backoffMs, classify, isNotFound, type Verdict } from './classify.ts';
 import { answerOf, DOCUMENT, requestOf, touchesOf, type Op } from './ops.ts';
 import { isKnown, keyOf, type Key } from './rows.ts';
-import { addNote, adoptExisting, applyServer, finishEntry, keepOwn, renewHighlight, returnOf, returnHighlight, sweepMissing } from './writes.ts';
+import { addNote, adoptExisting, applyServer, finishEntry, renewHighlight, returnOf, returnHighlight, sweepMissing } from './writes.ts';
 
 export interface SyncStatus {
   phase: 'idle' | 'syncing' | 'offline' | 'retrying' | 'signed-out';
@@ -388,6 +388,7 @@ export function createEngine(deps: EngineDeps): Engine {
     const isEmpty = boot && !(await r.db.count('documents')) && !(await r.db.count('highlights')) && !(await r.db.count('subscriptions'));
     let bootstrap_rev: number | undefined;
     const restored = boot !== null && ((await getMeta<boolean>(r.db, RESTORED)) ?? false);
+    const recovery = restored ? 'restored' : boot && !isEmpty ? 'reviews' : undefined;
     for (;;) {
       const res = await settle<{ changes: Change[]; cursor: number; has_more: boolean; rev: number }>(
         api.GET('/api/v1/sync', { params: { query: { cursor, limit: PAGE, bootstrap_rev } } }),
@@ -405,8 +406,7 @@ export function createEngine(deps: EngineDeps): Engine {
       }
       const last = !page.has_more;
       // The cursor is only ever written along with the rows it stands for.
-      if (restored && (await keepOwn(r, page.changes))) again = true;
-      await applyServer(r, page.changes, { cursor: boot ? undefined : page.cursor });
+      if (await applyServer(r, page.changes, { cursor: boot ? undefined : page.cursor, recovery })) again = true;
       noteUnfetched(page.changes);
       cursor = page.cursor;
       if (last) {

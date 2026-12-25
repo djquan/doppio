@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { book, paper, scan } from '../../web/e2e/support/files.ts';
 import { BOOKS, reported } from '../../web/e2e/support/books.ts';
-import { MAILBOX, type Doppio } from './doppio.ts';
+import { MAILBOX, type Doppio } from '../../web/e2e/support/restartable.ts';
 import type { Site } from './site.ts';
 
 export const PASSWORD = 'correct horse battery staple';

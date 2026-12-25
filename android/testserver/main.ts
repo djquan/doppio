@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
-import { Doppio, type Way } from './doppio.ts';
+import { Doppio, type Way } from '../../web/e2e/support/restartable.ts';
 import { giveBooks, giveFiles, giveNewsletter, seed } from './seed.ts';
 import { startSite } from './site.ts';
 

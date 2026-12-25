@@ -15,6 +15,8 @@ import doppio.android.api.Subscribe
 import doppio.android.api.SubscriptionKind
 import doppio.android.session.Prefs
 import doppio.android.session.Session
+import doppio.android.store.Library
+import doppio.android.store.Meta
 import doppio.android.store.OfflineArticle
 import doppio.android.store.SeenCount
 import doppio.android.store.currentId
@@ -347,6 +349,27 @@ class SyncTest {
         repeat(3) { app.sync() }
         assertEquals(before, me.library().second)
         assertEquals(emptyList<String>(), messages())
+        assertSynced()
+    }
+
+    @Test fun reviewsSurviveAnUpgradeAndAPendingEditAfterARestore() = test {
+        val article = me.save("/long").id
+        val plain = app.mutations.mark(article)
+        val edited = app.mutations.mark(article)
+        app.sync()
+        server.backUp()
+        for (id in listOf(plain, edited)) app.mutations.markReviewed(id)
+        app.sync()
+        val reviewed = me.library().second
+        assertTrue(reviewed.values.all { it.reviewedAt != null })
+        app.mutations.editNote(edited, "", "on the train")
+        server.restore()
+        // A migration clears the cursor before the server can report a restore.
+        app.db.meta().put(Meta(Library.CURSOR, "0"))
+        repeat(2) { app.sync() }
+        val after = me.library().second
+        assertEquals("on the train", after.getValue(edited).note)
+        assertEquals(reviewed.mapValues { it.value.reviewedAt }, after.mapValues { it.value.reviewedAt })
         assertSynced()
     }
 

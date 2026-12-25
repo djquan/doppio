@@ -413,7 +413,11 @@ class Engine(
     private suspend fun pull(): Outcome {
         var cursor = db.meta().get(Library.CURSOR)?.toLong() ?: 0
         val onServer = if (cursor == 0L) mutableSetOf<Key>() else null
-        val restored = onServer != null && db.meta().get(Library.RESTORED) != null
+        val recovery = when {
+            onServer == null -> null
+            db.meta().get(Library.RESTORED) != null -> Writes.Recovery.RESTORED
+            else -> Writes.Recovery.REVIEWS
+        }
         while (true) {
             val page = when (val reply = api.sync(cursor, PAGE)) {
                 is Reply.Failed -> return failedPull(reply.failure)
@@ -421,15 +425,14 @@ class Engine(
             }
             val changes = page.changes.mapNotNull(::readChange)
             onServer?.addAll(page.changes.mapNotNull(::keyIn))
-            if (restored && writes.keepOwn(changes, System.currentTimeMillis())) cycleAgain()
-            // The cursor is only ever stored along with the rows it stands for.
-            writes.applyServer(changes, cursor = if (onServer == null) page.cursor else null)
+            val next = if (onServer == null) page.cursor else null
+            if (writes.applyServer(changes, next, recovery)) cycleAgain()
             noteUnfetched(changes)
             cursor = page.cursor
             if (!page.hasMore) break
         }
         if (onServer != null && writes.sweepMissing(onServer, cursor, System.currentTimeMillis())) cycleAgain()
-        if (restored) db.meta().delete(Library.RESTORED)
+        if (recovery == Writes.Recovery.RESTORED) db.meta().delete(Library.RESTORED)
         return Outcome.DONE
     }
 

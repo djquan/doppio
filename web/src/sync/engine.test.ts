@@ -11,6 +11,7 @@ import { createEngine } from './engine.ts';
 import { createMutations, HighlightGone } from './mutations.ts';
 import { newClient, replicaSnapshot, mulberry32, type Client, type ClientOptions } from './testing/harness.ts';
 import { SimServer, type Fault } from './testing/sim-server.ts';
+import { sweepMissing } from './writes.ts';
 
 const clients: Client[] = [];
 afterEach(async () => {
@@ -480,6 +481,41 @@ describe('the engine', () => {
       await c.engine.cycle({ force: true });
       expect(server.rev).toBe(rev);
       expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+    });
+
+    it('keeps book tags when Kindle is read while highlights are waiting to be restored', async () => {
+      const server = new SimServer();
+      server.external.book('b1', 'Small Gears', ['machines']);
+      server.external.fromKindle('h1', 'b1', 'from Kindle');
+      const c = await connect(server);
+      await c.engine.cycle({ force: true });
+
+      server.documents.clear();
+      server.highlights.clear();
+      await sweepMissing(c.r, { documents: new Set(), highlights: new Set(), subscriptions: new Set() }, server.rev);
+      server.external.book('b1', 'Small Gears', []);
+      server.external.fromKindle('h1', 'b1', 'from Kindle');
+      await c.engine.cycle({ force: true });
+
+      expect(server.documents.get('b1')!.value.tags).toEqual(['machines']);
+      expect(server.highlights.size).toBe(1);
+      expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+      expect(c.notices).toEqual([]);
+    });
+
+    it('silently accepts a tagged Kindle book deleted before the restored backup', async () => {
+      const server = new SimServer();
+      server.external.book('b1', 'Small Gears', ['machines']);
+      server.external.fromKindle('h1', 'b1', 'from Kindle');
+      const c = await connect(server);
+      await c.engine.cycle({ force: true });
+      server.external.deleteDocument('b1');
+      await loseTheState(server, c);
+      await c.engine.cycle({ force: true });
+      expect(server.documents.size).toBe(0);
+      expect(server.highlights.size).toBe(0);
+      expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+      expect(c.notices).toEqual([]);
     });
 
     it('keeps what was typed on a note without a quote that was deleted elsewhere', async () => {

@@ -438,6 +438,14 @@ export async function sweepMissing(
     const waiting = await pendingOps(tx);
     const created = createdBy(waiting);
     const missing = (await tx.objectStore('highlights').getAll()).filter((h) => !keep.highlights.has(h.id) && !created.has(h.id));
+    // Kindle can import a missing book before its highlights are sent. They would then
+    // succeed without a 404, so offer the book's tags before sending any highlights.
+    const lost = new Set(missing.map((h) => h.document_id).filter((id) => !keep.documents.has(id)));
+    for (const { op } of waiting) if (op.type === 'returnBook') lost.delete(op.id);
+    const documents = await Promise.all([...lost].map((id) => tx.objectStore('documents').get(id)));
+    for (const book of documents) {
+      if (book?.tags.length && fromKindle(book)) await tx.objectStore('outbox').add({ op: returnOf(book), rev: 0 });
+    }
     for (const h of missing) await createAgain(tx, h, waiting);
     const pending = (await pendingOps(tx)).flatMap((e) => touchesOf(e.op));
     for (const k of pending) {

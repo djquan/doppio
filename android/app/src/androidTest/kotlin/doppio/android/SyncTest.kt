@@ -24,6 +24,7 @@ import doppio.android.sync.Mutations
 import doppio.android.sync.Op
 import doppio.android.sync.Phase
 import doppio.android.sync.Refused
+import doppio.android.sync.Writes
 import doppio.android.text.address
 import doppio.android.text.byPlace
 import doppio.android.text.location
@@ -410,6 +411,43 @@ class SyncTest {
         assertEquals("a rule for scripts too", highlights.getValue(marks[0].id).note)
         assertEquals(Ink.PINK to listOf("oil"), highlights.getValue(marks[1].id).run { color to tags })
         assertEquals(7, highlights.size)
+        assertEquals(emptyList<String>(), messages())
+        assertSynced()
+    }
+
+    private suspend fun reimportWhileRestoring(): String {
+        server.backUp()
+        server.giveBooks()
+        val book = me.library().first.values.single { it.title == "Small Gears" }
+        elsewhere(Op.PatchDoc(book.id, PatchDocument(soon(), tags = listOf("machines"))))
+        app.sync()
+        assertEquals(listOf("machines"), gears().first.tags)
+
+        server.restore()
+        val page = me.api.sync(0, 200).data
+        assertTrue(page.changes.isEmpty())
+        assertTrue(Writes(app.db).sweepMissing(emptySet(), page.cursor, System.currentTimeMillis()))
+        server.giveBooks()
+        return book.id
+    }
+
+    @Test fun keepsBookTagsWhenKindleIsReadWhileHighlightsAreWaitingToBeRestored() = test {
+        val id = reimportWhileRestoring()
+        app.sync()
+
+        assertEquals(listOf("machines"), me.library().first.getValue(id).tags)
+        assertEquals(7, me.library().second.size)
+        assertEquals(emptyList<String>(), messages())
+        assertSynced()
+    }
+
+    @Test fun acceptsAReimportedBookBeingDeletedBeforeItsHighlightsAreRestored() = test {
+        val id = reimportWhileRestoring()
+        elsewhere(Op.DeleteDoc(id))
+        app.sync()
+
+        assertFalse(id in me.library().first)
+        assertEquals(5, me.library().second.size)
         assertEquals(emptyList<String>(), messages())
         assertSynced()
     }

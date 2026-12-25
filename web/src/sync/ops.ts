@@ -132,7 +132,8 @@ export const OPS: Table = {
   },
   returnBook: {
     label: 'book',
-    gone404: false,
+    // A missing book would be created. A 404 means the server remembers a deletion.
+    gone404: true,
     answer: DOCUMENT,
     request: (op) => ({ method: 'PUT', path: `/books/${op.id}`, body: op.body }),
     effect: () => {},

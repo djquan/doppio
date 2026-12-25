@@ -67,6 +67,8 @@ sealed interface Op {
     @SerialName("returnBook")
     data class PutBook(val id: String, val body: ReturnBook) : Op {
         override val label get() = "book"
+        // A missing book would be created. A 404 means the server remembers a deletion.
+        override val goneIsDone get() = true
         override val touches get() = listOf(doc(id))
         override suspend fun send(api: Api) = api.document(Req("PUT", "/books/$id", json(body)))
         override fun effect(rows: Rows) = Unit

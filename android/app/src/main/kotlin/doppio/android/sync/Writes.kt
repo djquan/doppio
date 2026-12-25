@@ -182,6 +182,15 @@ class Writes(private val db: Library) {
         val waiting = db.outbox().all()
         val created = createdBy(waiting)
         val missing = db.highlights().all().filter { Key(Kind.HIGHLIGHT, it.id) !in onServer && it.id !in created }
+        // Kindle can import a missing book before its highlights are sent. They would then
+        // succeed without a 404, so offer the book's tags before sending any highlights.
+        val returning = waiting.mapNotNull { (it.op as? Op.PutBook)?.id }.toSet()
+        val lost = missing.map { it.documentId }.distinct().filter { it !in returning && Key(Kind.DOCUMENT, it) !in onServer }
+        for (ids in lost.chunked(CHUNK)) {
+            for (book in db.documents().get(ids)) {
+                if (book.fromKindle && book.tags.isNotEmpty()) db.outbox().put(OutboxEntry(op = returnOf(book), queuedAt = now))
+            }
+        }
         for (highlight in missing) createAgain(highlight, waiting, now)
         val keep = onServer + db.outbox().all().flatMap { it.op.touches }
         deleteDocuments(db.documents().ids().filter { Key(Kind.DOCUMENT, it) !in keep })

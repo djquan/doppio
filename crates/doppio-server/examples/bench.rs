@@ -3,9 +3,13 @@
 
 use std::time::Instant;
 
+use doppio_server::api::types::{
+    Document, DocumentContent, DocumentPage, HighlightPage, SearchResults, SyncPage,
+};
 use doppio_server::now_ms;
 use doppio_server::test_support::{Account, TestServer, corpus_word, seed_corpus};
 use reqwest::Method;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -21,13 +25,13 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
     sorted[index]
 }
 
-async fn timed(
+async fn timed<T: DeserializeOwned>(
     account: &Account,
     method: Method,
     path: &str,
     body: Option<Value>,
     sample: &mut Sample,
-) -> Value {
+) -> T {
     let mut request = account.request(method, path);
     if let Some(body) = body {
         request = request.json(&body);
@@ -41,14 +45,15 @@ async fn timed(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split("dur=").nth(1))
         .and_then(|value| value.parse::<f64>().ok())
-        .unwrap_or(f64::NAN);
+        .filter(|ms| ms.is_finite() && *ms >= 0.0)
+        .expect("a valid server-timing duration");
     let bytes = response.bytes().await.expect("a body");
     sample
         .round_trip_ms
         .push(started.elapsed().as_secs_f64() * 1000.0);
     sample.server_ms.push(server_ms);
     assert!(status.is_success(), "{path} answered {status}");
-    serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    serde_json::from_slice(&bytes).expect("the expected response type")
 }
 
 fn report(name: &str, budget_ms: f64, sample: &mut Sample) -> bool {
@@ -84,6 +89,7 @@ async fn main() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(20_000);
 
+    assert!(documents > 0, "seed at least one document");
     let server = TestServer::start().await;
     let alice = server.admin("alice").await;
     println!("seeding {documents} documents and {highlights} highlights ...");
@@ -100,25 +106,15 @@ async fn main() {
         (pick % n as u64) as usize
     };
 
-    // Sync: pages from random places in history.
-    let head = {
-        let mut ignore = fresh();
-        timed(&alice, Method::GET, "/sync?limit=1", None, &mut ignore).await;
-        let page = timed(
-            &alice,
-            Method::GET,
-            "/sync?cursor=0&limit=500",
-            None,
-            &mut ignore,
-        )
-        .await;
-        page["cursor"].as_i64().unwrap_or(0)
-    };
+    // The fresh corpus has one revision per subscription, document and highlight.
+    let mut ignore = fresh();
+    let head: SyncPage = timed(&alice, Method::GET, "/sync?limit=1", None, &mut ignore).await;
+    let total = usize::try_from(head.rev).expect("a valid revision");
+    let rows = total.min(200);
     let mut sample = fresh();
-    let top = documents.max(1000);
     for _ in 0..REQUESTS {
-        let cursor = random(top.saturating_sub(200).max(1));
-        timed(
+        let cursor = random(total - rows + 1);
+        let page: SyncPage = timed(
             &alice,
             Method::GET,
             &format!("/sync?cursor={cursor}&limit=200"),
@@ -126,24 +122,29 @@ async fn main() {
             &mut sample,
         )
         .await;
+        assert_eq!(page.changes.len(), rows);
+        assert_eq!(page.cursor, (cursor + rows) as i64);
+        assert_eq!(page.has_more, cursor + rows < total);
     }
-    all_ok &= report("sync page (200 rows)", 10.0, &mut sample);
-    let _ = head;
+    all_ok &= report(&format!("sync page ({rows} rows)"), 10.0, &mut sample);
 
     // Document list: the first page, filtered pages, and pages from deep in the list.
     let mut cursors = vec![String::new()];
-    let mut ignore = fresh();
     let mut path = "/documents?limit=50".to_owned();
+    let mut listed = 0;
     loop {
-        let page = timed(&alice, Method::GET, &path, None, &mut ignore).await;
-        match page["next"].as_str() {
+        let page: DocumentPage = timed(&alice, Method::GET, &path, None, &mut ignore).await;
+        listed += page.documents.len();
+        assert!(listed <= documents);
+        match page.next {
             Some(next) => {
-                cursors.push(next.to_owned());
                 path = format!("/documents?limit=50&before={next}");
+                cursors.push(next);
             }
             None => break,
         }
     }
+    assert_eq!(listed, documents);
     let mut sample = fresh();
     for i in 0..REQUESTS {
         let cursor = &cursors[random(cursors.len())];
@@ -158,22 +159,26 @@ async fn main() {
         } else {
             format!("/documents?limit=50{filter}")
         };
-        timed(&alice, Method::GET, &path, None, &mut sample).await;
+        timed::<DocumentPage>(&alice, Method::GET, &path, None, &mut sample).await;
     }
-    all_ok &= report("document list (50 rows)", 10.0, &mut sample);
+    all_ok &= report("document list (up to 50)", 10.0, &mut sample);
 
     let mut cursors = vec![String::new()];
     let mut path = "/highlights?limit=50".to_owned();
+    let mut listed = 0;
     loop {
-        let page = timed(&alice, Method::GET, &path, None, &mut ignore).await;
-        match page["next"].as_str() {
+        let page: HighlightPage = timed(&alice, Method::GET, &path, None, &mut ignore).await;
+        listed += page.highlights.len();
+        assert!(listed <= highlights);
+        match page.next {
             Some(next) => {
-                cursors.push(next.to_owned());
                 path = format!("/highlights?limit=50&before={next}");
+                cursors.push(next);
             }
             None => break,
         }
     }
+    assert_eq!(listed, highlights);
     let mut sample = fresh();
     for _ in 0..REQUESTS {
         let cursor = &cursors[random(cursors.len())];
@@ -182,16 +187,17 @@ async fn main() {
         } else {
             format!("/highlights?limit=50&before={cursor}")
         };
-        timed(&alice, Method::GET, &path, None, &mut sample).await;
+        timed::<HighlightPage>(&alice, Method::GET, &path, None, &mut sample).await;
     }
-    all_ok &= report("highlight list (50 rows)", 10.0, &mut sample);
+    all_ok &= report("highlight list (up to 50)", 10.0, &mut sample);
 
     let mut sample = fresh();
     let base = now_ms() - 1_000_000;
     for i in 0..REQUESTS {
         let id: Uuid = corpus.documents[random(corpus.documents.len())];
-        let body = json!({"seen": i % 2 == 0, "progress": (i % 10) as f64 / 10.0, "tags": [format!("t{}", i % 7)], "at": base + i as i64 * 10});
-        timed(
+        let tag = format!("t{i}");
+        let body = json!({"seen": i % 2 == 0, "progress": (i % 10) as f64 / 10.0, "tags": [tag], "at": base + i as i64 * 10});
+        let patched: Document = timed(
             &alice,
             Method::PATCH,
             &format!("/documents/{id}"),
@@ -199,13 +205,14 @@ async fn main() {
             &mut sample,
         )
         .await;
+        assert_eq!(patched.tags, [tag]);
     }
     all_ok &= report("patch a document", 10.0, &mut sample);
 
     let mut sample = fresh();
     for _ in 0..REQUESTS {
         let id: Uuid = corpus.documents[random(corpus.documents.len())];
-        timed(
+        let content: DocumentContent = timed(
             &alice,
             Method::GET,
             &format!("/documents/{id}/content"),
@@ -213,6 +220,8 @@ async fn main() {
             &mut sample,
         )
         .await;
+        assert_eq!(content.document_id, id);
+        assert!(!content.html.is_empty());
     }
     all_ok &= report("document content", 10.0, &mut sample);
 
@@ -234,7 +243,7 @@ async fn main() {
         for i in 0..REQUESTS / 4 {
             let word = &words[i % words.len()];
             let path = doppio_server::test_support::with_query("/search", &[("q", word)]);
-            timed(&alice, Method::GET, &path, None, &mut sample).await;
+            timed::<SearchResults>(&alice, Method::GET, &path, None, &mut sample).await;
         }
         overall.server_ms.extend(sample.server_ms.iter());
         overall.round_trip_ms.extend(sample.round_trip_ms.iter());

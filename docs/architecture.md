@@ -332,7 +332,7 @@ The daily review offers up to five highlights, one at a time. The app picks them
 
 ## Budgets
 
-[The benchmark](../scripts/bench.sh) seeds 50,000 documents and 20,000 highlights by default. Its pass criteria use server time. It reports round-trip latency separately.
+[The benchmark](../scripts/bench.sh) seeds 50,000 documents and 20,000 highlights by default. It samples sync pages across the full revision history, checks that lists cover the seeded library, and verifies that each edit sticks. Its pass criteria use server time. It reports round-trip latency separately.
 
 | What | Budget | Check |
 | --- | --- | --- |

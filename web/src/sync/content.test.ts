@@ -154,6 +154,23 @@ describe('the bodies on this device', () => {
     await d.close();
   });
 
+  it('protects an older copy that was just opened when the fresh text is unreachable', async () => {
+    const archived = doc({ location: 'archive', content_id: 2 });
+    const d = await device([archived]);
+    const server = await serve((_, res) => res.destroy());
+    try {
+      const old = { document_id: archived.id, content_id: 1, html: '<p>Older text</p>', images: [], opened_at: 0 };
+      await d.r.db.put('content', old);
+      await ensureContent(d.r, createApi(fetch, server.url), archived);
+      await d.sync(2);
+      expect(await d.stored()).toEqual([archived.id]);
+      expect((await d.r.db.get('content', archived.id))?.html).toBe(old.html);
+    } finally {
+      server.close();
+      await d.close();
+    }
+  });
+
   it('keeps articles opened or highlighted while a newer one downloads', async () => {
     const opened = doc({ id: 'opened' });
     const marked = doc({ id: 'marked' });

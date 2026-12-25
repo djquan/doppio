@@ -167,20 +167,20 @@ async function store(r: Replica, api: Api, doc: Document, openedAt?: number): Pr
   return row;
 }
 
-/** The body of a document, from the replica when it has it, otherwise from the server. */
+/** Keep the copy on screen safe from eviction, even while fetching a newer one. */
 export async function ensureContent(r: Replica, api: Api, doc: Document, deps: Pick<ContentDeps, 'fetchImage'> = {}): Promise<ContentRow | NoBody> {
   const now = Date.now();
   const tx = r.db.transaction('content', 'readwrite');
   const have = await tx.store.get(doc.id);
-  if (have && have.content_id === doc.content_id) {
-    const row = { ...have, opened_at: now };
-    await tx.store.put(row);
-    await tx.done;
-    return row;
+  if (have) {
+    have.opened_at = now;
+    await tx.store.put(have);
   }
   await tx.done;
+  if (have?.content_id === doc.content_id) return have;
   const got = await store(r, api, doc, now);
-  if (typeof got === 'string') return have ?? got;
+  // The reader still shows the stored copy. It needs the failure to retry after reconnection.
+  if (typeof got === 'string') return got;
   void keepImages(r, got.images, { fetchImage: deps.fetchImage, caches: globalThis.caches });
   return got;
 }

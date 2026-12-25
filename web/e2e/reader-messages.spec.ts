@@ -1,5 +1,7 @@
 import type { Page } from '@playwright/test';
 import type { ContentState } from '../src/api/types.ts';
+import { uuidv7 } from '../src/lib/uuid.ts';
+import { authed, setupAdmin } from './support/api.ts';
 import type { Fixture } from './support/fixture.ts';
 import { changeDocument } from './support/library.ts';
 import { expect, installApp, signInThroughTheUi, test } from './support/test.ts';
@@ -21,6 +23,37 @@ async function open(page: Page, fx: Fixture, title: string, state: ContentState,
 const SAVED = 'A short note about short notes';
 const FED = 'Water is an ingredient';
 const notice = (page: Page) => page.getByTestId('body-notice');
+
+test('an open archived article keeps its old text during an outage and refreshes on reconnection', async ({ page, doppio }) => {
+  const dan = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, dan);
+  const id = uuidv7();
+  const save = (text: string) => api.put(`/documents/${id}`, {
+    url: 'https://example.org/train',
+    at: Date.now(),
+    title: 'The timetable',
+    html: `<article><h1>The timetable</h1><p>${text}</p><p>The train follows the estuary from the city to the harbour.</p></article>`,
+    replace: true,
+  });
+  await save('The train leaves at five.');
+  await api.patch(`/documents/${id}`, { location: 'archive', seen: true, at: Date.now() });
+  await signInThroughTheUi(page, doppio, dan.username);
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await page.goto(`${doppio.url}/#/read/${id}`);
+  const body = page.locator('.body');
+  await expect(body).toContainText('The train leaves at five.');
+
+  const path = `**/documents/${id}/content`;
+  await page.route(path, (route) => route.abort());
+  const failed = page.waitForEvent('requestfailed', (req) => req.url().endsWith(`/documents/${id}/content`));
+  await save('The train leaves at six.');
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await failed;
+  await expect(body).toContainText('The train leaves at five.');
+  await page.unroute(path);
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(body).toContainText('The train leaves at six.');
+});
 
 test('a saved page that is still pending says it is being fetched', async ({ page, fx }) => {
   await open(page, fx, SAVED, 'pending', null);

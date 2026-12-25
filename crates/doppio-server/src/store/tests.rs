@@ -302,6 +302,54 @@ fn an_upgrade_does_not_start_without_a_copy() {
 }
 
 #[test]
+fn an_empty_file_does_not_count_as_a_daily_backup() {
+    let dir = with_library();
+    std::fs::create_dir_all(dir.backups()).expect("a backup directory");
+    let today = 1_767_225_600_000;
+    let copy = dir.backups().join("doppio-2026-01-01.db");
+    std::fs::File::create(&copy).expect("an empty copy");
+
+    assert!(daily_backup_is_due(&dir.backups(), today));
+    assert!(backups_are_overdue(&dir.backups(), Some(days_ago(4))));
+    back_up_daily(&dir.database(), &dir.backups(), today).expect("a daily copy");
+    assert_eq!(
+        count(
+            &Connection::open(copy).expect("a usable snapshot"),
+            "highlights"
+        ),
+        1
+    );
+}
+
+#[test]
+fn a_backup_leaves_unrelated_files_in_the_directory_alone() {
+    let dir = with_library();
+    std::fs::create_dir_all(dir.backups()).expect("a backup directory");
+    let keep = [
+        "doppio-probe.part",
+        "doppio-reading-list.part",
+        "before-upgrade-notes.part-journal",
+    ];
+    for name in keep {
+        std::fs::write(dir.backups().join(name), "kept").expect("an unrelated file");
+    }
+    let interrupted = dir
+        .backups()
+        .join("before-upgrade-from-5-2026-01-01.part-journal");
+    std::fs::write(&interrupted, "incomplete").expect("an interrupted upgrade");
+
+    back_up_daily(&dir.database(), &dir.backups(), 1_798_000_000_000).expect("a daily copy");
+    for name in keep {
+        assert_eq!(
+            std::fs::read_to_string(dir.backups().join(name))
+                .expect("an unrelated file still exists"),
+            "kept"
+        );
+    }
+    assert!(!interrupted.exists());
+}
+
+#[test]
 fn a_copy_that_fails_leaves_nothing_on_the_disk() {
     use std::os::unix::fs::FileExt;
 

@@ -698,6 +698,32 @@ async fn files_are_copied_to_the_backups_and_go_two_weeks_after_the_last_documen
 }
 
 #[tokio::test]
+async fn an_incomplete_file_backup_is_replaced_only_with_a_complete_original() {
+    let mut server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let paper = pdf("The surviving copy.", "");
+    send(&alice, "a.pdf", &paper).await;
+    server.advance(DAY);
+    server.settle().await;
+    server.stop().await;
+    let source = &stored(&server.dir.join("files"))[0];
+    let copy = &stored(&server.dir.join("backups/files"))[0];
+
+    std::fs::write(copy, &paper[..20]).unwrap();
+    server.restart().await;
+    server.advance(DAY);
+    server.settle().await;
+    server.stop().await;
+    assert_eq!(std::fs::read(copy).unwrap(), paper);
+
+    std::fs::write(source, &paper[..24]).unwrap();
+    server.restart().await;
+    server.advance(DAY);
+    server.settle().await;
+    assert_eq!(std::fs::read(copy).unwrap(), paper);
+}
+
+#[tokio::test]
 async fn copies_outlive_a_data_directory_that_lost_its_files() {
     let mut server = TestServer::start().await;
     let alice = server.admin("alice").await;

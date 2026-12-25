@@ -7,8 +7,8 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::io;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -231,14 +231,13 @@ impl FileShelf {
                 continue;
             }
             let to = self.0.backups.join(&name);
-            if !to.is_file() {
-                if let Err(err) = copy(&self.path(&name), &to) {
-                    failed = Some(io_error("back up a file", &err));
-                    continue;
+            match copy_if_needed(&self.path(&name), &to, &name) {
+                Ok(copied) => {
+                    made += usize::from(copied);
+                    self.copied().insert(name);
                 }
-                made += 1;
+                Err(err) => failed = Some(io_error("back up a file", &err)),
             }
-            self.copied().insert(name);
         }
         failed.map_or(Ok(made), Err)
     }
@@ -332,20 +331,56 @@ fn names(dir: &Path) -> io::Result<Vec<String>> {
     Ok(names)
 }
 
-/// A file with its final name is always whole.
-fn copy(from: &Path, to: &Path) -> io::Result<()> {
+/// Check sizes once per server run. A damaged original must never replace a good backup.
+fn copy_if_needed(from: &Path, to: &Path, name: &str) -> io::Result<bool> {
+    let size = from.metadata()?.len();
+    if to
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.len() == size && size > 0)
+    {
+        return Ok(false);
+    }
     let dir = to.parent().ok_or(io::ErrorKind::NotFound)?;
     private_dir(dir)?;
     let part = to.with_extension("part");
-    let copied = fs::copy(from, &part)
-        .and_then(|_| fs::set_permissions(&part, fs::Permissions::from_mode(0o600)))
-        .and_then(|()| fs::File::open(&part)?.sync_all())
+    if let Err(err) = fs::remove_file(&part)
+        && err.kind() != io::ErrorKind::NotFound
+    {
+        return Err(err);
+    }
+    let target = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&part)?;
+    let copied = copy_verified(from, target, name)
         .and_then(|()| fs::rename(&part, to))
         .and_then(|()| fs::File::open(dir)?.sync_all());
     if copied.is_err() {
         let _ = fs::remove_file(&part);
     }
-    copied
+    copied.map(|()| true)
+}
+
+fn copy_verified(from: &Path, mut target: fs::File, name: &str) -> io::Result<()> {
+    let mut source = fs::File::open(from)?;
+    let mut digest = Sha256::new();
+    let mut buf = [0; 64 * 1024];
+    loop {
+        let n = source.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        digest.update(&buf[..n]);
+        target.write_all(&buf[..n])?;
+    }
+    if hex(&digest.finalize()) != name {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the original does not match its name",
+        ));
+    }
+    target.sync_all()
 }
 
 fn hex(bytes: &[u8]) -> String {

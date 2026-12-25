@@ -1,6 +1,7 @@
 //! Copies of the database, whole and consistent, made while it is in use.
 
 use std::fs::{self, File, OpenOptions};
+use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -24,6 +25,15 @@ fn daily_path(dir: &Path, now: Millis) -> Result<PathBuf> {
     Ok(dir.join(format!("doppio-{}.db", day(now)?)))
 }
 
+fn is_day(text: &str) -> bool {
+    text.len() == 10 && text.parse::<jiff::civil::Date>().is_ok()
+}
+
+fn is_snapshot(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+}
+
 /// The daily copies, oldest first.
 fn dailies(dir: &Path) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = fs::read_dir(dir)
@@ -35,7 +45,8 @@ fn dailies(dir: &Path) -> Vec<PathBuf> {
             path.file_name()
                 .and_then(|name| name.to_str())
                 .and_then(|name| name.strip_prefix("doppio-")?.strip_suffix(".db"))
-                .is_some_and(|day| day.parse::<jiff::civil::Date>().is_ok())
+                .is_some_and(is_day)
+                && is_snapshot(path)
         })
         .collect();
     found.sort();
@@ -43,7 +54,7 @@ fn dailies(dir: &Path) -> Vec<PathBuf> {
 }
 
 pub fn daily_backup_is_due(dir: &Path, now: Millis) -> bool {
-    daily_path(dir, now).is_ok_and(|path| !path.exists())
+    daily_path(dir, now).is_ok_and(|path| !is_snapshot(&path))
 }
 
 /// Copies the database for today and removes the oldest daily copies.
@@ -91,14 +102,22 @@ pub fn backups_are_overdue(dir: &Path, database_made: Option<SystemTime>) -> boo
 
 /// Makes the directory and proves that files can be stored in it.
 pub fn prepare_backup_dir(dir: &Path) -> Result<()> {
-    let probe = dir.join("doppio-probe.part");
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-        .and_then(|()| fs::write(&probe, "probe"))
-        .and_then(|()| fs::remove_file(&probe))
-        .map_err(|err| io_error(&format!("store backups in {}", dir.display()), &err))
+    let probe = dir.join(format!(".doppio-probe-{}", uuid::Uuid::now_v7()));
+    let check = || {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&probe)?;
+        let written = file.write_all(b"probe");
+        let removed = fs::remove_file(&probe);
+        written.and(removed)
+    };
+    check().map_err(|err| io_error(&format!("store backups in {}", dir.display()), &err))
 }
 
 /// A file with the final name is always a complete copy that was read back. An unfinished one
@@ -120,8 +139,18 @@ fn remove_unfinished(dir: &Path) {
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if (name.starts_with("doppio-") || name.starts_with("before-upgrade-"))
-            && (name.ends_with(".part") || name.ends_with(".part-journal"))
+        let Some(stem) = name
+            .strip_suffix(".part")
+            .or_else(|| name.strip_suffix(".part-journal"))
+        else {
+            continue;
+        };
+        let daily = stem.strip_prefix("doppio-").is_some_and(is_day);
+        let upgrade = stem
+            .strip_prefix("before-upgrade-from-")
+            .and_then(|rest| rest.split_once('-'))
+            .is_some_and(|(version, day)| version.parse::<usize>().is_ok() && is_day(day));
+        if (daily || upgrade)
             && let Err(err) = fs::remove_file(entry.path())
         {
             tracing::warn!(%err, "an unfinished backup could not be removed");
@@ -134,8 +163,7 @@ fn write_copy(database: &Path, dir: &Path, to: &Path) -> Result<()> {
     // It holds password hashes, so nobody else may read it, not even while it is written.
     OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .open(&part)
         .map_err(|err| io_error("write a backup", &err))?;

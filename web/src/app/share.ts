@@ -6,21 +6,33 @@ export interface SharedPage {
 
 /** The address in a piece of text, without the punctuation of the sentence around it. */
 function addressIn(text: string | null): string | undefined {
-  let url = text?.match(/https?:\/\/[^\s<>"]+/i)?.[0];
-  while (url) {
-    const unopened = url.endsWith(')') && url.split(')').length > url.split('(').length;
-    if (!unopened && !/[.,;:!?'\]}\u2019\u201d]$/.test(url)) return url;
-    url = url.slice(0, -1);
+  const url = text?.match(/https?:\/\/[^\s<>"]+/i)?.[0];
+  if (!url) return;
+  let extra = 0;
+  for (const c of url) {
+    if (c === ')') extra++;
+    if (c === '(') extra--;
   }
+  let end = url.length;
+  while (end > 0) {
+    const c = url[end - 1]!;
+    if (c === ')' && extra > 0) extra--;
+    else if (!/[.,;:!?'\]}\u2019\u201d]/.test(c)) break;
+    end--;
+  }
+  return url.slice(0, end);
 }
 
 /** What the share target in the manifest was opened with. Android puts the address in `text`. */
 export function sharedPage(search: string): SharedPage | null {
   const q = new URLSearchParams(search);
-  const [title, text, link] = ['title', 'text', 'url'].map((k) => q.get(k)) as (string | null)[];
+  const title = q.get('title');
+  const text = q.get('text');
+  const link = q.get('url');
   if (!title && !text && !link) return null;
-  const url = addressIn(link!) ?? addressIn(text!) ?? addressIn(title!) ?? '';
-  return { url, title: title && !addressIn(title) ? title.trim() : undefined };
+  const inTitle = addressIn(title);
+  const url = addressIn(link) ?? addressIn(text) ?? inTitle ?? '';
+  return { url, title: title && !inTitle ? title.trim() : undefined };
 }
 
 /** Where public/share.js, which runs in the service worker, leaves files that were shared. */

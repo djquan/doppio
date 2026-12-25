@@ -14,6 +14,12 @@ describe('sharedPage', () => {
     expect(share({ text: 'See https://a.test/Ink_(pen), please' })?.url).toBe('https://a.test/Ink_(pen)');
     expect(share({ text: '\u201chttps://a.test/q\u201d' })?.url).toBe('https://a.test/q');
   });
+  it('keeps nested parentheses when a share ends with extra punctuation', () => {
+    const url = 'https://a.test/Ink_(pen_(blue))';
+    expect(share({ title: `See (${url}${').'.repeat(2048)}` })).toEqual({ url, title: undefined });
+    expect(share({ text: `${url}.)]!?` })?.url).toBe(url);
+    expect(share({ text: 'https://a.test/unfinished_(word.' })?.url).toBe('https://a.test/unfinished_(word');
+  });
   it('does not use an address as the title', () => {
     expect(share({ title: 'https://a.test/4', text: 'https://a.test/4' })).toEqual({ url: 'https://a.test/4', title: undefined });
   });

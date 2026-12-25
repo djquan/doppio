@@ -67,7 +67,7 @@ signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
 
 ## Test
 
-Start at the repository root after installing the web dependencies. Only the instrumented tests need a connected device. Use a dedicated emulator or test device. The tests can change the window size, font scale, and fold state before restoring them.
+Start at the repository root after installing the web dependencies. Only the instrumented tests need a connected device. Use a fresh emulator or a dedicated test device with no Doppio account signed in. A saved library can block the first sign-in, and test cleanup signs out and deletes the local library. The tests can also change the window size, font scale, and fold state before restoring them.
 
 ```sh
 cargo build --bins --examples           # The device tests run the real server
@@ -75,6 +75,8 @@ cd android
 ./gradlew :app:testDebugUnitTest        # Logic, on this computer
 node testserver/main.ts -- ./gradlew :app:connectedDebugAndroidTest
 ```
+
+Run the Gradle task online once to cache the Android test runner. Building the test APK alone does not fetch it. After that, you can add `--offline` after `./gradlew`.
 
 The Node test runner uses `adb reverse` to connect the device to a control server and temporary Doppio servers. The control port defaults to `8099`. Set `ANDROID_SERIAL` to select one device.
 

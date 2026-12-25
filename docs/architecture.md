@@ -335,11 +335,13 @@ The daily review offers up to five highlights, one at a time. The app picks them
 
 ## Budgets
 
-[The benchmark](../scripts/bench.sh) seeds 50,000 documents and 20,000 highlights by default. It samples sync pages across the full revision history, checks that lists cover the seeded library, and verifies that each edit sticks. Its pass criteria use server time. It reports round-trip latency separately.
+[The benchmark](../scripts/bench.sh) seeds 50,000 documents and 20,000 highlights by default. It samples sync pages across the full revision history, checks that lists cover the seeded library, and verifies that each edit sticks. Its pass criteria use server time. It reports round-trip latency separately. Each of five search groups has 100 requests. Each group and the combined results must meet the budget. The default corpus must return 20 hits for every query, and every hit needs a marked match in its snippet.
+
+[The browser benchmark](../web/scripts/bench-reader.ts) opens saved articles offline in Chrome on a desktop and an emulated phone. Each layout has 22-paragraph articles with 0 or 6 highlights and 220-paragraph articles with 0 or 60 highlights. After two warmups per case, it measures 40 opens per case, rotating their order. Timing runs inside the page from the link click to the first layout with the expected paragraphs and highlights. It excludes input delivery and screen paint. Missing or misplaced text fails the run.
 
 | What | Budget | Check |
 | --- | --- | --- |
 | Sync page, document and highlight lists, document patch, document content | 10 ms p95 | [Server benchmark](../crates/doppio-server/examples/bench.rs) |
-| Search across the benchmark queries | 50 ms p95 | Server benchmark |
+| Search, each query group and all groups combined | 50 ms p95 | Server benchmark |
 | Initial JavaScript, Brotli compressed | 70 KB | [Web build](../web/scripts/size-budget.mjs) |
-| Open an article already on the device | 50 ms | Client design target, outside the server benchmark |
+| Open an article already on the device | 50 ms p95 per case | [Browser benchmark](../web/scripts/bench-reader.ts) |

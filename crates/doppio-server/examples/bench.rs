@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use doppio_server::api::types::{
-    Document, DocumentContent, DocumentPage, HighlightPage, SearchResults, SyncPage,
+    Document, DocumentContent, DocumentPage, HighlightPage, SearchHit, SearchResults, SyncPage,
 };
 use doppio_server::now_ms;
 use doppio_server::test_support::{Account, TestServer, corpus_word, seed_corpus};
@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 const REQUESTS: usize = 400;
+const DOCUMENTS: usize = 50_000;
 
 struct Sample {
     server_ms: Vec<f64>,
@@ -83,7 +84,7 @@ async fn main() {
     let documents: usize = std::env::var("DOPPIO_BENCH_DOCUMENTS")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(50_000);
+        .unwrap_or(DOCUMENTS);
     let highlights: usize = std::env::var("DOPPIO_BENCH_HIGHLIGHTS")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -225,7 +226,7 @@ async fn main() {
     }
     all_ok &= report("document content", 10.0, &mut sample);
 
-    let mut classes: Vec<(&str, Vec<String>)> = vec![
+    let classes: [(&str, Vec<String>); 5] = [
         ("common word", (0..3).map(corpus_word).collect()),
         ("common prefix", vec!["ba".into(), "do".into(), "ki".into()]),
         ("middling word", (200..240).map(corpus_word).collect()),
@@ -238,16 +239,31 @@ async fn main() {
         ),
     ];
     let mut overall = fresh();
-    for (name, words) in &mut classes {
+    for (name, words) in classes {
         let mut sample = fresh();
         for i in 0..REQUESTS / 4 {
             let word = &words[i % words.len()];
             let path = doppio_server::test_support::with_query("/search", &[("q", word)]);
-            timed::<SearchResults>(&alice, Method::GET, &path, None, &mut sample).await;
+            let result: SearchResults = timed(&alice, Method::GET, &path, None, &mut sample).await;
+            // Every query fills a page in the default corpus. A smaller sample may have no hits.
+            if documents >= DOCUMENTS {
+                assert_eq!(result.hits.len(), 20, "a full page for {word}");
+            }
+            for hit in result.hits {
+                let snippet = match hit {
+                    SearchHit::Document { snippet, .. } | SearchHit::Highlight { snippet, .. } => {
+                        snippet
+                    }
+                };
+                assert!(
+                    snippet.iter().any(|part| part.matched),
+                    "a match for {word}"
+                );
+            }
         }
         overall.server_ms.extend(sample.server_ms.iter());
         overall.round_trip_ms.extend(sample.round_trip_ms.iter());
-        report(&format!("  search, {name}"), 50.0, &mut sample);
+        all_ok &= report(&format!("  search, {name}"), 50.0, &mut sample);
     }
     all_ok &= report("search (all kinds)", 50.0, &mut overall);
 

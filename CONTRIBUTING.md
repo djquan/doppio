@@ -41,7 +41,8 @@ For the shorter CI browser run, use `npm --prefix web run e2e -- journeys.spec.t
 ### Android, performance, and deployment
 
 - Follow [Android testing](android/README.md#test) for JVM and device tests. CI runs the unit tests and builds an unsigned release APK.
-- Run `scripts/bench.sh` for the [server performance budgets](docs/architecture.md#budgets).
+- Run `scripts/bench.sh` to check the [server performance budgets](docs/architecture.md#budgets) against 50,000 documents and 20,000 highlights. A slow group of search queries fails the run.
+- After `cargo build --locked --bins` and `npm --prefix web run build`, run `npm --prefix web run bench:reader` to time 320 offline opens in Chrome. Set `CHROME` to the executable if needed. Run each benchmark separately on an idle machine. Compare several runs on the same hardware and browser version.
 - Run `scripts/test-image.sh` to build and exercise the container, including backup and restore. It requires Docker, Bash, `curl`, `jq`, and internet access for a live page fetch.
 
 ## Change the API

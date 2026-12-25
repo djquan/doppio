@@ -5,5 +5,5 @@
 set -eu
 cd "$(dirname "$0")/.."
 # The test server starts the program itself to parse pages.
-cargo build --release -q -p doppio-server --bin doppio
-exec cargo run --release -q -p doppio-server --example bench
+cargo build --locked --release -q -p doppio-server --bin doppio
+exec cargo run --locked --release -q -p doppio-server --example bench

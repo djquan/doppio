@@ -1,6 +1,8 @@
 # Doppio architecture
 
-Doppio is a self-hosted reader and highlight manager for one household. It follows RSS feeds, turns newsletters into articles, saves web pages, PDFs and EPUBs, keeps highlights, and works offline on a phone. One Rust process and one SQLite file serve everything.
+Doppio is a self-hosted reader and highlight manager for one household. The Rust server hosts the web app, the REST API, and MCP over HTTP. It polls RSS, Atom, and JSON feeds, reads newsletters over IMAP, and saves pages, PDFs, and EPUBs. Each person has a separate library.
+
+SQLite stores the library and sync history. The data directory also holds original files, cached images, and mailbox app passwords. Parsing and rendering run in short-lived child processes. See [server settings](../README.md#server-settings) and [backup and restore](../README.md#back-up-and-restore).
 
 This document is the contract. When code and document disagree, decide which is right and fix the other in the same change.
 
@@ -14,12 +16,13 @@ flowchart LR
         Android[Android app]
         Assistant[AI assistant, with a token]
     end
-    subgraph doppio process
+    subgraph server["Doppio server"]
         API["/api/v1, described by openapi.json"]
         MCP["/mcp, tools for an AI assistant"]
         Work[Pollers and importers]
         Ingest[doppio-ingest: parse, extract, sanitize, anchor]
         Store[Store, one writer]
+        Parser[Parser subprocesses]
     end
     DB[(SQLite, WAL, FTS5)]
     Net((Feeds, pages, images, mailboxes))
@@ -29,10 +32,12 @@ flowchart LR
     Assistant --> MCP
     API --> Store
     MCP --> Store
-    Work --> Ingest
+    Work --> Parser
+    Parser --> Ingest
     Work --> Store
     Work --> Net
     Store --> DB
+    Work --> Files[(PDF and EPUB originals, image cache)]
 ```
 
 | Part | Owns | Does not own |
@@ -43,9 +48,9 @@ flowchart LR
 | `web/extension` | The Chrome extension: takes the open page and saves it with an API token, and lets a person highlight on it. Built into a zip that the server serves with the web app, next to a file that says its version | Extraction. It sends the page and the server reads it. Kindle's notebook is the one page that it reads itself. It has no offline copy and no outbox |
 | `android` | The Android app: the same replica, outbox and sync rules, with native screens. It draws articles with `web/src/reader/anchor.ts` | Any rule the server does not also enforce, or an anchor calculation of its own |
 
-The web app has no private endpoints. Anything it can do, an extension or app can do with an API token.
+The web app and Android share the [versioned HTTP API](../openapi.json). The web app keeps its replica in IndexedDB. Android uses Room and stores article bodies and pictures in files. The extension sends changes directly to the server and has no persistent outbox.
 
-The extension reads a page only when its button is pressed (`activeTab`), and holds a lasting permission for the origin of its own Doppio and no other, except for [Kindle](#kindle) when a person connects it. Before it sends the page it removes scripts, form fields and what else commonly holds a site's secrets. That is care and no guarantee: what the page shows goes to Doppio, and the server's sanitizer decides what is stored.
+Invoking the extension by button or shortcut grants temporary page access through `activeTab`. Persistent site permissions cover the Doppio origin and, if connected, the selected [Kindle notebook](#kindle). Before it sends the page it removes scripts, form fields and what else commonly holds a site's secrets. That is care and no guarantee: what the page shows goes to Doppio, and the server's sanitizer decides what is stored.
 
 Highlighting on a page works in two halves:
 
@@ -58,7 +63,7 @@ Highlighting on a page works in two halves:
   - It cannot press our buttons, because they take only a trusted click. It can move, cover or remove the element, and can so trick a person into a press, as it can with anything that is shown on it.
 - **The service worker** (`web/extension/pages.ts`) makes every request. It remembers which document belongs to which loaded page and address, in session storage that ends with the browser. It takes the tab and the page from what Chrome says of the sender, and the address from the message. A message from a page or an address without an entry is refused, so an app that moves to another address cannot put a highlight into the wrong document.
 
-A highlight is sent with its quote and the text around it but without offsets, because the page is not Doppio's copy. The server then searches for the quote, and the context decides between several places. The highlighter finds the highlights of a document on the page in the same way. It keeps what the person wants apart from what Doppio confirmed, and sends the difference, so trying again is safe. A deletion is such a difference too: it is tried, told and warned about like any other change. There is no outbox: what is not saved lives in the page, which has the browser ask before it goes away. It asks from the moment a request starts. After two seconds without an answer the words get the wave of what is not saved, and when the request fails a notice says so.
+A highlight is sent with its quote and the text around it but without offsets, because the page is not Doppio's copy. The server searches for the quote and uses the context to choose between matches. The highlighter finds the highlights of a document on the page in the same way. It keeps what the person wants apart from what Doppio confirmed, and sends the difference, so trying again is safe. A deletion is such a difference too: it is tried, told and warned about like any other change. There is no outbox: what is not saved lives in the page, which has the browser ask before it goes away. It asks from the moment a request starts. After two seconds without an answer the words get the wave of what is not saved, and when the request fails a notice says so.
 
 When a highlight turns out to be deleted in Doppio, the same rule holds as in the app (see Sync): it is made again, with a new id, only if there is a note that was typed and not stored yet. Otherwise it goes from the page too, and a notice says why. Trying again does not bring back what a person deleted on purpose.
 
@@ -78,12 +83,12 @@ The extension finds out whether its token is read-only by asking to delete a tok
 
 ## Changing what is stored
 
-- **Migrations** run at start, in order, each in one transaction. The database is copied first. Foreign keys are off while a migration runs, because SQLite changes most of a table only by making it anew, and dropping the old one would delete every row that refers to it. `foreign_key_check` must find nothing before the transaction commits.
+- **Migrations** run at start, in order, each in one transaction. Before upgrading an existing database, the server takes one snapshot for the entire upgrade. A new database needs no snapshot. Foreign keys are off while a migration runs, because SQLite changes most of a table only by making it anew, and dropping the old one would delete every row that refers to it. `foreign_key_check` must find nothing before the transaction commits.
 - **Values** such as a document's source are rows in small tables, not lists in a `CHECK`. A new one is one `INSERT` in a migration.
 - **An older server refuses a newer database.** Going back means restoring the copy made before the upgrade.
-- **Android** has two versions of the first library layout. The upgrade to version 3 adds the subscription kind only where it is missing. A `mail:` address identifies a newsletter. The app keeps the outbox and reads the library again.
+- **Client migrations** must preserve the outbox. The [IndexedDB upgrade](../web/src/replica/db.ts) resets the cursor to zero. [Room migrations](../android/app/src/main/kotlin/doppio/android/store/Library.kt) do the same with `readAgain()`. Android version 2 added reviews. Version 3 handles both older library layouts by adding the subscription kind only where missing. A `mail:` address identifies a newsletter.
 - **`/api/v1` only grows.** A test compares it with the description of the last release (`released-openapi.json`).
-- **An app that is older than the server** passes over kinds of changes it does not know, and keeps a request that is refused for a reason it does not know. Its next version raises the version of the local copy, which makes it read the whole library again. The app looks for a new version when it loads and every hour, and changes over when the person agrees.
+- **An app that is older than the server** passes over kinds of changes it does not know, and keeps a request that is refused for a reason it does not know. Its next version raises the version of the local copy, which makes it read the whole library again. The web app checks for a service worker update on load and hourly. The user chooses when to switch. Android updates require a new APK.
 
 ## Canonical text and anchors
 
@@ -99,7 +104,7 @@ A PDF or an EPUB becomes a document with a body like any other, so highlights, s
 - **A PDF says only where each letter stands.** `doppio-ingest` finds lines, columns, paragraphs, headings, lists, code and simple tables from that, leaves out page numbers and running titles, and shows figures as pictures cut from the page. That is a guess, and it is wrong for formulas, for tables with an unusual shape, and for text that runs from right to left. So a PDF also has its pages as printed: `GET /documents/{id}/pages` gives a picture of each page and the place of each line of the canonical text on it. Places are in `page_layouts` by `content_id`, because they hold for one body only. A scan has pages and no text.
 - **A book** is one body with a section for each chapter. Its links inside the book and its footnotes lead to places in that body. A file with a copy lock or a password is refused in plain words, and nothing tries to open the lock.
 - **Pictures** out of a file have signed addresses on the image route, with an address such as `doppio:/files/<sha256>/page/3/...` in place of one on the web. The signature is not enough for them: the person must have a document with that file. What is drawn is kept in the image cache.
-- **In the app** a PDF is shown as text or as its pages. Over the picture of a page lie its lines as unseen text, each with its place in the canonical text, so a highlight made in one view is in the other.
+- **In the web app** a PDF is shown as text or as its original pages. Android shows extracted text. The web reader overlays selectable lines on each page image and maps them to the canonical text. Both views share the same highlights.
 - **Progress** in a PDF or a book is a position in the canonical text as a part of its length, and it goes back when the person does. So it means the same place on every device, in every text size and in both views. In an article it is the furthest a person scrolled. A place is saved only after the person moved in it, so a device that merely has the book open does not undo what was read on another. Following a link to a note does not count until the person reads on there.
 - **Without the server** a book or a PDF opens as text like an article. The pages of a PDF are there if they were looked at before. In the web app a late download keeps the pages for the same body and cannot put back a body that the library has since replaced or deleted. A file cannot wait in the outbox, so sending one needs the server.
 - **From other apps.** The share target of the installed app takes links and files as a form, which only the service worker answers (`web/public/share.js`). A link goes on in the address. A file waits in a cache until the person saves it or closes the dialog. If the browser has no service worker, the server gets the share, opens the app and asks for it again.
@@ -109,25 +114,26 @@ A PDF or an EPUB becomes a document with a body like any other, so highlights, s
 
 ## Sync
 
-Each user has a counter, `users.rev`. A write to a synced row increments it and stamps the row, in the same transaction. SQLite has one writer, so revisions become visible in order and a cursor cannot skip one.
+Each user has a counter, `users.rev`. [`WriteTx::bump`](../crates/doppio-server/src/store/tx.rs) increments it for each synced row. The write stamps the row in the same transaction. SQLite has one writer, so revisions become visible in order and a cursor cannot skip one.
 
-- `GET /sync?cursor=N` returns the rows with `rev > N` in order, deletions as tombstones, and the next cursor. Cursor 0 is a full bootstrap and skips tombstones. A client that holds no rows sends the `rev` of the first page with its later requests as `bootstrap_rev`, and they skip the tombstones up to it, because it never had what was deleted. A row that is deleted while the bootstrap runs still arrives as deleted. A client that starts over with rows it has hears every deletion.
-- Clients make ids (UUIDv7), and creates are `PUT /{collection}/{id}`. Repeating any write gives the same result.
+- `GET /sync?cursor=N` returns the rows with `rev > N` in order, deletions as tombstones, and the next cursor. Cursor 0 is a full bootstrap and skips tombstones. A client that holds no rows sends the `rev` of the first page with its later requests as `bootstrap_rev`, and they skip the tombstones up to it, because it never had what was deleted. A row that is deleted while the bootstrap runs still arrives as deleted. On later pages, a client that kept local rows omits `bootstrap_rev` so the server also sends older tombstones after the cursor.
+- For documents, highlights, and subscriptions, clients generate UUIDv7 IDs and use `PUT /{collection}/{id}`. An outbox retry must leave the same state as a single successful write.
 - A patch carries `at`, the time the person acted. Each field group keeps the time of its last change (a document's location, seen, progress and tags; a highlight's note, color and tags), and an older `at` loses. A phone that reconnects cannot undo what was done later on a laptop. The server clamps an `at` in the future to now. A change that loses is still a 200, with the row the server kept and no new `rev`, so the client puts the answered row into its replica. `POST /documents/seen` answers without rows. An article whose mark lost gets a new `rev` instead, so the next sync brings it.
 - `reviewed_at`, when a person last looked at a highlight in the daily review, does not go by `at` either. The latest one is kept, so a review that arrives late changes nothing.
 - A note does not go by the clock. The patch carries `note_was`, the text the edit started from, and the server merges in its transaction. If the stored note is still that text, the new one replaces it. If it is not, both were written apart, and the server keeps both, the stored one first, with a blank line between them. A repeated request adds nothing, and a later edit replaces only its own part. Clearing a note does not remove what someone else wrote. A merged note may be longer than one edit may be, and nothing is cut. The client applies the same rule to what it shows (`mergeNote` in `web/src/lib/notes.ts`, `merge_note` on the server, with the same test cases). A patch without `note_was` goes by the clock.
-- A client keeps a replica in IndexedDB and an ordered outbox of plain API requests. It changes the replica and appends to the outbox in one transaction. What it shows is the server's state with the pending requests applied again on top. The sync cursor is written only in the transaction that writes the rows it stands for.
+- The web and Android clients each keep a local replica and an ordered outbox of operations. Each client changes its replica and appends to the outbox in one transaction. It displays the server state with pending requests applied on top. The sync cursor is written only in the transaction that writes the rows it stands for.
 - Only Doppio's own answer counts. An error has `error.code`, and a success is a 204 or the JSON the request asks for. Anything else, such as a page from a proxy or a hotel network, means the server is unreachable: the client keeps everything and tries again.
 - The client drops a request only when Doppio says it can never succeed (`invalid`, `not_found`, `conflict`, `too_large`, or `upstream` for a follow), and tells the person. It says nothing about a reading position for an article that is gone, or a review of a highlight that is gone, because nobody asked for them to be kept. Only a 404 with the code `not_found` tells the client a row is gone. An unknown code leaves the request queued, even on a 404. A `forbidden` waits, because only a proxy that rewrites the origin causes it. A request that gets a 5xx stays queued, together with every later request on the same rows, while requests on other rows go ahead. After five failures in a row the rest waits too. The next attempt starts with that rest and comes to the front at the end, so a few requests that always fail cannot block the others. Otherwise it starts at the front.
 - A note that was typed outlives the deletion of its highlight. When the client learns, from a 404 or a tombstone, that a highlight with an unsent note is gone, it creates the highlight again from its own row. A deleted id is never taken again, so if the server refuses it, the client uses a new id and remembers which one replaced it. A highlight with only an unsent color or tag stays deleted.
-- A note being typed is written to `localStorage` when the page is hidden or the save fails, one entry for each person and highlight. It is removed once the note is stored, and tried again at the next start. If the highlight is gone, the text is offered once for copying. Signing out removes these entries.
+- In the web app, a note being typed is written to `localStorage` when the page is hidden or the save fails, one entry for each person and highlight. It is removed once the note is stored, and tried again at the next start. If the highlight is gone, the text is offered once for copying. Signing out removes these entries.
 - Signing out works without the server. The browser remembers it, deletes the local copy, opens no library from that session again, and sends `DELETE /session` as soon as the server answers. Signing in replaces it.
 - Every version of the web app closes its IndexedDB when another tab wants to upgrade it. Checking for unsent changes leaves a missing library alone. Images are stored by the page and shared by everyone who reads in one browser, so one is deleted only when no library there shows it. One that arrives after the person signed out is not stored.
-- The web app keeps a body offline if someone opened it in the last day or a highlight change is waiting to be sent. It checks both in the transaction that makes room for other articles, since someone may have read or highlighted the article during a download.
+- Both clients prioritize Later, then Inbox, then unseen feed items, newest first within each group. The web app defaults to 200 articles per device. Adjust the budget in **Settings > Reading > Offline**. It also protects a cached body if someone opened it in the last day or a highlight change is waiting to be sent. It checks both in the transaction that makes room for other articles, since someone may have read or highlighted the article during a download.
 - Saving a URL that is already saved returns the existing document, with its own id and a 200. The client drops its temporary row and rewrites that id in the rest of the outbox. If a deletion of that document still waits in front of the save, it is dropped, because the person wants the article again. URLs are compared after one normalization: the fragment and tracking parameters (`utm_*`, `fbclid`, `gclid` and similar) are dropped and the host is lowercased. A fragment that a site routes by, with a `/` in it or a `!` at the start, stays, because it selects another page. If the existing document is still a feed item, saving moves it to the requested location. If the request carries `html`, that takes the place of a body that the server fetched, names a saved page, and drops a queued fetch. The person sent what they see, and the server may have got a login page. A body that a person sent before stays unless the request says `replace`, because this time they may be signed out. A body with a highlight in it always stays, and `replace` then answers with a conflict. The same page again changes nothing.
 - `PUT /subscriptions/{id}` for a feed the person already follows returns the existing subscription, with its own id and a 200. The client drops its temporary row and repoints its outbox, as it does for documents.
 - If the person deleted the temporary row before the create was sent, they took it back. The client drops everything queued for that row, so the delete never reaches the document or subscription that was already there.
-- The web app syncs when it opens, regains focus or changes something, and once a minute. While a page it knows of is `pending`, it also looks again after 1, 2, 4, 8, 16 and 32 seconds.
+- The web app syncs on startup, local changes, focus, a return to the foreground, and a return to the network. It also checks every minute while visible. While a page it knows of is `pending`, it also looks again after 1, 2, 4, 8, 16 and 32 seconds.
+- Android schedules [background work](../android/app/src/main/kotlin/doppio/android/session/Background.kt) with WorkManager. It requests an hourly sync when connected and a one-time job for pending work. Android controls when the jobs actually run.
 - A highlight for a document that was deleted meanwhile brings the document back, because it may have been made offline. If the person has the page again under another id, the highlight joins that one. A restored feed article takes the address, title and preview of the body it gets. A file opened from a feed is read again from the file so the highlight can be placed in its text. If the body is gone, the page is fetched again and the highlight is placed in it.
 - Deleting an article takes its highlights with it and cannot be undone, because a deleted id is never taken again. So the apps ask first and say how many highlights go. Afterwards the key for undo has nothing older to take back, or it would seem to bring the article back and change another one instead. Search asks the server, which may not know of the deletion yet, so the apps leave out what was deleted on this device.
 - A cursor this library never handed out gets a 410, and the client bootstraps again. Its outbox survives. That happens after an older backup is restored. To tell such a cursor from its own, the server moves every counter ahead by a random step when it starts, and records the gap in `revision_gaps`. A cursor inside a gap, or ahead of the counter, came from the lost state. The client sends its outbox first. If a highlight in it is for an article the server no longer knows, the client saves the article again by its url and then sends the highlight. After the fresh download, every highlight the server did not send is queued as a create in the same way, not deleted. If the server refuses one because a person had deleted it, the client accepts that and says nothing. For a highlight the server did send, the server's note, color and tags count, except on one from Kindle (see below). In both cases the latest review counts. The client sends a later `reviewed_at` in a patch, after the create if one was needed.
@@ -173,9 +179,9 @@ sequenceDiagram
 
 ## Background work
 
-Work is found by looking at state, so a crash at any point loses nothing. A server that is killed and started again picks up what was due.
+The server finds due work in persisted state. After a restart it resumes polling, downloads, and imports.
 
-- **Polling.** A feed is due when `next_poll_at` has passed, and a feed without subscribers is not polled. Requests are conditional (`ETag`, `Last-Modified`) and a 304 writes nothing. The normal interval is 30 minutes. `Retry-After` and `Cache-Control: max-age` can stretch it, up to a day. Failures back off exponentially, from 30 minutes up to a day, with random jitter. A permanent redirect (301, 308) moves the subscribers to the feed at the target url, which is made if Doppio does not have it. It is followed only when the whole answer could be read. A 410 stops polling; following that address again makes the feed due. After three failures in a row the subscription shows a `problem` in plain words. A subscription's revision changes only when what it shows changes.
+- **Polling.** A feed is due when `next_poll_at` has passed, and a feed without subscribers is not polled. Requests are conditional (`ETag`, `Last-Modified`) and a 304 advances the poll schedule without replacing article bodies. The normal interval is 30 minutes. `Retry-After` and `Cache-Control: max-age` can stretch it, up to a day. Failures back off exponentially, from 30 minutes up to a day, with random jitter. A permanent redirect (301, 308) moves the subscribers to the feed at the target url, which is made if Doppio does not have it. It is followed only when the whole answer could be read. A 410 stops polling; following that address again makes the feed due. After three failures in a row the subscription shows a `problem` in plain words. A subscription's revision changes only when what it shows changes.
 - **Mailboxes.** A connected mailbox is checked every 10 minutes. See [Newsletters](#newsletters).
 - **Limits.** At most 8 requests run at once and 2 against one host. A poll as a whole, from request to stored result, has a 60 second limit. Requests a person waits for (looking up a feed, following one) have their own places and a 30 second limit, so they do not queue behind a backlog. Images have 24 places, 4 for one host. The rows that already run do not count against the 500 that one look at the queue takes, so a backlog on one site does not hide the others.
 - **Entries.** An entry is stored once per feed and fingerprinted. An unchanged entry writes nothing. A changed entry gives documents without highlights the new body and does not make them unseen. A new entry becomes a document for every subscriber in one transaction per feed. The first poll of a feed gives subscribers its newest 50 entries and stores the rest. A subscriber who joins later gets the newest 50 at once. If some of those had lost their body, the row in `new_followers` says how many the subscriber is still owed, and the next successful poll delivers them. What is published after they followed does not count against that. An entry the person deleted never comes back. When a feed moves, the entries that the new address sends too move along, so nobody gets an article twice. The others stay behind with the people who have them. Whoever runs a site can redirect to any address, and must not get articles into the feed of somebody else.
@@ -224,7 +230,7 @@ The mails in `crates/doppio-ingest/tests/fixtures/mails` each have the HTML they
 
 ## Outbound requests
 
-Every web request goes through one fetcher. Mail servers are reached through the same address check. The fetcher allows only http and https, without credentials in the address, and any port. It resolves the name once, refuses if any address is not public, connects to the address it checked, and repeats this for each of up to five redirects, which it follows itself. Not public means private, loopback, link-local, shared address space (100.64.0.0/10, which includes Tailscale), unique local, multicast, reserved, documentation addresses, and IPv6 addresses that embed an IPv4 address (mapped, compatible, 6to4, Teredo, NAT64). Conditional headers are not forwarded to another host. It caps the decompressed size (5 MB for pages and feeds, 10 MB for images, 50 MB for a PDF or an EPUB behind a saved address) and the total time (20 seconds, or 60 for a saved address), sends no cookies, ignores proxy variables, and sends browser-like headers, because many publishers answer 403 to unknown agents. Page text is decoded with the charset from the header or the page's meta tag. A feed goes by its XML declaration, and by the header only if it has none and is not UTF-8. `DOPPIO_ALLOW_PRIVATE_NETWORK=1` lifts only the address check.
+Every outbound web request from the server goes through one fetcher. Mail servers are reached through the same address check. The fetcher allows only http and https, without credentials in the address, and any port. It resolves the name once, refuses if any address is not public, connects to the address it checked, and repeats this for each of up to five redirects, which it follows itself. Not public means private, loopback, link-local, shared address space (100.64.0.0/10, which includes Tailscale), unique local, multicast, reserved, documentation addresses, and IPv6 addresses that embed an IPv4 address (mapped, compatible, 6to4, Teredo, NAT64). Conditional headers are not forwarded to another host. It caps the decompressed size (5 MB for pages and feeds, 10 MB for images, 50 MB for a PDF or an EPUB behind a saved address) and the total time (20 seconds, or 60 for a saved address), sends no cookies, ignores proxy variables, and sends browser-like headers, because many publishers answer 403 to unknown agents. Page text is decoded with the charset from the header or the page's meta tag. A feed goes by its XML declaration, and by the header only if it has none and is not UTF-8. `DOPPIO_ALLOW_PRIVATE_NETWORK=1` lifts the address check for local tests. Leave it disabled in deployments.
 
 The guard does not cover devices at home that have public IPv6 addresses, because those addresses count as public.
 
@@ -232,20 +238,22 @@ Article images load through `/api/v1/images/{signature}/{url}`. The signature is
 
 ## Accounts
 
-- First run prints a setup token to the log. `/setup` needs it to create the first account, which is the admin.
+- Each start with no accounts prints a new setup token to the log. `POST /setup` requires the current token to create the first admin and retires it after use.
 - The admin makes single-use invite codes that last seven days.
-- Browsers get an `HttpOnly`, `SameSite=Lax` cookie, `Secure` when the request came over HTTPS. Other clients send `Authorization: Bearer <token>`. A session ends 90 days after its last use. Tokens and sessions are stored hashed. Passwords use Argon2id.
-- A token can be made read-only. It reads everything its owner can and gets a 403 for any request that is not a `GET`, so it cannot save, follow, change its owner's password or make another token. Whether a token is read-only cannot be changed later. A token from before there was a choice has full access.
-- A write authenticated by cookie must carry `Sec-Fetch-Site: same-origin` or a matching `Origin`.
+- Browsers use an `HttpOnly`, `SameSite=Lax` session cookie. The server adds `Secure` when `X-Forwarded-Proto` is `https`. Sessions last 90 days and renew on use at most once per day. Other clients send `Authorization: Bearer <token>`. The server hashes tokens and session secrets. It uses Argon2id for account passwords.
+- Android exchanges a temporary session for a revocable device token and ends the session. It encrypts the token with a key in the Android Keystore. The extension stores its connection in `chrome.storage.local`. Injected page scripts never receive the token.
+- Changing an account password ends other sessions and leaves API tokens valid. Revoke tokens separately.
+- A read-only token can read its owner's library. Authenticated REST requests with that token get a 403 unless the method is `GET`, `HEAD`, or `OPTIONS`. MCP separately checks each tool on `POST /mcp`. A token's permissions are fixed at creation.
+- Cookie-authenticated writes require `Sec-Fetch-Site: same-origin`. If that header is absent, the authority in `Origin` must match `X-Forwarded-Host` or, if unset, `Host`. Configure the reverse proxy to overwrite forwarded headers.
 - Article HTML is sanitized on the server. The app's CSP allows no inline script and no inline style, and forbids framing.
 
 ## API
 
-All paths are under `/api/v1`. Times are integer milliseconds since the Unix epoch. Errors are `{"error": {"code", "message"}}` with a stable `code`. The types are in `crates/doppio-server/src/api/types.rs`, and `openapi.json` is generated from them and checked in. A test fails when it is stale.
+The table lists paths relative to `/api/v1`. Times are integer milliseconds since the Unix epoch. Errors have a stable code and a message, for example `{"error":{"code":"not_found","message":"Not found"}}`. [Rust types](../crates/doppio-server/src/api/types.rs) and handler annotations generate [openapi.json](../openapi.json). Tests check both freshness and compatibility with the last release.
 
 | Method and path | Does |
 | --- | --- |
-| `GET /status` | Public. Version, and whether setup is needed |
+| `GET /status` | Public. Build revision or package version and whether setup is needed |
 | `POST /setup` | First account |
 | `POST /session`, `DELETE /session` | Log in, log out |
 | `GET /me`, `PUT /me/password` | The account |
@@ -256,13 +264,14 @@ All paths are under `/api/v1`. Times are integer milliseconds since the Unix epo
 | `PUT /documents/{id}` | Save a URL, with optional `html` the client already has |
 | `GET`, `PATCH`, `DELETE /documents/{id}` | One document |
 | `GET /documents/{id}/content` | Sanitized HTML and its `content_id` |
-| `PUT /documents/{id}/file` | Save a PDF or an EPUB of at most 100 MB. The body is the file |
+| `PUT /documents/{id}/file` | Save a PDF or EPUB up to 100 MiB. Send the file as the request body |
 | `GET /documents/{id}/file` | The file as it was saved |
 | `GET /documents/{id}/pages` | The pages of a PDF, and where its text is on them |
 | `POST /documents/{id}/refetch` | Try extraction again |
 | `POST /documents/seen` | Mark up to 1000 ids seen, or unseen with `seen: false` |
 | `GET /highlights` | List, newest first, with filters |
 | `PUT`, `PATCH`, `DELETE /highlights/{id}` | One highlight |
+| `PUT /books/{id}` | Restore a missing Kindle book under its original ID before replaying highlights |
 | `GET /kindle/books` | Every Kindle book that was ever sent, and how far each was read |
 | `PUT /kindle/books/{asin}` | Merge a book and its highlights, as read in Kindle |
 | `POST /subscriptions/discover` | Feeds found at a URL |
@@ -278,12 +287,12 @@ All paths are under `/api/v1`. Times are integer milliseconds since the Unix epo
 
 ## Assistants
 
-`POST /mcp` lets an AI assistant such as Claude use a person's library. It speaks the Model Context Protocol over HTTP, with an API token. The protocol is small enough here that no library is used for it. `src/mcp/protocol.rs` is all of it.
+`POST /mcp` lets an AI assistant such as Claude use a person's library. The [protocol handler](../crates/doppio-server/src/mcp/protocol.rs) implements the Model Context Protocol over HTTP with bearer authentication. See [client setup](../README.md#ai-assistants).
 
-- **Private.** The endpoint is as reachable as the rest of the server and no more. There is no OAuth and no public address, so an assistant must run on a device that reaches the server, such as Claude Code or Codex on a laptop. Connectors that call from a company's cloud, such as those of claude.ai, cannot use it.
+- **Reachability.** The client needs network access to the server. An assistant running in the cloud cannot reach a server bound only to loopback. Doppio has no OAuth flow.
 - **Who may ask.** Only a bearer token counts, and cookies are ignored. A request with an `Origin` header comes from a web page and gets a 403, which also stops a page that points its own name at this server.
-- **Versions.** It serves `2026-07-28`, where every request says its version, and `2025-11-25` and `2025-06-18`, which begin with `initialize`. Codex 0.174 knows only the older kind. The server remembers nothing between requests, so there is no session, no stream (`GET` is a 405) and no notification.
-- **Results** are one text block of JSON of at most 40,000 bytes, which is below what Claude Code cuts. A list that would be longer ends early with a `next`. A long title, quote or note is cut and says how much is missing. The text of an article comes in pages of up to 20,000 bytes with blank lines between its paragraphs, which the canonical text does not have. It is made by the same guarded process that parses pages. A cursor into an article names the body it belongs to, and is refused once the article has another one.
+- **Versions.** It serves `2026-07-28`, where every request says its version, and `2025-11-25` and `2025-06-18`, which begin with `initialize`. The server remembers nothing between requests, so there is no session, no stream (`GET` is a 405) and no notification.
+- **Results** are one text block of JSON of at most 40,000 bytes. A list that would be longer ends early with a `next`. A long title, quote or note is cut and says how much is missing. The text of an article comes in pages of up to 20,000 bytes with blank lines between its paragraphs, which the canonical text does not have. It is made by the same guarded process that parses pages. A cursor into an article names the body it belongs to, and is refused once the article has another one.
 - **Limits.** A person has 120 calls a minute, over all their tokens. What went wrong with a call is told in its result, where the model reads it.
 - **Logs** have the name of a known tool, the kind of failure and the time. They never have arguments, results or the name of a tool that does not exist.
 
@@ -316,18 +325,18 @@ Without an answer the app searches what is on the device: titles, excerpts, tags
 
 ## Daily review
 
-Each day five highlights come up again, one at a time. The app picks them from its replica, so a review works without a connection, and the server only keeps `reviewed_at`.
+The daily review offers up to five highlights, one at a time. The app picks them from its replica, so a review works without a connection, and the server only keeps `reviewed_at`.
 
 - What was not seen for the longest comes first, where making a highlight counts as seeing it. Highlights that never came up before take turns by article, so one long article does not fill the day. One that did come up only comes back after everything that waited longer.
-- The choice depends only on the highlights and on when the day began on the device. All devices of a person come to the same five, and a review that began on one goes on on another. The web app and the Android app each have the rule (`reviewOf`), and `web/src/lib/review-cases.json` tests both.
+- The choice depends only on the highlights and on when the day began on the device. Devices with the same library and local day boundary choose the same set. Synced review times let a person continue on another device. The web app and the Android app each have the rule (`reviewOf`), and `web/src/lib/review-cases.json` tests both.
 
 ## Budgets
 
-Checked by `scripts/bench.sh` against 50,000 documents and 20,000 highlights.
+[The benchmark](../scripts/bench.sh) seeds 50,000 documents and 20,000 highlights by default. Its pass criteria use server time. It reports round-trip latency separately.
 
-| What | Budget |
-| --- | --- |
-| Any list, sync page or patch, server time, p95 | 10 ms |
-| Search, p95 | 50 ms |
-| Web app JavaScript for the first screen, compressed | 70 KB |
-| Opening an article that is in the replica | 50 ms |
+| What | Budget | Check |
+| --- | --- | --- |
+| Sync page, document and highlight lists, document patch, document content | 10 ms p95 | [Server benchmark](../crates/doppio-server/examples/bench.rs) |
+| Search across the benchmark queries | 50 ms p95 | Server benchmark |
+| Initial JavaScript, Brotli compressed | 70 KB | [Web build](../web/scripts/size-budget.mjs) |
+| Open an article already on the device | 50 ms | Client design target, outside the server benchmark |

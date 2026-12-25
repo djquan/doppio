@@ -1,13 +1,8 @@
 # Doppio web design
 
-## Idea
+## Reading and highlighting
 
-A double shot is two streams from one basket. The reader is one spout. What you keep is the
-other. They run side by side and are the same size.
-
-- On a wide screen, a highlight's quote and note sit in the margin, level with the passage.
-- Without that space the same margin is a sheet, on a phone at the bottom edge.
-- The icon draws the idea: one bowl, two spouts, one stream porcelain and one yellow ink.
+Keep notes near their passages. On a wide screen a note sits beside the text. On a small screen the same information opens in a sheet. See the [desktop reader](../README.md#doppio) and [mobile web views](../README.md#read-and-highlight). See [how to refresh them](../CONTRIBUTING.md#refresh-readme-screenshots).
 
 ## Color
 
@@ -16,9 +11,9 @@ Everything is quiet except the four highlight inks, which are the only saturated
 | Token | Light | Dark |
 | --- | --- | --- |
 | ground | porcelain `#F2F5F4` | roast brown `#1F1815` |
-| ink | near-black green | porcelain |
-| enamel (accent, active state) | bottle green `#12463D` | pale green |
-| steel (secondary text) | steel grey | warm grey |
+| ink | `#0E1F1B` | `#EEF2F0` |
+| enamel (accent, active state) | bottle green `#12463D` | pale green `#A8D5C2` |
+| steel (secondary text) | `#4D5B58` | `#B1BAB7` |
 | inks | yellow, green, blue, pink | the same hues, deeper as a wash |
 
 Contrast is checked by `src/styles/contrast.test.ts`, which parses `tokens.css` and asserts
@@ -26,48 +21,39 @@ WCAG AA for text pairs and for body text on each ink, in both themes.
 
 ## Type
 
-Literata (variable, with italics) for article text and quotes. Schibsted Grotesk for every
-piece of interface. Both are bundled through Fontsource, so nothing loads from a third party.
+The web reader uses [Literata](../licenses/Literata-OFL.txt) for articles and quotes, including italics. Controls and labels use [Schibsted Grotesk](../licenses/SchibstedGrotesk-OFL.txt). Both fonts ship with the app through Fontsource. The extension uses Schibsted Grotesk. [The build plugin](scripts/licenses.ts) packages the corresponding notices.
 
 ## Layout
 
-The article fills the space it has, and what is left goes to the list it came from.
+[The layout rules](src/app/layout.svelte.ts) choose navigation by viewport width. The [panes](src/ui/Panes.svelte) also depend on height.
 
-| Window | Navigation | List and article |
-| --- | --- | --- |
-| under 640 px wide (phones, a closed foldable) | tabs at the bottom | one at a time |
-| from 640 px (a foldable upright, a phone on its side) | rail | one at a time |
-| from 800 px wide and 480 px high (an open foldable, a tablet, a laptop) | rail, from 1200 px a sidebar | side by side |
+| Width in CSS pixels | Navigation |
+| --- | --- |
+| Below 640 | Bottom tabs |
+| 640 to 1199 | Icon rail |
+| 1200 and above | Sidebar with feeds |
 
-- The rules are in `src/app/layout.svelte.ts` and the panes in `src/ui/Panes.svelte`. The list,
-  the search or the highlights stay beside the article they opened, and scroll by themselves.
-- `[` hides the list, and a sidebar then shrinks to a rail.
+- When the viewport is at least 800 px wide and 480 px high, the article can sit beside its list, search results, or highlights. Each pane scrolls independently. Shorter windows show one pane at a time.
+- Press `[` to hide or show the list beside the article. Hiding the list also collapses a sidebar to a rail.
 - Half folded like a book, the two panes keep off the hinge (`horizontal-viewport-segments`).
-- The text grows a little with its pane, and the column is a number of text sizes wide
-  (`--measure`). A person picks both under "Aa", up to the full width.
-- Folding, turning, resizing and another text size keep the line that was a third down the screen.
-- On a touch screen or in a narrow pane the article's buttons are at the bottom, near the thumb.
-  They leave while reading on and come back when scrolling back. With a mouse they are on top.
+- Scale the text with the pane. Set the column width relative to the text size with `--measure`. **Settings > Reading** offers text size and line length. The reader’s **Aa** menu also offers line length when space permits.
+- Preserve the line one third down the screen when the device folds, rotates, resizes, or changes text size.
+- For articles, put the toolbar at the bottom on touch screens and in narrow panes. Hide it as the reader scrolls down and bring it back on upward scroll. Use the top edge in wide panes with a mouse.
 - Targets are at least 44 px on a touch screen, and bars respect the safe-area insets.
-- Lists are dense: title, excerpt, site and age, and the picture of the article if it has one.
+- Show the title, site, age, and thumbnail when available. Include the excerpt when space permits.
 - Unseen items have a small square marker and a heavier title. Seen items are regular weight.
 
 ## Behavior that shapes the look
 
 - A list never reshuffles under the reader. New items wait behind "N new items. Show". Items
   moved away stay as a row with an Undo.
-- Moving, archiving and marking read always say what happened and offer Undo.
-- Undo restores everything the action changed, so an unread article that was moved is unread again.
+- Moving, archiving, and marking read offer Undo. Restore the previous read state along with the previous location. Deleting an article also deletes its highlights. Confirm the deletion and clear the undo history.
 - With a mouse, a row's actions wait behind its date and take its place on hover and on focus.
-- Someone who was here before sees their library at once. The network is asked afterwards.
-- The reader says why a body is missing or partial: still being fetched, failed, or not on this
-  device. Only a failed fetch offers "Try again". The messages are in `src/reader/notice.ts`.
-- A shared link opens a filled in save and never saves by itself. It stays in the address until
-  the dialog closes, so it survives a sign in.
-- All tabs share one session. When someone else signs in, every tab follows, and nothing is sent
-  or stored for the wrong person. See `src/app/identity.ts`.
-- A book from Kindle has no text here. Its page is the highlights themselves in the order of the
-  book, with cover and author on top. It is in no list, so it has no buttons to move it.
+- Show the local library before waiting for the network.
+- [Reader notices](src/reader/notice.ts) distinguish a pending download, a missing offline copy, a failed fetch, and content with no text. Keep the previous body visible when possible. Offer a retry for failed extraction or missing server text when the source supports it.
+- A shared link opens a prefilled save dialog. Keep the link in the address through sign-in until the person confirms or cancels.
+- All tabs share one session. Follow [identity changes](src/app/identity.ts) across tabs. Never send or store a change under the wrong account.
+- A Kindle book shows its cover, author, and highlights in reading order. Omit the article location controls.
 - Empty states say what to do next.
 - Motion is limited to short fades and the sheet. `prefers-reduced-motion` removes it.
 - Focus is always visible. Every keyboard shortcut is in one table (`src/app/keys.ts`) that
@@ -78,12 +64,8 @@ The article fills the space it has, and what is left goes to the list it came fr
 Cream and terracotta, card grids, uppercase eyebrow labels, middle-dot metadata strings,
 arrows on links, em dashes anywhere, and any CSS framework or component library.
 
-## Deviations from the plan
+## Rendering and security
 
-- Highlights use wrapped `mark` elements, not the CSS Custom Highlight API. Marks can take
-  focus and clicks, and print. The cost is that painting splits text nodes, so anchors are
-  always computed against `textContent` offsets and painting never changes that string.
-- Notes sit in the margin only when the space beside the text is at least 224 px wide. Otherwise
-  they are a sheet, so the text never gives up width for them.
-- Content Security Policy is `script-src 'self'; style-src 'self'`, set as a meta tag until
-  the server sends the header. Nothing in the app needs `unsafe-inline`.
+- The web reader wraps highlights in `mark` elements for focus, clicks, and printing. Splitting text nodes must preserve `textContent`. Count [anchor offsets](src/reader/anchor.ts) in UTF-16 code units. The extension uses CSS Custom Highlights on the original site so it can leave the site's text nodes alone.
+- [Reader.svelte](src/ui/Reader.svelte) shows margin notes when half the difference between the reader width and the text column is at least 224 px. Otherwise, open the notes in a sheet. Keep the article column at the chosen width.
+- [The server](../crates/doppio-server/src/http.rs) sends a Content Security Policy header. [The entry page](index.html) also sets a policy in a meta tag. The browser enforces both. Keep scripts and styles in same-origin files and avoid inline scripts and styles.

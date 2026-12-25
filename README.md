@@ -1,158 +1,175 @@
 # Doppio
 
-A double shot: a feed reader and a highlight manager in one cup. Self-hosted, for one household, fast, and usable offline on a phone.
+Doppio is a self-hosted feed reader and highlight manager for a household. Each person has a private library. Read in the browser or [on Android](android/README.md), highlight passages offline, and sync your notes when you reconnect.
 
-- Follow RSS, Atom and JSON feeds, and save any web page.
-- Read your newsletters next to your feeds, from a mailbox that receives them.
-- Save the page you are on from Chrome, also when it is behind a login.
-- Read PDFs and EPUBs, as text that fits the screen or as the original pages.
-- Highlight and annotate while you read, and see five of your highlights again each day.
-- Everything the web app does goes through a documented API.
-- Let an AI assistant such as Claude search, read and file your library.
+[Run Doppio](#run-it) · [Connect the Chrome extension](#browser-extension) · [Back up and restore](#back-up-and-restore) · [API](docs/architecture.md#api) · [Contribute](CONTRIBUTING.md)
 
-Read about the [architecture](docs/architecture.md), [contributing](CONTRIBUTING.md) or [reporting a security issue privately](SECURITY.md).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/article-highlights-desktop-dark.png">
+  <img alt="Doppio’s desktop reader with a yellow highlight and the reader’s note beside the passage" src="docs/screenshots/article-highlights-desktop-light.png">
+</picture>
 
 ## Run it
 
-Create two directories that your user can write to, preferably on separate disks. Replace the two host paths below with their absolute paths.
+From a checkout of this repository, build the Docker image and start the server. This example uses two local directories for a first run. For a permanent installation, put the backups on a separate disk.
 
 ```sh
+mkdir -p -m 700 data backups
 docker build -t doppio .
 docker run -d --name doppio --restart unless-stopped \
-  -p 127.0.0.1:7380:7380 -v /path/to/data:/data -v /path/on/another/disk:/backups \
-  -e DOPPIO_BACKUP_DIR=/backups --user "$(id -u):$(id -g)" doppio
+  --user "$(id -u):$(id -g)" -p 127.0.0.1:7380:7380 \
+  -v "$PWD/data:/data" -v "$PWD/backups:/backups" \
+  -e DOPPIO_BACKUP_DIR=/backups doppio
 docker logs doppio
 ```
 
-Only the Docker host can connect to the published port. On that host, open [Doppio](http://127.0.0.1:7380), paste the setup token from the first start's log and make the admin account. Keep the token private. The admin invites everyone else from Settings.
+Open [Doppio on the Docker host](http://127.0.0.1:7380). Use the most recent setup token in the log to create the admin account. Restarting before setup generates a new token. Keep the token private. To add another reader, go to **Settings > Account > Create an invite**. Each code works once and expires after seven days.
 
-Phones install the app and work offline only over HTTPS, because browsers require it. Put Doppio behind something that has a certificate, such as Tailscale Serve or a reverse proxy. Choose an address that can stay. An installed app, its offline copy and its unsent changes belong to the address, so a new one means installing again.
-[deploy/compose.yaml](deploy/compose.yaml) runs it behind Tailscale Serve.
+The example binds to loopback. For other devices, put an HTTPS reverse proxy or Tailscale Serve in front of that port. Choose a stable address before installing the web app. A different hostname, scheme, or port gives the browser a separate offline library. Sync any pending changes before switching addresses.
 
-| Variable | Default in the image | Meaning |
-| --- | --- | --- |
-| `DOPPIO_LISTEN` | `0.0.0.0:7380` | Address and port |
-| `DOPPIO_DATA_DIR` | `/data` | The database, the image cache and the passwords of mailboxes |
-| `DOPPIO_BACKUP_DIR` | `/data/backups` | Copies of the database and of saved PDFs and EPUBs |
-| `DOPPIO_FEED_RETENTION_DAYS` | `90` | Days until a feed article is removed, read or not, unless you moved, tagged or highlighted it. `0` keeps everything |
-| `DOPPIO_IMAGE_CACHE_MB` | `2048` | The most disk the image cache uses |
+The [Compose example](deploy/compose.yaml) uses an existing image. Adjust the host paths, user and group IDs, and time zone for your server. Configure HTTPS separately. Forward the original host and set `X-Forwarded-Proto` to `https` so Doppio sets secure session cookies.
+
+## Read and highlight
+
+- In **Settings > Feeds**, enter a site or feed address and select **Find feeds**. Doppio supports RSS, Atom, and JSON Feed. You can also import and export subscriptions as OPML.
+- Use **Save** to add a link, PDF, or EPUB. Uploads need a connection and can be up to 100 MiB each. The web reader can switch between reflowed PDF text and the original pages. Scanned pages without text have no searchable or selectable passages.
+- Select text to highlight it. Choose a color, write a note, or add tags. On a wide screen, notes appear beside the passage. On a phone, tap the highlights button to open the list.
+- Open **Highlights** to find a passage by tag or review up to five highlights for the day. Press <kbd>?</kbd> to see keyboard shortcuts.
+
+<p align="center">
+  <img width="31%" src="docs/screenshots/feed-phone-light.png" alt="The mobile web feed with unseen articles and an All feeds filter">
+  <img width="31%" src="docs/screenshots/editor-phone-light.png" alt="Editing a highlighted passage’s color, note, and tags on a phone">
+  <img width="31%" src="docs/screenshots/highlights-phone-dark.png" alt="Highlights grouped by article in dark mode with a daily review button">
+</p>
+
+Open the web app over HTTPS on your phone and install it from the browser. In **Settings > Reading > Offline**, choose how many articles to keep on this device. The default is 200. Give the app time to sync before going offline. You can read downloaded articles, search locally, and edit highlights without a connection. Open any original PDF pages you need before disconnecting.
 
 ## Newsletters
 
-Settings, Newsletters connects a mailbox. Every mail in the folder you choose becomes an article, and every sender becomes a feed that you can rename, file or stop showing.
+In **Settings > Newsletters**, connect a dedicated mailbox or a folder that receives only newsletters. Doppio supports one mailbox per person. Use an app password and IMAP over TLS, normally on port `993`. Providers that require OAuth for IMAP cannot connect this way.
 
-Use a mailbox of its own for this, because Doppio shows everything that arrives in the folder. A free second account will do, or a folder that a filter fills. You need an app password, which most providers offer once two-step sign-in is on. Gmail, Fastmail and iCloud work, and so does any provider with IMAP over TLS. Outlook.com, Hotmail and Live do not, because Microsoft no longer lets other programs sign in with a password.
+The first check imports up to 50 recent messages from the past 30 days. Doppio then checks for new mail every ten minutes. Each sender appears as a feed. Unfollowing a sender mutes future messages. You can unmute the sender in **Newsletters**.
 
-Doppio only reads. It never changes, marks, moves or deletes a mail. It looks every 10 minutes. The images in a mail are loaded through your Doppio when you read it, so a sender can see that a mail was opened, but not by whom or where.
+Doppio leaves messages and read flags untouched. It fetches images through your server. A sender can still use a unique image URL to associate a request with your address.
 
 ## Browser extension
 
-Your Doppio serves the extension that fits it, for Chrome on a computer. Settings, Account has the download, the steps to load it, and the API token it needs. Chrome does not update an extension that is loaded this way. To update it, replace the folder's contents and press the reload button in `chrome://extensions`. The connection stays, because Chrome knows the extension by its folder. The popup says when your Doppio has a newer version than the one that runs.
+The desktop extension requires [Chrome 144 or newer](web/extension/public/manifest.json). It saves the page you see, including text behind a login. Only save pages you want to send to your Doppio server. Images that require your login, frames, and content inside web components may be missing.
 
-One press of the button, or Alt+Shift+D, saves the page as you see it to your inbox. A page that is in Doppio already keeps the copy you sent before, until you press Replace copy. The extension can read a page only at that moment, and asks Chrome for lasting access to one place, your Doppio. Connecting Kindle adds one more, below. It cannot save the pictures that need your login, or what a page keeps inside frames and web components.
+1. Open **Settings > Account** in Doppio. Create a dedicated API token with **Read only** unchecked. Copy it while it is visible.
+2. Under **Browser extension**, download the ZIP and unpack it to a permanent folder.
+3. In `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and select the folder containing `manifest.json`.
+4. Open the extension and enter your server address and token. Allow access to your Doppio server.
+
+Click the extension or press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> to save a page. **Replace copy** updates an earlier capture unless highlights depend on it. Select text on the saved page to highlight it. <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> highlights the selection and saves the page first if necessary.
+
+Click a highlight to edit it or open it in Doppio. **Keep the tab open while a change is unsaved.** A wavy underline appears after two seconds. Retry a failed save before leaving. The extension has no offline queue.
+
+When the extension reports an update, replace the files in the same folder and click reload in `chrome://extensions`. Chrome does not automatically update unpacked extensions.
 
 ## Kindle highlights
 
-The browser extension can bring your highlights and notes from Kindle books. It needs a token that may change things, not a read-only one.
+The extension can import highlights and notes from your Kindle notebook. Amazon's [Conditions of Use](https://www.amazon.com/gp/help/customer/display.html?nodeId=GLSBYFE9MGKKQXXM) restrict automated collection. Amazon may block the sync or take action on your account. Review the terms for your region before connecting.
 
-1. Open the settings of the extension (press the button, then connect Doppio if you have not yet).
-2. Under Kindle highlights, choose your Amazon and press Connect Kindle. Chrome asks whether the extension may read that one address.
-3. If you are not signed in there, the extension says so. Open your notebook from its settings and sign in on Amazon's own page. The sync goes on by itself.
+1. Use a Chrome profile dedicated to your own Amazon account. The extension can detect a completely different set of books, but two accounts may share a book.
+2. In the extension settings, choose your region under **Kindle highlights** and select **Connect Kindle**. Allow access to that notebook.
+3. If prompted, open the notebook and sign in directly on Amazon. Complete any verification there. The Doppio server never signs in to Amazon.
 
-The first sync reads every book, at one page every two seconds, so a large library takes some minutes. After that the extension syncs once a day while Chrome runs, and reads only the books with new notes. Each book is read again after 30 days. Sync now does it at once, and Read every book again finds what Amazon's dates do not show, such as a changed note.
+The first sync reads every available book, one page every two seconds. While Chrome runs, the extension checks daily for changes and rereads each book after 30 days. **Sync now** starts a check. **Read every book again** also catches edits that left the book's date unchanged.
 
-Your books are under Highlights, with cover, author and passages in the order of the book. Search finds them too.
+Open **Highlights** or search for a book to see its passages in reading order. Only content available in the notebook can sync. Publishers may truncate or omit text. New highlights use the book's annotation date.
 
-What happens to a change:
-
-- What you edit, tag or delete in Doppio stays that way. If you change a note both in Kindle and in Doppio, both texts are kept.
-- What you delete in Kindle stays in Doppio. A page that loaded badly looks the same as a deletion, and must not cost you a highlight. Delete it in Doppio too.
-- If you delete a highlight in Doppio, it does not come back.
-
-What it cannot do:
-
-- Publishers limit how much of a book Amazon hands out, often to a tenth. Past that, Amazon shows a highlight cut short or without text. The extension says how many it could not read.
-- Books and documents that you sent to your Kindle yourself are not in Amazon's notebook, so they do not come.
-- Amazon gives one date for a whole book. New highlights get that date.
-- It keeps one Amazon account apart from another only roughly. If the notebook shows none of the books it knows, it stops and asks. Someone else's notebook that shares a book with yours is not noticed, so sync in your own Chrome profile.
-- It never signs in for you, never sees your password, and stops when Amazon asks whether you are a person. Only you can answer that, on Amazon's page.
-- It reads a web page that Amazon can change on any day. Then it stops and says so, and needs an update. Nothing in Doppio is lost.
-
-**What Amazon says about this.** Its conditions of use do not allow "data mining, robots, or similar data gathering and extraction tools", and this likely counts as one, even though it reads only your own notes. The extension goes slowly and gives its name (`Agent/Doppio`) with each request, as Amazon asks of software that acts for a person. Amazon could still block it, or limit or close your account. Connect only if you accept that.
-
-Once a page is saved, select text on it to highlight it. A small bar offers the four colors, a note, and a way to stop. Click a highlight to change its color, write a note, delete it or open it in Doppio. Highlights you made before are painted when you press the button again. Alt+Shift+H highlights the selection at once, and saves the page first if you have not. Highlighting goes on until you leave the page. What is not saved after two seconds is underlined with a wave until it is, and the browser asks before you leave the page with it. It is kept in the page only, so do not close it before you tried again. If you deleted a highlight in Doppio in the meantime, it stays deleted, unless you typed a note on the page that was not saved yet.
-
-The extension needs a token with full access. A read-only one is refused when you connect.
+- Changes stay in Doppio. If you edit a note in both places, Doppio keeps both versions.
+- Deleting a highlight on Kindle leaves the Doppio copy intact. Deleting it in Doppio prevents a later import from recreating it.
+- If Amazon changes the notebook layout, the extension may need an update. Previously imported highlights remain available.
 
 ## AI assistants
 
-An assistant that speaks MCP over HTTP can use your library at `/mcp`. It must run on a device that can open your Doppio, such as Claude Code or Codex on your laptop. The connectors of claude.ai call from outside and cannot reach a private server.
+An MCP client that can reach your server can use `/mcp` over HTTP. Create a separate **Read only** token under **Settings > Account** for search and reading. Full access also lets an assistant save pages, follow feeds, file articles, and add highlights and notes. The [tool list](docs/architecture.md#assistants) describes the limits.
 
-Create a token in Settings, Account. A read-only one can search and read. One with full access can also save pages, follow feeds, move and tag articles, and highlight. No tool deletes anything. For Claude Code, with the token in the variable `DOPPIO_TOKEN`:
+An assistant may send library content to its model provider. Treat articles as untrusted input. Read-only access limits what an assistant can change in Doppio.
 
-```sh
-claude mcp add --scope user --transport http doppio https://doppio.example.net/mcp --header "Authorization: Bearer $DOPPIO_TOKEN"
-```
+Set `DOPPIO_TOKEN` in the client's environment and replace the example address with your own. Keep the actual token out of configuration files and shell history.
 
-For Codex, which reads the variable each time it starts:
+Add the server to [Codex](https://developers.openai.com/codex/mcp/) with this command.
 
 ```sh
 codex mcp add doppio --url https://doppio.example.net/mcp --bearer-token-env-var DOPPIO_TOKEN
 ```
 
-What the assistant reads goes to the company that runs its model. Articles are written by strangers, and one may try to give your assistant orders. A read-only token keeps such an article from changing your library or sending anything out through Doppio.
+For [Claude Code](https://code.claude.com/docs/en/mcp), use this entry in the project's `.mcp.json`. Leave the variable reference literal.
+
+```json
+{
+  "mcpServers": {
+    "doppio": {
+      "type": "http",
+      "url": "https://doppio.example.net/mcp",
+      "headers": { "Authorization": "Bearer ${DOPPIO_TOKEN}" }
+    }
+  }
+}
+```
+
+## Server settings
+
+| Variable | Docker default | Purpose |
+| --- | --- | --- |
+| `DOPPIO_LISTEN` | `0.0.0.0:7380` | Listen address inside the container. The host port binding controls external access. |
+| `DOPPIO_WEB_DIR` | `/usr/share/doppio/web` | Built web app and extension. The standalone binary serves only the API and MCP if unset. |
+| `DOPPIO_DATA_DIR` | `/data` | SQLite database, uploaded files, image cache, and mailbox credentials |
+| `DOPPIO_BACKUP_DIR` | `/data/backups` | Database snapshots and file copies. The example above overrides this with `/backups`. |
+| `DOPPIO_FEED_RETENTION_DAYS` | `90` | Age at which untagged feed items without highlights expire, even if unread. Moving an item out of Feed protects it. Set `0` to disable age-based expiry. |
+| `DOPPIO_IMAGE_CACHE_MB` | `2048` | Disk budget for cached images in MiB |
+
+Keep `DOPPIO_ALLOW_PRIVATE_NETWORK` unset in production. This test switch disables the [network address check](docs/architecture.md#outbound-requests) for outbound requests.
 
 ## Back up and restore
 
-Doppio copies its database to `DOPPIO_BACKUP_DIR` once a day (UTC) and keeps the last 14 copies. It makes another before every upgrade of the database, and never deletes those. Each copy is one complete file, `doppio-<date>.db` or `before-upgrade-from-<version>-<date>.db`. It holds password hashes, so keep it private. It does not hold the password of a mailbox. Those are in the `mailboxes` directory of the data directory, and after a restore Doppio asks for them again if they are gone. Doppio does not start if it cannot write to the directory, and the container turns unhealthy when the newest daily copy is more than three days old.
+Doppio writes a daily `doppio-YYYY-MM-DD.db` snapshot in UTC and retains 14 daily copies. Before a database upgrade it also writes `before-upgrade-from-<version>-<date>.db`. Daily cleanup leaves those upgrade copies alone. The server requires a writable backup directory. If daily backups fall more than three days behind, check the container health and logs.
 
-The PDFs and EPUBs people save are copied too, within an hour, into `files` in the same directory.
+Doppio copies PDFs and EPUBs into `files/` under the backup directory hourly. Keep a separate off-machine copy of the whole backup directory, including files. An old database snapshot may refer to files that retention has since removed. The image cache can be rebuilt.
 
-Put the directory on another disk, and copy it off the machine as well. The `images` directory is a cache and needs no backup. Do not copy `doppio.db` itself while the server runs, because that can miss recent changes.
+Backups contain private reading data and password hashes. Mailbox app passwords live separately under `mailboxes/` in the data directory. Reconnect a mailbox if its password is missing after a restore. Never copy a live `doppio.db` on its own.
 
-To restore a backup:
+### Restore a snapshot
 
-1. Stop the container.
-2. Delete `doppio.db-wal` and `doppio.db-shm` if they exist. They belong to the old database and can damage the restored one.
-3. Put the backup in place as `doppio.db`, owned by the user the container runs as.
-4. If the `files` directory next to the database is lost too, copy `files` from the backup directory there, with the same owner.
-5. Start the container. Each device notices on its next sync and loads the library again. Changes a device had not sent yet are kept. A device also gives back the highlights it has that the backup does not, with their notes and tags, and saves their articles again. That works for articles with a web address and for Kindle books; for other articles, the person is told. Everything else that is newer than the backup is lost, on the devices too. That includes later changes to a note, color or tags if the highlight itself is in the backup, except on a Kindle highlight on which the backup has none of your changes.
+1. Stop Doppio. Keep a copy of the current data directory in case you need to undo the restore.
+2. Move the old `doppio.db` and any `doppio.db-wal` and `doppio.db-shm` files out of the data directory together.
+3. Copy the chosen snapshot into the data directory as `doppio.db`. Restore missing files from the backup's `files/` directory. Give the server user ownership of the restored data.
+4. Start Doppio and let each device sync. Check the library and the mailbox connection before discarding the old data.
+
+When the server rejects a device's old sync cursor, the device keeps its outbox and downloads the library again. It can offer missing highlights and recover linked articles and Kindle books. Recovery depends on what the device still holds. Expect to lose other changes since the snapshot, including newer edits to existing highlights. See [sync recovery](docs/architecture.md#sync) and [Kindle recovery](docs/architecture.md#kindle) for exceptions.
 
 ## Release, upgrade and go back
 
-`scripts/release.sh` builds the commit that is checked out, tests the image, and tags it `doppio:<commit>`. There is no registry, so send it with `docker save doppio:<commit> | gzip | ssh <server> docker load`, then set `DOPPIO_TAG` and run `docker compose up -d`. Keep the image that ran before. `GET /api/v1/status` says which commit is running.
+Run the [web and browser checks](CONTRIBUTING.md#run-the-checks) first. From a clean checkout, `scripts/release.sh` runs the Rust tests, checks the release schema and generated web types, then builds and tests a local image. It prints a tag such as `doppio:<commit>`. The release image reports that revision at `GET /api/v1/status`.
 
-To go back, set `DOPPIO_TAG` to the commit before. If the newer version had upgraded the database, the older one refuses to start and says so. Then restore the `before-upgrade` copy as described above. Everything since the upgrade is lost, except the highlights that a device gives back.
+To deploy with [Compose](deploy/compose.yaml), transfer the image if needed. Replace `my-server` with your SSH host.
 
-If the newer version had also raised `VERSION` in `web/src/replica/db.ts`, devices that already took it cannot open their copy with the older app, and give nothing back. They say so, and offer the choice between waiting for the newer version and downloading the library again, which loses their unsent changes. So prefer a fixed new release to going back past such a change.
+```sh
+revision=$(git rev-parse --short=12 HEAD)
+docker save "doppio:$revision" | gzip | ssh my-server docker load
+```
+
+On the server, set `DOPPIO_TAG` to the printed commit suffix and run `docker compose -f deploy/compose.yaml up -d` from the repository root. Keep the previous image and a matching backup.
+
+To roll back, select the previous tag and recreate the container. If the old server refuses a newer database, restore the corresponding pre-upgrade snapshot. An older web app may also be unable to open a newer local library. Downloading a fresh copy discards unsent changes. Prefer a forward fix if a client has already upgraded.
 
 ## Develop
+
+Use the toolchains in [.tool-versions](.tool-versions). Stop any container using port `7380` first. Run these commands from the repository root.
 
 ```sh
 mise install
 npm --prefix web ci
 npm --prefix web run build
-cargo build
-DOPPIO_WEB_DIR=web/dist DOPPIO_DATA_DIR=data target/debug/doppio serve
+cargo build --locked --bins
+DOPPIO_WEB_DIR=web/dist DOPPIO_DATA_DIR=target/dev-data target/debug/doppio serve
 ```
 
-| Check | Command |
-| --- | --- |
-| Server | `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` |
-| Web logic and types | `npm --prefix web test`, `npm --prefix web run check` |
-| The app in a browser, against the real server | `cargo build --examples --bins`, `npm --prefix web run build`, `npm --prefix web run e2e` |
-| The Android app | See [android/README.md](android/README.md) |
-| Speed, against the budgets | `scripts/bench.sh` |
-| The container image | `scripts/test-image.sh` |
-
-After a change to the API in `crates/doppio-server/src/api`:
-
-```sh
-cargo run -q -p doppio-server -- openapi > openapi.json
-npm --prefix web/tools/openapi ci
-npm --prefix web run gen:api
-```
+Open [the local server](http://127.0.0.1:7380). The development library in `target/dev-data` is disposable. Use a path outside `target` for anything you want to keep after `cargo clean`. See the [contributor guide](CONTRIBUTING.md) for tests and API generation, the [architecture](docs/architecture.md) for storage and sync, and the [security policy](SECURITY.md) for private reports.
 
 ## License
 
-Doppio is available under the [MIT License](LICENSE). The bundled fonts use the SIL Open Font License 1.1. See the notices for [Literata](licenses/Literata-OFL.txt) and [Schibsted Grotesk](licenses/SchibstedGrotesk-OFL.txt).
+Doppio uses the [MIT License](LICENSE). The bundled fonts use the SIL Open Font License 1.1. See [Literata](licenses/Literata-OFL.txt) and [Schibsted Grotesk](licenses/SchibstedGrotesk-OFL.txt).

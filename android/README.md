@@ -1,8 +1,14 @@
 # Doppio for Android
 
-A native app for phones and foldables, for Android 15 and later. It keeps the library on the device, so everything works offline, and it speaks the same `/api/v1` as the web app.
+Doppio runs on Android 15 and later, including foldables. It uses the [same API](../docs/architecture.md#api) as the web app. Enter the HTTPS address of your Doppio server or paste an invite link. Allow local network access if Android asks and the server is on your home network.
 
-Some things are only in the web app: sending a PDF or an EPUB, connecting a mailbox for newsletters or a Kindle, and the pages of a PDF as they were printed. The Android app shows what came of all of them: the text, and for a book from Kindle its highlights.
+## What works offline
+
+After the first sync, you can read downloaded articles, search the local library, edit highlights, and do the daily review offline. The app queues changes and sends them when the server is reachable. It prioritizes Later, then Inbox, then the newest unseen feed items. Adjust the number of articles kept on the device in the reading settings.
+
+Use the web app to upload PDFs and EPUBs, view original PDF pages, or connect a newsletter mailbox. Connect Kindle in the [Chrome extension](../README.md#kindle-highlights). The Android app shows extracted text, newsletter articles, and the highlights and notes from Kindle books.
+
+## How the app fits together
 
 ```mermaid
 flowchart LR
@@ -16,15 +22,17 @@ flowchart LR
 
 | Part | What it does |
 | --- | --- |
-| `app/.../api`, `sync`, `store` | Requests, the outbox, and the local copy. Same rules as `web/src/sync` |
-| `app/.../session` | The signed-in person, lists, undo, background work |
-| `app/.../ui` | Screens |
-| `reader` | The page an article is drawn on. It uses the web app's own anchor code and styles, so a highlight means the same text everywhere |
-| `testserver` | Starts real `doppio` servers for the tests |
+| [API](app/src/main/kotlin/doppio/android/api), [sync](app/src/main/kotlin/doppio/android/sync), [store](app/src/main/kotlin/doppio/android/store) | HTTP requests, the Room replica, and the outbox. Both clients follow the [sync contract](../docs/architecture.md#sync). |
+| [Session](app/src/main/kotlin/doppio/android/session) | Accounts, lists, undo, and background sync with WorkManager |
+| [UI](app/src/main/kotlin/doppio/android/ui) | Compose screens and keyboard shortcuts. Press <kbd>?</kbd> for help. |
+| [Reader](reader) | The article WebView bundles the web reader's [anchor code](../web/src/reader/anchor.ts) and styles. Both clients count text the same way. |
+| [Test server](testserver) | Starts real `doppio` servers for device tests |
 
 ## Build and install for development
 
-You need a JDK 17 or later, Node, and the Android SDK with platform 37.2. Put the path of the SDK in `ANDROID_HOME`, or as `sdk.dir` in `android/local.properties`.
+Install JDK 17 or later, [the pinned Node version](../.tool-versions), Android SDK platform `android-37.2`, and SDK Platform Tools. Set `ANDROID_HOME` to the SDK directory and add `$ANDROID_HOME/platform-tools` to `PATH`. Gradle also reads `sdk.dir` in `android/local.properties`.
+
+Start in the repository root. The Gradle build uses Vite from `web/node_modules` to bundle the article reader. Enable USB debugging and connect a test phone, or start an emulator.
 
 ```sh
 npm --prefix web ci
@@ -33,13 +41,11 @@ cd android
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Enable USB debugging on the phone before running `adb install`. Enter the address of your server, such as `https://doppio.example.com`, and sign in. Android asks for access to the local network. If the server is at home, allow it.
-
-Update the server before the app. An older server passes over what only the newer app knows, such as the daily review or books from Kindle.
+Update the server before the app so it recognizes new requests. Release builds require HTTPS. Debug builds also allow HTTP to `127.0.0.1` and the emulator host at `10.0.2.2` for tests.
 
 ## Sign a release
 
-Release builds are unsigned. Use a dedicated release key and keep a backup of it outside the checkout. Android requires the same signing key for updates. Earlier builds used the build machine's debug key. Before switching keys, sync and check that your changes reached the server. Uninstalling the old app deletes any unsent changes.
+Run `npm --prefix web ci` from the repository root if you skipped the development build. Release builds are unsigned. Use a dedicated release key and keep a backup of it outside the checkout. Android requires the same signing key for updates. Earlier builds used the build machine's debug key. Before switching keys, sync and check that your changes reached the server. Uninstalling the old app deletes any unsent changes.
 
 If this is your first release and you have no key yet, create one. The tools prompt for passwords.
 
@@ -61,6 +67,8 @@ signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
 
 ## Test
 
+Start at the repository root after installing the web dependencies. Only the instrumented tests need a connected device. Use a dedicated emulator or test device. The tests can change the window size, font scale, and fold state before restoring them.
+
 ```sh
 cargo build --bins --examples           # The device tests run the real server
 cd android
@@ -68,20 +76,20 @@ cd android
 node testserver/main.ts -- ./gradlew :app:connectedDebugAndroidTest
 ```
 
-The second needs one emulator or device. `AppTest` changes the window size, the text size and, on a foldable, the fold, and puts them back. It covers the open and closed sizes of a Galaxy Z Fold8 and of ordinary phones.
+The Node test runner uses `adb reverse` to connect the device to a control server and temporary Doppio servers. The control port defaults to `8099`. Set `ANDROID_SERIAL` to select one device.
 
-The device tests take a while. To share them between several emulators, install both debug builds on each one, and start this once for each, with a port of its own:
+For a sharded run, install the debug and debug test APKs on each emulator. Run one command per device with a distinct serial, `DOPPIO_TEST_PORT`, and zero-based `shardIndex`. This example runs the second of three shards.
 
 ```sh
 ANDROID_SERIAL=emulator-5556 DOPPIO_TEST_PORT=8100 node testserver/main.ts -- \
   adb shell am instrument -w -e numShards 3 -e shardIndex 1 doppio.android.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-To try the app against a test server, run `node testserver/main.ts` and follow what it prints. `curl -X POST http://127.0.0.1:8099/<port>/seed` fills a server with articles and makes the account `dan`; `testserver/seed.ts` has its password.
+To explore the debug app manually, run `node testserver/main.ts` from `android/`. In another terminal, send `curl -X POST http://127.0.0.1:8099/new`. Use the port in the returned `url` for `curl -X POST http://127.0.0.1:8099/<port>/seed`. Sign in at that URL as `dan` with the test password defined in [seed.ts](testserver/seed.ts). Stop the runner when finished.
 
-## Good to know
+## Storage and credentials
 
-- The token is sealed with a key in the Android Keystore. Nothing of the app is in backups of the device.
-- Article texts are files, not rows, because Android's SQLite cannot read a row over 2 MB.
-- Raise `version` in `store/Library.kt` when the app starts to use a new field or kind of change, with a migration that makes it read the library again. The web app has the same rule.
-- With a hardware keyboard, <kbd>?</kbd> shows the shortcuts.
+- [Accounts.kt](app/src/main/kotlin/doppio/android/session/Accounts.kt) creates a device token and closes the temporary sign-in session. [Vault.kt](app/src/main/kotlin/doppio/android/session/Vault.kt) encrypts that token with a key in the Android Keystore. You can revoke the token under **Settings > Account** on the web.
+- Android backups exclude app data. Sync before clearing storage, switching signing keys, or uninstalling. The server cannot recover changes it never received.
+- [Texts.kt](app/src/main/kotlin/doppio/android/store/Texts.kt) stores article bodies in files to avoid Android's SQLite row size limit. Room tracks their document and content IDs.
+- Follow the [migration rules](../AGENTS.md#compatibility) when changing the local schema or consuming new sync fields. Keep the outbox and commit the exported Room schema.

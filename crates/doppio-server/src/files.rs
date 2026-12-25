@@ -224,7 +224,11 @@ impl FileShelf {
 
     /// Copies the files that have no copy yet to the backups. Returns how many. One that cannot
     /// be copied does not keep the others from it.
-    pub fn back_up(&self) -> Result<usize> {
+    pub fn back_up(&self, recheck: bool) -> Result<usize> {
+        // A missing daily snapshot can mean the entire backup disk was replaced.
+        if recheck {
+            self.copied().clear();
+        }
         let (mut made, mut failed) = (0, None);
         for name in names(&self.0.dir).map_err(|err| io_error("list the files", &err))? {
             if self.copied().contains(&name) {
@@ -335,7 +339,7 @@ fn names(dir: &Path) -> io::Result<Vec<String>> {
     Ok(names)
 }
 
-/// Check sizes once per server run. A damaged original must never replace a good backup.
+/// A damaged original must never replace a good backup.
 fn copy_if_needed(from: &Path, to: &Path, name: &str) -> io::Result<bool> {
     let size = from.metadata()?.len();
     if to

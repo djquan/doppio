@@ -1,9 +1,8 @@
 //! Reading stored files, taking pictures out of them, and keeping copies of them.
 
 use std::path::PathBuf;
-use std::sync::PoisonError;
 
-use super::{DAY_MS, Image, ImageError, Work, has_passed};
+use super::{DAY_MS, Image, ImageError, Work};
 use crate::api::types::Millis;
 use crate::error::{Error, Result};
 use crate::extract::FileProblem;
@@ -12,7 +11,6 @@ use crate::store::{self, FileBody};
 
 /// As long as daily backups are kept. Until then an older database may need the file.
 const KEPT_MS: Millis = 15 * DAY_MS;
-const BACKUP_EVERY_MS: Millis = 60 * 60 * 1000;
 
 /// Why a file did not become a document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,28 +59,6 @@ impl Work {
                 }
             })
             .await
-    }
-
-    /// Copies new files to the backups, soon after they came.
-    pub(super) async fn back_up_files_if_due(&self) {
-        let now = self.clock().now();
-        {
-            let mut tried = self
-                .0
-                .last_file_backup
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if tried.is_some_and(|at| !has_passed(at, BACKUP_EVERY_MS, now)) {
-                return;
-            }
-            *tried = Some(now);
-        }
-        let files = self.files().clone();
-        match blocking(move || files.back_up()).await {
-            Ok(0) => {}
-            Ok(copied) => tracing::info!(copied, "files were backed up"),
-            Err(err) => tracing::error!(%err, "backing up the files failed"),
-        }
     }
 
     /// Removes files that no document has needed for a while. Returns how many.

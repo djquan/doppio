@@ -178,7 +178,6 @@ struct Inner {
     backup_dir: PathBuf,
     /// When a backup was last tried, so that one that fails is not tried without a pause.
     last_backup: Mutex<Option<Millis>>,
-    last_file_backup: Mutex<Option<Millis>>,
 }
 
 #[derive(Clone)]
@@ -233,7 +232,6 @@ impl Work {
             last_retention: Mutex::new(None),
             backup_dir: config.backup_dir.clone(),
             last_backup: Mutex::new(None),
-            last_file_backup: Mutex::new(None),
         }));
         if let Err(err) = work.sweep_passwords().await {
             tracing::error!(%err, "looking for old mailbox passwords failed");
@@ -386,7 +384,6 @@ impl Work {
     /// moving the clock.
     pub async fn settle(&self) {
         self.back_up_if_due().await;
-        self.back_up_files_if_due().await;
         if self.retention_due() {
             self.run_retention().await;
         }
@@ -411,7 +408,6 @@ impl Work {
                 break;
             }
             self.back_up_if_due().await;
-            self.back_up_files_if_due().await;
             if self.retention_due() {
                 self.run_retention().await;
             }

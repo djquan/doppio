@@ -811,6 +811,47 @@ fn put_back(server: &TestServer, copy: &Path) {
 }
 
 #[tokio::test]
+async fn a_replacement_backup_disk_gets_the_whole_library_on_the_next_retry() {
+    const HOUR: i64 = DAY / 24;
+    let mut server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let first = pdf("Already copied.", "");
+    let second = pdf("While the disk was away.", "");
+    let first_id = id_of(&send(&alice, "one.pdf", &first).await.json);
+    server.advance(DAY - server.clock.now().rem_euclid(DAY) + HOUR);
+    server.settle().await;
+    assert_eq!(on_disk(&server), (1, 1));
+
+    let backups = server.dir.join("backups");
+    std::fs::rename(&backups, server.dir.join("old-backups")).unwrap();
+    std::fs::write(&backups, "unavailable").unwrap();
+    let second_id = id_of(&send(&alice, "two.pdf", &second).await.json);
+    server.advance(HOUR);
+    server.settle().await;
+    assert_eq!(std::fs::read_to_string(&backups).unwrap(), "unavailable");
+    std::fs::remove_file(&backups).unwrap();
+    std::fs::create_dir(&backups).unwrap();
+    server.advance(HOUR - 1);
+    server.settle().await;
+    assert_eq!(on_disk(&server), (2, 0));
+    server.advance(1);
+    server.settle().await;
+    assert_eq!(on_disk(&server), (2, 2));
+
+    server.stop().await;
+    put_back(&server, &copy_of(&server));
+    std::fs::rename(server.dir.join("files"), server.dir.join("old-files")).unwrap();
+    std::fs::rename(backups.join("files"), server.dir.join("files")).unwrap();
+    server.restart().await;
+    for (id, bytes) in [(first_id, first), (second_id, second)] {
+        let path = format!("/api/v1/documents/{id}/file");
+        let (status, _, restored) = fetch(&server, &alice, &path).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(restored, bytes);
+    }
+}
+
+#[tokio::test]
 async fn restoring_an_older_backup_keeps_the_files_added_since() {
     let mut server = TestServer::start().await;
     let alice = server.admin("alice").await;

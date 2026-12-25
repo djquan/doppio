@@ -307,15 +307,17 @@ class AppTest {
         try {
             var folded = false
             for (state in listOf(CLOSED, HALF_OPEN, OPEN, CLOSED, OPEN, CLOSED, HALF_OPEN, OPEN)) {
-                val width = open.number("innerWidth")
+                val display = device.displayWidth to device.displayHeight
                 device.executeShellCommand("cmd device_state state $state")
                 device.wakeUp()
-                if (folded != (state == CLOSED)) until("the width is another") {
+                // The page passes through several widths before Android switches displays.
+                until("the display has reached state $state") {
                     device.executeShellCommand("wm dismiss-keyguard")
-                    page().number("innerWidth") != width
+                    device.executeShellCommand("cmd device_state print-state").trim() == state.toString() &&
+                        (folded == (state == CLOSED) || (device.displayWidth to device.displayHeight) != display)
                 }
                 folded = state == CLOSED
-                Thread.sleep(500)
+                device.waitForIdle()
                 assertTrue("it is the same page in state $state", open === page())
                 assertEquals("the line in state $state", line, open.eyeLine())
             }

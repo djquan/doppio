@@ -216,15 +216,19 @@ function goToLine(): void {
 }
 
 let width = 0;
+let height = 0;
 let size = '';
-const isResized = () => width > 0 && (width !== body.clientWidth || size !== getComputedStyle(body).fontSize);
-new ResizeObserver(() => {
+const isResized = () => width > 0 && (width !== body.clientWidth || height !== innerHeight || size !== getComputedStyle(body).fontSize);
+function resized(): void {
   // Folding goes through many sizes, and one of them is none.
-  if (!body.clientWidth) return;
-  const resized = isResized();
-  [width, size] = [body.clientWidth, getComputedStyle(body).fontSize];
-  if (resized && started) goToLine();
-}).observe(body);
+  if (!body.clientWidth || !innerHeight) return;
+  const changed = isResized();
+  [width, height, size] = [body.clientWidth, innerHeight, getComputedStyle(body).fontSize];
+  if (changed && started) goToLine();
+}
+new ResizeObserver(resized).observe(body);
+// Eye level also moves when the viewport changes height without reflowing the text.
+addEventListener('resize', resized);
 
 /** The person followed a link to a note, and may want to go back. Until then they are still where the link is. */
 let detour: { link: Element; top: number; note: Element; progress: number; line: Line | null } | null = null;

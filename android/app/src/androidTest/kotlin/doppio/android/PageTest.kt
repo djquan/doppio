@@ -201,6 +201,18 @@ class PageTest {
         }
     }
 
+    @Test fun keepsTheLineWhenOnlyTheHeightChanges() {
+        begin(book, start = Start(progress = 0.5))
+        until("the line is known") { last<PageEvent.At>()?.line != null }
+        val line = last<PageEvent.At>()!!.line!!
+        val before = topAt(line.offset) - page.number("innerHeight") / 3
+        for (height in listOf(600, 1200, 900)) {
+            scenario.onActivity { page.layoutParams = page.layoutParams.apply { this.height = height } }
+            until("it is $height tall") { page.number("innerHeight * devicePixelRatio").toInt() in height - 3..height + 3 }
+            until("the same words are at eye level") { kotlin.math.abs(topAt(line.offset) - page.number("innerHeight") / 3 - before) < 3 }
+        }
+    }
+
     @Test fun forgetsTheLineOnceThePersonIsBackAtTheTop() {
         val html = (1..80).joinToString("") { "<p>Paragraph $it of a long text, with enough in it that it runs over more than a single line on any phone there is.</p>" }
         begin(html, start = Start(progress = 0.4))

@@ -154,6 +154,13 @@ class PageTest {
         assertEquals(setOf("lost"), last<PageEvent.Unplaced>()!!.ids)
     }
 
+    @Test fun findsALongQuoteAfterTheSpacesChanged() {
+        val words = "a\n\t".repeat(9999) + "b"
+        val mark = PageMark("long", "a ".repeat(9999) + "b", null, Ink.GREEN)
+        begin("<p>$words</p>", listOf(mark))
+        assertEquals(words, marked("long"))
+    }
+
     @Test fun quickChangesNeverLoseAMark() {
         load()
         val html = "<p>One basket, two spouts and a cup.</p>"

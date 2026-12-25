@@ -1,5 +1,5 @@
-import { resolveSpan, type Span } from '../../src/reader/anchor.ts';
-import type { PageHighlight } from '../messages.ts';
+import type { Span } from '../../src/reader/anchor.ts';
+import { firstWhere } from '../../src/reader/quotes.ts';
 
 /** What a page shows as text. Its body, as far as Doppio's copy can have it too. */
 export interface PageText {
@@ -36,17 +36,6 @@ export function readPage({ hidden = false } = {}): PageText {
   return { text: parts.join(''), nodes, starts };
 }
 
-/** The first index from 0 to `length` that passes. All after it must pass too. */
-function firstWhere(length: number, passes: (i: number) => boolean): number {
-  let [low, high] = [0, length];
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if (passes(middle)) high = middle;
-    else low = middle + 1;
-  }
-  return low;
-}
-
 /** Where a range is in the text. It can start and end in what is no text, such as a picture. */
 export function spanOf({ text, nodes, starts }: PageText, range: Range): Span {
   const at = (i: number) => starts[i] ?? text.length;
@@ -64,24 +53,4 @@ export function rangeOf({ nodes, starts }: PageText, { start, end }: Span): Rang
   range.setStart(nodes[first]!, start - starts[first]!);
   range.setEnd(nodes[last]!, end - starts[last]!);
   return range;
-}
-
-export const collapse = (text: string) => text.replace(/\s{2,}|[^\S ]/g, ' ');
-
-/** Finds highlights in a text, whatever the whitespace on either side. */
-export function finderIn(text: string): (highlight: Pick<PageHighlight, 'quote' | 'around'>) => Span | null {
-  const flat = collapse(text);
-  /** Where a run of whitespace ended in `flat`, and how much shorter it had made the text by then. */
-  const ends: number[] = [];
-  const cuts: number[] = [];
-  for (let cut = 0, runs = /\s{2,}/g, run = runs.exec(text); run; run = runs.exec(text)) {
-    ends.push(run.index - cut + 1);
-    cuts.push((cut += run[0].length - 1));
-  }
-  const back = (at: number) => at + (cuts[firstWhere(ends.length, (i) => ends[i]! > at) - 1] ?? 0);
-  return ({ quote, around }) => {
-    const anchor = around && { content_id: 0, start: around.start, end: 0, prefix: collapse(around.prefix), suffix: collapse(around.suffix) };
-    const span = resolveSpan(flat, { quote: collapse(quote).trim(), anchor }, -1);
-    return span && { start: back(span.start), end: back(span.end - 1) + 1 };
-  };
 }

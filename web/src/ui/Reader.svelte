@@ -18,7 +18,8 @@
   import { settle } from '../api/client.ts';
   import { ensureContent, ensurePages } from '../sync/content.ts';
   import { noticeFor, type Download } from '../reader/notice.ts';
-  import { anchorFor, resolveSpan, type Placement, type Span } from '../reader/anchor.ts';
+  import { anchorFor, type Placement, type Span } from '../reader/anchor.ts';
+  import { resolveIn } from '../reader/quotes.ts';
   import { headingAt, type Heading } from '../reader/contents.ts';
   import { keepPlace, type Surface } from '../reader/place.svelte.ts';
   import { change, changeAndSay } from './change.ts';
@@ -216,10 +217,11 @@
     const r = row;
     const list = hls.value;
     if (!r || !rendered) return;
+    const resolve = resolveIn(text, r.content_id);
     const found: Placement[] = [];
     const lost = new Set<string>();
     for (const h of list) {
-      const span = resolveSpan(text, h, r.content_id);
+      const span = resolve(h);
       if (span) found.push({ id: h.id, ...span, color: h.color });
       else lost.add(h.id);
     }
@@ -395,8 +397,9 @@
       toast(paged ? 'Select some text on the page first.' : 'Select some text first, or press ↓ to pick a paragraph.');
       return;
     }
+    const resolve = resolveIn(text, row.content_id);
     const same = hls.value.find((h) => {
-      const s = resolveSpan(text, h, row.content_id);
+      const s = resolve(h);
       return s && s.start === picked.span.start && s.end === picked.span.end;
     });
     if (same && !withNote) {

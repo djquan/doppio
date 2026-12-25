@@ -8,7 +8,6 @@ import {
   clearMarks,
   layoutMargin,
   paintMarks,
-  resolveSpan,
   spanOfRange,
   spansOf,
   textNodesOf,
@@ -86,32 +85,15 @@ describe('anchorFor', () => {
   });
 });
 
-describe('resolveSpan', () => {
-  const text = 'The cat sat. The cat ran. The cat slept.';
-  it('uses the stored offsets when they still match', () => {
-    const { quote, anchor } = anchorFor(text, { start: 13, end: 20 }, 1);
-    expect(resolveSpan(text, { quote, anchor }, 1)).toEqual({ start: 13, end: 20 });
-  });
-  it('finds the right copy of a repeated quote by its context after the text moved', () => {
-    const { quote, anchor } = anchorFor(text, { start: 26, end: 33 }, 1);
-    const moved = 'New intro. ' + text;
-    const got = resolveSpan(moved, { quote, anchor }, 2)!;
-    expect(moved.slice(got.start, got.end)).toBe('The cat');
-    expect(got.start).toBe(26 + 11);
-  });
-  it('keeps to its own place when the same words come earlier with other whitespace', () => {
-    const anchor = { content_id: 1, start: 9, end: 16, prefix: 'cat ran. ', suffix: ' sat.' };
-    expect(resolveSpan('the cat. the\ncat sat.', { quote: 'the cat', anchor }, 1)).toEqual({ start: 9, end: 16 });
-  });
-  it('matches across changed whitespace', () => {
-    expect(resolveSpan('one   two\nthree', { quote: 'one two three', anchor: null }, 1)).toEqual({ start: 0, end: 15 });
-  });
-  it('gives up when the words are gone', () => {
-    expect(resolveSpan(text, { quote: 'a dog barked', anchor: null }, 1)).toBeNull();
-  });
-});
-
 describe('paintMarks', () => {
+  it('removes the last mark when there is nothing left to paint', () => {
+    const el = body('<p>one two three</p>');
+    paintMarks(el, [{ id: 'a', start: 4, end: 7, color: 'yellow' }]);
+    expect(el.querySelector('mark')?.textContent).toBe('two');
+    paintMarks(el, []);
+    expect(el.innerHTML).toBe('<p>one two three</p>');
+  });
+
   it('wraps a highlight that crosses elements without changing the text, and removes cleanly', () => {
     const el = body('<p>Alpha <em>beta gamma</em> delta</p><p>Epsilon</p>');
     const text = el.textContent;

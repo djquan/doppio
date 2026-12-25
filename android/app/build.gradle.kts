@@ -77,6 +77,7 @@ val readerPage = tasks.register<ReaderPage>("readerPage") {
     sources.from(
         reader,
         web.file("src/reader/anchor.ts"),
+        web.file("src/reader/quotes.ts"),
         web.file("src/lib/highlight.ts"),
         web.file("src/styles/tokens.css"),
         web.file("src/styles/prose.css"),

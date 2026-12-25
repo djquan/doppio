@@ -16,7 +16,7 @@ flowchart LR
     Lib -->|flows| UI
     Lib -->|outbox| Sync[Sync engine] <-->|/api/v1| Server[Doppio]
     Files[(Article texts and pictures)] --> Page[Article page: WebView without a network]
-    Anchor[web/src/reader/anchor.ts] --> Page
+    Anchor[Shared reader code in web/src/reader] --> Page
     Page -->|selection and line| UI
 ```
 
@@ -25,7 +25,7 @@ flowchart LR
 | [API](app/src/main/kotlin/doppio/android/api), [sync](app/src/main/kotlin/doppio/android/sync), [store](app/src/main/kotlin/doppio/android/store) | HTTP requests, the Room replica, and the outbox. Both clients follow the [sync contract](../docs/architecture.md#sync). |
 | [Session](app/src/main/kotlin/doppio/android/session) | Accounts, lists, undo, and background sync with WorkManager |
 | [UI](app/src/main/kotlin/doppio/android/ui) | Compose screens and keyboard shortcuts. Press <kbd>?</kbd> for help. |
-| [Reader](reader) | The article WebView bundles the web reader's [anchor code](../web/src/reader/anchor.ts) and styles. Both clients count text the same way. |
+| [Reader](reader) | The article WebView bundles the web reader's [anchor code](../web/src/reader/anchor.ts), [quote matcher](../web/src/reader/quotes.ts), and styles. Both clients count text the same way. |
 | [Test server](testserver) | Starts real `doppio` servers for device tests |
 
 ## Build and install for development

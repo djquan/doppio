@@ -164,6 +164,18 @@ async function savedHighlight(doppio: { url: string; setupToken: string }) {
   return { dan, id, api };
 }
 
+test('a long quote missing from the article leaves the other highlights readable', async ({ page, doppio }) => {
+  const { dan, id, api } = await savedHighlight(doppio);
+  const quote = 'a '.repeat(9999) + 'b';
+  const saved = await api.put(`/highlights/${uuidv7()}`, { document_id: id, quote, at: 3 });
+  expect(saved.anchor ?? null).toBeNull();
+  await signInThroughTheUi(page, doppio, dan.username);
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await page.goto(`${doppio.url}/#/read/${id}`);
+  await expect(page.locator('mark[data-hid]')).toContainText('A freight train passed');
+  expect((await api.get('/highlights')).highlights).toHaveLength(2);
+});
+
 test('double-size text keeps the reader, review, settings and shortcut controls on screen', async ({ page, doppio }) => {
   const { dan, id } = await savedHighlight(doppio);
   await page.setViewportSize({ width: 390, height: 844 });

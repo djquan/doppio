@@ -1,10 +1,11 @@
 import { COLORS, type HighlightColor } from '../../src/api/types.ts';
 import { contextFor, trimmed, type Span } from '../../src/reader/anchor.ts';
+import { collapse, findCollapsedIn } from '../../src/reader/quotes.ts';
 import { tooLong } from '../../src/lib/limits.ts';
 import { pageKey } from '../../src/lib/page-key.ts';
 import type { Order } from '../messages.ts';
 import { follow, gone, isStored, markOf, newMark, recolor, request, store, wordsFor, type Mark } from './marks.ts';
-import { collapse, finderIn, rangeOf, readPage, spanOf } from './text.ts';
+import { rangeOf, readPage, spanOf } from './text.ts';
 import { createUi, LATE, MERGED, UNPLACED } from './ui.ts';
 
 const SETTLED = 150;
@@ -96,7 +97,7 @@ function createHighlighter() {
     for (const hidden of [false, true]) {
       if (!lost.length) break;
       const page = readPage({ hidden });
-      const where = finderIn(page.text);
+      const where = findCollapsedIn(page.text);
       for (const mark of lost) {
         const span = where(mark);
         settle(mark, span && rangeOf(page, span));

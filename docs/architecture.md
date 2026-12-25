@@ -46,7 +46,7 @@ flowchart LR
 | `crates/doppio-server` | The `doppio` binary: HTTP API, the tools for assistants, auth, store, fetching, polling, OPML import, the image proxy, serving the built web app | Parsing rules |
 | `web` | The web app: local replica, outbox, sync engine, UI | Any rule the server does not also enforce |
 | `web/extension` | The Chrome extension: takes the open page and saves it with an API token, and lets a person highlight on it. Built into a zip that the server serves with the web app, next to a file that says its version | Extraction. It sends the page and the server reads it. Kindle's notebook is the one page that it reads itself. It has no offline copy and no outbox |
-| `android` | The Android app: the same replica, outbox and sync rules, with native screens. It draws articles with `web/src/reader/anchor.ts` | Any rule the server does not also enforce, or an anchor calculation of its own |
+| `android` | The Android app: the same replica, outbox and sync rules, with native screens. It shares the web reader's [quote matching](../web/src/reader/quotes.ts) and [highlight rendering](../web/src/reader/anchor.ts) | Any rule the server does not also enforce, or an anchor calculation of its own |
 
 The web app and Android share the [versioned HTTP API](../openapi.json). The web app keeps its replica in IndexedDB. Android uses Room and stores article bodies and pictures in files. It checks the files when planning offline downloads. Both clients accept a body only for the requested document. The web app checks the document and body IDs before displaying or caching PDF pages. The extension sends changes directly to the server and has no persistent outbox.
 
@@ -95,6 +95,8 @@ The extension finds out whether its token is read-only by asking to delete a tok
 The canonical text of a content row is every text node of its sanitized HTML, in document order, joined with nothing and with whitespace untouched. A browser gets the same string from `textContent` of the element it put the HTML in. The server computes it by parsing the exact HTML it stores, so that parser quirks (such as the newline dropped after `<pre>`) apply on both sides.
 
 An anchor is `start` and `end` into that text, counted in **UTF-16 code units**, plus the quote and up to 32 units of `prefix` and `suffix`. Both ends of the context must fall on whole characters. The web app also drops a split surrogate at the outer edge of context queued by older readers before sending the highlight.
+
+The web and Android readers check the stored offsets against the text before using them. If a quote moved, they search first for its exact text, then with whitespace collapsed. The extension uses the same collapsed search on the live page. Matching context breaks ties, followed by distance from the saved position in the original text.
 
 ## Files
 

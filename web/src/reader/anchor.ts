@@ -54,50 +54,6 @@ export function anchorFor(text: string, span: Span, contentId: number): { quote:
   };
 }
 
-const collapsed = (text: string) => text.trim().replace(/\s+/g, ' ');
-
-/** Where a highlight sits in this text, or null when it cannot be placed. */
-export function resolveSpan(
-  text: string,
-  h: { quote: string; anchor?: Anchor | null },
-  contentId: number,
-): Span | null {
-  const { quote, anchor } = h;
-  if (!quote) return null;
-  // A quote that was taken from the web page itself has its whitespace collapsed.
-  if (anchor && anchor.content_id === contentId && collapsed(text.slice(anchor.start, anchor.end)) === collapsed(quote)) {
-    return { start: anchor.start, end: anchor.end };
-  }
-  const hits: number[] = [];
-  for (let i = text.indexOf(quote); i !== -1; i = text.indexOf(quote, i + 1)) hits.push(i);
-  if (hits.length === 0) return looseMatch(text, quote);
-  if (hits.length === 1 || !anchor) return { start: hits[0]!, end: hits[0]! + quote.length };
-  const score = (i: number) => {
-    let s = 0;
-    const before = text.slice(Math.max(0, i - anchor.prefix.length), i);
-    const after = text.slice(i + quote.length, i + quote.length + anchor.suffix.length);
-    for (let k = 1; k <= Math.min(before.length, anchor.prefix.length); k++) {
-      if (before[before.length - k] === anchor.prefix[anchor.prefix.length - k]) s++;
-      else break;
-    }
-    for (let k = 0; k < Math.min(after.length, anchor.suffix.length); k++) {
-      if (after[k] === anchor.suffix[k]) s++;
-      else break;
-    }
-    return s * 1e9 - Math.abs(i - anchor.start);
-  };
-  const best = hits.reduce((a, b) => (score(b) > score(a) ? b : a));
-  return { start: best, end: best + quote.length };
-}
-
-function looseMatch(text: string, quote: string): Span | null {
-  const words = quote.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return null;
-  const pattern = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
-  const m = new RegExp(pattern).exec(text);
-  return m ? { start: m.index, end: m.index + m[0].length } : null;
-}
-
 export interface Placement extends Span {
   id: string;
   color: HighlightColor;
@@ -105,6 +61,7 @@ export interface Placement extends Span {
 
 export function clearMarks(container: Element): void {
   const marks = container.querySelectorAll('mark[data-hid]');
+  if (!marks.length) return;
   for (const mark of Array.from(marks).reverse()) {
     const parent = mark.parentNode;
     if (!parent) continue;
@@ -117,6 +74,7 @@ export function clearMarks(container: Element): void {
 /** Wrap each placement in `<mark>` elements. The container's text does not change. */
 export function paintMarks(container: Element, placements: Placement[]): void {
   clearMarks(container);
+  if (!placements.length) return;
   const nodes = textNodesOf(container);
   const starts: number[] = [];
   let length = 0;

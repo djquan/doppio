@@ -1,5 +1,6 @@
 import type { Anchor, HighlightColor } from '../../web/src/api/types.ts';
-import { anchorFor, blocksOf, blockSpan, paintMarks, rangeAt, resolveSpan, spanOfRange, textNodesOf, type Placement, type Span } from '../../web/src/reader/anchor.ts';
+import { anchorFor, blocksOf, blockSpan, paintMarks, rangeAt, spanOfRange, textNodesOf, type Placement, type Span } from '../../web/src/reader/anchor.ts';
+import { resolveIn } from '../../web/src/reader/quotes.ts';
 import './reader.css';
 
 /** What the app shows here. The names are those of `PageState` in Page.kt. */
@@ -101,10 +102,12 @@ async function show(next: State): Promise<void> {
 function mark(): void {
   const { highlights, body: from } = state!;
   const text = body.textContent ?? '';
+  if (!from) return;
+  const resolve = resolveIn(text, from.content_id);
   const placed: Placement[] = [];
   const lost: string[] = [];
   for (const h of highlights) {
-    const span = resolveSpan(text, h, from!.content_id);
+    const span = resolve(h);
     if (span) placed.push({ id: h.id, ...span, color: h.color });
     else lost.push(h.id);
   }

@@ -59,18 +59,19 @@ fn snippets(index: &str) -> String {
 }
 
 // CROSS JOIN keeps the FTS matches first so the planner does not walk the person's whole library.
+// The content index includes the document rowid. Only the winners need the full document.
 fn document_sql() -> String {
     format!(
         "WITH top AS MATERIALIZED (
             SELECT * FROM (
-                SELECT mine.id, mine.content_id AS source, bm25(contents_fts, 8.0, 1.0) AS rank
+                SELECT mine.rowid AS doc_rowid, contents_fts.rowid AS source, bm25(contents_fts, 8.0, 1.0) AS rank
                 FROM contents_fts CROSS JOIN documents mine ON mine.content_id = contents_fts.rowid
                 WHERE contents_fts MATCH ?1 AND mine.user_id = ?2 AND mine.deleted_at IS NULL
                 ORDER BY contents_fts.rowid DESC LIMIT {RANKED_CANDIDATES}
             ) ORDER BY rank LIMIT ?3
          ), {}
          SELECT {DOCUMENT_COLUMNS}, snippets.snippet, top.rank
-         FROM top JOIN documents d ON d.id = top.id AND d.user_id = ?2
+         FROM top JOIN documents d ON d.rowid = top.doc_rowid AND d.user_id = ?2
          CROSS JOIN snippets ON +snippets.source = +top.source
          ORDER BY top.rank",
         snippets("contents_fts")

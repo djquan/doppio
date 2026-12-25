@@ -117,7 +117,8 @@ async fn search_ranks_matches_first_and_looks_rows_up_by_key_without_a_temporary
     let alice = server.admin("alice").await;
     seed_corpus(&server.store(), alice.id, 2000, 500).await;
     let user = alice.id.to_string();
-    for sql in doppio_server::store::search_queries() {
+    let [documents, highlights] = doppio_server::store::search_queries();
+    for (sql, is_document) in [(documents, true), (highlights, false)] {
         let user = user.clone();
         let plan = server
             .store()
@@ -130,5 +131,11 @@ async fn search_ranks_matches_first_and_looks_rows_up_by_key_without_a_temporary
         assert!(!plan.contains("AUTOMATIC"), "{plan}");
         assert!(!plan.contains("documents_by_url"), "{plan}");
         assert!(!plan.contains("highlights_list"), "{plan}");
+        if is_document {
+            assert!(
+                plan.contains("USING COVERING INDEX documents_by_content"),
+                "ranking candidates should not read full articles:\n{plan}"
+            );
+        }
     }
 }

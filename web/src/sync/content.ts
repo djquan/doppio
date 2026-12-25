@@ -1,33 +1,25 @@
 import { settle, type Api } from '../api/client.ts';
 import type { Document, DocumentPages, FilePage } from '../api/types.ts';
 import { imagesInUse, type ContentRow } from '../replica/db.ts';
+import { wantedOffline } from '../replica/queries.ts';
 import type { Replica } from '../replica/replica.ts';
 
 export const DEFAULT_BUDGET = 200;
 export const IMAGE_CACHE = 'doppio-images';
 const RECENTLY_OPENED_MS = 24 * 3600 * 1000;
 
-/** Documents worth keeping offline, best first: read later, then the inbox, then the newest unseen feed items. */
-export function wantedOffline(docs: Document[]): Document[] {
-  const readable = docs.filter((d) => d.content_state !== 'none');
-  const newest = (a: Document, b: Document) => b.sort_at - a.sort_at;
-  const of = (loc: Document['location']) => readable.filter((d) => d.location === loc).sort(newest);
-  return [...of('later'), ...of('inbox'), ...of('feed').filter((d) => !d.seen)];
-}
-
 export interface Plan {
   fetch: string[];
   evict: string[];
 }
 
-/** Decide what to download and what to drop to stay within `budget` documents. */
+/** The wanted list already fits the offline budget. */
 export function planContent(input: {
   wanted: Document[];
   cached: ReadonlyMap<string, number>;
   protectedIds: ReadonlySet<string>;
-  budget: number;
 }): Plan {
-  const keep = input.wanted.slice(0, input.budget);
+  const keep = input.wanted;
   const keepIds = new Set(keep.map((d) => d.id));
   return {
     fetch: keep.filter((d) => input.cached.get(d.id) !== d.content_id).map((d) => d.id),
@@ -214,13 +206,12 @@ export async function ensurePages(r: Replica, api: Api, body: ContentRow): Promi
 /** Keep the offline set current: download what is missing and drop what no longer fits. */
 export async function syncContent(r: Replica, api: Api, deps: ContentDeps): Promise<Plan> {
   const stored = await storedBodies(r);
-  const wanted = wantedOffline(await r.db.getAll('documents'));
+  const wanted = await wantedOffline(r.db, deps.budget);
   const recent = Date.now() - RECENTLY_OPENED_MS;
   const plan = planContent({
     wanted,
     cached: new Map([...stored.values()].map((body) => [body.document_id, body.content_id])),
     protectedIds: new Set([...stored.values()].filter((body) => body.opened_at > recent).map((body) => body.document_id)),
-    budget: deps.budget,
   });
 
   const fetchIds = new Set(plan.fetch);

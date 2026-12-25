@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { makeDoc, makeHighlight } from '../testing/factories.ts';
 import { openReplica, replacedBy, type Db } from './db.ts';
-import { findDocuments, highlightsAndArticles, listByLocation, unseenCounts } from './queries.ts';
+import { findDocuments, highlightsAndArticles, listByLocation, unseenCounts, wantedOffline } from './queries.ts';
 
 let db: Db;
 beforeEach(async () => {
@@ -16,10 +16,37 @@ it('lists one place, newest first, and by id where the times are equal', async (
     makeDoc({ id: 'b', location: 'inbox', sort_at: 7 }),
     makeDoc({ id: 'd', location: 'later', sort_at: 9 }),
     makeDoc({ id: 'e', location: 'inbox', sort_at: 0 }),
+    makeDoc({ id: 'f', location: 'inbox', sort_at: -1 }),
   ];
   for (const d of docs) await db.put('documents', d);
-  expect((await listByLocation(db, 'inbox')).map((d) => d.id)).toEqual(['c', 'b', 'a', 'e']);
+  expect((await listByLocation(db, 'inbox')).map((d) => d.id)).toEqual(['c', 'b', 'a', 'e', 'f']);
   expect(await listByLocation(db, 'archive')).toEqual([]);
+});
+
+it('fills the offline budget with Later, then Inbox, then unseen feed items, newest first', async () => {
+  const later = makeDoc({ location: 'later', sort_at: 5 });
+  const inbox = makeDoc({ location: 'inbox', sort_at: 9, seen: true });
+  const book = makeDoc({ kind: 'book', source: 'file', location: 'later', sort_at: 4 });
+  const pdf = makeDoc({ kind: 'pdf', location: 'inbox', sort_at: 8 });
+  const feedNew = makeDoc({ location: 'feed', sort_at: 100 });
+  const feedOld = makeDoc({ location: 'feed', sort_at: -1 });
+  const feedSeen = makeDoc({ location: 'feed', seen: true, sort_at: 200 });
+  const archived = makeDoc({ location: 'archive' });
+  const kindle = makeDoc({ kind: 'book', content_state: 'none', location: 'inbox' });
+  for (const d of [feedOld, pdf, archived, feedSeen, inbox, kindle, later, book, feedNew]) await db.put('documents', d);
+  const expected = [later, book, inbox, pdf, feedNew, feedOld];
+  for (let budget = 0; budget <= 7; budget++) expect(await wantedOffline(db, budget)).toEqual(expected.slice(0, budget));
+});
+
+it('finds older unread items beyond a long run of seen feed items without any duplicates', async () => {
+  const tx = db.transaction('documents', 'readwrite');
+  const newest = makeDoc({ location: 'feed', sort_at: 4000 });
+  const oldest = makeDoc({ location: 'feed', sort_at: 0 });
+  await tx.store.put(newest);
+  await tx.store.put(oldest);
+  for (let i = 1; i <= 2100; i++) void tx.store.put(makeDoc({ location: 'feed', sort_at: i, seen: true }));
+  await tx.done;
+  expect(await wantedOffline(db, 2)).toEqual([newest, oldest]);
 });
 
 it('counts what is unseen in each place and feed, without books from Kindle', async () => {

@@ -2,10 +2,36 @@ import type { Document, Highlight, Location, Subscription } from '../api/types.t
 import { fromKindle } from '../lib/highlight.ts';
 import { currentId, type Db } from './db.ts';
 
+const locationRange = (location: Location) => IDBKeyRange.bound([location, -Infinity], [location, Infinity]);
+
 /** What there is to read at a place. A book from Kindle has no text, and is among the highlights. */
 export async function listByLocation(db: Db, location: Location): Promise<Document[]> {
-  const range = IDBKeyRange.bound([location, 0], [location, Number.MAX_SAFE_INTEGER]);
-  return (await db.getAllFromIndex('documents', 'by-location', range)).reverse().filter((d) => !fromKindle(d));
+  return (await db.getAllFromIndex('documents', 'by-location', locationRange(location))).reverse().filter((d) => !fromKindle(d));
+}
+
+/** Use one snapshot so an article moving between lists cannot occupy two places in the budget. */
+export async function wantedOffline(db: Db, budget: number): Promise<Document[]> {
+  const index = db.transaction('documents').store.index('by-location');
+  const first = async (location: Location, limit: number): Promise<Document[]> => {
+    const range = locationRange(location);
+    const readable = (d: Document) => d.content_state !== 'none' && (location !== 'feed' || !d.seen);
+    const found: Document[] = [];
+    let scanned = 0;
+    for (let at = await index.openCursor(range, 'prev'); at; at = await at.continue()) {
+      if (readable(at.value)) found.push(at.value);
+      if (found.length >= limit) break;
+      // For a long run of seen items, one bulk read costs less than thousands of cursor round trips.
+      if (++scanned >= 2048) return (await index.getAll(range)).reverse().filter(readable).slice(0, limit);
+    }
+    return found;
+  };
+  let wanted: Document[] = [];
+  for (const location of ['later', 'inbox', 'feed'] as const) {
+    const remaining = Math.floor(budget) - wanted.length;
+    if (remaining <= 0) break;
+    wanted = wanted.concat(await first(location, remaining));
+  }
+  return wanted;
 }
 
 const readArticles = (db: Db, ...also: 'highlights'[]) => db.transaction(['documents', 'meta', ...also]);

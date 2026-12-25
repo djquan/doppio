@@ -5,7 +5,7 @@ import { inTurn, sayFinal, sayUndoable } from '../app/undo.ts';
 import { plural } from '../lib/format.ts';
 import { fromKindle } from '../lib/highlight.ts';
 import { store } from '../lib/store.ts';
-import { findDocument, highlightsOf } from '../replica/queries.ts';
+import { findDocuments, highlightsOf } from '../replica/queries.ts';
 import type { Mutations } from '../sync/mutations.ts';
 import { changeAndSay } from './change.ts';
 import type { Queue } from './queue.svelte.ts';
@@ -17,7 +17,7 @@ export const deleted = store<ReadonlySet<string>>(new Set());
 
 /** Which of these are still as the change left them? Something newer, from anywhere, is not undone. */
 async function untouched(docs: Document[], left: (d: Document, now: Document) => boolean): Promise<string[]> {
-  const now = await Promise.all(docs.map((d) => findDocument(app.replica!.db, d.id)));
+  const now = await findDocuments(app.replica!.db, docs.map((d) => d.id));
   return now.flatMap((n, i) => (n && left(docs[i]!, n) ? [n.id] : []));
 }
 

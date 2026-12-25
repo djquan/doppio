@@ -52,7 +52,7 @@
   const gone = live(
     () => removed.current,
     async (r, ids) => {
-      const back = new Set((await findDocuments(r.db, [...ids])).map((d) => d.id));
+      const back = new Set((await findDocuments(r.db, [...ids])).flatMap((d) => (d ? [d.id] : [])));
       return new Set([...ids].filter((id) => !back.has(id)));
     },
     new Set<string>(),

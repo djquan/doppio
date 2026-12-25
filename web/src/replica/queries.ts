@@ -1,6 +1,6 @@
 import type { Document, Highlight, Location, Subscription } from '../api/types.ts';
 import { fromKindle } from '../lib/highlight.ts';
-import { replacementOf, type Db } from './db.ts';
+import { currentId, type Db } from './db.ts';
 
 /** What there is to read at a place. A book from Kindle has no text, and is among the highlights. */
 export async function listByLocation(db: Db, location: Location): Promise<Document[]> {
@@ -8,24 +8,38 @@ export async function listByLocation(db: Db, location: Location): Promise<Docume
   return (await db.getAllFromIndex('documents', 'by-location', range)).reverse().filter((d) => !fromKindle(d));
 }
 
+const readArticles = (db: Db, ...also: 'highlights'[]) => db.transaction(['documents', 'meta', ...also]);
+type ArticleRead = ReturnType<typeof readArticles>;
+
+async function articleIn(tx: ArticleRead, id: string): Promise<Document | undefined> {
+  const meta = tx.objectStore('meta');
+  const real = await currentId((key) => meta.get(key), id);
+  return tx.objectStore('documents').get(real);
+}
+
 /** The document with this id, or the one that replaced it when a save found it already there. */
-export const findDocument = (db: Db, id: string): Promise<Document | undefined> =>
-  replacementOf(db, id).then((real) => db.get('documents', real));
-export const findDocuments = async (db: Db, ids: string[]): Promise<Document[]> =>
-  (await Promise.all(ids.map((id) => findDocument(db, id)))).filter((d): d is Document => !!d);
+export const findDocument = (db: Db, id: string): Promise<Document | undefined> => articleIn(readArticles(db), id);
+
+/** Preserve positions, including missing rows, so callers can match a replacement to the requested id. */
+export function findDocuments(db: Db, ids: string[]): Promise<(Document | undefined)[]> {
+  const tx = readArticles(db);
+  return Promise.all(ids.map((id) => articleIn(tx, id)));
+}
 
 export const highlightsOf = async (db: Db, documentId: string): Promise<Highlight[]> =>
   (await db.getAllFromIndex('highlights', 'by-document', documentId)).sort((a, b) => a.highlighted_at - b.highlighted_at);
 
-export async function allHighlights(db: Db): Promise<Highlight[]> {
-  return (await db.getAllFromIndex('highlights', 'by-time')).reverse();
-}
-
-/** Every highlight, the newest first, and the articles they are in by id. */
+/** Read both sides in one transaction so a concurrent save cannot move a highlight away from its article. */
 export async function highlightsAndArticles(db: Db): Promise<{ highlights: Highlight[]; docs: Map<string, Document> }> {
-  const highlights = await allHighlights(db);
-  const docs = await findDocuments(db, [...new Set(highlights.map((h) => h.document_id))]);
-  return { highlights, docs: new Map(docs.map((d) => [d.id, d])) };
+  const tx = readArticles(db, 'highlights');
+  const highlights = (await tx.objectStore('highlights').index('by-time').getAll()).reverse();
+  const ids = [...new Set(highlights.map((h) => h.document_id))];
+  const articles = await Promise.all(ids.map((id) => articleIn(tx, id)));
+  const docs = new Map<string, Document>();
+  articles.forEach((d, i) => {
+    if (d) docs.set(ids[i]!, d);
+  });
+  return { highlights, docs };
 }
 
 export const allSubscriptions = (db: Db): Promise<Subscription[]> => db.getAll('subscriptions');

@@ -2,7 +2,7 @@ import type { Document, Location } from '../api/types.ts';
 import { live } from '../app/live.svelte.ts';
 import { go, listHere, route, setListHere } from '../app/router.ts';
 import { app } from '../app/session.svelte.ts';
-import { findDocument, listByLocation } from '../replica/queries.ts';
+import { findDocuments, listByLocation } from '../replica/queries.ts';
 import type { Db } from '../replica/db.ts';
 
 const PAGE = 60;
@@ -136,7 +136,7 @@ export async function neighbours(db: Db, queue: Queue, id: string): Promise<Neig
   // Mostly the first one will do. Behind a long stretch of marked articles, look at more at a time.
   const look = async (ids: string[]) => {
     for (let from = 0, n = 1; from < ids.length; from += n, n = Math.min(512, n * 8)) {
-      const docs = await Promise.all(ids.slice(from, from + n).map((i) => findDocument(db, i)));
+      const docs = await findDocuments(db, ids.slice(from, from + n));
       const hit = docs.find((d) => d && d.id !== id && queue.shows(d));
       if (hit) return hit;
     }
@@ -196,7 +196,7 @@ export function queueRows(queue: () => Queue, within: () => ((d: Document) => bo
       const members = await listByLocation(r.db, q.place);
       const byId = new Map(members.map((d) => [d.id, d]));
       const away = (q.order ?? []).filter((id) => !byId.has(id));
-      const docs = await Promise.all(away.map((id) => findDocument(r.db, id)));
+      const docs = await findDocuments(r.db, away);
       docs.forEach((d, i) => {
         if (!d) return;
         byId.set(d.id, d);

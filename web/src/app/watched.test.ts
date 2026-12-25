@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { expect, it } from 'vitest';
 import { openReplica } from '../replica/db.ts';
-import { allHighlights, findDocument, highlightsOf, listByLocation, unseenCounts } from '../replica/queries.ts';
+import { findDocument, highlightsAndArticles, highlightsOf, listByLocation, unseenCounts } from '../replica/queries.ts';
 import { makeDoc } from '../testing/factories.ts';
 import { watched } from './watched.ts';
 
@@ -18,7 +18,7 @@ it('names every store that a query reads, in every way there is to read one, and
   expect(await read((d) => findDocument(d, 'temp'))).toEqual({ answer: doc, stores: ['documents', 'meta'] });
   expect(await read((d) => listByLocation(d, doc.location))).toEqual({ answer: [doc], stores: ['documents'] });
   expect((await read(unseenCounts)).stores).toEqual(['documents']);
-  expect(await read(allHighlights)).toEqual({ answer: [], stores: ['highlights'] });
+  expect((await read(highlightsAndArticles)).stores).toEqual(['documents', 'highlights', 'meta']);
   expect(await read((d) => highlightsOf(d, 'd1'))).toEqual({ answer: [], stores: ['highlights'] });
   expect(await read((d) => d.count('content'))).toEqual({ answer: 0, stores: ['content'] });
   expect(await read((d) => d.transaction(['subscriptions', 'outbox']).objectStore('outbox').getAll())).toEqual({ answer: [], stores: ['outbox', 'subscriptions'] });

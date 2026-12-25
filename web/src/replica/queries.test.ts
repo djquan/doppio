@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { makeDoc } from '../testing/factories.ts';
-import { openReplica, type Db } from './db.ts';
-import { listByLocation, unseenCounts } from './queries.ts';
+import { makeDoc, makeHighlight } from '../testing/factories.ts';
+import { openReplica, replacedBy, type Db } from './db.ts';
+import { findDocuments, highlightsAndArticles, listByLocation, unseenCounts } from './queries.ts';
 
 let db: Db;
 beforeEach(async () => {
@@ -37,4 +37,39 @@ it('counts what is unseen in each place and feed, without books from Kindle', as
   ];
   for (const d of docs) await db.put('documents', d);
   expect(await unseenCounts(db)).toEqual({ inbox: 1, later: 2, feed: 4, bySubscription: { s: 2, t: 1 } });
+});
+
+it('reads the article and its highlights from the same side of a concurrent replacement', async () => {
+  const article = makeDoc({ id: 'local' });
+  const mark = makeHighlight({ document_id: article.id });
+  await db.put('documents', article);
+  await db.put('highlights', mark);
+
+  const reading = highlightsAndArticles(db);
+  const tx = db.transaction(['documents', 'highlights', 'meta'], 'readwrite');
+  await tx.objectStore('documents').delete(article.id);
+  await tx.objectStore('documents').put({ ...article, id: 'existing' });
+  await tx.objectStore('highlights').put({ ...mark, document_id: 'existing' });
+  await tx.objectStore('meta').put('existing', replacedBy(article.id));
+  await tx.done;
+
+  const before = await reading;
+  expect(before.highlights).toEqual([mark]);
+  expect(before.docs.get(mark.document_id)).toEqual(article);
+  const after = await highlightsAndArticles(db);
+  expect(after.highlights[0]?.document_id).toBe('existing');
+  expect(after.docs.get('existing')?.title).toBe(article.title);
+});
+
+it('keeps order and missing positions across replacements and a concurrent deletion', async () => {
+  const a = makeDoc();
+  const b = makeDoc();
+  await db.put('documents', a);
+  await db.put('documents', b);
+  await db.put('meta', a.id, replacedBy('older'));
+  await db.put('meta', 'older', replacedBy('first'));
+
+  const reading = findDocuments(db, [b.id, 'gone', 'first', b.id]);
+  await db.delete('documents', a.id);
+  expect(await reading).toEqual([b, undefined, a, b]);
 });

@@ -323,6 +323,62 @@ fn an_empty_file_does_not_count_as_a_daily_backup() {
 }
 
 #[test]
+fn a_truncated_daily_copy_is_replaced_even_when_it_still_has_a_sqlite_header() {
+    let dir = with_library();
+    let today = 1_767_225_600_000;
+    let copies = dir.backups();
+    back_up_daily(&dir.database(), &copies, today).expect("the first copy");
+    let copy = copies.join("doppio-2026-01-01.db");
+    std::fs::File::options()
+        .write(true)
+        .open(&copy)
+        .and_then(|file| file.set_len(4096))
+        .expect("leave one page");
+    assert!(daily_backup_is_due(&copies, today));
+    assert!(backups_are_overdue(&copies, Some(days_ago(4))));
+    back_up_daily(&dir.database(), &copies, today).expect("a replacement");
+    let restored = Connection::open(copy).expect("a usable backup");
+    assert_eq!(count(&restored, "highlights"), 1);
+}
+
+#[test]
+fn a_damaged_copy_does_not_push_a_good_one_out_of_the_last_fourteen() {
+    let dir = with_library();
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let start = 1_767_225_600_000;
+    for day in 0..14 {
+        back_up_daily(&dir.database(), &dir.backups(), start + day * DAY).expect("daily copy");
+    }
+    let first = dir.backups().join("doppio-2026-01-01.db");
+    let bad = dir.backups().join("doppio-2026-01-02.db");
+    std::fs::write(&bad, "partial copy").expect("damage the second backup");
+    back_up_daily(&dir.database(), &dir.backups(), start + 14 * DAY).expect("the next copy");
+    assert!(first.exists(), "fourteen working copies should remain");
+    back_up_daily(&dir.database(), &dir.backups(), start + 15 * DAY).expect("the next copy");
+    assert!(!first.exists(), "normal rotation should resume");
+    assert_eq!(
+        std::fs::read_to_string(bad).expect("damaged file"),
+        "partial copy"
+    );
+}
+
+#[test]
+fn a_backup_with_broken_references_cannot_replace_a_usable_copy() {
+    let dir = with_library();
+    let today = 1_767_225_600_000;
+    let copies = dir.backups();
+    back_up_daily(&dir.database(), &copies, today).expect("a working copy");
+    let db = Connection::open(dir.database()).expect("open the original");
+    db.execute_batch("PRAGMA foreign_keys = OFF; DELETE FROM documents WHERE user_id = 'u'")
+        .expect("leave a highlight without its document");
+    back_up_daily(&dir.database(), &copies, today).expect_err("the copy must be refused");
+    let restored = Connection::open(copies.join("doppio-2026-01-01.db")).expect("a backup");
+    assert_eq!(count(&restored, "documents"), 1);
+    assert_eq!(count(&restored, "highlights"), 1);
+    assert_eq!(dir.backup_files().len(), 1);
+}
+
+#[test]
 fn a_backup_leaves_unrelated_files_in_the_directory_alone() {
     let dir = with_library();
     std::fs::create_dir_all(dir.backups()).expect("a backup directory");

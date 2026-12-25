@@ -30,8 +30,22 @@ fn is_day(text: &str) -> bool {
 }
 
 fn is_snapshot(path: &Path) -> bool {
-    path.symlink_metadata()
-        .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+    path.symlink_metadata().is_ok_and(|meta| meta.is_file()) && open_snapshot(path).is_ok()
+}
+
+// Reading the schema catches a truncated database without scanning every page on a health check.
+fn open_snapshot(path: &Path) -> Result<Connection> {
+    let copy = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let tables: i64 = copy.query_row(
+        "SELECT count(*) FROM sqlite_schema
+         WHERE type = 'table' AND name IN ('users', 'documents', 'highlights')",
+        [],
+        |row| row.get(0),
+    )?;
+    if tables != 3 {
+        return Err(Error::internal("the backup is missing library tables"));
+    }
+    Ok(copy)
 }
 
 /// The daily copies, oldest first.
@@ -46,7 +60,6 @@ fn dailies(dir: &Path) -> Vec<PathBuf> {
                 .and_then(|name| name.to_str())
                 .and_then(|name| name.strip_prefix("doppio-")?.strip_suffix(".db"))
                 .is_some_and(is_day)
-                && is_snapshot(path)
         })
         .collect();
     found.sort();
@@ -59,11 +72,11 @@ pub fn daily_backup_is_due(dir: &Path, now: Millis) -> bool {
 
 /// Copies the database for today and removes the oldest daily copies.
 pub fn back_up_daily(database: &Path, dir: &Path, now: Millis) -> Result<()> {
-    copy_to(database, &daily_path(dir, now)?)?;
     let today = daily_path(dir, now)?;
+    copy_to(database, &today)?;
     let mut kept = dailies(dir);
     // A copy with a later date was made while the clock was ahead. It must not push out new ones.
-    kept.retain(|path| *path <= today);
+    kept.retain(|path| *path <= today && is_snapshot(path));
     for old in &kept[..kept.len().saturating_sub(DAILY)] {
         fs::remove_file(old).map_err(|err| io_error("remove an old backup", &err))?;
     }
@@ -89,15 +102,22 @@ pub fn back_up_before_upgrade(database: &Path, dir: &Path, version: usize) -> Re
 /// failing then. Not every file system knows when the database was made.
 pub fn backups_are_overdue(dir: &Path, database_made: Option<SystemTime>) -> bool {
     let recent = |time: SystemTime| time.elapsed().is_ok_and(|age| age <= OVERDUE);
-    let copies = dailies(dir);
-    if copies.is_empty() {
-        return database_made.is_some_and(|made| !recent(made));
+    let mut found = false;
+    for copy in dailies(dir)
+        .into_iter()
+        .rev()
+        .filter(|path| is_snapshot(path))
+    {
+        found = true;
+        if copy
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .is_ok_and(recent)
+        {
+            return false;
+        }
     }
-    let copied = copies
-        .iter()
-        .filter_map(|copy| copy.metadata().ok()?.modified().ok())
-        .any(recent);
-    !copied && !database_made.is_some_and(recent)
+    database_made.map_or(found, |made| !recent(made))
 }
 
 /// Makes the directory and proves that files can be stored in it.
@@ -176,12 +196,15 @@ fn write_copy(database: &Path, dir: &Path, to: &Path) -> Result<()> {
     source.execute("VACUUM INTO ?1", [target])?;
     drop(source);
 
-    let copy = Connection::open_with_flags(&part, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let copy = open_snapshot(&part)?;
     let verdict: String = copy.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
-    drop(copy);
     if verdict != "ok" {
         return Err(Error::internal(format!("the backup is damaged: {verdict}")));
     }
+    if copy.prepare("PRAGMA foreign_key_check")?.exists([])? {
+        return Err(Error::internal("the backup has broken foreign keys"));
+    }
+    drop(copy);
 
     let synced = |path: &Path| File::open(path).and_then(|file| file.sync_all());
     synced(&part)

@@ -1,6 +1,6 @@
 use std::sync::PoisonError;
 
-use super::{Work, has_passed};
+use super::{DAY_MS, Work, has_passed};
 use crate::api::types::Millis;
 use crate::error::Error;
 use crate::store;
@@ -18,21 +18,24 @@ impl Work {
                 .last_backup
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            if tried.is_some_and(|at| !has_passed(at, RETRY_MS, now))
-                || !store::daily_backup_is_due(&dir, now)
-            {
+            if tried.is_some_and(|at| {
+                at.div_euclid(DAY_MS) == now.div_euclid(DAY_MS) && !has_passed(at, RETRY_MS, now)
+            }) {
                 return;
             }
             *tried = Some(now);
         }
         let database = self.0.store.path().to_owned();
-        let copied =
-            tokio::task::spawn_blocking(move || store::back_up_daily(&database, &dir, now))
-                .await
-                .unwrap_or_else(|_| Err(Error::internal("the backup panicked")));
+        let copied = tokio::task::spawn_blocking(move || {
+            store::daily_backup_is_due(&dir, now)
+                .then(|| store::back_up_daily(&database, &dir, now))
+        })
+        .await
+        .unwrap_or_else(|_| Some(Err(Error::internal("the backup panicked"))));
         match copied {
-            Ok(()) => tracing::info!("the database was backed up"),
-            Err(err) => tracing::error!(%err, "the daily backup failed"),
+            Some(Ok(())) => tracing::info!("the database was backed up"),
+            Some(Err(err)) => tracing::error!(%err, "the daily backup failed"),
+            None => {}
         }
     }
 }

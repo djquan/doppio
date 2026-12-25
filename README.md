@@ -126,7 +126,7 @@ Keep `DOPPIO_ALLOW_PRIVATE_NETWORK` unset in production. This test switch disabl
 
 ## Back up and restore
 
-Doppio writes a daily `doppio-YYYY-MM-DD.db` snapshot in UTC and retains 14 daily copies. Before a database upgrade it also writes `before-upgrade-from-<version>-<date>.db`. Daily cleanup leaves those upgrade copies alone. The server requires a writable backup directory. If daily backups fall more than three days behind, check the container health and logs.
+Doppio writes a daily `doppio-YYYY-MM-DD.db` snapshot in UTC and retains 14 readable daily copies. Before publishing a snapshot, it checks the database structure and foreign keys. A truncated daily copy is retried on the next hourly check. Before a database upgrade it also writes `before-upgrade-from-<version>-<date>.db`. Daily cleanup leaves those upgrade copies alone. The server requires a writable backup directory. If daily backups fall more than three days behind, check the container health and logs.
 
 Doppio copies new PDFs and EPUBs into `files/` under the backup directory hourly. After a restart, it also checks for missing or truncated copies and replaces them from intact originals. Keep a separate off-machine copy of the whole backup directory, including files. An old database snapshot may refer to files that retention has since removed. The image cache can be rebuilt.
 

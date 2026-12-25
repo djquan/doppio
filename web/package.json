@@ -1,6 +1,7 @@
 {
   "name": "doppio-web",
   "private": true,
+  "license": "MIT",
   "version": "0.0.0",
   "type": "module",
   "scripts": {
@@ -33,5 +34,10 @@
     "@fontsource-variable/schibsted-grotesk": "5.3.1",
     "idb": "8.0.4",
     "openapi-fetch": "0.17.0"
+  },
+  "overrides": {
+    "workbox-build": {
+      "glob": "15.0.11"
+    }
   }
 }

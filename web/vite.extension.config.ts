@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { build, defineConfig } from 'vite';
 import { zipOf } from './scripts/zip.ts';
+import { licenses } from './scripts/licenses.ts';
 
 const root = resolve(import.meta.dirname, 'extension');
 const out = resolve(import.meta.dirname, 'dist-extension');
@@ -29,6 +30,7 @@ export default defineConfig({
   base: './',
   plugins: [
     svelte({ configFile: resolve(import.meta.dirname, 'svelte.config.js') }),
+    licenses(['SchibstedGrotesk']),
     {
       name: 'highlighter-and-zip',
       async closeBundle() {

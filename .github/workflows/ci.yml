@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  server-and-web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .tool-versions
+      - name: Install the pinned Rust toolchain
+        run: |
+          version=$(awk '$1 == "rust" {print $2}' .tool-versions)
+          rustup toolchain install "$version" --profile minimal --component rustfmt,clippy
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+      - name: Check the server
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --locked --all-targets -- -D warnings
+          cargo test --workspace --locked
+      - name: Check generated API types
+        run: |
+          npm --prefix web/tools/openapi ci
+          npm --prefix web run gen:api
+          git diff --exit-code -- web/src/api
+      - name: Check the web app and extension
+        shell: bash
+        run: |
+          npm --prefix web ci
+          npm --prefix web run check
+          npm --prefix web test
+          npm --prefix web run build
+          cmp LICENSE web/dist/licenses/LICENSE.txt
+          for font in Literata SchibstedGrotesk; do
+            cmp "licenses/$font-OFL.txt" "web/dist/licenses/$font-OFL.txt"
+          done
+          unzip -p web/dist/doppio-extension.zip doppio-extension/licenses/LICENSE.txt | cmp - LICENSE
+          unzip -p web/dist/doppio-extension.zip doppio-extension/licenses/SchibstedGrotesk-OFL.txt | cmp - licenses/SchibstedGrotesk-OFL.txt
+      - name: Exercise reading and offline startup in Chrome
+        run: |
+          cargo build --locked --bins --examples
+          npm --prefix web run e2e -- journeys.spec.ts offline-start.spec.ts
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .tool-versions
+      - name: Install the Android SDK platform and reader tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;36.0.0"
+          npm --prefix web ci
+      - name: Test and build an unsigned release
+        working-directory: android
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease
+      - name: Check the licenses in the release APK
+        shell: bash
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          unzip -p "$apk" assets/licenses/LICENSE | cmp - LICENSE
+          for font in Literata SchibstedGrotesk; do
+            unzip -p "$apk" "assets/licenses/$font-OFL.txt" | cmp - "licenses/$font-OFL.txt"
+          done

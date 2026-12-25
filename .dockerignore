@@ -1,6 +1,8 @@
 **
 !Cargo.toml
 !Cargo.lock
+!LICENSE
+!licenses/*-OFL.txt
 !crates
 !web
 crates/**/target
@@ -12,3 +14,18 @@ web/tools
 web/screenshots-review
 web/test-results
 web/playwright-report
+**/.env
+**/.env.*
+**/data
+**/backups
+**/mailboxes
+**/.aws
+**/*.db
+**/*.db-*
+**/*.sqlite*
+**/*.key
+**/*.jks
+**/*.keystore
+**/*.p12
+**/*.pfx
+**/.e2e

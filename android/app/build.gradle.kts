@@ -31,8 +31,6 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            // The key of this machine, so the app can be installed. A store would need one of its own.
-            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
@@ -50,6 +48,7 @@ android {
 /** Builds the page that shows articles, from `reader` and the web app's own anchor code and styles. */
 abstract class ReaderPage @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sources: ConfigurableFileCollection
+    @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY) abstract val licenses: ConfigurableFileCollection
     @get:Internal abstract val vite: RegularFileProperty
     @get:Internal abstract val reader: DirectoryProperty
     @get:OutputDirectory abstract val out: DirectoryProperty
@@ -65,11 +64,14 @@ abstract class ReaderPage @Inject constructor(private val exec: ExecOperations) 
             commandLine(command.path, "build", "--config", from.resolve("vite.config.mts").path, "--outDir", folder.path, "--logLevel", "error")
         }
         from.resolve("index.html").copyTo(folder.resolve("index.html"), overwrite = true)
+        val notices = out.dir("licenses").get().asFile
+        licenses.forEach { it.copyTo(notices.resolve(it.name), overwrite = true) }
     }
 }
 
 val readerPage = tasks.register<ReaderPage>("readerPage") {
     val web = rootProject.layout.projectDirectory.dir("../web")
+    licenses.from("../../LICENSE", "../../licenses/Literata-OFL.txt", "../../licenses/SchibstedGrotesk-OFL.txt")
     reader = rootProject.layout.projectDirectory.dir("reader")
     vite = web.file("node_modules/.bin/vite")
     sources.from(reader, web.file("src/reader/anchor.ts"), web.file("src/styles/tokens.css"), web.file("src/styles/prose.css"), web.file("package-lock.json"))

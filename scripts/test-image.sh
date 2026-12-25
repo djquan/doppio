@@ -61,6 +61,11 @@ expect "its own health check passes" docker exec "$name" /usr/local/bin/doppio h
 expect "Docker reports it healthy" eventually 45 healthy
 expect "the web app is served" sh -c "curl -fsS '$url/' | grep -q '<title>Doppio'"
 expect "the service worker is served" curl -fsS -o /dev/null "$url/sw.js"
+license_served() { curl -fsS "$url/licenses/$1" | cmp - "$2"; }
+expect "the project license is served" license_served LICENSE.txt "$root/LICENSE"
+for font in Literata SchibstedGrotesk; do
+  expect "the $font license is served" license_served "$font-OFL.txt" "$root/licenses/$font-OFL.txt"
+done
 
 token=$(docker logs "$name" 2>&1 | grep -o 'dps_[[:alnum:]_-]*' | head -1)
 json() { curl -fsS -b "$work/jar" -c "$work/jar" -H 'content-type: application/json' -H "origin: $url" "$@"; }

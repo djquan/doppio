@@ -114,3 +114,17 @@ test('More on a phone opens the other places, and a tap beside it closes it', as
   await expect(menu).toHaveCount(0);
   await expect(more).toHaveAttribute('aria-current', 'page');
 });
+
+test('the installed app keeps its license and font notices available offline', async ({ page, context, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await installApp(page);
+  await context.setOffline(true);
+  for (const [file, text] of [
+    ['LICENSE.txt', 'MIT License'],
+    ['Literata-OFL.txt', 'The Literata Project Authors'],
+    ['SchibstedGrotesk-OFL.txt', 'The Schibsted-Grotesk Project Authors'],
+  ] as const) {
+    await page.goto(new URL(`/licenses/${file}`, page.url()).href);
+    await expect(page.locator('body')).toContainText(text);
+  }
+});

@@ -10,19 +10,21 @@ A double shot: a feed reader and a highlight manager in one cup. Self-hosted, fo
 - Everything the web app does goes through a documented API.
 - Let an AI assistant such as Claude search, read and file your library.
 
-[docs/architecture.md](docs/architecture.md) explains how it is built, and [AGENTS.md](AGENTS.md) how to work on it.
+Read about the [architecture](docs/architecture.md), [contributing](CONTRIBUTING.md) or [reporting a security issue privately](SECURITY.md).
 
 ## Run it
+
+Create two directories that your user can write to, preferably on separate disks. Replace the two host paths below with their absolute paths.
 
 ```sh
 docker build -t doppio .
 docker run -d --name doppio --restart unless-stopped \
-  -p 7380:7380 -v /path/to/data:/data -v /path/on/another/disk:/backups \
-  -e DOPPIO_BACKUP_DIR=/backups --user 1000:1000 doppio
+  -p 127.0.0.1:7380:7380 -v /path/to/data:/data -v /path/on/another/disk:/backups \
+  -e DOPPIO_BACKUP_DIR=/backups --user "$(id -u):$(id -g)" doppio
 docker logs doppio
 ```
 
-`--user` must own both directories. The first start prints a setup token in the log. Open the app, paste the token, and make the admin account. The admin invites everyone else from Settings.
+Only the Docker host can connect to the published port. On that host, open [Doppio](http://127.0.0.1:7380), paste the setup token from the first start's log and make the admin account. Keep the token private. The admin invites everyone else from Settings.
 
 Phones install the app and work offline only over HTTPS, because browsers require it. Put Doppio behind something that has a certificate, such as Tailscale Serve or a reverse proxy. Choose an address that can stay. An installed app, its offline copy and its unsent changes belong to the address, so a new one means installing again.
 [deploy/compose.yaml](deploy/compose.yaml) runs it behind Tailscale Serve.
@@ -150,3 +152,7 @@ cargo run -q -p doppio-server -- openapi > openapi.json
 npm --prefix web/tools/openapi ci
 npm --prefix web run gen:api
 ```
+
+## License
+
+Doppio is available under the [MIT License](LICENSE). The bundled fonts use the SIL Open Font License 1.1. See the notices for [Literata](licenses/Literata-OFL.txt) and [Schibsted Grotesk](licenses/SchibstedGrotesk-OFL.txt).

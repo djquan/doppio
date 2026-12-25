@@ -1,12 +1,14 @@
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vitest/config';
 import { VitePWA } from 'vite-plugin-pwa';
+import { licenses } from './scripts/licenses.ts';
 
 const apiTarget = process.env.DOPPIO_API ?? 'http://127.0.0.1:7380';
 
 export default defineConfig({
   plugins: [
     svelte(),
+    licenses(['Literata', 'SchibstedGrotesk']),
     VitePWA({
       registerType: 'prompt',
       injectRegister: false,
@@ -42,10 +44,10 @@ export default defineConfig({
       },
       workbox: {
         importScripts: ['share.js'],
-        globPatterns: ['**/*.{js,css,html,svg,png}', '**/*latin-wght-*.woff2'],
+        globPatterns: ['**/*.{js,css,html,svg,png}', '**/*latin-wght-*.woff2', 'licenses/*.txt'],
         globIgnores: ['share.js'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api\//, /\.zip$/],
+        navigateFallbackDenylist: [/^\/api\//, /^\/licenses\//, /\.zip$/],
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         runtimeCaching: [

@@ -13,6 +13,8 @@ FROM node:${NODE_VERSION}-bookworm-slim AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json web/.npmrc ./
 RUN npm ci --no-audit --no-fund
+COPY LICENSE /src/
+COPY licenses/*-OFL.txt /src/licenses/
 COPY web ./
 RUN npm run build
 

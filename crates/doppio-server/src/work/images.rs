@@ -108,7 +108,7 @@ impl ImageCache {
             std::fs::create_dir_all(&scan)?;
             std::fs::remove_dir_all(scan.join("tmp")).ok();
             std::fs::create_dir_all(scan.join("tmp"))?;
-            trim(&scan, cap)
+            trim(&scan, cap, None)
         })
         .await
         .map_err(|_| Error::internal("scanning the image cache panicked"))?
@@ -241,24 +241,29 @@ impl Shelf {
         }
         *total += bytes.len() as u64;
         if *total > self.cap {
-            *total = trim(&self.dir, self.cap)?;
+            *total = trim(&self.dir, self.cap, Some(path))?;
         }
         Ok(())
     }
 }
 
-/// When over budget, make room for the next few images too.
-fn trim(dir: &Path, cap: u64) -> std::io::Result<u64> {
+/// On startup keep everything that fits. During writes leave room for the next few images too.
+fn trim(dir: &Path, cap: u64, published: Option<&Path>) -> std::io::Result<u64> {
     let mut files = listing(dir)?;
     let mut total: u64 = files.iter().map(|file| file.size).sum();
     if total > cap {
-        files.sort_unstable_by_key(|file| file.modified);
-        let target = cap / 10 * 9;
+        // A smaller budget can leave files that will never fit, however new they are.
+        files.sort_unstable_by_key(|file| (file.size <= cap, file.modified));
+        let target = if published.is_some() {
+            cap / 10 * 9
+        } else {
+            cap
+        };
         for file in files {
             if total <= target {
                 break;
             }
-            if std::fs::remove_file(&file.path).is_ok() {
+            if Some(file.path.as_path()) != published && std::fs::remove_file(&file.path).is_ok() {
                 total -= file.size;
             }
         }

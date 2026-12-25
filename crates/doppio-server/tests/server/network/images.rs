@@ -226,6 +226,57 @@ async fn an_image_larger_than_the_cache_does_not_push_out_one_that_fits() {
 }
 
 #[tokio::test]
+async fn when_only_one_image_fits_the_cache_keeps_the_last_one() {
+    let png = crate::fixtures::PNG;
+    let server =
+        TestServer::start_custom(|config, _| config.image_cache_bytes = png.len() as u64).await;
+    let origin = Origin::start().await;
+    let alice = server.admin("alice").await;
+    origin.set("/first", Route::image(png));
+    origin.set("/second", Route::image(png));
+    let paths = images_of_a_page(
+        &alice,
+        &format!(
+            r#"<img src="{}"><img src="{}">"#,
+            origin.url("/first"),
+            origin.url("/second")
+        ),
+    )
+    .await;
+    for i in [0, 1, 1, 0, 0] {
+        assert_eq!(alice.get(&paths[i]).await.status, StatusCode::OK);
+    }
+    assert_eq!(origin.hit_count("/second"), 1);
+    assert_eq!(origin.hit_count("/first"), 2);
+}
+
+#[tokio::test]
+async fn shrinking_the_cache_removes_an_oversized_image_before_older_ones_that_fit() {
+    let png = crate::fixtures::PNG;
+    let small = ["a".repeat(64), format!("aa{}", "b".repeat(62))];
+    let large = format!("aa{}", "c".repeat(62));
+    let server = TestServer::start_custom(|config, _| {
+        let dir = config.data_dir.join("images/aa");
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in &small {
+            std::fs::write(dir.join(name), png).unwrap();
+            std::fs::File::open(dir.join(name))
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH)
+                .unwrap();
+        }
+        std::fs::write(dir.join(&large), png.repeat(3)).unwrap();
+        config.image_cache_bytes = 2 * png.len() as u64;
+    })
+    .await;
+    let dir = server.dir.join("images/aa");
+    for name in small {
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), png);
+    }
+    assert!(!dir.join(large).exists());
+}
+
+#[tokio::test]
 async fn an_existing_image_cache_respects_a_smaller_limit_on_startup() {
     let server = TestServer::start_custom(|config, _| {
         let dir = config.data_dir.join("images/aa");

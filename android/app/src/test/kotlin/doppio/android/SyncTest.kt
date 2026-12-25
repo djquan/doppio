@@ -1,9 +1,7 @@
 package doppio.android
 
 import doppio.android.api.Change
-import doppio.android.api.ContentState
 import doppio.android.api.CreateHighlight
-import doppio.android.api.DocumentKind
 import doppio.android.api.Failure
 import doppio.android.api.Ink
 import doppio.android.api.Location
@@ -15,6 +13,7 @@ import doppio.android.api.SaveDocument
 import doppio.android.api.Subscribe
 import doppio.android.api.SyncPage
 import doppio.android.api.WireJson
+import doppio.android.store.OfflineArticle
 import doppio.android.store.imagesIn
 import doppio.android.sync.Key
 import doppio.android.sync.Kind
@@ -27,7 +26,6 @@ import doppio.android.sync.keyIn
 import doppio.android.sync.planContent
 import doppio.android.sync.readChange
 import doppio.android.sync.reapply
-import doppio.android.sync.wantedOffline
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -176,27 +174,15 @@ class ChangesTest {
 
 /** The cases of web/src/sync/content.test.ts. */
 class OfflineTest {
-    @Test fun `later comes first, then the inbox, then unseen feed items, newest first`() {
-        val later = document(location = Location.LATER, sortAt = 5)
-        val inbox = document(location = Location.INBOX, sortAt = 9)
-        val new = document(location = Location.FEED, sortAt = 100)
-        val old = document(location = Location.FEED, sortAt = 50)
-        val seen = document(location = Location.FEED, seen = true, sortAt = 200)
-        val archived = document(location = Location.ARCHIVE)
-        val book = document(kind = DocumentKind.BOOK, location = Location.LATER, sortAt = 4)
-        val kindle = document(kind = DocumentKind.BOOK, contentState = ContentState.NONE)
-        assertEquals(listOf(later, book, inbox, new, old), wantedOffline(listOf(old, archived, seen, inbox, kindle, book, later, new)))
-    }
-
-    private val wanted = List(5) { document("w$it") }
+    private val wanted = List(3) { OfflineArticle("w$it", 1L) }
 
     @Test fun `what is missing or out of date is fetched, up to the budget`() {
-        val plan = planContent(wanted, mapOf("w0" to 1L, "w1" to 0L), emptySet(), budget = 3)
+        val plan = planContent(wanted, mapOf("w0" to 1L, "w1" to 0L), emptySet())
         assertEquals(listOf("w1", "w2"), plan.fetch)
     }
 
     @Test fun `what fell out of the budget goes, but never what has a highlight waiting`() {
-        val plan = planContent(wanted, mapOf("w0" to 1L, "w4" to 1L, "old1" to 1L, "old2" to 1L), setOf("old2", "w4"), budget = 2)
+        val plan = planContent(wanted, mapOf("w0" to 1L, "w4" to 1L, "old1" to 1L, "old2" to 1L), setOf("old2", "w4"))
         assertEquals(listOf("old1"), plan.evict)
     }
 

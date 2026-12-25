@@ -4,17 +4,17 @@ import android.util.Log
 import androidx.room3.withWriteTransaction
 import androidx.sqlite.SQLiteException
 import doppio.android.api.Api
-import doppio.android.api.ContentState
 import doppio.android.api.Document
 import doppio.android.api.DocumentContent
-import doppio.android.api.Location
 import doppio.android.api.Reply
 import doppio.android.api.offline
 import doppio.android.store.Content
 import doppio.android.store.Images
 import doppio.android.store.Library
+import doppio.android.store.OfflineArticle
 import doppio.android.store.Texts
 import doppio.android.store.imagesIn
+import doppio.android.store.wantedOffline
 import java.io.IOException
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.CoroutineScope
@@ -23,23 +23,13 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Documents worth keeping offline, best first: read later, then the inbox, then the newest unseen feed items. */
-fun wantedOffline(documents: List<Document>): List<Document> {
-    val readable = documents
-        .filter { it.contentState != ContentState.NONE }
-        .sortedByDescending { it.sortAt }
-        .groupBy { it.location }
-    return readable[Location.LATER].orEmpty() + readable[Location.INBOX].orEmpty() + readable[Location.FEED].orEmpty().filter { !it.seen }
-}
-
 data class ContentPlan(val fetch: List<String>, val evict: List<String>)
 
-/** Decide what to download and what to drop to stay within `budget` documents. */
-fun planContent(wanted: List<Document>, cached: Map<String, Long?>, protected: Set<String>, budget: Int): ContentPlan {
-    val keep = wanted.take(budget)
-    val ids = keep.map { it.id }.toSet()
+/** The wanted list already fits the offline budget. */
+fun planContent(wanted: List<OfflineArticle>, cached: Map<String, Long?>, protected: Set<String>): ContentPlan {
+    val ids = wanted.map { it.id }.toSet()
     return ContentPlan(
-        fetch = keep.filter { cached[it.id] != it.contentId }.map { it.id },
+        fetch = wanted.filter { cached[it.id] != it.contentId }.map { it.id },
         evict = cached.keys.filter { it !in ids && it !in protected },
     )
 }
@@ -108,10 +98,9 @@ class Offline(
         val cached = db.contents().all()
         val recent = System.currentTimeMillis() - RECENTLY_OPENED_MS
         val plan = planContent(
-            wanted = wantedOffline(db.documents().all()),
+            wanted = db.wantedOffline(budget()),
             cached = texts.available(cached),
             protected = cached.filter { it.openedAt > recent }.map { it.documentId }.toSet(),
-            budget = budget(),
         )
         inParallel(plan.fetch) { id ->
             when (val reply = api.content(id)) {

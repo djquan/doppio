@@ -12,6 +12,7 @@ import androidx.room3.Room
 import androidx.room3.RoomDatabase
 import androidx.room3.Upsert
 import androidx.room3.migration.Migration
+import androidx.room3.withReadTransaction
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import androidx.sqlite.execSQL
@@ -54,6 +55,8 @@ data class Content(
 @Entity(tableName = "meta")
 data class Meta(@PrimaryKey val name: String, val value: String)
 
+data class OfflineArticle(val id: String, val contentId: Long)
+
 data class SavedAddress(val url: String, val location: Location)
 
 data class SeenCount(val location: Location, val subscriptionId: String?, val unseen: Int)
@@ -87,6 +90,13 @@ interface Documents {
 
     @Query("SELECT * FROM documents")
     suspend fun all(): List<Document>
+
+    @Query(
+        """SELECT id, contentId FROM documents
+           WHERE location = :location AND contentState != 'NONE' AND (location != 'FEED' OR NOT seen)
+           ORDER BY sortAt DESC, id DESC LIMIT :limit""",
+    )
+    suspend fun offlineAt(location: Location, limit: Int): List<OfflineArticle>
 
     @Query("SELECT id FROM documents")
     suspend fun ids(): List<String>
@@ -284,6 +294,16 @@ abstract class Library : RoomDatabase() {
 
         fun delete(context: Context, userId: String) {
             context.deleteDatabase(nameFor(userId))
+        }
+    }
+}
+
+/** Read only enough rows to fill the offline budget, in the same order as the lists on screen. */
+suspend fun Library.wantedOffline(budget: Int): List<OfflineArticle> = withReadTransaction {
+    buildList {
+        for (location in listOf(Location.LATER, Location.INBOX, Location.FEED)) {
+            if (size >= budget) break
+            addAll(documents().offlineAt(location, budget - size))
         }
     }
 }

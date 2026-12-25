@@ -15,8 +15,10 @@ import doppio.android.api.Subscribe
 import doppio.android.api.SubscriptionKind
 import doppio.android.session.Prefs
 import doppio.android.session.Session
+import doppio.android.store.OfflineArticle
 import doppio.android.store.SeenCount
 import doppio.android.store.currentId
+import doppio.android.store.wantedOffline
 import doppio.android.sync.Body
 import doppio.android.sync.Mutations
 import doppio.android.sync.Op
@@ -624,6 +626,24 @@ class SyncTest {
         app.sync()
         assertTrue(me.library().first.values.all { it.seen })
         assertSynced()
+    }
+
+    @Test fun offlineSpaceGoesToLaterThenInboxThenUnseenFeedItemsNewestFirst() = test {
+        val sample = me.save("/long").copy(contentState = ContentState.READY, seen = false)
+        val later = sample.copy(location = Location.LATER, sortAt = 5)
+        val book = later.copy(id = uuidv7(), kind = DocumentKind.BOOK, sortAt = 4, seen = true)
+        val inbox = sample.copy(id = uuidv7(), sortAt = 9, seen = true)
+        val newest = sample.copy(id = uuidv7(), location = Location.FEED, sortAt = 100, contentId = 42)
+        val tied = newest.copy(id = uuidv7())
+        val old = newest.copy(id = uuidv7(), sortAt = 50)
+        val seen = newest.copy(id = uuidv7(), seen = true, sortAt = 200)
+        val archived = sample.copy(id = uuidv7(), location = Location.ARCHIVE)
+        val kindle = book.copy(id = uuidv7(), contentState = ContentState.NONE, sortAt = 500)
+        app.db.documents().put(listOf(old, tied, archived, seen, inbox, kindle, book, later, newest))
+
+        val order = listOf(later, book, inbox) + listOf(newest, tied).sortedByDescending { it.id } + old
+        val expected = order.map { OfflineArticle(it.id, it.contentId) }
+        for (budget in 0..7) assertEquals(expected.take(budget), app.db.wantedOffline(budget))
     }
 
     @Test fun keepsArticlesToReadOffline() = test {

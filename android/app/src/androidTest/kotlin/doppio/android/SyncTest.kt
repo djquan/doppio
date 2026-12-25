@@ -631,6 +631,31 @@ class SyncTest {
         assertTrue(body.html, body.html.contains("The wait is a choice"))
     }
 
+    @Test fun keepsArticlesOpenedOrHighlightedWhileAnotherDownloadIsInFlight() = test {
+        val old = (1..3).map { me.save("/long/$it").id }
+        eventually("original articles ready") { me.library().first.values.all { it.contentState == ContentState.READY } }
+        app.engine.cycleFully()
+        assertEquals(3, app.offline.stored())
+        for (id in old) elsewhere(Op.PatchDoc(id, PatchDocument(System.currentTimeMillis(), Location.ARCHIVE)))
+        val new = me.save("/long/4").id
+        eventually("new article ready") { me.library().first[new]?.contentState == ContentState.READY }
+
+        server.way(Way.HOLD_CONTENT)
+        try {
+            app.sync()
+            eventually("new article in flight") { "GET /api/v1/documents/$new/content" in server.requests() }
+            assertTrue(app.offline.open(documentHere(old[0])!!) is Body.Ready)
+            app.mutations.mark(old[1])
+        } finally {
+            server.way(Way.REFUSE)
+        }
+        app.engine.cycleFully()
+        assertTrue(app.offline.open(documentHere(new)!!) is Body.Ready)
+        assertTrue(app.offline.open(documentHere(old[0])!!) is Body.Ready)
+        assertTrue(app.offline.open(documentHere(old[1])!!) is Body.Ready)
+        assertEquals(Body.Offline, app.offline.open(documentHere(old[2])!!))
+    }
+
     @Test fun keepsThePicturesOfAnArticle() = test {
         app.mutations.follow(server.site.feeds.last().url)
         eventually("pictures", 40) {

@@ -166,10 +166,16 @@ interface Contents {
     @Query("SELECT * FROM content")
     suspend fun all(): List<Content>
 
+    @Query("SELECT COUNT(*) FROM content")
+    suspend fun count(): Int
+
     @Upsert suspend fun put(row: Content)
 
     @Query("UPDATE content SET openedAt = :at WHERE documentId = :documentId")
     suspend fun opened(documentId: String, at: Long)
+
+    @Query("DELETE FROM content WHERE documentId IN (:documentIds) AND openedAt <= :since")
+    suspend fun deleteUnopenedSince(documentIds: Collection<String>, since: Long)
 
     @Query("DELETE FROM content WHERE documentId IN (:documentIds)")
     suspend fun delete(documentIds: Collection<String>)

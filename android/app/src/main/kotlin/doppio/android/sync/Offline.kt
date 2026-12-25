@@ -1,6 +1,7 @@
 package doppio.android.sync
 
 import android.util.Log
+import androidx.room3.withWriteTransaction
 import androidx.sqlite.SQLiteException
 import doppio.android.api.Api
 import doppio.android.api.ContentState
@@ -68,9 +69,9 @@ class Offline(
         val now = System.currentTimeMillis()
         val have = db.contents().get(document.id)
         val stored = have?.let { texts.read(it.documentId, it.contentId) }?.let { Body.Ready(have.contentId, it) }
-        if (stored != null && stored.contentId == document.contentId) {
+        if (stored != null) {
             bestEffort { db.contents().opened(document.id, now) }
-            return stored
+            if (stored.contentId == document.contentId) return stored
         }
         val got = when (val reply = api.content(document.id)) {
             is Reply.Failed -> return stored ?: if (reply.failure.offline) Body.Offline else Body.Missing
@@ -83,7 +84,11 @@ class Offline(
     private suspend fun keep(got: DocumentContent, openedAt: Long?): Boolean = bestEffort {
         val id = got.documentId
         texts.write(id, got.contentId, got.html)
-        db.contents().put(Content(id, got.contentId, imagesIn(got.html), openedAt ?: db.contents().get(id)?.openedAt ?: 0))
+        val paths = imagesIn(got.html)
+        db.withWriteTransaction {
+            val latest = maxOf(openedAt ?: 0, db.contents().get(id)?.openedAt ?: 0)
+            db.contents().put(Content(id, got.contentId, paths, latest))
+        }
     }
 
     /** A device without room left can still show an article. It is only not kept. Returns whether it was. */
@@ -101,10 +106,11 @@ class Offline(
     /** Keep the offline set current: download what is missing and drop what no longer fits. */
     suspend fun sync() {
         val cached = db.contents().all()
+        val recent = System.currentTimeMillis() - RECENTLY_OPENED_MS
         val plan = planContent(
             wanted = wantedOffline(db.documents().all()),
             cached = cached.associate { it.documentId to it.contentId },
-            protected = protectedDocuments(System.currentTimeMillis()),
+            protected = cached.filter { it.openedAt > recent }.map { it.documentId }.toSet(),
             budget = budget(),
         )
         inParallel(plan.fetch) { id ->
@@ -113,7 +119,7 @@ class Offline(
                 is Reply.Ok -> keep(reply.data, openedAt = null)
             }
         }
-        plan.evict.chunked(500).forEach { db.contents().delete(it) }
+        if (plan.evict.isNotEmpty()) evict(plan.evict)
         val kept = db.contents().all()
         val used = kept.flatMap { it.images }.toSet()
         texts.sweep(kept)
@@ -121,19 +127,23 @@ class Offline(
         keepImages(used)
     }
 
-    suspend fun stored(): Int = db.contents().all().size
+    suspend fun stored(): Int = db.contents().count()
 
-    /** Documents that must keep their text: a highlight waits to be sent, or the person just read them. */
-    private suspend fun protectedDocuments(now: Long): Set<String> {
-        val queued = db.outbox().all().mapNotNull { entry ->
+    /** A reader can open an article or queue a highlight while the downloads are in flight. */
+    private suspend fun evict(candidates: List<String>) = db.withWriteTransaction {
+        val pending = mutableSetOf<String>()
+        val marks = mutableSetOf<String>()
+        for (entry in db.outbox().all()) {
             when (val op = entry.op) {
-                is Op.PutMark -> op.body.documentId
-                is Op.PatchMark -> db.highlights().get(op.id)?.documentId
-                is Op.DeleteMark -> db.highlights().get(op.id)?.documentId
-                else -> null
+                is Op.PutMark -> pending.add(op.body.documentId)
+                is Op.PatchMark -> marks.add(op.id)
+                is Op.DeleteMark -> marks.add(op.id)
+                else -> Unit
             }
         }
-        return queued.toSet() + db.contents().all().filter { now - it.openedAt < RECENTLY_OPENED_MS }.map { it.documentId }
+        for (ids in marks.chunked(500)) db.highlights().get(ids).mapTo(pending) { it.documentId }
+        val recent = System.currentTimeMillis() - RECENTLY_OPENED_MS
+        candidates.filterNot { it in pending }.chunked(500).forEach { db.contents().deleteUnopenedSince(it, recent) }
     }
 
     /** Without an answer from Doppio the round ends, and the next sync tries again. */

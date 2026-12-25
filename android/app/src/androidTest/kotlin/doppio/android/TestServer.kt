@@ -49,7 +49,7 @@ data class Site(val url: String, val saved: List<SavedPage>, val feeds: List<Sit
 @Serializable
 private data class Started(val url: String, val setupToken: String, val site: Site)
 
-enum class Way { OPEN, REFUSE, PORTAL, LOSE, NEWER, UNDELETABLE }
+enum class Way { OPEN, REFUSE, PORTAL, LOSE, NEWER, UNDELETABLE, HOLD_CONTENT }
 
 /** Articles, highlights and feeds, by id. */
 typealias Library = Triple<Map<String, Document>, Map<String, Highlight>, Map<String, Subscription>>

@@ -4,6 +4,7 @@ import { createServer, request, type IncomingMessage, type ServerResponse } from
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { text } from 'node:stream/consumers';
 
@@ -13,8 +14,9 @@ const root = resolve(import.meta.dirname, '../..');
  * What lies between the device and Doppio. `refuse` hangs up, `portal` answers itself like the
  * sign in page of a hotel, and `lose` passes a write on and then loses the answer. `newer` answers
  * writes with a color that this version of the app has never heard of. `undeletable` fails every deletion.
+ * `hold_content` keeps article bodies in flight until the connection changes.
  */
-export type Way = 'open' | 'refuse' | 'portal' | 'lose' | 'newer' | 'undeletable';
+export type Way = 'open' | 'refuse' | 'portal' | 'lose' | 'newer' | 'undeletable' | 'hold_content';
 
 const doppio = process.env.DOPPIO_BIN ?? join(root, 'target/debug/doppio');
 /** The same server next to a mail server that it trusts. It takes orders for that one on its standard input. */
@@ -23,7 +25,14 @@ export const MAILBOX = { username: 'reader@example.org', password: 'only-for-the
 
 /** The real `doppio` binary with a data folder of its own, reached through a proxy that stays when it stops. */
 export class Doppio {
-  way: Way = 'open';
+  private way: Way = 'open';
+  private readonly held: Array<() => void> = [];
+
+  connect(way: Way): void {
+    this.way = way;
+    for (const send of this.held.splice(0)) send();
+  }
+
   url = '';
   setupToken = '';
   /** Every request that reached Doppio, as "GET /api/v1/sync". */
@@ -56,8 +65,12 @@ export class Doppio {
         delete answer.headers['content-length'];
         return void text(answer).then((body) => res.writeHead(answer.statusCode!, answer.headers).end(body.replace('"pink"', '"violet"')));
       }
-      res.writeHead(answer.statusCode!, answer.headers);
-      answer.pipe(res);
+      const send = () => {
+        res.writeHead(answer.statusCode!, answer.headers);
+        answer.pipe(res);
+      };
+      if (this.way === 'hold_content' && url!.endsWith('/content')) this.held.push(send);
+      else send();
     });
     onward.on('error', () => req.socket.destroy());
     req.pipe(onward);
@@ -77,12 +90,19 @@ export class Doppio {
       stdio: ['pipe', 'pipe', 'inherit'],
     });
     this.child = child;
-    child.stdout!.on('data', (data: Buffer) => {
-      this.setupToken = data.toString().match(/setup token: (dps_[\w-]+)/)?.[1] ?? this.setupToken;
+    this.setupToken = '';
+    createInterface({ input: child.stdout! }).on('line', (line) => {
+      const match = line.match(/setup token: (dps_[\w-]+)$/);
+      if (match) this.setupToken = match[1]!;
     });
+    // The status route can answer before the setup line has reached this process.
     for (let i = 0; i < 100; i++) {
-      if (child.exitCode !== null) throw new Error(`doppio ended with ${child.exitCode}`);
-      if ((await fetch(`http://127.0.0.1:${this.port}/api/v1/status`).catch(() => null))?.ok) return;
+      if (child.exitCode !== null || child.signalCode !== null) throw new Error(`doppio ended with ${child.exitCode ?? child.signalCode}`);
+      const status = await fetch(`http://127.0.0.1:${this.port}/api/v1/status`).catch(() => null);
+      if (status?.ok) {
+        const { setup_required } = await status.json();
+        if (!setup_required || this.setupToken) return;
+      }
       await new Promise((ok) => setTimeout(ok, 100));
     }
     throw new Error('doppio did not start');
@@ -91,7 +111,7 @@ export class Doppio {
   async stop(): Promise<void> {
     const child = this.child;
     this.child = null;
-    if (!child || child.exitCode !== null) return;
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
     child.kill('SIGTERM');
     await new Promise((ok) => child.once('exit', ok));
   }
@@ -134,6 +154,7 @@ export class Doppio {
   }
 
   async close(): Promise<void> {
+    this.connect('open');
     this.proxy.close();
     this.proxy.closeAllConnections();
     await this.stop();

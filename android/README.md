@@ -4,7 +4,7 @@ Doppio runs on Android 15 and later, including foldables. It uses the [same API]
 
 ## What works offline
 
-After the first sync, you can read downloaded articles, search the local library, edit highlights, and do the daily review offline. The app queues changes and sends them when the server is reachable. It prioritizes Later, then Inbox, then the newest unseen feed items. Adjust the number of articles kept on the device in the reading settings.
+After the first sync, you can read downloaded articles, search the local library, edit highlights, and do the daily review offline. The app queues changes and sends them when the server is reachable. It prioritizes Later, then Inbox, then the newest unseen feed items. Adjust the number of articles kept on the device in the reading settings. The app also keeps articles you opened in the past day and articles with pending highlight changes.
 
 Use the web app to upload PDFs and EPUBs, view original PDF pages, or connect a newsletter mailbox. Connect Kindle in the [Chrome extension](../README.md#kindle-highlights). The Android app shows extracted text, newsletter articles, and the highlights and notes from Kindle books.
 

@@ -46,7 +46,9 @@ class PageTest {
         scenario = ActivityScenario.launch(ComponentActivity::class.java)
     }
 
-    @After fun close() = scenario.close()
+    @After fun close() {
+        if (::scenario.isInitialized) scenario.close()
+    }
 
     private fun fixture(name: String) = fixtures.open(name).use { it.readBytes().decodeToString() }
 

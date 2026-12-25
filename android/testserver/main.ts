@@ -23,7 +23,7 @@ const site = await startSite();
 const servers = new Map<string, Doppio>();
 
 const actions: Record<string, (server: Doppio, body: string) => unknown> = {
-  way: (server, body) => void (server.way = body as Way),
+  way: (server, body) => server.connect(body as Way),
   stop: (server) => server.stop(),
   run: (server) => server.run(),
   backup: (server) => server.backUp(),

@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { text } from 'node:stream/consumers';
+import { listeningPort, loopback } from '../../web/e2e/support/server.ts';
 
 const root = resolve(import.meta.dirname, '../..');
 
@@ -46,12 +47,17 @@ export class Doppio {
   async open(): Promise<this> {
     await new Promise<void>((ok) => this.proxy.listen(0, '127.0.0.1', ok));
     this.url = `http://127.0.0.1:${(this.proxy.address() as AddressInfo).port}`;
-    await this.run();
-    return this;
+    try {
+      await this.run();
+      return this;
+    } catch (error) {
+      await this.close();
+      throw error;
+    }
   }
 
   private pass(req: IncomingMessage, res: ServerResponse): void {
-    if (this.way === 'refuse') return void req.socket.destroy();
+    if (!this.port || this.way === 'refuse') return void req.socket.destroy();
     if (this.way === 'portal') return void res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Sign in to WiFi</title>');
     const { method, url, headers } = req;
     if (this.way === 'undeletable' && method === 'DELETE') {
@@ -77,13 +83,12 @@ export class Doppio {
   }
 
   async run(command = [doppio, 'serve']): Promise<void> {
-    this.port ||= await freePort();
+    this.port = 0;
     const child = spawn(command[0]!, command.slice(1), {
       env: {
         ...process.env,
-        NO_COLOR: '1',
+        ...loopback,
         DOPPIO_DATA_DIR: this.dir,
-        DOPPIO_LISTEN: `127.0.0.1:${this.port}`,
         DOPPIO_WEB_DIR: join(root, 'web'),
         DOPPIO_ALLOW_PRIVATE_NETWORK: '1',
       },
@@ -92,13 +97,15 @@ export class Doppio {
     this.child = child;
     this.setupToken = '';
     createInterface({ input: child.stdout! }).on('line', (line) => {
+      if (this.child !== child) return;
+      this.port ||= listeningPort(line) ?? 0;
       const match = line.match(/setup token: (dps_[\w-]+)$/);
       if (match) this.setupToken = match[1]!;
     });
     // The status route can answer before the setup line has reached this process.
     for (let i = 0; i < 100; i++) {
       if (child.exitCode !== null || child.signalCode !== null) throw new Error(`doppio ended with ${child.exitCode ?? child.signalCode}`);
-      const status = await fetch(`http://127.0.0.1:${this.port}/api/v1/status`).catch(() => null);
+      const status = this.port ? await fetch(`http://127.0.0.1:${this.port}/api/v1/status`).catch(() => null) : null;
       if (status?.ok) {
         const { setup_required } = await status.json();
         if (!setup_required || this.setupToken) return;
@@ -111,6 +118,7 @@ export class Doppio {
   async stop(): Promise<void> {
     const child = this.child;
     this.child = null;
+    this.port = 0;
     if (!child || child.exitCode !== null || child.signalCode !== null) return;
     child.kill('SIGTERM');
     await new Promise((ok) => child.once('exit', ok));
@@ -160,12 +168,4 @@ export class Doppio {
     await this.stop();
     for (const dir of [this.dir, this.copy]) rmSync(dir, { recursive: true, force: true });
   }
-}
-
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((ok) => server.close(ok));
-  return port;
 }

@@ -1,7 +1,5 @@
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -14,15 +12,12 @@ export interface RunningServer {
   stop(): Promise<void>;
 }
 
-async function freePort(): Promise<number> {
-  return new Promise((ok, fail) => {
-    const s: Server = createServer();
-    s.once('error', fail);
-    s.listen(0, '127.0.0.1', () => {
-      const { port } = s.address() as AddressInfo;
-      s.close(() => ok(port));
-    });
-  });
+// Let Doppio reserve its own port. Probing a free port first races other test workers.
+export const loopback = { DOPPIO_LISTEN: '127.0.0.1:0', NO_COLOR: '1', RUST_LOG: 'info' };
+
+export function listeningPort(line: string): number | undefined {
+  const match = /listening addr=127\.0\.0\.1:(\d+)$/.exec(line);
+  return match ? Number(match[1]) : undefined;
 }
 
 interface Options {
@@ -36,14 +31,13 @@ export const startDoppio = async (opts: Options = {}): Promise<RunningServer> =>
 
 /** Starts a program that is configured like `doppio serve` and prints a setup token. */
 export async function launch(bin: string, args: string[], opts: Options = {}) {
-  const port = await freePort();
+  let port: number | undefined;
   const dir = mkdtempSync(join(tmpdir(), 'doppio-e2e-'));
   const child = spawn(bin, args, {
     env: {
       ...process.env,
-      NO_COLOR: '1',
+      ...loopback,
       DOPPIO_DATA_DIR: dir,
-      DOPPIO_LISTEN: `127.0.0.1:${port}`,
       DOPPIO_WEB_DIR: opts.webDir ?? join(root, 'web/dist'),
       DOPPIO_ALLOW_PRIVATE_NETWORK: '1',
       ...opts.env,
@@ -71,8 +65,9 @@ export async function launch(bin: string, args: string[], opts: Options = {}) {
       child.once('error', fail);
       child.once('exit', (code, signal) => fail(new Error(`doppio exited with ${code ?? signal}\n${diagnostic}`)));
       const startup = (line: string) => {
-        const port = /^mail server: (\d+)$/.exec(line);
-        if (port) mailPort = Number(port[1]);
+        port ??= listeningPort(line);
+        const mail = /^mail server: (\d+)$/.exec(line);
+        if (mail) mailPort = Number(mail[1]);
         const token = /setup token: (dps_[\w-]+)$/.exec(line);
         if (!token) return;
         lines.off('line', startup);
@@ -80,6 +75,7 @@ export async function launch(bin: string, args: string[], opts: Options = {}) {
       };
       lines.on('line', startup);
     });
+    if (!port) throw new Error('doppio did not report its listening port');
     const server: RunningServer = { url: `http://127.0.0.1:${port}`, setupToken, stop };
     return { server, child, mailPort, lines };
   } catch (error) {

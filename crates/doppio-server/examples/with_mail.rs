@@ -43,6 +43,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..Runtime::production()
     };
     let server = Server::start_with(Config::from_env()?, runtime).await?;
+    tracing::info!(addr = %server.addr, "listening");
     if let Some(token) = &server.setup_token {
         println!("setup token: {token}");
     }

@@ -53,6 +53,7 @@ import androidx.compose.ui.test.swipeRight
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import doppio.android.api.Ink
 import doppio.android.api.Location
@@ -461,17 +462,25 @@ class AppTest {
         val file = "/sdcard/Download/$name.opml"
         val opml = """<opml version="2.0"><body><outline text="Imported" type="rss" xmlUrl="http://127.0.0.1:1/imported.xml"/></body></opml>"""
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val (_, input) = instrumentation.uiAutomation.executeShellCommandRw("tee $file")
-        ParcelFileDescriptor.AutoCloseOutputStream(input).use { it.write(opml.encodeToByteArray()) }
         try {
+            val (output, input) = instrumentation.uiAutomation.executeShellCommandRw("tee $file")
+            ParcelFileDescriptor.AutoCloseInputStream(output).use { written ->
+                ParcelFileDescriptor.AutoCloseOutputStream(input).use { it.write(opml.encodeToByteArray()) }
+                assertEquals(opml, written.readBytes().decodeToString())
+            }
             start()
             go("Settings")
             tap("Feeds")
             tap("Import an OPML file")
-            // The file picker of Android. It misses a tap while its drawer slides.
+            // The picker can replace the file list while the drawer slides.
             until("the file picker shows the file") {
                 val next = device.findObject(By.textStartsWith(name)) ?: device.findObject(By.text("Downloads")) ?: device.findObject(By.desc("Show roots"))
-                next?.visibleCenter?.let { device.click(it.x, it.y) }
+                val point = try {
+                    next?.visibleCenter
+                } catch (_: StaleObjectException) {
+                    return@until false
+                }
+                if (point != null) device.click(point.x, point.y)
                 Thread.sleep(1_000)
                 isOnTop()
             }

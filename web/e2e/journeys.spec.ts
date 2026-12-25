@@ -176,6 +176,31 @@ test('a long quote missing from the article leaves the other highlights readable
   expect((await api.get('/highlights')).highlights).toHaveLength(2);
 });
 
+test('a margin note stays beside its passage when a scrolled reader grows wider', async ({ page, doppio }) => {
+  const dan = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, dan);
+  const id = uuidv7();
+  const quote = 'The bridge was closed overnight.';
+  const lines = '<p>We arrived early on the first train. The signal in front of the window turned green just as the doors were about to close.</p>'.repeat(20);
+  await api.put(`/documents/${id}`, { url: `${origin.url}/pier`, html: `<article><h1>The bridge</h1>${lines}<p>${quote}</p>${lines}</article>`, at: 1 });
+  await api.put(`/highlights/${uuidv7()}`, { document_id: id, quote, note: 'Is there a second crossing?', at: 2 });
+  await page.setViewportSize({ width: 900, height: 760 });
+  await signInThroughTheUi(page, doppio, dan.username);
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await page.goto(`${doppio.url}/#/read/${id}`);
+  const mark = page.locator('.body mark');
+  await expect(mark).toHaveText(quote);
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  await mark.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await expect(mark).toBeInViewport();
+  const note = page.getByRole('button', { name: /a second crossing/ });
+  await expect(note).toBeHidden();
+  // Leave space for both the article list and the margin.
+  await page.setViewportSize({ width: 2200, height: 760 });
+  await expect(note).toBeInViewport();
+  await expect.poll(async () => Math.abs((await note.boundingBox())!.y - (await mark.boundingBox())!.y)).toBeLessThan(2);
+});
+
 test('double-size text keeps the reader, review, settings and shortcut controls on screen', async ({ page, doppio }) => {
   const { dan, id } = await savedHighlight(doppio);
   await page.setViewportSize({ width: 390, height: 844 });

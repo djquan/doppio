@@ -232,7 +232,7 @@
   });
 
   function measure() {
-    if (!wordsEl || !marginEl) return;
+    if (!wordsEl || !marginEl || marginEl.hidden) return;
     const base = marginEl.getBoundingClientRect().top;
     articleHeight = wordsEl.getBoundingClientRect().bottom - base;
     const tops = surface?.tops();
@@ -265,7 +265,8 @@
       narrow = reader.clientWidth < 520;
       margins = (reader.clientWidth - column.clientWidth) / 2 >= 224;
       place.resized();
-      measure();
+      // A newly visible margin has no position until Svelte removes its hidden attribute.
+      if (margins) void tick().then(measure);
     });
     for (const el of [reader, column, body]) ro.observe(el);
     return () => ro.disconnect();

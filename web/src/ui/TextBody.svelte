@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { ContentRow } from '../replica/db.ts';
-  import { blockOf, blockSpan, blocksOf, paintMarks, rangeAt, spanOfRange, spansOf, type Placement, type Span } from '../reader/anchor.ts';
+  import { blockOf, blockSpan, blocksOf, paintMarks, rangeAt, spanOfRange, spansOf, wrapMarks, type Placement, type Span } from '../reader/anchor.ts';
   import { headingsOf, type Heading } from '../reader/contents.ts';
   import { lastAbove } from '../reader/place.svelte.ts';
 
@@ -40,7 +40,9 @@
   });
   $effect(() => {
     if (!rendered) return;
-    paintMarks(el!, placements, painted);
+    // Checking the selection would lay out the new text before its marks are in place.
+    if (painted) paintMarks(el!, placements, painted);
+    else wrapMarks(el!, placements);
     painted = placements;
   });
 

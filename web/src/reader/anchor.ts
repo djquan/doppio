@@ -83,6 +83,7 @@ export function paintMarks(container: Element, placements: Placement[], previous
     const was = previous[i]!;
     return id === was.id && start === was.start && end === was.end;
   })) {
+    if (placements.every((p, i) => p.color === previous[i]!.color)) return;
     const colors = new Map(placements.map((p) => [p.id, p.color]));
     for (const mark of container.querySelectorAll<HTMLElement>('mark[data-hid]')) {
       const color = colors.get(mark.dataset.hid!);
@@ -114,7 +115,8 @@ export function paintMarks(container: Element, placements: Placement[], previous
   }
 }
 
-function wrapMarks(container: Element, placements: Placement[]): void {
+/** For freshly inserted text, before it can hold a selection or a focused mark. */
+export function wrapMarks(container: Element, placements: Placement[]): void {
   if (!placements.length) return;
   const nodes = textNodesOf(container);
   const starts: number[] = [];

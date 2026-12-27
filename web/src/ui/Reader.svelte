@@ -93,7 +93,6 @@
   let offline = $state(false);
   let retrying = $state(false);
   let coverless = $state(false);
-  let unplaced = $state(new Set<string>());
   let placedTops = $state<{ highlight: Highlight; top: number }[]>([]);
   let articleHeight = $state(0);
   let sel = $state<{ span: Span; rect: DOMRect } | null>(null);
@@ -215,23 +214,23 @@
   const headings = $derived(rendered?.headings ?? []);
   /** Where the words of the article are now. */
   const surface = $derived<Surface | undefined>(rendered ? (paged ? pagesView : textView) : undefined);
-  let placements = $state.raw<Placement[]>([]);
-  $effect(() => {
-    const r = row;
-    const list = hls.value;
-    if (!r || !rendered) return;
-    const resolve = resolveIn(text, r.content_id);
+  const locations = $derived.by(() => {
     const found: Placement[] = [];
     const lost = new Set<string>();
-    for (const h of list) {
-      const span = resolve(h);
-      if (span) found.push({ id: h.id, ...span, color: h.color });
-      else lost.add(h.id);
+    if (row && rendered) {
+      const resolve = resolveIn(text, row.content_id);
+      for (const h of hls.value) {
+        const span = resolve(h);
+        if (span) found.push({ id: h.id, ...span, color: h.color });
+        else lost.add(h.id);
+      }
     }
-    // To paint anew takes the focus and the selection away, so only when something moved or changed.
-    if (JSON.stringify(found) !== JSON.stringify(untrack(() => placements))) placements = found;
-    unplaced = lost;
-    void tick().then(measure);
+    return { found, lost };
+  });
+  const placements = $derived(locations.found);
+  $effect(() => {
+    if (placements.length) void tick().then(measure);
+    else placedTops = [];
   });
 
   function measure() {
@@ -523,6 +522,7 @@
   );
 
   const editingHighlight = $derived(editing ? hls.value.find((h) => h.id === editing!.id) : undefined);
+  const unplaced = $derived(locations.lost);
   const unplacedHighlights = $derived(hls.value.filter((h) => unplaced.has(h.id)));
   const site = $derived(d && !book ? siteOf(d) : '');
   const places: { to: Location; label: string; icon: 'inbox' | 'later' | 'archive'; key: string }[] = [

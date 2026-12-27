@@ -96,6 +96,39 @@ test('a color change from another device keeps keyboard focus and the selected w
   await expect(page.getByRole('toolbar', { name: 'Highlight the selection' })).toBeVisible();
 });
 
+test('the first remote mark and the last note can come and go under a selection', async ({ page, doppio }) => {
+  const api = authed(doppio.url, await setupAdmin(doppio.url, doppio.setupToken));
+  const doc = uuidv7();
+  const id = uuidv7();
+  const html = '<article><p>🌳 Walk across the <em>old</em> bridge at sunset.</p></article>';
+  await api.put(`/documents/${doc}`, { url: 'https://example.com/bridge', html, at: 1 });
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await signInThroughTheUi(page, doppio, 'dan');
+  await page.goto(`${doppio.url}/#/read/${doc}`);
+  const paragraph = page.locator('.body p');
+  await paragraph.evaluate((p) => getSelection()!.setBaseAndExtent(p.lastChild!, 7, p.firstChild!, 3));
+  const toolbar = page.getByRole('toolbar', { name: 'Highlight the selection' });
+  const selected = () => page.evaluate(() => getSelection()!.toString());
+  const words = 'Walk across the old bridge';
+  await expect(toolbar).toBeVisible();
+  expect(await selected()).toBe(words);
+
+  const path = `/highlights/${id}`;
+  const note = page.getByRole('button', { name: /Check the crossing/ });
+  await api.put(path, { document_id: doc, quote: 'the old bridge', note: 'Check the crossing', at: 2 });
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(paragraph.locator('mark')).toHaveText(['the ', 'old', ' bridge']);
+  await expect(note).toBeVisible();
+  expect(await selected()).toBe(words);
+
+  await api.del(path);
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(paragraph.locator('mark')).toHaveCount(0);
+  await expect(note).toHaveCount(0);
+  expect(await selected()).toBe(words);
+  await expect(toolbar).toBeVisible();
+});
+
 test('a new overlapping highlight keeps the focused highlight and a backwards selection', async ({ page, doppio }) => {
   const api = authed(doppio.url, await setupAdmin(doppio.url, doppio.setupToken));
   const doc = uuidv7();

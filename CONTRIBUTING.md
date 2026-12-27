@@ -36,7 +36,7 @@ cargo build --locked --examples --bins
 npm --prefix web run e2e
 ```
 
-For the shorter CI browser run, use `npm --prefix web run e2e -- journeys.spec.ts offline-start.spec.ts`. The [design guide](web/DESIGN.md) describes the layouts and interaction rules.
+Run `npm --prefix web run e2e:ci` for the shorter CI suite. It checks reading, highlights, initial sync, offline startup, upgrades and session recovery. The [design guide](web/DESIGN.md) describes the layouts and interaction rules.
 
 ### Android, performance, and deployment
 

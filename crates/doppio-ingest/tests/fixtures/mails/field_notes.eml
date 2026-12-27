@@ -1,0 +1,30 @@
+From: Pier Workshop <news@pier.example>
+To: reader@example.org
+Subject: Field notes from the pier
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="field-notes"
+
+--field-notes
+Content-Type: text/plain; charset=utf-8
+
+The plain version has no diagrams.
+
+--field-notes
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+<!doctype html>
+<html><body>
+<div style="display:none">Inbox preview only</div>
+<table role="presentation"><tr><td>
+<h1>Field notes from the pier</h1>
+<p>🌊 We took a fresh reading every hour. Here are the two that made us check our equipment.</p>
+<table><tr><th>Pier</th><th>Height</th></tr><tr><td>West</td><td>41 cm</td></tr><tr><td>East</td><td>58 cm</td></tr></table>
+<p>We used this check before entering the readings in the log.</p>
+<pre><code>gap = abs(east - west)<br><br>if gap &gt; 5:<br>    check_mount()</code></pre>
+<figure><img alt="Gauge" src="https://pier.example/gauge.jpg"><figcaption>The new gauge at low water.</figcaption></figure>
+<p>Read the <a href="https://pier.example/log">full report</a> for the rest of the readings.</p>
+</td></tr></table>
+<img width="1" height="1" src="https://pier.example/open.gif">
+</body></html>
+--field-notes--

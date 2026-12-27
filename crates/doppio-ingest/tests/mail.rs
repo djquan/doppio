@@ -88,6 +88,11 @@ fn a_beehiiv_mail_reads_as_an_article_with_its_lists_and_real_table() {
 }
 
 #[test]
+fn a_technical_newsletter_keeps_the_table_and_the_spacing_in_its_code() {
+    reads_as_expected("field_notes");
+}
+
+#[test]
 fn plain_text_wrapped_by_hand_reads_as_paragraphs() {
     reads_as_expected("plain_wrapped");
 }

@@ -1072,6 +1072,33 @@ fn the_article_of_a_page_is_extracted_without_the_page_furniture() {
 }
 
 #[test]
+fn a_field_report_keeps_its_measurements_and_quotable_text() {
+    use doppio_ingest::anchor::{locate, slice};
+
+    let proxy = Proxy::new();
+    let page = read_fixture("pages/field_report.html");
+    let body = extract(&page, &base(), &proxy).unwrap().body;
+    assert_clean(&body);
+    assert_eq!(body.text, text_content(&body.html));
+    for part in [
+        "<figcaption>The new gauge at low water.</figcaption>",
+        "<th>New pier</th>",
+        "<td>06:00</td><td>41</td><td>58</td>",
+        "<pre><code>if abs(old - new) &gt; 5:\n    check_mount()</code></pre>",
+        "The bracket is bolted to the outside of the railing.",
+    ] {
+        assert!(body.html.contains(part), "missing {part} in {}", body.html);
+    }
+    assert_eq!(*proxy.seen.borrow(), ["https://site.test/photos/pier.jpg"]);
+    for junk in ["Join the club", "Seasonal vacancies"] {
+        assert!(!body.text.contains(junk));
+    }
+    let quote = "marked the new waterline with blue paint";
+    let span = locate(&body.text, quote, "", "").unwrap();
+    assert_eq!(slice(&body.text, span), Some(quote));
+}
+
+#[test]
 fn page_metadata_is_read() {
     let a = blog();
     assert_eq!(a.title.as_deref(), Some("Notes on Brewing Small Batches"));

@@ -233,6 +233,10 @@ impl Para {
     /// The paragraphs in this one: two line breaks in a row begin a new one. White space is
     /// collapsed as a browser does, and paragraphs with nothing to see are left out.
     pub fn split(self) -> Vec<Para> {
+        // In a preformatted block, two line breaks are a blank line within the same example.
+        if self.kind == Kind::Code {
+            return if self.is_empty() { vec![] } else { vec![self] };
+        }
         let empty = Para {
             pieces: Vec::new(),
             ..self
@@ -262,9 +266,7 @@ impl Para {
             }
         }
         paras.retain_mut(|para| {
-            if para.kind != Kind::Code {
-                para.collapse();
-            }
+            para.collapse();
             !para.is_empty()
         });
         paras

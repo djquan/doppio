@@ -1,8 +1,10 @@
+import type { Page } from '@playwright/test';
+import type { RunningServer } from './support/server.ts';
 import { uuidv7 } from '../src/lib/uuid.ts';
 import { authed, setupAdmin } from './support/api.ts';
 import { expect, signInThroughTheUi, test } from './support/test.ts';
 
-test('the inbox count waits for the whole library on a first download', async ({ page, doppio }) => {
+async function pauseFirstDownload(page: Page, doppio: RunningServer) {
   const user = await setupAdmin(doppio.url, doppio.setupToken);
   const api = authed(doppio.url, user);
   for (const title of ['North', 'South', 'West']) {
@@ -24,19 +26,39 @@ test('the inbox count waits for the whole library on a first download', async ({
       halfway.resolve();
       await resume.promise;
     }
-    await route.continue({ url: url.href });
+    if (!page.isClosed()) await route.continue({ url: url.href });
   });
   await signInThroughTheUi(page, doppio, user.username);
+  await halfway.promise;
+  return resume.resolve;
+}
+
+test('the inbox count waits for the whole library on a first download', async ({ page, doppio }) => {
+  const resume = await pauseFirstDownload(page, doppio);
   const inbox = page.getByRole('link', { name: /^Inbox\b/ });
   try {
-    await halfway.promise;
     await expect(page.getByText('Loading your library.')).toBeVisible();
     // Give the debounced document queries time to reach the screen.
     await page.waitForTimeout(250);
     await expect(inbox).toHaveAccessibleName('Inbox');
   } finally {
-    resume.resolve();
+    resume();
   }
   await expect(inbox).toHaveAccessibleName('Inbox 3 unseen');
   await expect(page.getByRole('link', { name: /\bWest\b/ })).toBeVisible();
+});
+
+test('another tab finishes the first download promptly when the first tab closes', async ({ page, context, doppio }) => {
+  const resume = await pauseFirstDownload(page, doppio);
+  const other = await context.newPage();
+  try {
+    await other.goto(doppio.url);
+    await expect(other.getByText('Loading your library.')).toBeVisible();
+    await expect(other.getByRole('link', { name: /^Inbox\b/ })).toHaveAccessibleName('Inbox');
+    await page.close();
+  } finally {
+    resume();
+  }
+  await expect(other.getByRole('link', { name: 'Inbox 3 unseen' })).toBeVisible();
+  await expect(other.getByRole('link', { name: /\bWest\b/ })).toBeVisible();
 });

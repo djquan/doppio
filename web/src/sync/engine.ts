@@ -457,8 +457,17 @@ export function createEngine(deps: EngineDeps): Engine {
   async function leader(fn: () => Promise<void>): Promise<void> {
     const locks = (globalThis.navigator as Navigator | undefined)?.locks;
     if (!locks) return fn();
-    await locks.request(`doppio-sync-${r.userId}`, { ifAvailable: true }, async (lock) => {
-      if (lock) await fn();
+    const name = `doppio-sync-${r.userId}`;
+    await locks.request(name, { ifAvailable: true }, async (lock) => {
+      if (lock) return fn();
+      if (status.get().ready) return;
+
+      // A tab with no library would otherwise wait up to a minute if the downloader closes.
+      await locks.request(name, { signal: halt.signal }, async () => {
+        if (stopped || status.get().ready) return;
+        if ((await getMeta<number>(r.db, CURSOR)) === undefined) return fn();
+        status.update((s) => ({ ...s, ready: true }));
+      });
     });
   }
 

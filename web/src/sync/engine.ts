@@ -1,4 +1,4 @@
-import { API_PREFIX, createApi, settle, withTimeout, type Api, type ApiFailure, type Patience, type Result } from '../api/client.ts';
+import { API_PREFIX, createApi, isNotFound, settle, withTimeout, type Api, type ApiFailure, type Patience, type Result } from '../api/client.ts';
 import type { Change, Document, Highlight, Subscription } from '../api/types.ts';
 import { getMeta, REFETCH, type OutboxEntry } from '../replica/db.ts';
 import type { Replica } from '../replica/replica.ts';
@@ -6,7 +6,7 @@ import { clip, MAX } from '../lib/limits.ts';
 import { store, type Store } from '../lib/store.ts';
 import { fromKindle } from '../lib/highlight.ts';
 import { uuidv7 } from '../lib/uuid.ts';
-import { backoffMs, classify, isNotFound, type Verdict } from './classify.ts';
+import { backoffMs, classify, type Verdict } from './classify.ts';
 import { answerOf, DOCUMENT, requestOf, touchesOf, type Op } from './ops.ts';
 import { isKnown, keyOf, type Key } from './rows.ts';
 import { addNote, adoptExisting, applyServer, finishEntry, renewHighlight, returnOf, returnHighlight, sweepMissing } from './writes.ts';

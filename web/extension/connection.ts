@@ -1,4 +1,4 @@
-import { createApi, settle, USER, withTimeout, type Api, type Patience, type Result } from '../src/api/client.ts';
+import { createApi, isNotFound, settle, USER, withTimeout, type Api, type Patience, type Result } from '../src/api/client.ts';
 import type { User } from '../src/api/types.ts';
 import { uuidv7 } from '../src/lib/uuid.ts';
 
@@ -59,7 +59,7 @@ export async function check(to: Pick<Connection, 'server' | 'token'>): Promise<R
   if (!who.ok) return who;
   // Doppio does not say what a token may do. It refuses every write of a read-only one, and to any other it says that there is no token with this id.
   const write = await settle<undefined>(apiOf(to).DELETE('/api/v1/tokens/{id}', { params: { path: { id: uuidv7() } } }), 'nothing');
-  return write.ok || write.failure.status === 404 ? who : write;
+  return write.ok || isNotFound(write.failure) ? who : write;
 }
 
 /** Leaves permission for one Doppio at most: the new one, or the one before if this fails. */

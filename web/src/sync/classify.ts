@@ -1,4 +1,4 @@
-import type { ApiFailure } from '../api/client.ts';
+import { isNotFound, type ApiFailure } from '../api/client.ts';
 import { goneIs404, labelOf, type Op } from './ops.ts';
 
 /**
@@ -6,8 +6,6 @@ import { goneIs404, labelOf, type Op } from './ops.ts';
  * does not know, and then keeps the change for the version that does.
  */
 const FINAL: ReadonlySet<string> = new Set(['invalid', 'not_found', 'conflict', 'too_large']);
-
-export const isNotFound = (failure: ApiFailure): boolean => failure.status === 404 && failure.code === 'not_found';
 
 /** What to do about a request that failed. */
 export type Verdict =

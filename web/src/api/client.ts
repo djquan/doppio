@@ -86,6 +86,8 @@ export type ApiFailure =
   | { status: 'network'; code?: undefined; message: string; retryAfterMs?: number }
   | { status: number; code: ErrorCode; message: string; retryAfterMs?: number };
 
+export const isNotFound = (failure: ApiFailure): boolean => failure.status === 404 && failure.code === 'not_found';
+
 export type Result<T> = { ok: true; data: T } | { ok: false; failure: ApiFailure };
 
 type Field = 'string' | 'number' | 'boolean' | 'list';

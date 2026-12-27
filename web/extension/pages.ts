@@ -1,4 +1,4 @@
-import { settle } from '../src/api/client.ts';
+import { isNotFound, settle } from '../src/api/client.ts';
 import type { Document, Highlight, HighlightColor } from '../src/api/types.ts';
 import { pageKey } from '../src/lib/page-key.ts';
 import { apiOf, connection, libraryOf, type Connection } from './connection.ts';
@@ -154,7 +154,7 @@ export async function answer(message: PageMessage, sender: chrome.runtime.Sender
       // Either a highlight with this id was deleted, or Doppio does not know the document.
       const there = await settle<Document>(api.GET('/api/v1/documents/{id}', { params: { path: { id: document } } }));
       if (there.ok) return made;
-      return there.failure.status === 404 ? NO_PAGE : problem(there.failure);
+      return isNotFound(there.failure) ? NO_PAGE : problem(there.failure);
     }
     case 'color': {
       const { id, color, at } = message;
@@ -167,7 +167,7 @@ export async function answer(message: PageMessage, sender: chrome.runtime.Sender
     }
     case 'delete': {
       const res = await settle<undefined>(api.DELETE('/api/v1/highlights/{id}', { params: { path: { id: message.id } } }), 'nothing');
-      return res.ok || res.failure.status === 404 ? { ok: true } : problem(res.failure);
+      return res.ok || isNotFound(res.failure) ? { ok: true } : problem(res.failure);
     }
     case 'open': {
       const { id: openerTabId, index } = sender.tab!;

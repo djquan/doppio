@@ -55,6 +55,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
 import doppio.android.api.Ink
 import doppio.android.api.Location
 import doppio.android.api.Login
@@ -69,8 +71,11 @@ import doppio.android.text.name
 import doppio.android.ui.Page
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -558,7 +563,20 @@ class AppTest {
         device.waitForIdle()
     }
 
-    /** A device that is half open. Its fold runs down the middle of the open screen. */
+    // The hinge can be off center in window coordinates, especially after rotation.
+    private fun hinge(orientation: FoldingFeature.Orientation): android.graphics.Rect {
+        lateinit var activity: MainActivity
+        scenario!!.onActivity { activity = it }
+        return runBlocking {
+            withTimeout(20_000) {
+                WindowInfoTracker.getOrCreate(activity).windowLayoutInfo(activity).mapNotNull { layout ->
+                    layout.displayFeatures.filterIsInstance<FoldingFeature>()
+                        .firstOrNull { it.isSeparating && it.orientation == orientation }?.bounds
+                }.first()
+            }
+        }
+    }
+
     private fun halfOpen(work: () -> Unit) {
         assumeTrue("this device folds", "HALF_OPENED" in device.executeShellCommand("cmd device_state print-states"))
         try {
@@ -576,11 +594,11 @@ class AppTest {
         app.prefs.change { it.copy(beside = false) }
         tap(COFFEE)
         reading(COFFEE)
+        val fold = hinge(FoldingFeature.Orientation.VERTICAL)
         until("the list ends before the fold and the article starts after it") {
             val list = compose.onAllNodes(hasText(SLOW)).fetchSemanticsNodes().firstOrNull()?.boundsInWindow ?: return@until false
             val article = IntArray(2).also { page().getLocationInWindow(it) }[0]
-            val fold = device.displayWidth / 2
-            list.right < fold && article > fold && article < fold + 60 * density / 160
+            list.right < fold.left && article > fold.right && article < fold.right + 60 * density / 160
         }
     }
 
@@ -589,10 +607,11 @@ class AppTest {
         tap(COFFEE)
         val open = reading(COFFEE)
         device.setOrientationLeft()
-        until("the article ends at the fold and its highlights are below") {
-            val fold = device.displayHeight / 2
+        val fold = hinge(FoldingFeature.Orientation.HORIZONTAL)
+        until("the article ends at the fold $fold and its highlights are below") {
             val marks = compose.onAllNodes(hasText("two streams from one basket")).fetchSemanticsNodes().firstOrNull()?.boundsInWindow ?: return@until false
-            device.displayHeight > device.displayWidth && open === page() && open.height in fold - 40..fold && marks.top > fold
+            val bottom = IntArray(2).also { open.getLocationInWindow(it) }[1] + open.height
+            open === page() && bottom in fold.top - 40..fold.top && marks.top > fold.bottom
         }
         see("Archive")
     }

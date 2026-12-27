@@ -1272,3 +1272,51 @@ fn the_canonical_text_of_an_extracted_article_is_locatable_by_anchor() {
         Some(span)
     );
 }
+
+#[test]
+fn lazy_photos_replace_blank_frames_and_picture_placeholders() {
+    for tag in [
+        r#"<img src="about:blank" data-src="/coast.jpg">"#,
+        r#"<img src="ABOUT:blank" data-srcset="/coast.jpg 900w">"#,
+        r#"<picture><source srcset="/coast.jpg 900w"><img src="/blank.gif"></picture>"#,
+        r#"<picture><source data-lazy-srcset="/coast.jpg 900w"><img src="about:blank"></picture>"#,
+    ] {
+        let (body, seen) = images_of(tag);
+        assert_eq!(seen, ["https://site.test/coast.jpg"], "{tag}");
+        assert_clean(&body);
+    }
+}
+
+#[test]
+fn a_tracking_fallback_does_not_erase_the_preceding_photo() {
+    let (body, seen) = images_of(
+        r#"<img src="/shore.jpg" alt="Shore"><noscript><img src="/measure" width="1" height="1"></noscript>"#,
+    );
+    assert_eq!(seen, ["https://site.test/shore.jpg"]);
+    assert!(body.html.contains("Shore"));
+    assert_clean(&body);
+}
+
+#[test]
+fn hidden_images_are_not_requested_when_the_style_spans_lines() {
+    let (_, seen) = images_of(
+        "<img src='/measure' style='display:\n none !important'><img src='/pixel' style='visibility:\thidden'>",
+    );
+    assert!(seen.is_empty());
+}
+
+#[test]
+fn a_photo_and_its_noscript_copy_appear_only_once() {
+    let (body, seen) =
+        images_of(r#"<img src="/pier.jpg"><noscript><img src="/pier.jpg" alt="Pier"></noscript>"#);
+    assert_eq!(seen, ["https://site.test/pier.jpg"]);
+    assert!(body.html.contains("Pier"));
+}
+
+#[test]
+fn a_lazy_photo_survives_an_unrelated_noscript_counter() {
+    let (_, seen) = images_of(
+        r#"<img src="/blank.gif" data-src="/bay.jpg"><noscript><img src="/counter" width="1"></noscript>"#,
+    );
+    assert_eq!(seen, ["https://site.test/bay.jpg"]);
+}

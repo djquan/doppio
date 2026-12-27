@@ -426,10 +426,16 @@ fn enforce(html: &str, produced: &HashSet<String>, in_book: bool) -> Option<Stri
 /// this parser the contents are markup, so the real image can be kept and its placeholder dropped.
 fn unwrap_noscript(doc: &Document) {
     for ns in doc.select("noscript").nodes() {
-        let has_image = ns.descendants_it().any(|d| d.is("img"));
-        if has_image {
+        let fallback = ns.descendants_it().find(|d| d.is("img"));
+        if let Some(fallback) = fallback {
             if let Some(prev) = ns.prev_element_sibling().filter(|p| p.is("img")) {
-                prev.remove_from_parent();
+                // A noscript tracking pixel can also follow an unrelated photograph.
+                let src = image_source(&prev);
+                if src.as_deref().is_none_or(looks_like_placeholder)
+                    || src == image_source(&fallback)
+                {
+                    prev.remove_from_parent();
+                }
             }
             unwrap_element(ns);
         } else {
@@ -527,14 +533,17 @@ fn replace_video_frames(doc: &Document, base: Option<&Url>) {
 fn unwrap_pictures(doc: &Document) {
     for picture in doc.select("picture").nodes() {
         let img = picture.descendants_it().find(|d| d.is("img"));
-        let without_source =
-            img.filter(|i| usable(i.attr("src").as_deref()).is_none() && lazy_source(i).is_none());
+        let without_source = img.filter(|i| {
+            image_source(i)
+                .as_deref()
+                .is_none_or(looks_like_placeholder)
+        });
         if let Some(img) = without_source {
             let from_source = picture
                 .descendants_it()
                 .filter(|d| d.is("source"))
                 .find_map(|s| {
-                    ["srcset", "data-srcset"]
+                    LAZY_SRCSETS
                         .iter()
                         .find_map(|a| s.attr(a).and_then(|v| best_candidate(&v)))
                 });
@@ -577,9 +586,13 @@ const PLACEHOLDER_HINTS: &[&str] = &[
 
 fn usable(src: Option<&str>) -> Option<String> {
     let s = src?.trim();
-    let lower = s.get(..5).map(str::to_ascii_lowercase).unwrap_or_default();
-    (!s.is_empty() && !lower.starts_with("data:") && !lower.starts_with("about:"))
-        .then(|| s.to_string())
+    let scheme = s.split_once(':').map(|(scheme, _)| scheme);
+    if s.is_empty()
+        || scheme.is_some_and(|v| v.eq_ignore_ascii_case("data") || v.eq_ignore_ascii_case("about"))
+    {
+        return None;
+    }
+    Some(s.to_owned())
 }
 
 fn looks_like_placeholder(src: &str) -> bool {
@@ -659,8 +672,17 @@ fn is_hidden(img: &NodeRef<'_>) -> bool {
         .attr("style")
         .unwrap_or_default()
         .to_ascii_lowercase()
-        .replace(' ', "");
+        .replace(char::is_whitespace, "");
     img.has_attr("hidden") || style.contains("display:none") || style.contains("visibility:hidden")
+}
+
+fn image_source(img: &NodeRef<'_>) -> Option<String> {
+    let src = usable(img.attr("src").as_deref());
+    if src.as_deref().is_none_or(looks_like_placeholder) {
+        lazy_source(img).or(src)
+    } else {
+        src
+    }
 }
 
 fn prepare_image(
@@ -671,17 +693,12 @@ fn prepare_image(
 ) {
     let width = dimension(img, "width");
     let height = dimension(img, "height");
-    let src = usable(img.attr("src").as_deref());
-    let lazy = lazy_source(img);
-    let chosen = match (src, lazy) {
-        (Some(s), Some(l)) if looks_like_placeholder(&s) => Some(l),
-        (Some(s), _) => Some(s),
-        (None, l) => l,
-    };
-    let url = chosen.and_then(|s| resolve(base, &s)).filter(|url| {
-        let in_book = base.is_some_and(|base| base.scheme() == BOOK_SCHEME);
-        matches!(url.scheme(), "http" | "https") || in_book && url.scheme() == BOOK_SCHEME
-    });
+    let url = image_source(img)
+        .and_then(|s| resolve(base, &s))
+        .filter(|url| {
+            let in_book = base.is_some_and(|base| base.scheme() == BOOK_SCHEME);
+            matches!(url.scheme(), "http" | "https") || in_book && url.scheme() == BOOK_SCHEME
+        });
     let tiny = |d: Option<u32>| d.is_some_and(|n| n <= 1);
     let is_pixel = (tiny(width) || tiny(height))
         && (width.is_none() || tiny(width))

@@ -8,7 +8,7 @@
   import { ago, plural, siteOf } from '../lib/format.ts';
   import { fromKindle } from '../lib/highlight.ts';
   import { DAILY, reviewOf } from '../lib/review.ts';
-  import { allTags, highlightsAndArticles } from '../replica/queries.ts';
+  import { highlightsAndArticles } from '../replica/queries.ts';
   import { changeAndSay } from './change.ts';
   import HighlightEditor from './HighlightEditor.svelte';
   import Icon from './Icon.svelte';
@@ -50,7 +50,6 @@
 
   let editing = $state<{ id: string; focusNote: boolean } | null>(null);
   const edited = $derived(editing && review.list.find((h) => h.id === editing!.id));
-  const tags = live(() => !!editing, async (r, on) => (on ? allTags(r.db) : []), [] as string[]);
   const edit = (focusNote = false) => current && (editing = { id: current.id, focusNote });
 
   $effect(() =>
@@ -106,7 +105,7 @@
 {/if}
 
 {#if edited}
-  {#key edited.id}<HighlightEditor highlight={edited} anchor={null} suggestions={tags.value} focusNote={editing!.focusNote} onclose={() => (editing = null)} />{/key}
+  {#key edited.id}<HighlightEditor highlight={edited} anchor={null} focusNote={editing!.focusNote} onclose={() => (editing = null)} />{/key}
 {/if}
 
 <style>

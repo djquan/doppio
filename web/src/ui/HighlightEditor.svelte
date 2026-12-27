@@ -4,6 +4,8 @@
   import type { Highlight, HighlightColor } from '../api/types.ts';
   import { COLORS } from '../api/types.ts';
   import { draftOf, dropDraft, holdDraft } from '../app/drafts.ts';
+  import { live } from '../app/live.svelte.ts';
+  import { allTags } from '../replica/queries.ts';
   import { rememberInk } from '../app/prefs.ts';
   import { app } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
@@ -20,16 +22,17 @@
     highlight: Highlight;
     /** Where on screen the passage is, so the editor can sit beside it. */
     anchor: DOMRect | null;
-    suggestions: string[];
     focusNote?: boolean;
     onclose: () => void;
   }
   /** One editor belongs to one highlight for its whole life. */
-  let { highlight, anchor, suggestions, focusNote = false, onclose }: Props = $props();
+  let { highlight, anchor, focusNote = false, onclose }: Props = $props();
 
   // svelte-ignore state_referenced_locally
   const { id } = highlight;
   const user = app.user!.id;
+  let tagging = $state(false);
+  const tags = live(() => tagging, async (r, on) => (on ? allTags(r.db) : []), [] as string[]);
   /** What was typed here before and could not be stored. */
   const held = draftOf(user, id);
   // svelte-ignore state_referenced_locally
@@ -182,7 +185,7 @@
     {#if keptBoth}<p class="hint" role="status">{KEPT_BOTH}</p>{/if}
     <div class="field">
       <span>Tags</span>
-      <TagEditor tags={highlight.tags} {suggestions} label="Highlight tags" onchange={(tags) => change((m) => m.editHighlight(id, { tags }))} />
+      <TagEditor bind:asked={tagging} tags={highlight.tags} suggestions={tags.value} label="Highlight tags" onchange={(tags) => change((m) => m.editHighlight(id, { tags }))} />
     </div>
   </div>
   <div class="row">

@@ -14,7 +14,7 @@
   import { fromKindle } from '../lib/highlight.ts';
   import { ago, fullDate, plural, readingTime, siteOf } from '../lib/format.ts';
   import type { ContentRow } from '../replica/db.ts';
-  import { allDocumentTags, allTags, findDocument, highlightsOf } from '../replica/queries.ts';
+  import { allDocumentTags, findDocument, highlightsOf } from '../replica/queries.ts';
   import { settle } from '../api/client.ts';
   import { ensureContent, ensurePages } from '../sync/content.ts';
   import { noticeFor, type Download } from '../reader/notice.ts';
@@ -65,7 +65,6 @@
   const feed = live(() => doc.value?.subscription_id, async (r, s) => (s ? r.db.get('subscriptions', s) : undefined), undefined as Subscription | undefined);
   let tagging = $state(false);
   const docTags = live(() => tagging, async (r, on) => (on ? allDocumentTags(r.db) : []), [] as string[]);
-  const hlTags = live(() => !!editing, async (r, on) => (on ? allTags(r.db) : []), [] as string[]);
 
   // svelte-ignore state_referenced_locally
   queue?.open(id);
@@ -696,7 +695,6 @@
     {#key editingHighlight.id}<HighlightEditor
       highlight={editingHighlight}
       anchor={editing!.rect}
-      suggestions={hlTags.value}
       focusNote={editing!.focusNote}
       onclose={closeEditor}
     />{/key}

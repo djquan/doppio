@@ -1,4 +1,6 @@
 import type { Page } from '@playwright/test';
+import { uuidv7 } from '../src/lib/uuid.ts';
+import { authed, setupAdmin } from './support/api.ts';
 import type { Fixture } from './support/fixture.ts';
 import { expect, signInThroughTheUi, test } from './support/test.ts';
 
@@ -64,22 +66,55 @@ test('the text of an article is not read again when another one is stored', asyn
   expect(await reads(page)).not.toContain(`get content ${ids.margins}`);
 });
 
-test('the tags of all articles and highlights are read once a person adds one, and offered then', async ({ page, fx }) => {
-  await openArticle(page, fx);
-  const offered = (within: string) => page.locator(`${within} datalist option`).evaluateAll((all) => all.map((o) => (o as HTMLOptionElement).value).sort());
-  const tagsOf = (rows: { value: { tags: string[] } }[]) => [...new Set(rows.flatMap((r) => r.value.tags))].sort();
-  expect((await reads(page)).filter((r) => r === 'getAll highlights')).toEqual([]);
-
-  const { sim, ids } = fx.library;
-  const others = tagsOf([...sim.documents.values()]).filter((t) => !sim.documents.get(ids.margins)!.value.tags.includes(t));
-  expect(others.length).toBeGreaterThan(0);
-  expect(await offered('.byline')).toEqual([]);
+test('opening a note waits to read other highlights until the tag field is used', async ({ page, doppio }) => {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, user);
+  const doc = uuidv7();
+  for (const [id, tag] of [[doc, 'home'], [uuidv7(), 'away']] as const) {
+    await api.put(`/documents/${id}`, {
+      url: `https://example.com/${tag}`, html: '<article><p>From the shore.</p></article>', tags: [tag], at: 1,
+    });
+    await api.put(`/highlights/${uuidv7()}`, { document_id: id, quote: 'the shore', tags: ['coast', tag], at: 2 });
+  }
+  await noteReads(page);
+  await signInThroughTheUi(page, doppio, user.username);
+  await expect(page.locator('.row a.open')).toHaveCount(2);
+  await page.goto(`${doppio.url}/#/read/${doc}`);
+  const mark = page.locator('.body mark');
+  await expect(mark).toBeVisible();
+  const offered = (within: string) => page.locator(`${within} datalist option`).evaluateAll((all) => all.map((o) => (o as HTMLOptionElement).value));
   await page.locator('.byline').getByRole('button', { name: 'Add a tag' }).click();
-  await expect.poll(() => offered('.byline')).toEqual(others);
+  await expect.poll(() => offered('.byline')).toEqual(['away']);
   await page.locator('.byline').getByRole('combobox', { name: 'Add a tag' }).blur();
 
-  const mark = page.locator('.body mark').first();
-  const own = sim.highlights.get((await mark.getAttribute('data-hid'))!)!.value.tags;
+  await page.evaluate(() => (window.reads = []));
   await mark.click();
-  await expect.poll(() => offered('.editor')).toEqual(tagsOf([...sim.highlights.values()]).filter((t) => !own.includes(t)));
+  const editor = page.getByRole('dialog', { name: 'Edit highlight' });
+  await editor.getByRole('textbox', { name: 'Note' }).fill('Look again at low tide.');
+  await quiet(page);
+  expect(await reads(page)).not.toContain('getAll highlights');
+  expect(await offered('.editor')).toEqual([]);
+  await editor.getByRole('combobox', { name: 'Add a tag' }).focus();
+  await expect.poll(() => offered('.editor')).toEqual(['away']);
+});
+
+test('a hidden phone navigation bar waits to count until the reader closes', async ({ page, doppio }) => {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, user);
+  const doc = uuidv7();
+  for (const id of [doc, uuidv7()]) {
+    await api.put(`/documents/${id}`, { url: `https://example.com/${id}`, html: '<article><p>By the shore.</p></article>', at: 1 });
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await noteReads(page);
+  await signInThroughTheUi(page, doppio, user.username);
+  await expect(page.getByRole('link', { name: 'Inbox 2 unseen' })).toBeVisible();
+  await page.goto(`${doppio.url}/#/read/${doc}`);
+  await expect(page.locator('.body p')).toHaveText('By the shore.');
+  await page.reload();
+  await expect(page.locator('.body p')).toHaveText('By the shore.');
+  await quiet(page);
+  expect(await reads(page)).not.toContain('getAll documents');
+  await page.goto(`${doppio.url}/#/inbox`);
+  await expect(page.getByRole('link', { name: 'Inbox 1 unseen' })).toBeVisible();
 });

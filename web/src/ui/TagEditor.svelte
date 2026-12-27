@@ -16,7 +16,7 @@
   }
   let { tags, suggestions = [], label, onchange, quiet = false, asked = $bindable(false) }: Props = $props();
   const field = $derived(!quiet || asked);
-  const focus: Attachment<HTMLElement> = (el) => void (asked && el.focus());
+  const focus: Attachment<HTMLElement> = (el) => void (quiet && asked && el.focus());
   let draft = $state('');
   let failed = $state('');
   const id = `tags-${Math.random().toString(36).slice(2, 8)}`;
@@ -55,6 +55,7 @@
     placeholder="Add a tag"
     aria-label="Add a tag"
     bind:value={draft}
+    onfocus={() => (asked = true)}
     onkeydown={(e) => {
       if (e.key === 'Enter' || e.key === ',') {
         e.preventDefault();

@@ -19,13 +19,18 @@ export function textNodesOf(container: Node): Text[] {
 
 /** UTF-16 offsets of a range into the container's text, with outer whitespace trimmed. */
 export function spanOfRange(container: Element, range: Range): Span | null {
+  const span = offsetsOf(container, range);
+  return span && trimmed(container.textContent ?? '', span);
+}
+
+function offsetsOf(container: Element, range: Range): Span | null {
   if (!container.contains(range.startContainer) || !container.contains(range.endContainer)) return null;
   const head = document.createRange();
   head.selectNodeContents(container);
   head.setEnd(range.startContainer, range.startOffset);
   const start = head.toString().length;
   const end = start + range.toString().length;
-  return trimmed(container.textContent ?? '', { start, end });
+  return { start, end };
 }
 
 export function trimmed(text: string, span: Span): Span | null {
@@ -85,7 +90,31 @@ export function paintMarks(container: Element, placements: Placement[], previous
     }
     return;
   }
+  const active = container.ownerDocument.activeElement;
+  const focused = active instanceof HTMLElement && container.contains(active) ? active.dataset.hid : undefined;
+  const selection = container.ownerDocument.getSelection();
+  const range = selection?.rangeCount === 1 && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+  const span = range && offsetsOf(container, range);
+  const backwards = range && range.endContainer === selection?.anchorNode && range.endOffset === selection.anchorOffset;
+
   clearMarks(container);
+  wrapMarks(container, placements);
+
+  if (focused) {
+    const marks = container.querySelectorAll<HTMLElement>('mark[data-hid][tabindex="0"]');
+    Array.from(marks).find((m) => m.dataset.hid === focused)?.focus({ preventScroll: true });
+  }
+  // Keep the original whitespace and direction while the reader is still extending a selection.
+  if (selection && span && span.start < span.end) {
+    const from = rangeAt(container, span.start);
+    const to = rangeAt(container, span.end - 1);
+    if (!from || !to) return;
+    if (backwards) selection.setBaseAndExtent(to.endContainer, to.endOffset, from.startContainer, from.startOffset);
+    else selection.setBaseAndExtent(from.startContainer, from.startOffset, to.endContainer, to.endOffset);
+  }
+}
+
+function wrapMarks(container: Element, placements: Placement[]): void {
   if (!placements.length) return;
   const nodes = textNodesOf(container);
   const starts: number[] = [];

@@ -95,3 +95,41 @@ test('a color change from another device keeps keyboard focus and the selected w
   expect(await selected()).toBe('across the old bridge');
   await expect(page.getByRole('toolbar', { name: 'Highlight the selection' })).toBeVisible();
 });
+
+test('a new overlapping highlight keeps the focused highlight and a backwards selection', async ({ page, doppio }) => {
+  const api = authed(doppio.url, await setupAdmin(doppio.url, doppio.setupToken));
+  const doc = uuidv7();
+  const first = uuidv7();
+  const other = uuidv7();
+  const html = '<article><p>🌳 Walk across the <em>old</em> bridge at sunset.</p></article>';
+  await api.put(`/documents/${doc}`, { url: 'https://example.com/bridge', html, at: 1 });
+  await api.put(`/highlights/${first}`, { document_id: doc, quote: 'across the old bridge', at: 2 });
+  await signInThroughTheUi(page, doppio, 'dan');
+  await page.goto(`${doppio.url}/#/read/${doc}`);
+  const pieces = page.locator(`.body mark[data-hid="${first}"]`);
+  await expect(pieces).toHaveText(['across the ', 'old', ' bridge']);
+  await pieces.first().focus();
+  await pieces.evaluateAll(([start, , end]) =>
+    getSelection()!.setBaseAndExtent(end!.firstChild!, 7, start!.firstChild!, 6),
+  );
+  const selection = () => page.evaluate(() => {
+    const s = getSelection()!;
+    const r = s.getRangeAt(0);
+    return { text: s.toString(), backwards: r.endContainer === s.anchorNode && r.endOffset === s.anchorOffset };
+  });
+  const original = { text: ' the old bridge', backwards: true };
+  expect(await selection()).toEqual(original);
+
+  await api.put(`/highlights/${other}`, { document_id: doc, quote: 'the old bridge at sunset', at: 3 });
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  const added = page.locator(`.body mark[data-hid="${other}"]`);
+  await expect(added.first()).toBeVisible();
+  await expect(pieces.first()).toBeFocused();
+  expect(await selection()).toEqual(original);
+  await api.del(`/highlights/${other}`);
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(added).toHaveCount(0);
+  await expect(pieces.first()).toBeFocused();
+  expect(await selection()).toEqual(original);
+  await expect(page.getByRole('toolbar', { name: 'Highlight the selection' })).toBeVisible();
+});

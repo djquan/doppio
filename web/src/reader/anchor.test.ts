@@ -86,6 +86,30 @@ describe('anchorFor', () => {
 });
 
 describe('paintMarks', () => {
+  it('keeps the entire selection when its last mark disappears', () => {
+    const el = body('<p>🚲 <em>one</em> two</p>');
+    paintMarks(el, [{ id: 'a', start: 3, end: 6, color: 'yellow' }]);
+    const selection = document.getSelection()!;
+    selection.selectAllChildren(el);
+    paintMarks(el, []);
+    expect(selection.toString()).toBe('🚲 one two');
+    expect(el.querySelector('mark')).toBeNull();
+    selection.removeAllRanges();
+  });
+
+  it('leaves focus and selection outside the article alone', () => {
+    const el = body('<p>one two</p>');
+    const other = body('<button>elsewhere</button>');
+    const button = other.querySelector('button')!;
+    button.focus();
+    const selection = document.getSelection()!;
+    selection.selectAllChildren(button);
+    paintMarks(el, [{ id: 'a', start: 4, end: 7, color: 'yellow' }]);
+    expect(selection.toString()).toBe('elsewhere');
+    expect(document.activeElement).toBe(button);
+    selection.removeAllRanges();
+  });
+
   it('recolors all parts of a highlight in place but redraws a moved one', () => {
     const el = body('<p>one <em>two</em> three</p>');
     const first = { id: 'a', start: 0, end: 7, color: 'pink' } as const;

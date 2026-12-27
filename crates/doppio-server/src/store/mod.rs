@@ -18,6 +18,9 @@ mod sync;
 mod text;
 mod tx;
 
+use std::fs::OpenOptions;
+use std::io::ErrorKind;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -86,7 +89,22 @@ impl Store {
     }
 
     fn open_at(path: &Path, backups: &Path, migrations: &[&str]) -> Result<Self> {
-        let mut writer = Connection::open(path)?;
+        // SQLite takes the permissions of the database for its WAL and shared memory.
+        if let Err(err) = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            && err.kind() != ErrorKind::AlreadyExists
+        {
+            return Err(Error::internal(format!(
+                "cannot create the database: {err}"
+            )));
+        }
+        let mut writer = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
         writer.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = FULL;

@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
 use std::ops::Deref;
+use std::os::unix::fs::DirBuilderExt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -120,7 +121,10 @@ impl Server {
     }
 
     pub async fn start_with(config: Config, runtime: Runtime) -> Result<Self> {
-        std::fs::create_dir_all(&config.data_dir)
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&config.data_dir)
             .map_err(|err| Error::internal(format!("cannot create the data directory: {err}")))?;
         let (path, backups) = (config.database_path(), config.backup_dir.clone());
         let store = tokio::task::spawn_blocking(move || {

@@ -122,6 +122,8 @@ For [Claude Code](https://code.claude.com/docs/en/mcp), use this entry in the pr
 | `DOPPIO_FEED_RETENTION_DAYS` | `90` | Age at which untagged feed items without highlights expire, even if unread. Moving an item out of Feed protects it. Set `0` to disable age-based expiry. |
 | `DOPPIO_IMAGE_CACHE_MB` | `2048` | Disk budget for cached images in MiB |
 
+Doppio creates its data directory with mode `0700` and a new database with mode `0600`. It preserves permissions on existing directories and databases. If you supply a directory or restore a snapshot, keep access restricted to the server account.
+
 Keep `DOPPIO_ALLOW_PRIVATE_NETWORK` unset in production. This test switch disables the [network address check](docs/architecture.md#outbound-requests) for outbound requests.
 
 ## Back up and restore

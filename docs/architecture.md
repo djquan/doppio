@@ -2,7 +2,7 @@
 
 Doppio is a self-hosted reader and highlight manager for one household. The Rust server hosts the web app, the REST API, and MCP over HTTP. It polls RSS, Atom, and JSON feeds, reads newsletters over IMAP, and saves pages, PDFs, and EPUBs. Each person has a separate library.
 
-SQLite stores the library and sync history. The data directory also holds original files, cached images, and mailbox app passwords. Parsing and rendering run in short-lived child processes. See [server settings](../README.md#server-settings) and [backup and restore](../README.md#back-up-and-restore).
+SQLite stores the library and sync history. Doppio creates the data directory with mode `0700` and the database with mode `0600` before opening SQLite. Existing directories and databases keep their permissions. The data directory also holds original files, cached images, and mailbox app passwords. Parsing and rendering run in short-lived child processes. See [server settings](../README.md#server-settings) and [backup and restore](../README.md#back-up-and-restore).
 
 This document is the contract. When code and document disagree, decide which is right and fix the other in the same change.
 

@@ -1,8 +1,37 @@
 use std::io::{BufRead, BufReader};
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use doppio_server::test_support::TestServer;
 use uuid::Uuid;
+
+fn mode(path: &Path) -> u32 {
+    path.metadata().unwrap().permissions().mode() & 0o777
+}
+
+#[tokio::test]
+async fn a_new_library_and_its_sqlite_files_are_private() {
+    let server = TestServer::start().await;
+    assert_eq!(mode(&server.dir), 0o700);
+    for name in ["doppio.db", "doppio.db-wal", "doppio.db-shm"] {
+        assert_eq!(mode(&server.dir.join(name)), 0o600, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn restarting_respects_permissions_set_by_the_operator() {
+    use std::fs::{Permissions, set_permissions};
+
+    let mut server = TestServer::start().await;
+    let db = server.stop().await;
+    set_permissions(&server.dir, Permissions::from_mode(0o750)).unwrap();
+    set_permissions(&db, Permissions::from_mode(0o640)).unwrap();
+    server.restart().await;
+    assert_eq!(mode(&server.dir), 0o750);
+    assert_eq!(mode(&db), 0o640);
+}
 
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0")
@@ -12,7 +41,7 @@ fn free_port() -> u16 {
         .port()
 }
 
-fn doppio(dir: &std::path::Path, port: u16) -> Command {
+fn doppio(dir: &Path, port: u16) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_doppio"));
     command
         .env("DOPPIO_DATA_DIR", dir)

@@ -250,7 +250,7 @@
     doc: () => d,
     length: () => text.length,
     // A font or image arriving late can move the words without changing the column width or text size.
-    layout: () => (columnEl && bodyEl ? `${columnEl.clientWidth} ${bodyEl.clientHeight} ${getComputedStyle(bodyEl).fontSize}` : ''),
+    layout: () => (columnEl && bodyEl ? `${innerHeight} ${columnEl.clientWidth} ${bodyEl.clientHeight} ${getComputedStyle(bodyEl).fontSize}` : ''),
     toHighlight: async () => {
       if (!focusHighlight || !placements.some((p) => p.id === focusHighlight)) return false;
       await jump(focusHighlight, 'instant');
@@ -540,6 +540,12 @@
   let tucked = $state(false);
   let turn = 0;
   let last: number | undefined;
+  function onResize() {
+    // A height-only resize can leave every observed element the same size.
+    place.resized();
+    updateBars();
+  }
+
   // ResizeObserver gives us the first layout without measuring the loading screen.
   function updateBars() {
     if (!titleEl) return;
@@ -554,7 +560,7 @@
   }
 </script>
 
-<svelte:window onscroll={onScroll} onresize={updateBars} />
+<svelte:window onscroll={onScroll} onresize={onResize} />
 <svelte:document onselectionchange={onSelectionChange} onpointerup={onPointerUp} />
 
 <div class={['reader', paged && 'paged', below && tucked && !sel && !place.detour && 'quiet']} bind:this={root}>

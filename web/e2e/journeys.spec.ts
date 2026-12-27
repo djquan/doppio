@@ -336,3 +336,25 @@ test('reader controls and an unfinished note stay within reach when the window s
   await editor.getByRole('button', { name: 'Done' }).click();
   await expect.poll(async () => (await api.get('/highlights')).highlights[0].note).toBe('Look up the timetable');
 });
+
+test('shortening a wide window keeps the line being read on screen', async ({ page, doppio }) => {
+  const dan = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, dan);
+  const paragraphs = '<p>The bridge is just around the bend.</p>'.repeat(60);
+  const html = `<article><h1>Along the river</h1>${paragraphs}<p>The heron took flight.</p>${paragraphs}</article>`;
+  await api.put(`/documents/${uuidv7()}`, { url: `${origin.url}/heron`, html, at: 1 });
+  await page.setViewportSize({ width: 2560, height: 1800 });
+  await signInThroughTheUi(page, doppio, dan.username);
+  await page.locator('.row a.open').click();
+  const line = page.locator('.body p', { hasText: 'The heron' });
+  await line.evaluate(async (el) => {
+    await document.fonts.ready;
+    scrollBy(0, el.getBoundingClientRect().top - innerHeight / 3 + 10);
+    await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+  });
+  const distance = () => line.evaluate((el) => Math.abs(el.getBoundingClientRect().top + 10 - innerHeight / 3));
+  expect(await distance()).toBeLessThan(2);
+  await page.setViewportSize({ width: 2560, height: 540 });
+  await expect.poll(distance).toBeLessThan(3);
+  await expect(line).toBeInViewport({ ratio: 1 });
+});

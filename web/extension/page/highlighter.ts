@@ -79,8 +79,10 @@ function createHighlighter() {
     for (const mark of marks) {
       if (!mark.range || !isShown(mark)) continue;
       const same = ranges.get(mark.color) ?? [];
+      same.push(mark.range);
+      // Move this ink to the top without copying its earlier ranges.
       ranges.delete(mark.color);
-      ranges.set(mark.color, [...same, mark.range]);
+      ranges.set(mark.color, same);
     }
     for (const color of COLORS) CSS.highlights.delete(`doppio-${color}`);
     for (const [color, of] of ranges) CSS.highlights.set(`doppio-${color}`, new Highlight(...of));

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { makeDoc, makeHighlight } from '../testing/factories.ts';
 import { openReplica, replacedBy, type Db } from './db.ts';
-import { findDocuments, highlightsAndArticles, listByLocation, unseenCounts, wantedOffline } from './queries.ts';
+import { batches, findDocuments, highlightsAndArticles, listByLocation, unseenCounts, wantedOffline } from './queries.ts';
 
 let db: Db;
 beforeEach(async () => {
@@ -48,6 +48,26 @@ it('finds older unread items beyond a long run of seen feed items without any du
   await tx.done;
   expect(await wantedOffline(db, 2)).toEqual([newest, oldest]);
 }, 15_000);
+
+it('reads each document once across batches and stops after a search is abandoned', async () => {
+  const tx = db.transaction('documents', 'readwrite');
+  const ids = Array.from({ length: 1100 }, (_, i) => String(i).padStart(5, '0'));
+  for (const id of ids) void tx.store.put(makeDoc({ id }));
+  await tx.done;
+  const seen: string[] = [];
+  for await (const rows of batches(db, 'documents', () => true)) {
+    expect(rows.length).toBeLessThan(ids.length);
+    seen.push(...rows.map((d) => d.id));
+  }
+  expect(seen).toEqual(ids);
+
+  let active = true;
+  const search = batches(db, 'documents', () => active);
+  expect((await search.next()).done).toBe(false);
+  active = false;
+  db.close();
+  expect((await search.next()).done).toBe(true);
+});
 
 it('counts what is unseen in each place and feed, without books from Kindle', async () => {
   const docs = [

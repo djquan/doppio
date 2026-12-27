@@ -52,33 +52,39 @@ export function snippet(source: string, ts: string[], radius = 70): SnippetPart[
   return parts;
 }
 
-/** The offline fallback: every word must be found in a title, excerpt or tag, or in a highlight's quote or note. */
-export function scanLocal(docs: Document[], highlights: Highlight[], q: string, limit = 40): SearchHit[] {
+type Batches<T> = AsyncIterable<T[]> | Iterable<T[]>;
+
+/** Read documents first, stopping as soon as the results are full. Keep only titles for highlight hits. */
+export async function scanLocal(documents: Batches<Document>, highlights: Batches<Highlight>, q: string, limit = 40): Promise<SearchHit[]> {
   const ts = terms(q);
-  if (ts.length === 0) return [];
+  if (!ts.length || limit <= 0) return [];
   const begins = ts.map((t) => new RegExp(patternOf(t), 'u'));
   const all = (s: string) => {
     const text = fold(s.normalize('NFC'));
     return begins.every((begin) => begin.test(text));
   };
-  const titles = new Map(docs.map((d) => [d.id, d.title]));
+  const titles = new Map<string, string>();
   const hits: SearchHit[] = [];
-  for (const d of docs) {
-    const hay = `${d.title} ${d.excerpt} ${d.tags.join(' ')} ${d.site_name ?? ''} ${d.author ?? ''}`;
-    if (all(hay)) {
+  for await (const rows of documents) {
+    for (const d of rows) {
+      titles.set(d.id, d.title);
+      if (!all(`${d.title} ${d.excerpt} ${d.tags.join(' ')} ${d.site_name ?? ''} ${d.author ?? ''}`)) continue;
       const field = all(d.title) ? d.title : d.excerpt || d.title;
       hits.push({ type: 'document', document: d, snippet: snippet(field, ts) });
+      if (hits.length >= limit) return hits;
     }
   }
-  for (const h of highlights) {
-    if (all(`${h.quote} ${h.note} ${h.tags.join(' ')}`)) {
+  for await (const rows of highlights) {
+    for (const h of rows) {
+      if (!all(`${h.quote} ${h.note} ${h.tags.join(' ')}`)) continue;
       hits.push({
         type: 'highlight',
         highlight: h,
         document_title: titles.get(h.document_id) ?? '',
         snippet: snippet(all(h.quote) ? h.quote : h.note, ts),
       });
+      if (hits.length >= limit) return hits;
     }
   }
-  return hits.slice(0, limit);
+  return hits;
 }

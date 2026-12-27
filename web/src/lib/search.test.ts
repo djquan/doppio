@@ -8,22 +8,36 @@ const hl = (id: string, document_id: string, quote: string, note = '') => makeHi
 describe('scanLocal', () => {
   const docs = [doc('1', 'Espresso machines compared', 'Pressure and boilers'), doc('2', 'Tea', 'Leaves')];
   const hs = [hl('h', '2', 'A cup of Espresso is small', 'note about tea')];
-  it('needs every word, in any order, ignoring case', () => {
-    expect(scanLocal(docs, hs, 'COMPARED espresso').map((h) => h.type)).toEqual(['document']);
+  it('stops reading as soon as the requested number of hits is reached', async () => {
+    function* pages() {
+      yield docs;
+      throw new Error('read beyond the last result');
+    }
+    expect(await scanLocal(pages(), [hs], 'espresso', 1)).toMatchObject([{ type: 'document' }]);
+    expect(await scanLocal(pages(), [hs], 'espresso', 0)).toEqual([]);
   });
-  it('finds highlights by quote and by note, with the title of their document', () => {
-    const hits = scanLocal(docs, hs, 'espresso');
+
+  it('keeps titles from earlier batches when a later highlight matches', async () => {
+    const hits = await scanLocal([[docs[1]!], [docs[0]!]], [[], hs], 'espresso');
+    expect(hits).toMatchObject([{ type: 'document' }, { type: 'highlight', document_title: 'Tea' }]);
+  });
+
+  it('needs every word, in any order, ignoring case', async () => {
+    expect((await scanLocal([docs], [hs], 'COMPARED espresso')).map((h) => h.type)).toEqual(['document']);
+  });
+  it('finds highlights by quote and by note, with the title of their document', async () => {
+    const hits = await scanLocal([docs], [hs], 'espresso');
     expect(hits.map((h) => h.type)).toEqual(['document', 'highlight']);
     expect(hits[1]).toMatchObject({ document_title: 'Tea' });
-    expect(scanLocal(docs, hs, 'about tea')).toHaveLength(1);
+    expect(await scanLocal([docs], [hs], 'about tea')).toHaveLength(1);
   });
-  it('finds words by their start, as the server does, and not by what is inside them', () => {
-    expect(scanLocal(docs, hs, 'press')).toHaveLength(1);
-    expect(scanLocal(docs, hs, 'resso')).toEqual([]);
+  it('finds words by their start, as the server does, and not by what is inside them', async () => {
+    expect(await scanLocal([docs], [hs], 'press')).toHaveLength(1);
+    expect(await scanLocal([docs], [hs], 'resso')).toEqual([]);
   });
-  it('does not mind accents or punctuation', () => {
+  it('does not mind accents or punctuation', async () => {
     const cafe = [doc('3', 'Le Cafe\u0301, d\u2019apr\u00e8s moi')];
-    for (const q of ['cafe', 'CAF\u00c9', "d'apres", 'moi!']) expect(scanLocal(cafe, [], q), q).toHaveLength(1);
+    for (const q of ['cafe', 'CAF\u00c9', "d'apres", 'moi!']) expect(await scanLocal([cafe], [], q), q).toHaveLength(1);
   });
   it.each([
     ['हिन्दी', 'मुझे हिन्दी पसंद है', 'सुबह की चाय और नदी के किनारे का दृश्य हमने देखा'],
@@ -38,15 +52,15 @@ describe('scanLocal', () => {
     ['coffee', '\u2615\ufe0fcoffee break', 'decoffee'],
     ['first', '1\ufe0f\u20e3First step', 'headfirst'],
     ['\u2615\ufe0fcoffee', 'coffee break', 'tea break'],
-  ])('finds %s in "%s" and not in "%s"', (q, title, other) => {
-    const hits = scanLocal([doc('1', title), doc('2', other)], [], q);
+  ])('finds %s in "%s" and not in "%s"', async (q, title, other) => {
+    const hits = await scanLocal([[doc('1', title), doc('2', other)]], [], q);
     expect(hits.map((h) => h.type === 'document' && h.document.id)).toEqual(['1']);
   });
-  it('returns nothing for a query of signs only', () => {
-    expect(scanLocal(docs, hs, '\u2615\ufe0f ?')).toEqual([]);
+  it('returns nothing for a query of signs only', async () => {
+    expect(await scanLocal([docs], [hs], '\u2615\ufe0f ?')).toEqual([]);
   });
-  it('returns nothing for an empty query', () => {
-    expect(scanLocal(docs, hs, '  ')).toEqual([]);
+  it('returns nothing for an empty query', async () => {
+    expect(await scanLocal([docs], [hs], '  ')).toEqual([]);
   });
 });
 

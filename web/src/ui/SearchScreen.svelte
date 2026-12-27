@@ -19,7 +19,7 @@
   import { age, siteOf } from '../lib/format.ts';
   import { fromKindle } from '../lib/highlight.ts';
   import { scanLocal } from '../lib/search.ts';
-  import { findDocuments } from '../replica/queries.ts';
+  import { batches, findDocuments } from '../replica/queries.ts';
   import { deleted } from './triage.ts';
   import ScreenHead from './ScreenHead.svelte';
 
@@ -80,10 +80,13 @@
       });
       last = { user: app.user!.id, q: query, hits, mode };
     };
+    const replica = app.replica!;
+    const current = () => mine === turn && searching && replica.open;
+    let stored: Promise<SearchHit[]> | undefined;
     const showStored = async (from: 'waiting' | 'offline') => {
-      const { db } = app.replica!;
-      const [docs, highlights] = await Promise.all([db.getAll('documents'), db.getAll('highlights')]);
-      if (mine === turn && searching) show(scanLocal(docs, highlights, query), from);
+      stored ??= scanLocal(batches(replica.db, 'documents', current), batches(replica.db, 'highlights', current), query);
+      const found = await stored;
+      if (current()) show(found, from);
     };
     searching = true;
     const slow = setTimeout(() => {

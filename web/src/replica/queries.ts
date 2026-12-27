@@ -79,6 +79,19 @@ export interface Counts {
   bySubscription: Record<string, number>;
 }
 
+/** Short reads give the article and local edits a turn while searching a large library. */
+export async function* batches<S extends 'documents' | 'highlights'>(db: Db, store: S, current: () => boolean) {
+  const size = 512;
+  let after: IDBKeyRange | undefined;
+  while (current()) {
+    const rows = await db.getAll(store, after, size);
+    if (!rows.length || !current()) return;
+    yield rows;
+    if (rows.length < size) return;
+    after = IDBKeyRange.lowerBound(rows[rows.length - 1]!.id, true);
+  }
+}
+
 /** Unseen documents per place, counted from the replica. */
 export async function unseenCounts(db: Db): Promise<Counts> {
   const counts: Counts = { inbox: 0, later: 0, feed: 0, bySubscription: {} };

@@ -118,3 +118,37 @@ test('a hidden phone navigation bar waits to count until the reader closes', asy
   await page.goto(`${doppio.url}/#/inbox`);
   await expect(page.getByRole('link', { name: 'Inbox 1 unseen' })).toBeVisible();
 });
+
+test('a slow search that goes offline keeps the local answer without scanning twice', async ({ page, doppio }) => {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, user);
+  const doc = uuidv7();
+  await api.put(`/documents/${doc}`, {
+    url: 'https://example.com/shore', title: 'Morning tide', html: '<article><p>By the shore.</p></article>', at: 1,
+  });
+  await api.put(`/highlights/${uuidv7()}`, { document_id: doc, quote: 'the shore', note: 'Find the lighthouse', at: 2 });
+  await noteReads(page);
+  await signInThroughTheUi(page, doppio, user.username);
+  await expect(page.locator('.row a.open')).toBeVisible();
+  await page.goto(`${doppio.url}/#/search`);
+  await quiet(page);
+  await page.evaluate(() => (window.reads = []));
+  const disconnect = Promise.withResolvers<void>();
+  await page.route('**/api/v1/search?*', async (route) => {
+    await disconnect.promise;
+    await route.abort('internetdisconnected');
+  });
+  await page.getByRole('searchbox').fill('lighthouse');
+  const hit = page.locator('.hits .mark');
+  try {
+    await expect(page.getByText('The server has not answered yet.')).toBeVisible();
+    await expect(hit).toContainText('Morning tide');
+    await expect(hit).toContainText('Find the lighthouse');
+  } finally {
+    disconnect.resolve();
+  }
+  await expect(page.getByText('You are offline, so this only looks at')).toBeVisible();
+  await expect(hit).toContainText('Find the lighthouse');
+  const lookups = (await reads(page)).filter((r) => r === 'getAll highlights');
+  expect(lookups).toHaveLength(1);
+});

@@ -25,7 +25,7 @@ The web reader uses [Literata](../licenses/Literata-OFL.txt) for articles and qu
 
 ## Layout
 
-[The layout rules](src/app/layout.svelte.ts) choose navigation by viewport width. The [panes](src/ui/Panes.svelte) also depend on height.
+[The layout rules](src/app/layout.svelte.ts) choose navigation by viewport width. The [panes](src/ui/Panes.svelte) also depend on height. The widths below assume a 16 px browser font. Larger browser fonts increase each width threshold proportionally so the list and navigation leave room for reading.
 
 | Width in CSS pixels | Navigation |
 | --- | --- |

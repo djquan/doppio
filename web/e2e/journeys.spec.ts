@@ -73,11 +73,18 @@ test('the reading meter follows a change in window height without another scroll
   await page.locator('.row a.open').click();
   await expect(page.locator('.body p')).toHaveCount(60);
   const meter = page.locator('.meter i');
-  await page.evaluate(async () => {
+  const height = await page.evaluate(async () => {
     await document.fonts.ready;
-    scrollTo(0, (document.documentElement.scrollHeight - innerHeight) / 2);
+    const height = document.documentElement.scrollHeight;
+    scrollTo(0, (height - innerHeight) / 2);
+    return height;
   });
   await expect.poll(() => meter.evaluate((bar) => bar.style.width)).toBe('50%');
+  const toolbar = page.getByRole('toolbar', { name: 'Article' });
+  if (await toolbar.count()) {
+    await expect(toolbar).not.toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(height);
+  }
   await page.setViewportSize({ width: 900, height: 1020 });
   const expected = await page.evaluate(() => Math.round(100 * scrollY / (document.documentElement.scrollHeight - innerHeight)));
   expect(expected).toBeGreaterThan(50);
@@ -357,4 +364,37 @@ test('shortening a wide window keeps the line being read on screen', async ({ pa
   await page.setViewportSize({ width: 2560, height: 540 });
   await expect.poll(distance).toBeLessThan(3);
   await expect(line).toBeInViewport({ ratio: 1 });
+});
+
+test('a large browser font leaves room for the article and its actions beside the list', async ({ page, doppio }) => {
+  const { dan } = await savedHighlight(doppio);
+  const chrome = await page.context().newCDPSession(page);
+  await chrome.send('Page.setFontSizes', { fontSizes: { standard: 32 } });
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await signInThroughTheUi(page, doppio, dan.username);
+  await page.locator('.row a.open').first().click();
+  await expect(page.locator('.body mark')).toBeVisible();
+  for (const width of [1200, 800, 1600, 1920, 2560]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(() => page.locator('.body').evaluate((el) => el.clientWidth), String(width)).toBeGreaterThan(320);
+    await expect(page.locator('.reader').getByRole('button', { name: 'More actions' })).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.reader').getByRole('link', { name: 'Open original' })).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await expect(page.locator('[data-pane]')).toBeVisible();
+});
+
+test('a text size override cannot push the reader controls past the window edge', async ({ page, doppio }) => {
+  const { dan } = await savedHighlight(doppio);
+  await page.setViewportSize({ width: 800, height: 760 });
+  await signInThroughTheUi(page, doppio, dan.username);
+  await page.locator('.row a.open').first().click();
+  await expect(page.locator('.body mark')).toBeVisible();
+  for (const [width, size] of [[800, 200], [1200, 200], [1600, 150]] as const) {
+    await page.evaluate((size) => { document.documentElement.style.fontSize = size + '%'; }, size);
+    await page.setViewportSize({ width, height: 760 });
+    await expect.poll(() => page.locator('.body').evaluate((el) => el.clientWidth)).toBeGreaterThan(220);
+    await expect(page.locator('.reader').getByRole('button', { name: 'More actions' })).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
 });

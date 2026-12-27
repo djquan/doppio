@@ -143,7 +143,7 @@
 <style>
   .panes { min-height: 100dvh; margin-left: var(--nav-w); outline: none; }
   .side { container: side / inline-size; padding: 0 var(--safe-r) calc(var(--nav-h) + var(--safe-b) + 1rem) var(--edge-l); }
-  .beside { --list-w: clamp(19.5rem, 26vw, 27rem); display: grid; grid-template-columns: var(--list-w) minmax(0, 1fr); align-items: start; }
+  .beside { --list-w: min(50%, clamp(19.5rem, 26vw, 27rem)); display: grid; grid-template-columns: var(--list-w) minmax(0, 1fr); align-items: start; }
   .beside .side { position: sticky; top: 0; height: 100dvh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; border-right: 1px solid var(--rule); padding-right: 0; }
   /* Half open like a book, the list lies on the left half and the article on the right one. */
   @media (horizontal-viewport-segments: 2) {

@@ -265,7 +265,8 @@
     const [reader, column, body] = [root, columnEl, bodyEl];
     if (!reader || !column) return;
     const ro = new ResizeObserver(() => {
-      narrow = reader.clientWidth < 520;
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      narrow = reader.clientWidth < Math.max(520, 32.5 * rem);
       margins = (reader.clientWidth - column.clientWidth) / 2 >= 224;
       if (body) place.resized();
       updateBars();
@@ -703,14 +704,15 @@
 </div>
 
 <style>
-  .reader { min-height: 100dvh; min-width: 0; display: flex; flex-direction: column; }
+  /* Sliding the dock offscreen must not add its height to the reading distance. */
+  .reader { min-height: 100dvh; min-width: 0; display: flex; flex-direction: column; overflow-y: clip; }
   .meter { position: sticky; top: 0; z-index: 12; height: 3px; margin-bottom: -3px; pointer-events: none; }
   .meter i { display: block; height: 100%; background: var(--enamel); transition: width 0.15s linear; }
-  .top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 0.1rem; padding: calc(0.3rem + var(--safe-t)) calc(0.4rem + var(--safe-r)) 0.3rem calc(0.4rem + var(--edge-l)); background: var(--ground); border-bottom: 1px solid var(--rule); transition: transform 0.2s ease-out; }
+  .top { container: controls / inline-size; position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 0.1rem; padding: calc(0.3rem + var(--safe-t)) calc(0.4rem + var(--safe-r)) 0.3rem calc(0.4rem + var(--edge-l)); background: var(--ground); border-bottom: 1px solid var(--rule); transition: transform 0.2s ease-out; }
   .tool { position: relative; padding: 0; width: 2.75rem; min-width: 44px; }
   .tool[aria-pressed='true'] { color: var(--enamel); }
   .count { position: absolute; top: 0.25rem; right: 0.15rem; font-size: 0.68rem; line-height: 1.05rem; min-width: 1.05rem; padding: 0 0.25rem; text-align: center; background: var(--enamel-soft); border-radius: 1rem; }
-  .running { flex: 1; min-width: 0; padding: 0 0.6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.92rem; font-weight: 560; color: var(--steel); opacity: 0; transition: opacity 0.15s; }
+  .running { flex: 1; min-width: 0; padding: 0 min(0.6rem, 1.5%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.92rem; font-weight: 560; color: var(--steel); opacity: 0; transition: opacity 0.15s; }
   .running.past { opacity: 1; }
   .places { flex: none; display: flex; border: 1px solid var(--rule); border-radius: 0.55rem; overflow: hidden; margin-right: 0.3rem; }
   .place { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; min-width: 2.6rem; min-height: 2.4rem; padding: 0 0.6rem; color: var(--steel); font-size: 0.92rem; }
@@ -748,5 +750,7 @@
   .margin[hidden] { display: none; }
   .back { display: flex; margin: 0 auto 0.7rem; background: var(--raise); box-shadow: 0 6px 20px rgb(0 0 0 / 0.18); }
 
-  @media (min-width: 1500px) { .place span { display: inline; } }
+  @media (min-width: 1500px) {
+    @container controls (min-width: 50rem) { .place span { display: inline; } }
+  }
 </style>

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use dom_query::{Document, NodeRef};
 
 use super::blocks::{Block, Cell, Format, Image, Kind, Para, Piece, append, is_separator};
+use crate::css::{declarations, without_comments};
 use crate::depth::tame;
 use crate::text::words;
 
@@ -97,14 +98,11 @@ fn font_size(value: &str) -> Option<Size> {
 }
 
 impl Look {
-    fn read(&mut self, declarations: &str) {
-        for declaration in declarations.split(';') {
-            let Some((name, value)) = declaration.split_once(':') else {
-                continue;
-            };
-            let value = value.trim().to_ascii_lowercase();
-            let value = value.trim_end_matches("!important").trim();
-            match name.trim().to_ascii_lowercase().as_str() {
+    fn read(&mut self, style: &str) {
+        for (name, value) in declarations(style) {
+            let value = value.to_ascii_lowercase();
+            let value = value.as_str();
+            match name.to_ascii_lowercase().as_str() {
                 "display" => {
                     self.display = match value {
                         "none" => Some(Display::None),
@@ -231,23 +229,10 @@ impl Rules {
             }
         }
         if let Some(style) = node.attr("style") {
-            look.read(&style);
+            look.read(&without_comments(&style));
         }
         look
     }
-}
-
-fn without_comments(css: &str) -> String {
-    let mut out = String::with_capacity(css.len());
-    let mut rest = css;
-    while let Some(start) = rest.find("/*") {
-        out.push_str(&rest[..start]);
-        rest = rest[start + 2..]
-            .find("*/")
-            .map_or("", |end| &rest[start + 2 + end + 2..]);
-    }
-    out.push_str(rest);
-    out
 }
 
 /// Just past the bracket that closes a block whose first bracket is open already.

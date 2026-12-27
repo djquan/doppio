@@ -8,6 +8,7 @@ use dom_smoothie::{Config, Readability};
 use jiff::{Timestamp, civil::DateTime, tz::Offset};
 use url::Url;
 
+use crate::css::{declarations, without_comments};
 use crate::depth::{VOID, is_one_of, tame};
 use crate::text::{MAX_NAME_CHARS, MAX_TITLE_CHARS, cap_chars, escape, line, words};
 
@@ -426,14 +427,21 @@ fn enforce(html: &str, produced: &HashSet<String>, in_book: bool) -> Option<Stri
 /// this parser the contents are markup, so the real image can be kept and its placeholder dropped.
 fn unwrap_noscript(doc: &Document) {
     for ns in doc.select("noscript").nodes() {
-        let fallback = ns.descendants_it().find(|d| d.is("img"));
+        let fallback = ns.descendants_it().find(|d| {
+            d.is("img") && !is_hidden(d) && !is_pixel(dimension(d, "width"), dimension(d, "height"))
+        });
         if let Some(fallback) = fallback {
             if let Some(prev) = ns.prev_element_sibling().filter(|p| p.is("img")) {
                 // A noscript tracking pixel can also follow an unrelated photograph.
                 let src = image_source(&prev);
-                if src.as_deref().is_none_or(looks_like_placeholder)
-                    || src == image_source(&fallback)
+                let duplicate = src.is_some() && src == image_source(&fallback);
+                if duplicate
+                    && fallback.attr("alt").is_none_or(|alt| alt.trim().is_empty())
+                    && let Some(alt) = prev.attr("alt")
                 {
+                    fallback.set_attr("alt", &alt);
+                }
+                if duplicate || src.as_deref().is_none_or(looks_like_placeholder) {
                     prev.remove_from_parent();
                 }
             }
@@ -667,13 +675,24 @@ fn dimension(img: &NodeRef<'_>, name: &str) -> Option<u32> {
         .flatten()
 }
 
+fn is_pixel(width: Option<u32>, height: Option<u32>) -> bool {
+    let tiny = |d: Option<u32>| d.is_some_and(|n| n <= 1);
+    (tiny(width) || tiny(height))
+        && (width.is_none() || tiny(width))
+        && (height.is_none() || tiny(height))
+}
+
 fn is_hidden(img: &NodeRef<'_>) -> bool {
-    let style = img
-        .attr("style")
-        .unwrap_or_default()
-        .to_ascii_lowercase()
-        .replace(char::is_whitespace, "");
-    img.has_attr("hidden") || style.contains("display:none") || style.contains("visibility:hidden")
+    img.has_attr("hidden")
+        || img.attr("style").is_some_and(|style| {
+            declarations(&without_comments(&style)).any(|(name, value)| {
+                match name.to_ascii_lowercase().as_str() {
+                    "display" => value.eq_ignore_ascii_case("none"),
+                    "visibility" | "content-visibility" => value.eq_ignore_ascii_case("hidden"),
+                    _ => false,
+                }
+            })
+        })
 }
 
 fn image_source(img: &NodeRef<'_>) -> Option<String> {
@@ -699,11 +718,7 @@ fn prepare_image(
             let in_book = base.is_some_and(|base| base.scheme() == BOOK_SCHEME);
             matches!(url.scheme(), "http" | "https") || in_book && url.scheme() == BOOK_SCHEME
         });
-    let tiny = |d: Option<u32>| d.is_some_and(|n| n <= 1);
-    let is_pixel = (tiny(width) || tiny(height))
-        && (width.is_none() || tiny(width))
-        && (height.is_none() || tiny(height));
-    let Some(url) = url.filter(|_| !is_pixel && !is_hidden(img)) else {
+    let Some(url) = url.filter(|_| !is_pixel(width, height) && !is_hidden(img)) else {
         img.remove_from_parent();
         return;
     };

@@ -610,6 +610,8 @@ fn tracking_pixels_are_dropped_without_calling_the_rewriter() {
         r#"<img src="https://t.test/p.gif" width="1">"#,
         r#"<img src="https://t.test/p.gif" style="display: none">"#,
         r#"<img src="https://t.test/p.gif" hidden>"#,
+        r#"<img src="https://t.test/p.gif" style="/* beacon */ display:none">"#,
+        r#"<img src="https://t.test/p.gif" style="visibility: /* email */ hidden ! important">"#,
     ] {
         let (body, seen) = images_of(tag);
         assert!(seen.is_empty(), "{tag}");
@@ -1330,6 +1332,36 @@ fn hidden_images_are_not_requested_when_the_style_spans_lines() {
         "<img src='/measure' style='display:\n none !important'><img src='/pixel' style='visibility:\thidden'>",
     );
     assert!(seen.is_empty());
+}
+
+#[test]
+fn hiding_the_back_face_of_a_photo_keeps_the_front_visible() {
+    let (body, seen) = images_of(
+        r#"<img src="/bridge.jpg" style="backface-visibility: hidden">
+           <img src="/river.jpg" style="-webkit-backface-visibility:hidden">
+           <img src="/counter" style="backface-visibility:hidden; VISIBILITY: hidden !important">
+           <img src="/hidden" style="content-visibility: hidden">"#,
+    );
+    assert_eq!(
+        seen,
+        [
+            "https://site.test/bridge.jpg",
+            "https://site.test/river.jpg"
+        ]
+    );
+    assert_clean(&body);
+}
+
+#[test]
+fn a_noscript_copy_does_not_erase_a_photos_description() {
+    for attrs in [r#"alt="""#, "hidden", r#"width="1" height="1""#] {
+        let (body, seen) = images_of(&format!(
+            r#"<img src="/pier.jpg" alt="Pier at sunset"><noscript><img src="/pier.jpg" {attrs}></noscript>"#,
+        ));
+        assert_eq!(seen, ["https://site.test/pier.jpg"], "{attrs}");
+        assert!(body.html.contains("Pier at sunset"), "{attrs}");
+        assert_clean(&body);
+    }
 }
 
 #[test]

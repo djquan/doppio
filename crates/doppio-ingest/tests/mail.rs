@@ -228,6 +228,7 @@ fn hidden_text_is_not_shown() {
     for hidden in [
         r#"<div style="display:none">HIDDEN</div>"#,
         r#"<div style="DISPLAY: None !important">HIDDEN</div>"#,
+        r#"<div style="display: /* inbox preview */ none ! important">HIDDEN</div>"#,
         r#"<div style="max-height:0;overflow:hidden">HIDDEN</div>"#,
         r#"<div style="height:0px;overflow:hidden"><p>HIDDEN</p></div>"#,
         r#"<span style="visibility:hidden">HIDDEN</span>"#,

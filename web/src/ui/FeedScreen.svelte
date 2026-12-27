@@ -46,7 +46,7 @@
   let list = $state<DocList>();
   let picking = $state.raw<DOMRect | null>(null);
   let editing = $state.raw<DOMRect | null>(null);
-  const counts = live(() => !!picking, async (r, open) => (open ? unseenCounts(r.db) : null), null as Counts | null);
+  const counts = live(() => !!picking, async (r, open, current) => (open ? unseenCounts(r.db, current) : null), null as Counts | null);
 </script>
 
 <ScreenHead {title} note={seen ? '' : unseen ? `${unseen} unseen` : ''}>

@@ -52,8 +52,9 @@ it('finds older unread items beyond a long run of seen feed items without any du
 it('reads each document once across batches and stops after a search is abandoned', async () => {
   const tx = db.transaction('documents', 'readwrite');
   const ids = Array.from({ length: 1100 }, (_, i) => String(i).padStart(5, '0'));
-  for (const id of ids) void tx.store.put(makeDoc({ id }));
+  for (const id of ids) void tx.store.put(makeDoc({ id, seen: false, location: 'inbox' }));
   await tx.done;
+  expect((await unseenCounts(db)).inbox).toBe(ids.length);
   const seen: string[] = [];
   for await (const rows of batches(db, 'documents', () => true)) {
     expect(rows.length).toBeLessThan(ids.length);

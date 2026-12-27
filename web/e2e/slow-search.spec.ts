@@ -2,6 +2,28 @@ import { uuidv7 } from '../src/lib/uuid.ts';
 import { authed, setupAdmin } from './support/api.ts';
 import { expect, signInThroughTheUi, test } from './support/test.ts';
 
+test('a search submitted with Enter survives a reload', async ({ page, doppio }) => {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  await authed(doppio.url, user).put(`/documents/${uuidv7()}`, {
+    url: 'https://example.org/shore', title: 'Morning tide', html: '<article><p>The morning tide is coming in.</p></article>', at: 1,
+  });
+  await signInThroughTheUi(page, doppio, user.username);
+  await expect(page.locator('.row a.open')).toBeVisible();
+  await page.goto(`${doppio.url}/#/search`);
+  const input = page.getByRole('searchbox');
+  await input.fill('morning tide');
+  await input.press('Enter');
+  const hit = page.locator('.hits a');
+  await expect(hit).toContainText('Morning tide');
+  await hit.click();
+  await expect(page.locator('.body')).toContainText('The morning tide is coming in.');
+  await page.goBack();
+  await expect(input).toHaveValue('morning tide');
+  await page.reload();
+  await expect(input).toHaveValue('morning tide');
+  await expect(hit).toContainText('Morning tide');
+});
+
 test('a server that goes quiet does not keep the articles on this device from being found', async ({ page, fx }) => {
   await signInThroughTheUi(page, fx, 'dan');
   await expect(page.locator('main li').first()).toBeVisible();

@@ -100,13 +100,17 @@
     if (mine === turn) searching = false;
   }
 
+  function submit(event?: SubmitEvent) {
+    event?.preventDefault();
+    clearTimeout(timer);
+    asked = text;
+    go(hrefFor({ name: 'search', q: text }), { replace: true });
+    void run(text);
+  }
+
   function onInput() {
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      asked = text;
-      go(text ? `#/search?q=${encodeURIComponent(text)}` : '#/search', { replace: true });
-      void run(text);
-    }, 200);
+    timer = setTimeout(submit, 200);
   }
 
   $effect(() => {
@@ -128,7 +132,7 @@
 
 <ScreenHead title="Search" showSave={false} />
 
-<form class="bar" role="search" onsubmit={(e) => { e.preventDefault(); clearTimeout(timer); void run(text); }}>
+<form class="bar" role="search" onsubmit={submit}>
   <label class="sr" for="search-q">Search articles and highlights</label>
   <input id="search-q" class="input" type="search" placeholder="Search articles and highlights" bind:value={text} bind:this={input} oninput={onInput} autocomplete="off" enterkeyhint="search" />
 </form>

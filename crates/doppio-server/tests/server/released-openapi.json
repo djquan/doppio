@@ -1412,6 +1412,13 @@
         ],
         "type": "object"
       },
+      "SearchScope": {
+        "enum": [
+          "articles",
+          "highlights"
+        ],
+        "type": "string"
+      },
       "SetupRequest": {
         "properties": {
           "password": {
@@ -1635,6 +1642,13 @@
           },
           "is_admin": {
             "type": "boolean"
+          },
+          "token_read_only": {
+            "description": "Whether the bearer token used for GET /me is read-only. Absent for cookie sessions.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "username": {
             "type": "string"
@@ -4308,6 +4322,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "Search only articles or only highlights. Omit to search both.",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SearchScope"
             }
           },
           {

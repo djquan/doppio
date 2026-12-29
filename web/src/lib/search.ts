@@ -61,8 +61,10 @@ export function snippet(source: string, ts: string[], radius = 70): SnippetPart[
 
 type Batches<T> = AsyncIterable<T[]> | Iterable<T[]>;
 
-/** Read documents first, stopping as soon as the results are full. Keep only titles for highlight hits. */
-export async function scanLocal(documents: Batches<Document>, highlights: Batches<Highlight>, q: string, limit = 40): Promise<SearchHit[]> {
+type LocalHit = Extract<SearchHit, { type: 'document' }> | Omit<Extract<SearchHit, { type: 'highlight' }>, 'document_title'>;
+
+/** Read documents first. Look up titles only after finding the matching highlights. */
+export async function scanLocal(documents: Batches<Document>, highlights: Batches<Highlight>, q: string, limit = 40): Promise<LocalHit[]> {
   const ts = terms(q);
   if (!ts.length || limit <= 0) return [];
   const begins = ts.map((t) => new RegExp(patternOf(t), 'u'));
@@ -70,11 +72,9 @@ export async function scanLocal(documents: Batches<Document>, highlights: Batche
     const text = fold(s.normalize('NFC'));
     return begins.every((begin) => begin.test(text));
   };
-  const titles = new Map<string, string>();
-  const hits: SearchHit[] = [];
+  const hits: LocalHit[] = [];
   for await (const rows of documents) {
     for (const d of rows) {
-      titles.set(d.id, d.title);
       if (!all(`${d.title} ${d.excerpt} ${d.tags.join(' ')} ${d.site_name ?? ''} ${d.author ?? ''}`)) continue;
       const field = all(d.title) ? d.title : d.excerpt || d.title;
       hits.push({ type: 'document', document: d, snippet: snippet(field, ts) });
@@ -87,7 +87,6 @@ export async function scanLocal(documents: Batches<Document>, highlights: Batche
       hits.push({
         type: 'highlight',
         highlight: h,
-        document_title: titles.get(h.document_id) ?? '',
         snippet: snippet(all(h.quote) ? h.quote : h.note, ts),
       });
       if (hits.length >= limit) return hits;

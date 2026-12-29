@@ -140,3 +140,79 @@ test('the focus stays with its article when a late answer moves it', async ({ pa
   }
   expect(moved).toBe(true);
 });
+
+test('search remembers the chosen results on return, reload and an offline switch', async ({ page, doppio }) => {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, user);
+  const id = uuidv7();
+  await api.put(`/documents/${id}`, {
+    url: 'https://example.org/coast', title: 'Harbour at dawn', html: '<article><p>The harbour at dawn is very quiet.</p></article>', at: 1,
+  });
+  // Each kind has its own ids. Both rows must be reachable when they coincide.
+  await api.put(`/highlights/${id}`, { document_id: id, quote: 'harbour at dawn', note: 'Harbour walk', at: 2 });
+  await signInThroughTheUi(page, doppio, user.username);
+  await expect(page.locator('.row a.open')).toBeVisible();
+  await page.goto(`${doppio.url}/#/search`);
+  const filter = (name: string) => page.getByRole('radio', { name, exact: true });
+  const input = page.getByRole('searchbox');
+  const hits = page.locator('.hits a');
+  await expect(filter('All')).toBeChecked();
+  await input.fill('harbour');
+  await expect(hits).toHaveCount(2);
+  await filter('Highlights').check();
+  await expect(hits).toHaveCount(1);
+  await expect(hits).toHaveAttribute('href', `#/read/${id}?h=${id}`);
+  await expect(page.locator('.offline')).toHaveCount(0);
+  await hits.click();
+  await expect(page.locator('.body mark').first()).toHaveText('harbour at dawn');
+  await page.goBack();
+  await expect(filter('Highlights')).toBeChecked();
+  await expect(input).toHaveValue('harbour');
+  await page.reload();
+  await expect(filter('Highlights')).toBeChecked();
+  await expect(hits).toHaveCount(1);
+  await expect(hits).toContainText('Highlight');
+  await page.context().setOffline(true);
+  await filter('Articles').check();
+  await expect(page.locator('.offline')).toContainText('offline');
+  await expect(hits).toHaveCount(1);
+  await expect(hits).toHaveAttribute('href', `#/read/${id}`);
+  await filter('Highlights').check();
+  await expect(hits).toHaveCount(1);
+  await expect(hits).toContainText('Harbour at dawn');
+  await expect(hits).toContainText('Highlight');
+  await filter('All').check();
+  await expect(hits).toHaveCount(2);
+});
+
+test('changing search filters while a reply is late cannot bring back an article', async ({ page, doppio }) => {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, user);
+  const id = uuidv7();
+  await api.put(`/documents/${id}`, {
+    url: 'https://example.org/post', title: 'Tide tables', html: '<article><p>Read the tide tables carefully.</p></article>', at: 1,
+  });
+  await api.put(`/highlights/${uuidv7()}`, { document_id: id, quote: 'tide tables', at: 2 });
+  await signInThroughTheUi(page, doppio, user.username);
+  await expect(page.locator('.row a.open')).toBeVisible();
+  await page.goto(`${doppio.url}/#/search`);
+  let release = () => {};
+  const held = new Promise<void>((ok) => (release = ok));
+  await page.route('**/api/v1/search?*', async (route) => {
+    if (new URL(route.request().url()).searchParams.get('scope') === 'articles') await held;
+    await route.continue();
+  });
+  await page.getByRole('radio', { name: 'Articles' }).check();
+  await page.getByRole('searchbox').fill('tide');
+  const hits = page.locator('.hits a');
+  await expect(page.locator('.offline')).toContainText('has not answered');
+  await expect(hits).toHaveAttribute('href', `#/read/${id}`);
+  await page.getByRole('radio', { name: 'Highlights' }).check();
+  await expect(hits).toContainText('Highlight');
+  await expect(page.locator('.offline')).toHaveCount(0);
+  const reply = page.waitForResponse((r) => new URL(r.url()).searchParams.get('scope') === 'articles');
+  release();
+  await (await reply).finished();
+  await expect(hits).toHaveCount(1);
+  await expect(hits).toContainText('Highlight');
+});

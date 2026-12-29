@@ -17,18 +17,18 @@ describe('scanLocal', () => {
     expect(await scanLocal(pages(), [hs], 'espresso', 0)).toEqual([]);
   });
 
-  it('keeps titles from earlier batches when a later highlight matches', async () => {
+  it('keeps matches from earlier batches when a later highlight matches', async () => {
     const hits = await scanLocal([[docs[1]!], [docs[0]!]], [[], hs], 'espresso');
-    expect(hits).toMatchObject([{ type: 'document' }, { type: 'highlight', document_title: 'Tea' }]);
+    expect(hits).toMatchObject([{ type: 'document' }, { type: 'highlight', highlight: { document_id: '2' } }]);
   });
 
   it('needs every word, in any order, ignoring case', async () => {
     expect((await scanLocal([docs], [hs], 'COMPARED espresso')).map((h) => h.type)).toEqual(['document']);
   });
-  it('finds highlights by quote and by note, with the title of their document', async () => {
+  it('finds highlights by quote and by note', async () => {
     const hits = await scanLocal([docs], [hs], 'espresso');
     expect(hits.map((h) => h.type)).toEqual(['document', 'highlight']);
-    expect(hits[1]).toMatchObject({ document_title: 'Tea' });
+    expect(hits[1]).toMatchObject({ highlight: { document_id: '2' } });
     expect(await scanLocal([docs], [hs], 'about tea')).toHaveLength(1);
   });
   it('finds words by their start, as the server does, and not by what is inside them', async () => {

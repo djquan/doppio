@@ -1,3 +1,4 @@
+import type { SearchScope } from '../api/types.ts';
 import { store } from '../lib/store.ts';
 
 export type Place = 'inbox' | 'later' | 'archive';
@@ -13,7 +14,7 @@ export type Route =
   | { name: 'read'; id: string; highlight?: string }
   | { name: 'highlights'; tag?: string }
   | { name: 'review' }
-  | { name: 'search'; q: string }
+  | { name: 'search'; q: string; scope?: SearchScope }
   | { name: 'settings'; tab: SettingsTab };
 
 const PLACES: Place[] = ['inbox', 'later', 'archive'];
@@ -51,8 +52,10 @@ export function parseRoute(hash: string): Route {
       return { name: 'highlights', tag: q.get('tag') ?? undefined };
     case 'review':
       return { name: 'review' };
-    case 'search':
-      return { name: 'search', q: q.get('q') ?? '' };
+    case 'search': {
+      const scope = q.get('scope');
+      return { name: 'search', q: q.get('q') ?? '', scope: scope === 'articles' || scope === 'highlights' ? scope : undefined };
+    }
     case 'settings':
       return { name: 'settings', tab: TABS.includes(b as SettingsTab) ? (b as SettingsTab) : 'feeds' };
   }
@@ -80,8 +83,10 @@ export function hrefFor(route: Route): string {
       return route.tag ? `#/highlights?tag=${enc(route.tag)}` : '#/highlights';
     case 'review':
       return '#/review';
-    case 'search':
-      return route.q ? `#/search?q=${enc(route.q)}` : '#/search';
+    case 'search': {
+      const query = [route.q && `q=${enc(route.q)}`, route.scope && `scope=${route.scope}`].filter(Boolean).join('&');
+      return `#/search${query && `?${query}`}`;
+    }
     case 'settings':
       return `#/settings/${route.tab}`;
   }

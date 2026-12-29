@@ -19,6 +19,7 @@ export type ApiToken = S['ApiToken'];
 export type FilePage = S['FilePage'];
 export type DocumentPages = S['DocumentPages'];
 export type SearchHit = S['SearchHit'];
+export type SearchScope = S['SearchScope'];
 export type SnippetPart = S['SnippetPart'];
 export type FeedCandidate = S['FeedCandidate'];
 export type Mailbox = S['Mailbox'];

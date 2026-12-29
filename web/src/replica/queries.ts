@@ -1,5 +1,6 @@
-import type { Document, Highlight, Location, Subscription } from '../api/types.ts';
+import type { Document, Highlight, Location, SearchHit, SearchScope, Subscription } from '../api/types.ts';
 import { fromKindle } from '../lib/highlight.ts';
+import { scanLocal } from '../lib/search.ts';
 import { emptyCounts, type Counts } from './counts.ts';
 import { currentId, type Db } from './db.ts';
 
@@ -72,6 +73,17 @@ export async function highlightsAndArticles(db: Db): Promise<{ highlights: Highl
 }
 
 export const allSubscriptions = (db: Db): Promise<Subscription[]> => db.getAll('subscriptions');
+
+export async function searchLocal(db: Db, query: string, scope: SearchScope | undefined, current: () => boolean): Promise<SearchHit[]> {
+  const documents = scope === 'highlights' ? [] : batches(db, 'documents', current);
+  const highlights = scope === 'articles' ? [] : batches(db, 'highlights', current);
+  const hits = await scanLocal(documents, highlights, query);
+  if (!current()) return [];
+  const ids = [...new Set(hits.flatMap((hit) => hit.type === 'highlight' ? [hit.highlight.document_id] : []))];
+  const docs = ids.length ? await findDocuments(db, ids) : [];
+  const titles = new Map(ids.map((id, i) => [id, docs[i]?.title ?? '']));
+  return hits.map((hit) => hit.type === 'document' ? hit : { ...hit, document_title: titles.get(hit.highlight.document_id) ?? '' });
+}
 
 /** Short reads give the article and local edits a turn while scanning a large library. */
 export async function* batches<S extends 'documents' | 'highlights'>(db: Db, store: S, current: () => boolean) {

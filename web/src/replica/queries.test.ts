@@ -2,7 +2,7 @@ import { openDB } from 'idb';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { makeDoc, makeHighlight } from '../testing/factories.ts';
 import { dbNameFor, openReplica, replacedBy, type Db } from './db.ts';
-import { batches, findDocuments, highlightsAndArticles, listByLocation, unseenCounts, wantedOffline } from './queries.ts';
+import { batches, findDocuments, highlightsAndArticles, listByLocation, searchLocal, unseenCounts, wantedOffline } from './queries.ts';
 
 let db: Db;
 beforeEach(async () => {
@@ -140,4 +140,23 @@ it('keeps order and missing positions across replacements and a concurrent delet
   const reading = findDocuments(db, [b.id, 'gone', 'first', b.id]);
   await db.delete('documents', a.id);
   expect(await reading).toEqual([b, undefined, a, b]);
+});
+
+it('finds highlights beyond a full page of offline articles and looks up their titles', async () => {
+  const doc = makeDoc({ title: 'Island winds' });
+  await db.put('documents', doc);
+  for (let i = 0; i < 40; i++) await db.put('documents', makeDoc({ title: 'Wind ' + i }));
+  const highlight = makeHighlight({ document_id: doc.id, note: 'Wind in the sails' });
+  await db.put('highlights', highlight);
+  for (const scope of [undefined, 'articles'] as const) {
+    const hits = await searchLocal(db, 'wind', scope, () => true);
+    expect(hits).toHaveLength(40);
+    expect(hits.every((hit) => hit.type === 'document')).toBe(true);
+  }
+  expect(await searchLocal(db, 'wind', 'highlights', () => true)).toMatchObject([
+    { type: 'highlight', highlight, document_title: doc.title },
+  ]);
+  expect(await searchLocal(db, 'sails', 'articles', () => true)).toEqual([]);
+  expect(await searchLocal(db, 'sails', undefined, () => true)).toMatchObject([{ document_title: doc.title }]);
+  expect(await searchLocal(db, 'wind', 'highlights', () => false)).toEqual([]);
 });

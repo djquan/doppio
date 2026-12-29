@@ -124,7 +124,7 @@
         {:else if side.name === 'review'}
           {#await Review() then m}<m.default />{:catch}<ScreenMissing />{/await}
         {:else if side.name === 'search'}
-          {#await Search() then m}<m.default q={side.q} />{:catch}<ScreenMissing />{/await}
+          {#await Search() then m}<m.default q={side.q} scope={side.scope} />{:catch}<ScreenMissing />{/await}
         {:else if side.name === 'settings'}
           {#await Settings() then m}<m.default tab={side.tab} />{:catch}<ScreenMissing />{/await}
         {:else}

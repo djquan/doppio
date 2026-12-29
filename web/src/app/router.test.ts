@@ -11,6 +11,8 @@ const samples: Route[] = [
   { name: 'highlights', tag: 'to read' },
   { name: 'review' },
   { name: 'search', q: 'a b&c' },
+  { name: 'search', q: '', scope: 'highlights' },
+  { name: 'search', q: 'café & tea', scope: 'articles' },
   { name: 'settings', tab: 'account' },
   { name: 'settings', tab: 'newsletters' },
   { name: 'join', code: 'k-1' },
@@ -27,6 +29,7 @@ describe('routes', () => {
   });
   it('opens the inbox by default and for unknown places', () => {
     expect(parseRoute('')).toEqual({ name: 'list', place: 'inbox' });
+    expect(parseRoute('#/search?q=tea&scope=other')).toEqual({ name: 'search', q: 'tea' });
     expect(parseRoute('#/nowhere')).toEqual({ name: 'list', place: 'inbox' });
   });
 });

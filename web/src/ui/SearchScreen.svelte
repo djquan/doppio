@@ -1,8 +1,10 @@
 <script lang="ts" module>
-  import type { SearchHit } from '../api/types.ts';
+  import type { SearchHit, SearchScope } from '../api/types.ts';
+
+  type Source = 'online' | 'waiting' | 'offline' | 'unsupported';
 
   /** Back from an article, the results are on screen at once. */
-  let last: { user: string; q: string; hits: SearchHit[]; mode: 'online' | 'waiting' | 'offline' } | null = null;
+  let last: { user: string; q: string; scope?: SearchScope; hits: SearchHit[]; mode: Source } | null = null;
 
   /** Milliseconds the server has before this device's own results are shown. */
   const PATIENCE = 1000;
@@ -18,19 +20,19 @@
   import { app } from '../app/session.svelte.ts';
   import { age, siteOf } from '../lib/format.ts';
   import { fromKindle } from '../lib/highlight.ts';
-  import { scanLocal } from '../lib/search.ts';
-  import { batches, findDocuments } from '../replica/queries.ts';
+  import { findDocuments, searchLocal } from '../replica/queries.ts';
   import { deleted } from './triage.ts';
+  import Choices from './Choices.svelte';
   import ScreenHead from './ScreenHead.svelte';
 
-  let { q = '' }: { q?: string } = $props();
+  let { q = '', scope }: { q?: string; scope?: SearchScope } = $props();
 
   // svelte-ignore state_referenced_locally
   let text = $state(q);
   // svelte-ignore state_referenced_locally
-  const known = last?.q === q && last.user === app.user?.id ? last : null;
+  const known = last?.q === q && last.scope === scope && last.user === app.user?.id ? last : null;
   let hits = $state.raw<SearchHit[]>(known?.hits ?? []);
-  let mode = $state<'idle' | 'online' | 'waiting' | 'offline'>(known?.mode ?? 'idle');
+  let mode = $state<'idle' | Source>(known?.mode ?? 'idle');
   let searching = $state(false);
   /** The words that what is on screen was found with. */
   // svelte-ignore state_referenced_locally
@@ -39,7 +41,7 @@
   let turn = 0;
   /** The address this screen last went by. Another one is a step in the history. */
   // svelte-ignore state_referenced_locally
-  let asked = q;
+  let asked = { q, scope };
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   /** What is open beside the results. */
@@ -59,17 +61,23 @@
   );
   const shown = $derived(hits.filter((h) => !gone.value.has(h.type === 'document' ? h.document.id : h.highlight.document_id)));
 
-  const idOf = (h: SearchHit) => (h.type === 'document' ? h.document.id : h.highlight.id);
+  const idOf = (h: SearchHit) => h.type === 'document' ? `document:${h.document.id}` : `highlight:${h.highlight.id}`;
 
-  async function run(query: string) {
+  async function run(query: string, filter: SearchScope | undefined) {
     const mine = ++turn;
+    if (filter !== asked.scope) {
+      hits = [];
+      mode = 'idle';
+      foundWith = '';
+    }
+    asked = { q: query, scope: filter };
     if (!query.trim()) {
       hits = [];
       mode = 'idle';
       searching = false;
       return;
     }
-    const show = (found: SearchHit[], from: Exclude<typeof mode, 'idle'>) => {
+    const show = (found: SearchHit[], from: Source) => {
       const focused = document.activeElement?.closest('.hits a')?.getAttribute('href');
       hits = [...new Map(found.map((h) => [idOf(h), h])).values()];
       mode = from;
@@ -78,13 +86,13 @@
       if (focused) void tick().then(() => {
         if (document.activeElement === document.body) document.querySelector<HTMLElement>(`.hits a[href="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
       });
-      last = { user: app.user!.id, q: query, hits, mode };
+      last = { user: app.user!.id, q: query, scope: filter, hits, mode };
     };
     const replica = app.replica!;
     const current = () => mine === turn && searching && replica.open;
     let stored: Promise<SearchHit[]> | undefined;
-    const showStored = async (from: 'waiting' | 'offline') => {
-      stored ??= scanLocal(batches(replica.db, 'documents', current), batches(replica.db, 'highlights', current), query);
+    const showStored = async (from: Exclude<Source, 'online'>) => {
+      stored ??= searchLocal(replica.db, query, filter, current);
       const found = await stored;
       if (current()) show(found, from);
     };
@@ -92,20 +100,23 @@
     const slow = setTimeout(() => {
       if (mine === turn) void showStored('waiting');
     }, PATIENCE);
-    const res = await settle<{ hits: SearchHit[] }>(app.engine!.api.GET('/api/v1/search', { params: { query: { q: query, limit: 30 } } }));
+    const res = await settle<{ hits: SearchHit[] }>(app.engine!.api.GET('/api/v1/search', { params: { query: { q: query, scope: filter, limit: 30 } } }));
     clearTimeout(slow);
     if (mine !== turn) return;
-    if (res.ok) show(res.data.hits, 'online');
-    else await showStored('offline');
+    if (!res.ok) await showStored('offline');
+    else if (filter && res.data.hits.some((h) => h.type !== (filter === 'articles' ? 'document' : 'highlight'))) {
+      // Older servers ignore scope. Filtering a combined page would hide matches below the limit.
+      await showStored('unsupported');
+    } else show(res.data.hits, 'online');
     if (mine === turn) searching = false;
   }
 
-  function submit(event?: SubmitEvent) {
+  function submit(event?: SubmitEvent, choice: SearchScope | 'all' = scope ?? 'all') {
     event?.preventDefault();
     clearTimeout(timer);
-    asked = text;
-    go(hrefFor({ name: 'search', q: text }), { replace: true });
-    void run(text);
+    const filter = choice === 'all' ? undefined : choice;
+    go(hrefFor({ name: 'search', q: text, scope: filter }), { replace: true });
+    void run(text, filter);
   }
 
   function onInput() {
@@ -114,15 +125,15 @@
   }
 
   $effect(() => {
-    if (q === asked) return;
+    if (q === asked.q && scope === asked.scope) return;
     clearTimeout(timer);
-    asked = text = q;
-    void run(q);
+    text = q;
+    void run(q, scope);
   });
 
   onMount(() => {
     if (!open && (!q || !layout.touch)) input?.focus({ preventScroll: true });
-    if (q) void run(q);
+    if (q) void run(q, scope);
     return () => {
       clearTimeout(timer);
       turn += 1;
@@ -135,9 +146,12 @@
 <form class="bar" role="search" onsubmit={submit}>
   <label class="sr" for="search-q">Search articles and highlights</label>
   <input id="search-q" class="input" type="search" placeholder="Search articles and highlights" bind:value={text} bind:this={input} oninput={onInput} autocomplete="off" enterkeyhint="search" />
+  <Choices label="Search in" joined options={[['all', 'All'], ['articles', 'Articles'], ['highlights', 'Highlights']]} value={scope ?? 'all'} onpick={(choice) => submit(undefined, choice)} />
 </form>
 
-{#if mode === 'offline'}
+{#if mode === 'unsupported'}
+  <p class="offline" role="status">This server doesn’t support filtered search yet. Showing matches stored on this device.</p>
+{:else if mode === 'offline'}
   <p class="offline" role="status">You are offline, so this only looks at titles, excerpts and highlights stored on this device.</p>
 {:else if mode === 'waiting'}
   <p class="offline" role="status">The server has not answered yet. Until it does, this only looks at titles, excerpts and highlights stored on this device.</p>
@@ -170,7 +184,7 @@
 {/if}
 
 <style>
-  .bar { padding: 0.4rem 1.1rem 0.8rem; max-width: 46rem; }
+  .bar { display: grid; gap: 0.6rem; padding: 0.4rem 1.1rem 0.8rem; max-width: 46rem; }
   .input::-webkit-search-cancel-button {
     appearance: none; width: 1.25rem; height: 1.25rem; margin-left: 0.5rem; cursor: pointer;
     background:

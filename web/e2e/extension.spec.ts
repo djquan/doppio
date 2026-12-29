@@ -58,6 +58,47 @@ const test = base.extend<{ ext: Extension; site: Site; line: Line; dan: Account 
 });
 test.skip(({ isMobile }) => isMobile, 'Chrome on a phone has no extensions');
 
+test('saving an article leaves unsent rich text and plain text drafts in the page', async ({ ext, site, line, dan }) => {
+  await connected(ext, line.url, dan);
+  const page = await ext.context.newPage();
+  await page.goto(`${site.url}/sign-in`);
+  await page.evaluate(() => {
+    document.querySelector('article')!.insertAdjacentHTML('beforeend', `
+      <div contenteditable="true"></div>
+      <div contenteditable=""></div>
+      <div contenteditable="plaintext-only"></div>
+      <p contenteditable="false">Published comment</p>
+    `);
+  });
+  const editors = page.locator('div[contenteditable]');
+  for (let i = 0; i < 3; i++) await editors.nth(i).fill('Unsent reply ' + i);
+  const popup = await ext.pressOn(page);
+  await expect.poll(popup.text).toContain('Saved');
+  const put = line.sent.find((r) => r.method === 'PUT')!;
+  expect(put.body).toContain('Published comment');
+  expect(put.body).toContain('kettles');
+  expect(put.body.includes('Unsent reply'), 'draft text left the browser').toBe(false);
+  await expect(editors).toHaveText(['Unsent reply 0', 'Unsent reply 1', 'Unsent reply 2']);
+});
+
+test('a whole document being edited is saved only as a link', async ({ ext, site, line, dan }) => {
+  await connected(ext, line.url, dan);
+  const page = await ext.context.newPage();
+  await page.goto(`${site.url}/sign-in`);
+  await page.evaluate(() => {
+    document.designMode = 'on';
+    document.title = 'Unfinished draft';
+    document.querySelector('article')!.append('Unpublished words');
+  });
+  const popup = await ext.pressOn(page);
+  await expect.poll(popup.text).toContain('Only the link was saved');
+  const put = line.sent.find((r) => r.method === 'PUT')!;
+  expect(JSON.parse(put.body)).toMatchObject({ url: `${site.url}/story` });
+  expect(put.body).not.toContain('Unfinished draft');
+  expect(put.body).not.toContain('Unpublished words');
+  expect(JSON.parse(put.body)).not.toHaveProperty('html');
+});
+
 test('one press saves a page behind a login, as its reader sees it', async ({ ext, doppio, site, line, dan }) => {
   await connected(ext, line.url, dan);
   const page = await ext.context.newPage();

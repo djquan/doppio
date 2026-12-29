@@ -59,7 +59,7 @@ Set `DOPPIO_NEWSLETTER_IMAGES=0` and restart Doppio to omit remote images from n
 
 ## Browser extension
 
-The desktop extension requires [Chrome 144 or newer](web/extension/public/manifest.json). It saves the page you see, including text behind a login. Only save pages you want to send to your Doppio server. Images that require your login, frames, and content inside web components may be missing.
+The desktop extension requires [Chrome 144 or newer](web/extension/public/manifest.json). It saves the page you see, including text behind a login. It skips form fields and editable text boxes. When the whole page is an editor, it saves only the link. Other private text may still be visible, so only save pages you want to send to your Doppio server. Images that require your login, frames, and content inside web components may be missing.
 
 1. Open **Settings > Account** in Doppio. Create a dedicated API token with **Read only** unchecked. Copy it while it is visible.
 2. Under **Browser extension**, download the ZIP and unpack it to a permanent folder.

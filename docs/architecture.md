@@ -50,7 +50,7 @@ flowchart LR
 
 The web app and Android share the [versioned HTTP API](../openapi.json). The web app keeps its replica in IndexedDB. Android uses Room and stores article bodies and pictures in files. It checks the files when planning offline downloads. Both clients accept a body only for the requested document. The web app checks the document and body IDs before displaying or caching PDF pages. The extension sends changes directly to the server and has no persistent outbox.
 
-Invoking the extension by button or shortcut grants temporary page access through `activeTab`. Persistent site permissions cover the Doppio origin and, if connected, the selected [Kindle notebook](#kindle). Before it sends the page it removes scripts, form fields and what else commonly holds a site's secrets. That is care and no guarantee: what the page shows goes to Doppio, and the server's sanitizer decides what is stored.
+Invoking the extension by button or shortcut grants temporary page access through `activeTab`. Persistent site permissions cover the Doppio origin and, if connected, the selected [Kindle notebook](#kindle). Before it sends the page it removes executable scripts, form fields and editable regions such as comment boxes. If the whole document is editable, it sends only the address, omitting the page title as well as the text. Other private text can still reach Doppio. The server's sanitizer decides what is stored.
 
 Highlighting on a page works in two halves:
 

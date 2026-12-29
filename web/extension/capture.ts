@@ -11,6 +11,10 @@ export interface Captured {
  * button was pressed.
  */
 export function capture(): Captured {
+  // A document editor can put the first line of a draft in the tab title too.
+  if (document.designMode === 'on' || document.documentElement.isContentEditable || document.body?.isContentEditable) {
+    return { url: location.href, title: '', html: null };
+  }
   const about = { url: location.href, title: document.title };
   if (!/^(text\/html|application\/xhtml\+xml)$/.test(document.contentType)) return { ...about, html: null };
   const page = document.documentElement.cloneNode(true) as HTMLElement;
@@ -37,6 +41,7 @@ export function capture(): Captured {
     'script:not([type="application/ld+json"])',
     'style, link, template, svg, canvas, audio, video, object, embed',
     'input, textarea, select, button, doppio-highlighter',
+    '[contenteditable=""], [contenteditable="true" i], [contenteditable="plaintext-only" i]',
     'meta[name*="csrf" i], meta[name*="token" i]',
   ];
   for (const el of page.querySelectorAll(dropped.join())) el.remove();

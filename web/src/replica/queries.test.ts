@@ -5,7 +5,7 @@ import { countIdb } from '../testing/idb-count.ts';
 import { makeDoc, makeHighlight } from '../testing/factories.ts';
 import { dbNameFor, openReplica, replacedBy, type Db } from './db.ts';
 import { closeReplica, openUserReplica, type Replica } from './replica.ts';
-import { batches, findDocuments, highlightsAndArticles, locationReader, searchLocal, unseenCounts, wantedOffline } from './queries.ts';
+import { batches, continueReading, findDocuments, highlightsAndArticles, locationReader, searchLocal, unseenCounts, wantedOffline } from './queries.ts';
 
 let db: Db;
 let replica: Replica;
@@ -14,6 +14,29 @@ beforeEach(async () => {
   db = replica.db;
 });
 afterEach(() => closeReplica(replica));
+
+it('offers the five most recently opened unfinished copies without reading their bodies or the whole library', async () => {
+  for (let i = 0; i < 100; i++) {
+    const id = String(i);
+    const progress = i === 98 ? 0.97 : i === 97 ? 0.02 : 0.5;
+    await db.put('documents', makeDoc({ id, progress, content_id: 1, sort_at: 100 - i }));
+    if (i !== 99) {
+      await db.put('contentInfo', { document_id: id, content_id: 1, opened_at: i, images: [], page_images: [] });
+    }
+  }
+  const work = await countIdb(async () => {
+    expect((await continueReading(db)).map((d) => d.id)).toEqual(['96', '95', '94', '93', '92']);
+  });
+  expect(work.read.documents).toBe(7);
+  expect(work.read.contentInfo).toBeUndefined();
+  expect(work.read.content).toBeUndefined();
+});
+
+it('omits automatic downloads until someone opens them', async () => {
+  await db.put('documents', makeDoc({ id: 'a', progress: 0.5 }));
+  await db.put('contentInfo', { document_id: 'a', content_id: 1, opened_at: 0, images: [], page_images: [] });
+  expect(await continueReading(db)).toEqual([]);
+});
 
 it('lists one place, newest first, and by id where the times are equal', async () => {
   const docs = [

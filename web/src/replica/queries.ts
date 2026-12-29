@@ -1,4 +1,5 @@
 import type { Document, Highlight, Location, SearchHit, SearchScope, Subscription } from '../api/types.ts';
+import { inProgress } from '../lib/filters.ts';
 import { fromKindle } from '../lib/highlight.ts';
 import { scanLocal } from '../lib/search.ts';
 import { emptyCounts, type Counts } from './counts.ts';
@@ -55,6 +56,20 @@ export async function wantedOffline(db: Db, budget: number): Promise<Document[]>
     }
   }
   return (await Promise.all(ids.map((id) => docs.get(id)))).filter((doc) => doc !== undefined);
+}
+
+export async function continueReading(db: Db, current = () => true): Promise<Document[]> {
+  const tx = db.transaction(['contentInfo', 'documents']);
+  const opened = tx.objectStore('contentInfo').index('by-opened');
+  const rows: Document[] = [];
+  let at = await opened.openKeyCursor(IDBKeyRange.lowerBound(0, true), 'prev');
+  while (at && current()) {
+    const doc = await tx.objectStore('documents').get(at.primaryKey);
+    if (doc && inProgress(doc)) rows.push(doc);
+    if (rows.length === 5) break;
+    at = await at.continue();
+  }
+  return rows;
 }
 
 export async function offlineStatus(db: Db) {

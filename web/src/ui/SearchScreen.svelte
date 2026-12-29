@@ -22,7 +22,7 @@
   import { app } from '../app/session.svelte.ts';
   import { age, siteOf } from '../lib/format.ts';
   import { fromKindle } from '../lib/highlight.ts';
-  import { findDocuments } from '../replica/queries.ts';
+  import { continueReading, findDocuments } from '../replica/queries.ts';
   import { deleted } from './triage.ts';
   import Choices from './Choices.svelte';
   import ScreenHead from './ScreenHead.svelte';
@@ -65,6 +65,12 @@
     new Set<string>(),
   );
   const shown = $derived(hits.filter((h) => !gone.value.has(h.type === 'document' ? h.document.id : h.highlight.document_id)));
+  const idle = $derived(!text.trim() && mode === 'idle' && !searching && scope !== 'highlights');
+  const unfinished = live(
+    () => idle,
+    async (r, show, current) => show ? continueReading(r.db, current) : [],
+    [],
+  );
 
   const idOf = (h: SearchHit) => h.type === 'document' ? `document:${h.document.id}` : `highlight:${h.highlight.id}`;
 
@@ -191,11 +197,28 @@
 
 {#if mode !== 'idle' && foundWith === text && shown.length === 0}
   <p class="empty">Nothing matches {text}. Try fewer words, or the start of a word.</p>
-{:else if mode === 'idle' && !searching}
+{:else if idle && unfinished.value.length}
+  <section aria-labelledby="resume-title">
+    <h2 id="resume-title">Continue reading</h2>
+    <ul>
+      {#each unfinished.value as doc (doc.id)}
+        <li>
+          <a class="hit" {...link(hrefFor({ name: 'read', id: doc.id }))}>
+            <span class="title">{doc.title}</span>
+            <span class="meta"><span class="num">{Math.round(doc.progress * 100)}% read</span>{siteOf(doc)}</span>
+          </a>
+        </li>
+      {/each}
+    </ul>
+  </section>
+{:else if mode === 'idle' && !searching && (!idle || unfinished.ready)}
   <p class="empty">Type a few words. Every word has to match, and the last one can be a start of a word.</p>
 {/if}
 
 <style>
+  section { max-width: 46rem; }
+  h2 { padding: 1rem 1.1rem 0.35rem; font-size: 1rem; }
+  section .meta { flex-wrap: wrap; gap: 0.1rem 0.9rem; }
   .bar { display: grid; gap: 0.6rem; padding: 0.4rem 1.1rem 0.8rem; max-width: 46rem; }
   .input::-webkit-search-cancel-button {
     appearance: none; width: 1.25rem; height: 1.25rem; margin-left: 0.5rem; cursor: pointer;

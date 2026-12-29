@@ -62,7 +62,7 @@ interface Schema extends DBSchema {
     indexes: { 'by-page': string; 'by-download': [number, number] };
   };
   subscriptions: { key: string; value: Subscription };
-  contentInfo: { key: string; value: ContentInfo };
+  contentInfo: { key: string; value: ContentInfo; indexes: { 'by-opened': number } };
   content: { key: string; value: ContentRow };
   outbox: { key: number; value: OutboxEntry };
   meta: { key: string; value: unknown };
@@ -85,7 +85,7 @@ const SLOW_MS = 8000;
  * that the last version ignored, or queues a new kind of request. Upgrading reads the whole library
  * again. An app that is older than the copy then leaves it alone.
  */
-export const VERSION = 10;
+export const VERSION = 11;
 
 async function eachDocument(
   read: (after: IDBKeyRange | undefined, limit: number) => Promise<Document[]>,
@@ -172,6 +172,8 @@ function open(userId: string, onTrouble: (t: Trouble) => void, version: number, 
             progress();
           }
         }
+        const info = tx.objectStore('contentInfo');
+        if (!info.indexNames.contains('by-opened')) info.createIndex('by-opened', 'opened_at');
       } catch {
         try {
           tx.abort();

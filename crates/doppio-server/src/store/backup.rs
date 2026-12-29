@@ -12,6 +12,9 @@ use rusqlite::{Connection, OpenFlags};
 use crate::api::types::Millis;
 use crate::error::{Error, Result};
 
+mod stage;
+pub use stage::stage_backup;
+
 /// How many daily copies stay. Those made before an upgrade are never removed.
 const DAILY: usize = 14;
 const OVERDUE: Duration = Duration::from_secs(3 * 24 * 60 * 60);
@@ -118,10 +121,7 @@ pub(crate) fn verify_daily_backup(
     })
 }
 
-fn check_snapshot(
-    snapshot: &Path,
-    mut original: impl FnMut(&str, u64) -> Result<()>,
-) -> Result<usize> {
+fn standalone(snapshot: &Path) -> Result<()> {
     if !snapshot.symlink_metadata().is_ok_and(|m| m.is_file()) {
         return Err(Error::internal("expected a regular snapshot file"));
     }
@@ -135,6 +135,14 @@ fn check_snapshot(
             ));
         }
     }
+    Ok(())
+}
+
+fn check_snapshot(
+    snapshot: &Path,
+    mut original: impl FnMut(&str, u64) -> Result<()>,
+) -> Result<usize> {
+    standalone(snapshot)?;
     let absolute =
         std::path::absolute(snapshot).map_err(|err| io_error("locate the snapshot", &err))?;
     let mut uri =

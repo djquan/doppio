@@ -29,6 +29,8 @@ npm --prefix web test
 npm --prefix web run build
 ```
 
+For changes to backup export, build the debug binary with `cargo build --locked -p doppio-server` and run `scripts/test-encrypted-backup.sh` from the repository root on Linux. It starts an isolated server and uses temporary GnuPG keyrings and GNU tar to check encryption, refusal to overwrite an archive and a byte-for-byte restore.
+
 The build creates `web/dist` and `web/dist-extension`, packages the extension in `web/dist/doppio-extension.zip`, and checks the initial JavaScript size. Rebuild after changes before running Playwright.
 
 ```sh

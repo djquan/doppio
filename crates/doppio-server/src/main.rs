@@ -13,9 +13,17 @@ fn main() -> ExitCode {
         }
         Some("serve") => run(serve),
         Some("health") => run(health),
-        Some("verify-backup") => {
+        Some(command @ ("verify-backup" | "stage-backup")) => {
             let Some(snapshot) = args.next().map(PathBuf::from) else {
                 return usage();
+            };
+            let destination = if command == "stage-backup" {
+                let Some(path) = args.next().map(PathBuf::from) else {
+                    return usage();
+                };
+                Some(path)
+            } else {
+                None
             };
             let files = args
                 .next()
@@ -24,10 +32,20 @@ fn main() -> ExitCode {
             if args.next().is_some() {
                 return usage();
             }
-            match doppio_server::store::verify_backup(&snapshot, &files) {
+            let result = match &destination {
+                Some(path) => doppio_server::store::stage_backup(&snapshot, &files, path),
+                None => doppio_server::store::verify_backup(&snapshot, &files),
+            };
+            match result {
                 Ok(count) => {
                     let noun = if count == 1 { "file" } else { "files" };
-                    println!("Checked the database and {count} original {noun}.");
+                    if destination.is_some() {
+                        println!(
+                            "Rehearsed a restore and staged the database and {count} original {noun}."
+                        );
+                    } else {
+                        println!("Checked the database and {count} original {noun}.");
+                    }
                     ExitCode::SUCCESS
                 }
                 Err(err) => {
@@ -46,7 +64,7 @@ fn main() -> ExitCode {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: doppio <serve|health|openapi>\n       doppio verify-backup SNAPSHOT [FILES_DIRECTORY]"
+        "usage: doppio <serve|health|openapi>\n       doppio verify-backup SNAPSHOT [FILES_DIRECTORY]\n       doppio stage-backup SNAPSHOT NEW_DIRECTORY [FILES_DIRECTORY]"
     );
     ExitCode::from(2)
 }

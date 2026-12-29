@@ -1218,3 +1218,75 @@ async fn verification_rejects_a_truncated_database_and_an_incomplete_set_of_file
     assert!(!verify(&absent, None).status.success());
     assert!(!absent.exists());
 }
+
+fn stage(snapshot: &Path, to: &Path) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_doppio"))
+        .arg("stage-backup")
+        .arg(snapshot)
+        .arg(to)
+        .output()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_staged_backup_opens_in_a_fresh_server_and_contains_only_the_needed_originals() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let bob = server.member(&alice, "bob").await;
+    let paper = pdf("A private paper.", "");
+    let id = id_of(&send(&alice, "essay.pdf", &paper).await.json);
+    send(&bob, "another.pdf", &paper).await;
+    let book = epub("The essay", &["<p>Beyond the hill.</p>"], &[]);
+    send(&bob, "b.epub", &book).await;
+    server.settle().await;
+    let db = server.stop().await;
+    let backups = server.dir.join("backups");
+    store::back_up_daily(&db, &backups, 0).unwrap();
+    let snapshot = backups.join("doppio-1970-01-01.db");
+    let source = std::fs::read(&snapshot).unwrap();
+    let files = backups.join("files");
+    std::fs::write(files.join("a".repeat(64)), b"unused").unwrap();
+    let to = server.dir.join("private staging");
+    let result = stage(&snapshot, &to);
+    assert!(result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8(result.stdout)
+            .unwrap()
+            .contains("2 original files")
+    );
+    let staged = to.join("doppio.db");
+    assert!(std::fs::read(&staged).unwrap() == source);
+    assert!(std::fs::read(&snapshot).unwrap() == source);
+    assert_eq!(stored(&to), std::slice::from_ref(&staged));
+    assert_eq!(std::fs::read_dir(&to).unwrap().count(), 2);
+    let originals = stored(&to.join("files"));
+    assert_eq!(originals.len(), 2);
+    for path in [&to, &staged, &to.join("files")]
+        .into_iter()
+        .chain(&originals)
+    {
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o077, 0);
+    }
+    assert!(!stage(&snapshot, &to).status.success());
+    assert!(std::fs::read(&staged).unwrap() == source);
+
+    let bad = server.dir.join("bad");
+    let original = files.join(originals[0].file_name().unwrap());
+    std::fs::write(&original, b"broken").unwrap();
+    assert!(!stage(&snapshot, &bad).status.success());
+    assert!(!bad.exists());
+    assert!(verify(&staged, None).status.success());
+
+    let mut restored = TestServer::start_custom(|config, _| config.data_dir = to).await;
+    let alice = restored.rejoin(&alice);
+    let path = format!("/api/v1/documents/{id}/file");
+    let (status, _, copy) = fetch(&restored, &alice, &path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(copy == paper);
+    assert_eq!(
+        fetch(&restored, &restored.rejoin(&bob), &path).await.0,
+        StatusCode::NOT_FOUND
+    );
+    restored.stop().await;
+}

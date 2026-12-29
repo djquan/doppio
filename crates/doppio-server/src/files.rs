@@ -406,7 +406,7 @@ fn copy_verified(from: &Path, mut target: fs::File, name: &str) -> io::Result<()
     target.sync_all()
 }
 
-pub(crate) fn verify_original(dir: &Path, name: &str, size: u64) -> Result<()> {
+fn original_file(dir: &Path, name: &str, size: u64) -> Result<PathBuf> {
     if !is_hash(name) {
         return Err(Error::internal("an original has an invalid file name"));
     }
@@ -422,6 +422,17 @@ pub(crate) fn verify_original(dir: &Path, name: &str, size: u64) -> Result<()> {
             "expected a regular file of {size} bytes for {name}"
         )));
     }
+    Ok(from)
+}
+
+pub(crate) fn stage_original(dir: &Path, destination: &Path, name: &str, size: u64) -> Result<()> {
+    let from = original_file(dir, name, size)?;
+    copy_original(&from, &destination.join(name), name)
+        .map_err(|err| io_error("stage an original", &err))
+}
+
+pub(crate) fn verify_original(dir: &Path, name: &str, size: u64) -> Result<()> {
+    let from = original_file(dir, name, size)?;
     check_bytes(&from, io::sink(), name)
         .map_err(|err| io_error(&format!("verify original {name}"), &err))
 }

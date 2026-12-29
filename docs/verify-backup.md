@@ -21,3 +21,52 @@ Continue only if the command succeeds. Check the file count against what you exp
 - For a rollback, use the snapshot made before upgrading and the matching older image.
 
 Follow [Restore a snapshot](../README.md#restore-a-snapshot). Before discarding the previous data, open a saved article and an uploaded file, check a known note and highlight, and confirm that your devices finish syncing.
+
+## Rehearse a restore
+
+Run `stage-backup` with a trusted snapshot and a **new** directory on private local storage. It refuses an existing directory. Supply a separate directory of originals as a third argument if needed.
+
+```sh
+doppio stage-backup ./backups/doppio-YYYY-MM-DD.db ./restore-test
+```
+
+Doppio stages a byte-for-byte copy of the snapshot and one copy of each required PDF or EPUB. It opens a disposable second copy as a real library, applies any pending migrations, checks integrity and reads back the staged files. It never starts a listener, fetches a page or contacts a mailbox. A successful command leaves only `restore-test/doppio.db` and `restore-test/files/`. The staged database keeps the snapshot's original schema and sync counters.
+
+Allow free space for three copies of the database plus the required originals. A power loss can leave an incomplete private directory. Use a new directory on retry. Keep the live data and backup separate from the rehearsal. Remove the private staging copy when you finish checking it.
+
+## Make an encrypted off-machine copy
+
+The optional [export script](../scripts/encrypt-backup.sh) runs on a Linux host with Bash, GNU coreutils, GNU tar, GnuPG and a local Doppio binary. The destination must support hard links within a directory. Use a private local `TMPDIR` with enough room for a rehearsal. Only encrypted bytes go to the destination.
+
+1. Keep the private key on a separate recovery machine. Import its public key on the backup host. Verify its full fingerprint independently and establish trust in the backup user's keyring. The script uses that keyring without loading custom GnuPG options or looking up missing keys online.
+2. Mount the off-machine destination and check that the mount is present. Give the backup user write access. Set `RECIPIENT` to the full fingerprint without spaces. Choose the completed UTC snapshot for the day.
+3. Run the following from the repository root. A different directory of originals can go after the output filename.
+
+```bash
+set -euo pipefail
+: "${RECIPIENT:?Set the recovery key fingerprint}"
+mountpoint -q /mnt/remote-backups
+day=$(date -u +%F)
+DOPPIO_BIN=/usr/local/bin/doppio TMPDIR=/var/lib/doppio-staging \
+  scripts/encrypt-backup.sh "/backups/doppio-$day.db" "$RECIPIENT" \
+    "/mnt/remote-backups/doppio-$day.tar.gpg"
+```
+
+Schedule the command after the daily snapshot finishes. Alert on a nonzero exit or a missing archive. The script rehearses the restore first, streams the checked files through encryption and publishes the completed archive under a previously unused name. It never overwrites or expires remote archives. Set a retention policy on the destination. Leave enough time to detect loss or damage before expiring good copies.
+
+### Test an encrypted archive on the recovery machine
+
+Use only trusted archives. Encryption protects confidentiality. Anyone with the public key can produce a new archive, so verify its provenance independently before extracting it. Decrypt into a fresh private directory and check the exit status before extraction.
+
+```bash
+set -euo pipefail
+umask 077
+work=$(mktemp -d)
+mkdir "$work/source"
+gpg --output "$work/backup.tar" --decrypt /mnt/remote-backups/doppio-YYYY-MM-DD.tar.gpg
+tar -xf "$work/backup.tar" -C "$work/source" --no-same-owner --no-same-permissions
+doppio stage-backup "$work/source/doppio.db" "$work/checked"
+printf 'Checked restore in %s\n' "$work/checked"
+```
+
+The archive excludes mailbox passwords, configuration, cached images, expired files and other snapshots. Keep separate recovery instructions for those credentials. Periodically test a full restore in isolation. Remove the private working directory after the exercise.

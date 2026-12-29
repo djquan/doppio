@@ -392,6 +392,52 @@ fn verification_accepts_early_snapshots_without_migrating_and_rejects_a_future_v
 }
 
 #[test]
+fn a_restore_rehearsal_migrates_a_disposable_copy_of_each_shipped_schema() {
+    for version in 1..=MIGRATIONS.len() {
+        let dir = Dir::new();
+        drop(
+            dir.open_at(&MIGRATIONS[..version])
+                .expect("a shipped version"),
+        );
+        let backups = dir.backups();
+        back_up_daily(&dir.database(), &backups, 0).expect("a daily snapshot");
+        let snapshot = backups.join("doppio-1970-01-01.db");
+        let before = std::fs::read(&snapshot).expect("read a snapshot");
+        let staged = dir.0.join("release");
+        let files = backups.join("files");
+        assert_eq!(
+            stage_backup(&snapshot, &files, &staged).expect("a restore rehearsal"),
+            0
+        );
+        assert!(std::fs::read(&snapshot).expect("unchanged source") == before);
+        assert!(std::fs::read(staged.join("doppio.db")).expect("same version") == before);
+        assert!(!staged.join("rehearsal").exists());
+        assert_eq!(dir.backup_files(), [snapshot]);
+    }
+}
+
+#[test]
+fn staging_cannot_overwrite_an_existing_directory_or_follow_a_link_to_one() {
+    let dir = Dir::new();
+    drop(dir.open());
+    let backups = dir.backups();
+    back_up_daily(&dir.database(), &backups, 0).expect("a daily snapshot");
+    let snapshot = backups.join("doppio-1970-01-01.db");
+    let files = backups.join("files");
+    let link = dir.0.join("linked");
+    std::os::unix::fs::symlink(&backups, &link).expect("link to backups");
+    for destination in [&dir.0, &backups, &link] {
+        assert!(stage_backup(&snapshot, &files, destination).is_err());
+        assert!(snapshot.exists());
+        assert!(dir.database().exists());
+    }
+    let stage = dir.0.join("new");
+    std::fs::write(snapshot.with_extension("db-wal"), b"sidecar").expect("stage a side file");
+    assert!(stage_backup(&snapshot, &files, &stage).is_err());
+    assert!(!stage.exists());
+}
+
+#[test]
 fn verification_accepts_each_shipped_schema_without_changing_the_snapshot() {
     for version in 1..=MIGRATIONS.len() {
         let dir = Dir::new();

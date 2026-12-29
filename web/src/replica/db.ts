@@ -1,7 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { Document, FilePage, Highlight, Subscription } from '../api/types.ts';
-import { countDocument, emptyCounts, type Counts } from './counts.ts';
 import type { Op } from '../sync/ops.ts';
+import { countDocument, emptyCounts, type Counts } from './counts.ts';
 
 export interface OutboxEntry {
   seq?: number;
@@ -65,9 +65,14 @@ export const VERSION = 5;
 
 /** Every version has to let go when a later one wants to upgrade, or that one never opens. */
 export async function openReplica(userId: string, onTrouble: (t: Trouble) => void = () => {}, version = VERSION): Promise<Db> {
-  const slow = setTimeout(() => onTrouble('slow'), SLOW_MS);
+  const warn = () => onTrouble('slow');
+  let slow = setTimeout(warn, SLOW_MS);
+  function progress() {
+    clearTimeout(slow);
+    slow = setTimeout(warn, SLOW_MS);
+  }
   try {
-    return await open(userId, onTrouble, version);
+    return await open(userId, onTrouble, version, progress);
   } catch (e) {
     onTrouble((e as DOMException).name === 'VersionError' ? 'newer' : 'failed');
     throw e;
@@ -76,7 +81,7 @@ export async function openReplica(userId: string, onTrouble: (t: Trouble) => voi
   }
 }
 
-function open(userId: string, onTrouble: (t: Trouble) => void, version: number): Promise<Db> {
+function open(userId: string, onTrouble: (t: Trouble) => void, version: number, progress: () => void): Promise<Db> {
   return openDB<Schema>(dbNameFor(userId), version, {
     blocked: () => onTrouble('blocked'),
     blocking(_current, next, event) {
@@ -110,6 +115,8 @@ function open(userId: string, onTrouble: (t: Trouble) => void, version: number):
           const batch = await docs.getAll(after, 512);
           for (const doc of batch) countDocument(counts, doc, 1);
           if (batch.length < 512) break;
+          // A large upgrade is still moving. Asking the reader to restart would interrupt it.
+          progress();
           after = IDBKeyRange.lowerBound(batch[batch.length - 1]!.id, true);
         }
         await store.put(counts, 'unseen');

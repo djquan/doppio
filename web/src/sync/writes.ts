@@ -11,7 +11,7 @@ import type { Replica } from '../replica/replica.ts';
 import { effectOf, isProgressOnly, reapply, rewriteOp, touchesOf, type Op } from './ops.ts';
 import { applyChange, cloneRows, keyOf, type Key, type Rows } from './rows.ts';
 
-const STORES = ['documents', 'highlights', 'subscriptions', 'content', 'contentInfo', 'outbox', 'meta', 'counts', 'lookup', 'pins'] as const;
+const STORES = ['documents', 'highlights', 'subscriptions', 'content', 'contentInfo', 'outbox', 'meta', 'counts', 'lookup', 'pins', 'recovered'] as const;
 
 const beginTx = (db: Db) => db.transaction([...STORES], 'readwrite');
 export type Tx = ReturnType<typeof beginTx>;
@@ -437,6 +437,15 @@ export async function applyServer(r: Replica, changes: Change[], opts: ApplyOpti
   return scopes.has('outbox');
 }
 
+/** A refetch can race a local highlight. Only a sync tombstone proves the article was deleted. */
+export async function forgetIfUnmarked(r: Replica, id: string) {
+  const scopes = await inTx(r.db, async (tx) => {
+    if (await tx.objectStore('highlights').index('by-document').getKey(id)) return;
+    return takeRows(tx, [{ type: 'document_deleted', id }]);
+  });
+  if (scopes?.size) r.bus.emit([...scopes]);
+}
+
 /** Remember rows that this device may show wrongly, until the server was asked for them. */
 async function askAgainFor(tx: Tx, keys: Key[]): Promise<void> {
   const asked = ((await tx.objectStore('meta').get(REFETCH)) as Key[] | undefined) ?? [];
@@ -446,9 +455,9 @@ async function askAgainFor(tx: Tx, keys: Key[]): Promise<void> {
 /**
  * Take a request off the queue once it was answered, along with the row the server answered with.
  * That row counts even after a 200, because the change may have lost to a later one. An entry that
- * was edited meanwhile holds a newer request, so it stays. Returns whether it was unedited.
+ * was edited meanwhile holds a newer request, so it stays.
  */
-export async function finishEntry(r: Replica, sent: OutboxEntry, answer: { row?: Change; refetch?: Key[] } = {}): Promise<boolean> {
+export async function finishEntry(r: Replica, sent: OutboxEntry, answer: { row?: Change; refetch?: Key[] } = {}) {
   const { unedited, scopes } = await inTx(r.db, async (tx) => {
     const current = await tx.objectStore('outbox').get(sent.seq!);
     const unedited = current?.rev === sent.rev;
@@ -459,11 +468,21 @@ export async function finishEntry(r: Replica, sent: OutboxEntry, answer: { row?:
     // A queued edit may reach a restored server before the first pull. Accept the server's
     // timestamp when answering a review itself, since it can correct a clock that ran fast.
     const edit = sent.op.type === 'patchHighlight' && sent.op.body.reviewed_at == null;
+    // A restored server can lack the uploaded file. Keep the latest local selection and note,
+    // except when accepting a deletion or when a newer edit is already bringing the mark back.
+    const refused = unedited && sent.op.type === 'putHighlight' && sent.ifDeleted !== 'stays' && answer.row?.type === 'highlight_deleted'
+      ? await tx.objectStore('highlights').get(sent.op.id) : undefined;
     const scopes = answer.row ? await takeRows(tx, [answer.row], edit ? 'reviews' : undefined) : new Set<Scope>();
+    if (refused && !(await tx.objectStore('highlights').getKey(refused.id))) {
+      const { document_id, quote, note, color, tags } = refused;
+      const title = (await tx.objectStore('documents').get(document_id))?.title ?? '';
+      await tx.objectStore('recovered').add({ title, quote, note, color, tags });
+      scopes.add('recovered');
+    }
     return { unedited, scopes };
   });
   r.bus.emit([...scopes, 'outbox']);
-  return unedited;
+  return { unedited, recovered: scopes.has('recovered') };
 }
 
 const deletes = (op: Op, id: string): boolean => (op.type === 'deleteDocument' || op.type === 'deleteSubscription') && op.id === id;

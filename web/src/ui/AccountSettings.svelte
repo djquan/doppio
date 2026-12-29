@@ -2,10 +2,12 @@
   import { onMount } from 'svelte';
   import { settle } from '../api/client.ts';
   import type { ApiToken } from '../api/types.ts';
+  import { live } from '../app/live.svelte.ts';
   import { app, logout, pendingCount } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
   import { PASSWORD_MIN } from '../lib/limits.ts';
   import { ago } from '../lib/format.ts';
+  import { download } from '../lib/download.ts';
 
   let current = $state('');
   let next = $state('');
@@ -23,6 +25,32 @@
 
   let pending = $state(0);
   let confirmOut = $state(false);
+  const recovered = live(() => null, (r) => r.db.getAllKeys('recovered'), []);
+  let clearing = $state.raw<number[]>();
+
+  async function downloadRecovered() {
+    const replica = app.replica!;
+    try {
+      const rows = await replica.db.getAll('recovered');
+      if (!rows.length || app.replica !== replica) return;
+      download(new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' }), 'doppio-recovered-highlights.json');
+    } catch {
+      toast('Could not download your highlights. The copies are still here.');
+    }
+  }
+
+  async function clearRecovered() {
+    if (!clearing) return;
+    const replica = app.replica!;
+    try {
+      const tx = replica.db.transaction('recovered', 'readwrite');
+      await Promise.all([tx.done, ...clearing.map((key) => tx.store.delete(key))]);
+      replica.bus.emit(['recovered']);
+      clearing = undefined;
+    } catch {
+      toast('Could not clear the recovered highlights.');
+    }
+  }
 
   const api = () => app.engine!.api;
 
@@ -94,8 +122,9 @@
 
   async function signOut() {
     const warnedOf = pending;
+    const copies = recovered.value.length;
     pending = await pendingCount();
-    if (pending > warnedOf) return;
+    if (pending > warnedOf || (await app.replica!.db.count('recovered')) > copies) return;
     const { serverReached } = await logout();
     if (!serverReached) toast('Signed out on this device. The server could not be reached, so Doppio will tell it as soon as it answers.');
   }
@@ -174,12 +203,33 @@
   </section>
 {/if}
 
+{#if recovered.value.length}
+  <section>
+    <h2>Recovered highlights</h2>
+    <p>The server couldn’t save {recovered.value.length === 1 ? 'one highlight' : `${recovered.value.length} highlights`}. Download the quotes, notes, colors and tags as JSON before signing out. These copies exist only on this device.</p>
+    <p class="row">
+      <button class="btn" type="button" onclick={downloadRecovered}>Download recovered highlights</button>
+      {#if !clearing}
+        <button class="btn quiet" type="button" onclick={() => (clearing = recovered.value)}>Clear recovered highlights</button>
+      {/if}
+    </p>
+    {#if clearing}
+      <p class="problem">Delete {clearing.length === 1 ? 'this local copy' : `these ${clearing.length} local copies`}? This cannot be undone.</p>
+      <p class="row">
+        <button class="btn" type="button" onclick={clearRecovered}>Delete local copies</button>
+        <button class="btn quiet" type="button" onclick={() => (clearing = undefined)}>Keep highlights</button>
+      </p>
+    {/if}
+  </section>
+{/if}
+
 <section>
   <h2>Sign out</h2>
-  <p class="hint">Signing out removes this person's articles and highlights from this device. They stay on the server.</p>
+  <p class="hint">Signing out removes this person's articles and highlights from this device. Synced copies stay on the server.</p>
+  {#if recovered.value.length}<p class="problem">Signing out also deletes the recovered highlights on this device.</p>{/if}
   {#if pending > 0}<p class="problem">{pending} {pending === 1 ? 'change has' : 'changes have'} not been sent yet. Signing out now discards {pending === 1 ? 'it' : 'them'}.</p>{/if}
   {#if confirmOut}
-    <p class="row"><button type="button" class="btn primary" onclick={signOut}>{pending ? 'Discard and sign out' : 'Sign out'}</button><button type="button" class="btn quiet" onclick={() => (confirmOut = false)}>Stay signed in</button></p>
+    <p class="row"><button type="button" class="btn primary" onclick={signOut}>{pending || recovered.value.length ? 'Discard and sign out' : 'Sign out'}</button><button type="button" class="btn quiet" onclick={() => (confirmOut = false)}>Stay signed in</button></p>
   {:else}
     <p><button type="button" class="btn" onclick={() => (confirmOut = true)}>Sign out</button></p>
   {/if}

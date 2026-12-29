@@ -1,5 +1,5 @@
 /** Tells screens that the replica changed, in this tab and in the others. */
-export type Scope = 'counts' | 'documents' | 'highlights' | 'subscriptions' | 'content' | 'pins' | 'outbox' | 'first-sync';
+export type Scope = 'counts' | 'documents' | 'highlights' | 'subscriptions' | 'content' | 'pins' | 'outbox' | 'recovered' | 'first-sync';
 
 export interface Bus {
   emit(scopes: Scope[]): void;

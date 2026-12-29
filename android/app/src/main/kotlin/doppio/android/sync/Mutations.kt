@@ -50,6 +50,15 @@ class Mutations(private val db: Library, private val writes: Writes, private val
         if (problem != null) throw Refused(problem)
     }
 
+    suspend fun clearRecovered(keys: List<String>) {
+        db.withWriteTransaction {
+            for (key in keys) {
+                require(key.startsWith(Library.RECOVERED))
+                db.meta().delete(key)
+            }
+        }
+    }
+
     suspend fun pinOffline(id: String, keep: Boolean) {
         db.withWriteTransaction {
             val current = db.currentId(id)

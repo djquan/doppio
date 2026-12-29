@@ -14,6 +14,7 @@ import doppio.android.api.Status
 import doppio.android.api.WireJson
 import doppio.android.api.serverRoot
 import doppio.android.api.status
+import doppio.android.store.Library
 import doppio.android.text.isUuid
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -116,7 +117,9 @@ class Accounts(private val context: Context, private val prefs: Prefs) {
     private fun refused(why: String) = Reply.Failed(Failure.Refused(0, "here", why))
 
     /** How many changes would be lost by signing out now. */
-    suspend fun unsent(): Int = session.value?.run { db.outbox().count().first() + drafts.all().size } ?: 0
+    suspend fun unsent(): Int = session.value?.run {
+        db.outbox().count().first() + db.meta().countLike(Library.RECOVERED + "%") + drafts.all().size
+    } ?: 0
 
     /** Delete this person's library here, and end the token now or as soon as the server answers. Returns whether it knows. */
     suspend fun signOut(): Boolean = turn.withLock {

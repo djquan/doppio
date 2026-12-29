@@ -421,7 +421,7 @@ private fun SignOutForm(app: AppState, onClose: () -> Unit) {
     LaunchedEffect(status) { unsent = doppio.accounts.unsent() }
     val count = unsent ?: return
     SheetForm("Sign out") {
-        Text("Signing out removes your articles and highlights from this device. They stay on the server.")
+        Text("Signing out removes your articles and highlights from this device, including any recovered highlights. Synced copies stay on the server.")
         if (count > 0) {
             val (have, them) = if (count == 1) "has" to "it" else "have" to "them"
             Problem("${plural(count, "change")} $have not been sent yet. Signing out now discards $them.")

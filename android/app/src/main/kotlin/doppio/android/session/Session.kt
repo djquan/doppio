@@ -13,7 +13,6 @@ import doppio.android.store.Images
 import doppio.android.store.Library
 import doppio.android.store.SeenCount
 import doppio.android.store.Texts
-import doppio.android.text.HighlightExport
 import doppio.android.sync.Engine
 import doppio.android.sync.Mutations
 import doppio.android.sync.Notice
@@ -21,6 +20,7 @@ import doppio.android.sync.Offline
 import doppio.android.sync.SyncStatus
 import doppio.android.sync.Writes
 import java.io.File
+import java.io.OutputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -54,7 +54,7 @@ class Session(context: Context, signedIn: Account, secret: String, prefs: Prefs)
     val db = Library.open(context, account.user.id)
     val messages = Messages()
     /** Keep the chosen rows across activity recreation, never across accounts or a process restart. */
-    internal var pendingExport: HighlightExport? = null
+    internal var pendingExport: ((OutputStream) -> Unit)? = null
     val drafts = Drafts(context, account.user.id)
 
     val pictures = picturesFor(context, account.user.id)

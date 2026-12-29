@@ -176,6 +176,9 @@ interface Highlights {
     @Query("SELECT * FROM highlights WHERE documentId IN (:documentIds)")
     suspend fun onDocuments(documentIds: Collection<String>): List<Highlight>
 
+    @Query("SELECT EXISTS (SELECT 1 FROM highlights WHERE documentId = :documentId)")
+    suspend fun anyOn(documentId: String): Boolean
+
     @Query("SELECT * FROM highlights")
     suspend fun all(): List<Highlight>
 
@@ -274,6 +277,9 @@ interface Metas {
     @Query("SELECT * FROM meta WHERE name LIKE :pattern ORDER BY name")
     fun like(pattern: String): Flow<List<Meta>>
 
+    @Query("SELECT COUNT(*) FROM meta WHERE name LIKE :pattern")
+    suspend fun countLike(pattern: String): Int
+
     @Upsert suspend fun put(row: Meta)
 
     @Query("DELETE FROM meta WHERE name = :name")
@@ -345,6 +351,7 @@ abstract class Library : RoomDatabase() {
         const val RESTORED = "restored"
         /** Starts the names of rows that hold what the person has yet to hear. */
         const val NOTICE = "notice:"
+        const val RECOVERED = "recovered:"
 
         private fun nameFor(userId: String) = "doppio-$userId.db"
 

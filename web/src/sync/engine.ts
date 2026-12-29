@@ -9,7 +9,7 @@ import { uuidv7 } from '../lib/uuid.ts';
 import { backoffMs, classify, type Verdict } from './classify.ts';
 import { answerOf, DOCUMENT, requestOf, touchesOf, type Op } from './ops.ts';
 import { isKnown, keyOf, type Key } from './rows.ts';
-import { addNote, adoptExisting, applyServer, finishEntry, renewHighlight, returnOf, returnHighlight, sweepMissing } from './writes.ts';
+import { addNote, adoptExisting, applyServer, finishEntry, forgetIfUnmarked, renewHighlight, returnOf, returnHighlight, sweepMissing } from './writes.ts';
 
 export interface SyncStatus {
   phase: 'idle' | 'syncing' | 'offline' | 'retrying' | 'signed-out';
@@ -155,8 +155,8 @@ export function createEngine(deps: EngineDeps): Engine {
 
   /**
    * Re-read rows whose request was dropped, so the screen shows what the server holds. A highlight
-   * that was on the server and is missing now stays until the pull says why, because it may be
-   * newer than a restored backup.
+   * on a missing article may be newer than a restored backup. Keep the article while a pending
+   * creation or a note retry still needs its title and quote.
    */
   async function refetchTruth(keys: Key[]): Promise<boolean> {
     let ok = true;
@@ -172,7 +172,7 @@ export function createEngine(deps: EngineDeps): Engine {
       const doc = await settle<Document>(api.GET('/api/v1/documents/{id}', { params: { path: { id } } }), DOCUMENT);
       if (!doc.ok) {
         if (!isNotFound(doc.failure)) ok = false;
-        else if (!(await hadHighlights(id))) await settleChange([{ type: 'document_deleted', id }]);
+        else await forgetIfUnmarked(r, id);
         continue;
       }
       const highlights = await highlightsOnServer(id);
@@ -198,13 +198,6 @@ export function createEngine(deps: EngineDeps): Engine {
       }
     }
     return ok;
-  }
-
-  /** Does this device show highlights on the article that the server had before? */
-  async function hadHighlights(documentId: string): Promise<boolean> {
-    const queued = await r.db.getAll('outbox');
-    const local = await r.db.getAllFromIndex('highlights', 'by-document', documentId);
-    return local.some((h) => !queued.some((e) => e.op.type === 'putHighlight' && e.op.id === h.id));
   }
 
   async function settleRefetches(): Promise<void> {
@@ -352,10 +345,12 @@ export function createEngine(deps: EngineDeps): Engine {
         case 'drop': {
           const { op } = entry;
           const row: Change | undefined = op.type === 'putHighlight' ? { type: 'highlight_deleted', id: op.id } : undefined;
-          if (!(await finishEntry(r, entry, { row, refetch: touchesOf(op) }))) break;
+          const { unedited, recovered } = await finishEntry(r, entry, { row, refetch: touchesOf(op) });
+          if (!unedited) break;
           // The server knows the article, so it refused the highlight because a person deleted it.
           const wasDeleted = entry.ifDeleted === 'stays' && op.type === 'putHighlight' && savedAgain.get(op.body.document_id);
-          if (!wasDeleted) deps.notice(verdict.message, noteIn(op));
+          if (recovered) deps.notice('The server couldn’t save a highlight. Download it in Settings > Account.', noteIn(op));
+          else if (!wasDeleted) deps.notice(verdict.message, noteIn(op));
           await settleRefetches();
           break;
         }

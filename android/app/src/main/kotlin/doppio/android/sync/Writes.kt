@@ -5,6 +5,7 @@ import doppio.android.api.Change
 import doppio.android.api.CreateHighlight
 import doppio.android.api.Document
 import doppio.android.api.Highlight
+import doppio.android.api.Ink
 import doppio.android.api.PatchHighlight
 import doppio.android.api.ReturnBook
 import doppio.android.api.WireJson
@@ -23,6 +24,9 @@ import kotlinx.serialization.Serializable
 /** Something the person has to hear, even if the app was closed when it happened. `note` is a text of theirs that has no place to stay. */
 @Serializable
 data class Notice(val message: String, val note: String? = null)
+
+@Serializable
+data class RecoveredHighlight(val title: String, val quote: String, val note: String, val color: Ink, val tags: List<String>)
 
 /** Every change to the stored library. Each function does all of its work or none of it. */
 class Writes(private val db: Library) {
@@ -126,15 +130,33 @@ class Writes(private val db: Library) {
             val unedited = db.outbox().get(sent.seq)?.rev == sent.rev
             if (unedited) {
                 db.outbox().delete(sent.seq)
-                if (notice != null) db.meta().put(Meta(Library.NOTICE + uuidv7(System.currentTimeMillis()), WireJson.encodeToString(notice)))
                 if (refetch.isNotEmpty()) askAgainFor(refetch)
             }
             // A queued edit can precede the first pull after a restore. A review's own reply
             // may correct a fast clock, so accept the server time in that case.
             val edit = sent.op is Op.PatchMark && sent.op.body.reviewedAt == null
+            val refused = if (unedited && sent.op is Op.PutMark && sent.ifDeleted != IfDeleted.STAYS && row is Change.MarkGone) {
+                db.highlights().get(sent.op.id)
+            } else null
             if (row != null) takeRows(listOf(row), if (edit) Recovery.REVIEWS else null)
+            // A later note can already be bringing this mark back under a new id.
+            val message = if (refused != null && db.highlights().get(refused.id) == null) {
+                val title = db.documents().get(refused.documentId)?.title.orEmpty()
+                val copy = RecoveredHighlight(title, refused.quote, refused.note, refused.color, refused.tags)
+                db.meta().put(Meta(Library.RECOVERED + uuidv7(System.currentTimeMillis()), WireJson.encodeToString(copy)))
+                // CopyNote would retain the same private text in a second, persistent notice.
+                Notice("Download the unsynced highlight in Settings > Account.")
+            } else notice
+            if (unedited && message != null) db.meta().put(Meta(Library.NOTICE + uuidv7(System.currentTimeMillis()), WireJson.encodeToString(message)))
             unedited
         }
+
+    /** A refetch can race a local highlight. Only a sync tombstone proves the article was deleted. */
+    suspend fun forgetIfUnmarked(id: String) {
+        db.withWriteTransaction {
+            if (!db.highlights().anyOn(id)) takeRows(listOf(Change.DocGone(id)), null)
+        }
+    }
 
     /** Remember rows that this device may show wrongly, until the server was asked for them. */
     private suspend fun askAgainFor(keys: List<Key>) = db.meta().put(Meta(Library.REFETCH, WireJson.encodeToString(refetches() + keys)))

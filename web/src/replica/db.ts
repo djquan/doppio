@@ -65,6 +65,7 @@ interface Schema extends DBSchema {
   contentInfo: { key: string; value: ContentInfo; indexes: { 'by-opened': number } };
   content: { key: string; value: ContentRow };
   outbox: { key: number; value: OutboxEntry };
+  recovered: { key: number; value: Pick<Highlight, 'quote' | 'note' | 'color' | 'tags'> & { title: string } };
   meta: { key: string; value: unknown };
 }
 
@@ -85,7 +86,7 @@ const SLOW_MS = 8000;
  * that the last version ignored, or queues a new kind of request. Upgrading reads the whole library
  * again. An app that is older than the copy then leaves it alone.
  */
-export const VERSION = 11;
+export const VERSION = 12;
 
 async function eachDocument(
   read: (after: IDBKeyRange | undefined, limit: number) => Promise<Document[]>,
@@ -163,6 +164,7 @@ function open(userId: string, onTrouble: (t: Trouble) => void, version: number, 
           await countsStore?.put(counts, 'unseen');
         }
         if (!db.objectStoreNames.contains('pins')) db.createObjectStore('pins');
+        if (!db.objectStoreNames.contains('recovered')) db.createObjectStore('recovered', { autoIncrement: true });
         if (!db.objectStoreNames.contains('content')) db.createObjectStore('content', { keyPath: 'document_id' });
         if (!db.objectStoreNames.contains('contentInfo')) {
           const info = db.createObjectStore('contentInfo', { keyPath: 'document_id' });
@@ -234,12 +236,15 @@ export async function imagesInUse(): Promise<Set<string>> {
   return used;
 }
 
-/** How many requests wait in a copy of any version. */
+/** How many changes only exist in this copy, including on older versions. */
 export async function unsentIn(userId: string): Promise<number> {
   const db = await openExisting(dbNameFor(userId));
   if (!db) return 0;
   try {
-    return db.objectStoreNames.contains('outbox') ? await db.count('outbox') : 0;
+    if (!db.objectStoreNames.contains('outbox')) return 0;
+    if (!db.objectStoreNames.contains('recovered')) return await db.count('outbox');
+    const tx = db.transaction(['outbox', 'recovered']);
+    return (await tx.objectStore('outbox').count()) + (await tx.objectStore('recovered').count());
   } finally {
     db.close();
   }

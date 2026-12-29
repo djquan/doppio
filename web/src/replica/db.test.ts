@@ -9,6 +9,17 @@ it('checking for unsent changes leaves a missing library alone', async () => {
   expect((await indexedDB.databases()).map((db) => db.name)).not.toContain(dbNameFor(user));
 });
 
+it('counts recovered highlights before deleting a local copy even when its outbox is empty', async () => {
+  const user = crypto.randomUUID();
+  const db = await openReplica(user);
+  await db.add('recovered', { quote: 'rain', title: 'Clouds', note: '', color: 'green', tags: [] });
+  db.close();
+  expect(await unsentIn(user)).toBe(1);
+  expect(await unsentIn(crypto.randomUUID())).toBe(0);
+  await deleteReplica(user);
+  expect(await unsentIn(user)).toBe(0);
+});
+
 it('an empty database left by an earlier check can be scanned and opened', async () => {
   const user = crypto.randomUUID();
   (await openDB(dbNameFor(user))).close();

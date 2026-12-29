@@ -32,10 +32,11 @@ import doppio.android.session.Session
 import doppio.android.text.ExportFormat
 import doppio.android.text.HighlightExport
 import doppio.android.text.plural
+import java.io.OutputStream
 import kotlinx.coroutines.launch
 
 @Composable
-fun ExportForm(session: Session, tag: String?, close: () -> Unit) {
+internal fun highlightPicker(session: Session, close: () -> Unit = {}): (String, String, (OutputStream) -> Unit) -> Unit {
     val resolver = LocalContext.current.applicationContext.contentResolver
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val export = session.pendingExport
@@ -46,26 +47,21 @@ fun ExportForm(session: Session, tag: String?, close: () -> Unit) {
                 session.messages.say("Export interrupted. Choose Export again.")
             } else {
                 session.scope.launch {
-                    val saved = resolver.writeDocument(uri, export::writeTo)
+                    val saved = resolver.writeDocument(uri, export)
                     session.messages.say(if (saved) "Exported your highlights." else "Could not save the file. Try another location.")
                 }
             }
         }
         close()
     }
-    val collected by remember(session, tag) { session.collection(tag) }.collectAsStateWithLifecycle(null)
-    val status by session.status.collectAsStateWithLifecycle()
-    val here = collected
-    var links by rememberSaveable { mutableStateOf(false) }
-
-    fun choose(format: ExportFormat) {
-        if (here == null || here.count == 0 || !status.ready || session.pendingExport != null) return
-        session.pendingExport = HighlightExport(here.groups, format, links)
+    return fun(name, mime, write) {
+        if (session.pendingExport != null) return
+        session.pendingExport = write
         try {
             picker.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
-                type = format.mime
-                putExtra(Intent.EXTRA_TITLE, format.fileName)
+                type = mime
+                putExtra(Intent.EXTRA_TITLE, name)
             })
         } catch (_: SecurityException) {
             session.pendingExport = null
@@ -76,6 +72,20 @@ fun ExportForm(session: Session, tag: String?, close: () -> Unit) {
             session.messages.say("No file picker is available.")
             close()
         }
+    }
+}
+
+@Composable
+fun ExportForm(session: Session, tag: String?, close: () -> Unit) {
+    val pick = highlightPicker(session, close)
+    val collected by remember(session, tag) { session.collection(tag) }.collectAsStateWithLifecycle(null)
+    val status by session.status.collectAsStateWithLifecycle()
+    val here = collected
+    var links by rememberSaveable { mutableStateOf(false) }
+
+    fun choose(format: ExportFormat) {
+        if (here == null || here.count == 0 || !status.ready) return
+        pick(format.fileName, format.mime, HighlightExport(here.groups, format, links)::writeTo)
     }
 
     SheetForm("Export highlights") {

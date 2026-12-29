@@ -372,8 +372,7 @@ class Engine(
 
     /**
      * Read rows again whose request was dropped, so the screen shows what the server holds. A
-     * highlight that was on the server and is missing now stays until the pull says why, because it
-     * may be newer than a restored backup.
+     * missing article may be newer than a restored backup. Preserve it while a highlight needs it.
      */
     private suspend fun refetchTruth(keys: List<Key>): Boolean {
         var ok = true
@@ -383,7 +382,7 @@ class Engine(
             when (val document = api.document(id)) {
                 is Reply.Failed ->
                     if (!document.failure.isNotFound) ok = false
-                    else if (!hadHighlights(id)) writes.applyServer(listOf(Change.DocGone(id)))
+                    else writes.forgetIfUnmarked(id)
                 is Reply.Ok -> {
                     val highlights = highlightsOnServer(id)
                     if (highlights == null) ok = false
@@ -412,12 +411,6 @@ class Engine(
             before = page.data.next
         } while (before != null)
         return all
-    }
-
-    /** Does this device show highlights on the article that the server had before? */
-    private suspend fun hadHighlights(documentId: String): Boolean {
-        val created = db.outbox().all().mapNotNull { (it.op as? Op.PutMark)?.id }.toSet()
-        return db.highlights().onDocuments(listOf(documentId)).any { it.id !in created }
     }
 
     private suspend fun pull(): Outcome {

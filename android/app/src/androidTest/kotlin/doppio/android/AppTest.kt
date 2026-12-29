@@ -497,6 +497,50 @@ class AppTest {
         see("Include original links")
         assertTrue(!shows("Some links may give access to private pages."))
         tap("JSON")
+        val groups = savedJson()
+        assertTrue(groups.all { "url" !in it.jsonObject })
+        val marks = groups.flatMap { it.jsonObject.getValue("highlights").jsonArray }
+        assertEquals(expected.map { it.quote }.sorted(), marks.map { it.jsonObject.getValue("quote").jsonPrimitive.content }.sorted())
+        assertEquals(expected.map { it.note }.sorted(), marks.map { it.jsonObject.getValue("note").jsonPrimitive.content }.sorted())
+    }
+
+    @Test fun aRestoreMissingTheUploadKeepsTheOfflineHighlightInAccountSettings() {
+        start()
+        runBlocking {
+            session.engine.cycleFully()
+            server.backUp()
+            server.giveFiles()
+            session.engine.cycleFully()
+            val pdf = session.db.documents().all().single { it.title == "Reading Pages in Order" }
+            server.way(Way.REFUSE)
+            session.mutations.createHighlight(pdf.id, "A page is made for the eye.", null, Ink.GREEN, "From the train")
+            session.engine.cycleFully()
+            server.restore()
+            server.way(Way.OPEN)
+            repeat(3) { session.engine.cycleFully() }
+        }
+        server.way(Way.REFUSE)
+        go("Settings")
+        tap("Account")
+        see("Download recovered highlights").performScrollTo().touch()
+        val mark = savedJson().single().jsonObject
+        assertEquals(setOf("title", "quote", "note", "color", "tags"), mark.keys)
+        assertEquals("Reading Pages in Order", mark.getValue("title").jsonPrimitive.content)
+        assertEquals("A page is made for the eye.", mark.getValue("quote").jsonPrimitive.content)
+        assertEquals("From the train", mark.getValue("note").jsonPrimitive.content)
+        assertEquals("green", mark.getValue("color").jsonPrimitive.content)
+        assertEquals(1, runBlocking { app.accounts.unsent() })
+        gone("Exported your highlights.")
+        tap("Clear recovered highlights")
+        tap("Keep highlights")
+        gone("Delete local copies")
+        tap("Clear recovered highlights")
+        tap("Delete local copies")
+        gone("Recovered highlights")
+        assertEquals(0, runBlocking { app.accounts.unsent() })
+    }
+
+    private fun savedJson(): kotlinx.serialization.json.JsonArray {
         val file = "doppio-test-${System.currentTimeMillis()}.json"
         val path = "/sdcard/Download/$file"
         try {
@@ -516,11 +560,7 @@ class AppTest {
             compose.waitForIdle()
             see("Exported your highlights.")
             val text = device.executeShellCommand("cat $path")
-            val groups = Json.parseToJsonElement(text).jsonArray
-            assertTrue(groups.all { "url" !in it.jsonObject })
-            val marks = groups.flatMap { it.jsonObject.getValue("highlights").jsonArray }
-            assertEquals(expected.map { it.quote }.sorted(), marks.map { it.jsonObject.getValue("quote").jsonPrimitive.content }.sorted())
-            assertEquals(expected.map { it.note }.sorted(), marks.map { it.jsonObject.getValue("note").jsonPrimitive.content }.sorted())
+            return Json.parseToJsonElement(text).jsonArray
         } finally {
             device.executeShellCommand("rm -f $path")
         }

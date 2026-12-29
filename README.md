@@ -160,6 +160,8 @@ Run [`doppio verify-backup`](docs/verify-backup.md) on a copy of the snapshot an
 
 When the server rejects a device's old sync cursor, the device keeps its outbox and downloads the library again. It can offer missing highlights and recover linked articles and Kindle books. Recovery depends on what the device still holds. Expect to lose other changes since the snapshot, including newer edits to existing highlights. See [sync recovery](docs/architecture.md#sync) and [Kindle recovery](docs/architecture.md#kindle) for exceptions.
 
+If the server cannot accept a new offline highlight, for example because the snapshot predates a PDF upload, check **Settings > Account > Recovered highlights** on the device where you made it. Download the JSON before signing out. It includes article titles, quotes, notes, colors and tags. Keep it private. Downloading leaves the local copies in place until you clear them or sign out.
+
 ## Release, upgrade and go back
 
 Run the [web and browser checks](CONTRIBUTING.md#run-the-checks) first. From a clean checkout, `scripts/release.sh` runs the Rust tests, checks the release schema and generated web types, then builds and tests a local image. It prints a tag such as `doppio:<commit>`. The release image reports that revision at `GET /api/v1/status`.

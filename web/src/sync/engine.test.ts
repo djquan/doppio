@@ -345,13 +345,26 @@ describe('the engine', () => {
       expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
     });
 
-    it('says so when the article has no address to save', async () => {
+    it('keeps the quote and note for recovery when the article has no address to save', async () => {
       const { server, c } = await restoredWithout(null);
       await c.engine.cycle({ force: true });
       expect(c.notices.length).toBeGreaterThan(0);
       expect(c.handedBack).toEqual(['mine']);
+      expect(await c.r.db.getAll('recovered')).toEqual([{ title: expect.any(String), quote: 'kept', note: 'mine', tags: [], color: 'yellow' }]);
       expect(await c.r.db.count('outbox')).toBe(0);
       expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
+    });
+
+    it('keeps the latest offline note exactly once, and the other quote even without a note', async () => {
+      const { c } = await restoredWithout(null);
+      const [mark] = await c.r.db.getAll('highlights');
+      await c.m.editNote(mark!.id, 'mine', 'edited offline');
+      await c.m.createHighlight({ documentId: 'd1', quote: 'another', anchor: null, color: 'pink' });
+      await c.engine.cycle({ force: true });
+      await c.engine.cycle({ force: true });
+      const copies = await c.r.db.getAll('recovered');
+      expect(copies.map(({ quote, note }) => [quote, note]).sort()).toEqual([['another', ''], ['kept', 'edited offline']]);
+      expect(await c.r.db.count('outbox')).toBe(0);
     });
   });
 
@@ -540,6 +553,7 @@ describe('the engine', () => {
       expect(server.highlights.size).toBe(0);
       expect([...server.documents.keys()]).toEqual(['d1']);
       expect(await c.r.db.count('outbox')).toBe(0);
+      expect(await c.r.db.count('recovered')).toBe(0);
       expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
       expect(c.notices).toEqual([]);
     });

@@ -152,3 +152,27 @@ test('a slow search that goes offline keeps the local answer without scanning tw
   const lookups = (await reads(page)).filter((r) => r === 'getAll highlights');
   expect(lookups).toHaveLength(1);
 });
+
+test('unseen totals follow edits in another tab without rereading the library', async ({ page, context, doppio }) => {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, user);
+  const doc = uuidv7();
+  for (const id of [doc, uuidv7()]) {
+    await api.put('/documents/' + id, { url: 'https://example.org/' + id, at: 1, html: '<p>A walk by the water.</p>' });
+  }
+  await noteReads(page);
+  await signInThroughTheUi(page, doppio, user.username);
+  await page.goto(doppio.url + '/#/settings/reading');
+  const unseen = (n: number) => page.getByRole('link', { name: 'Inbox ' + n + ' unseen', exact: true });
+  await expect(unseen(2)).toBeVisible();
+  await page.evaluate(() => (window.reads = []));
+  const other = await context.newPage();
+  await other.goto(doppio.url + '/#/read/' + doc);
+  await expect(other.locator('.body p')).toBeVisible();
+  await expect(unseen(1)).toBeVisible();
+  await other.locator('.reader').getByRole('button', { name: 'More actions' }).click();
+  await other.getByRole('button', { name: 'Mark as unseen' }).click();
+  await expect(unseen(2)).toBeVisible();
+  expect(await reads(page)).toContain('get counts unseen');
+  expect((await reads(page)).some((r) => r.startsWith('getAll documents'))).toBe(false);
+});

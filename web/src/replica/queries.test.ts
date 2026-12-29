@@ -1,6 +1,7 @@
+import { openDB } from 'idb';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { makeDoc, makeHighlight } from '../testing/factories.ts';
-import { openReplica, replacedBy, type Db } from './db.ts';
+import { dbNameFor, openReplica, replacedBy, type Db } from './db.ts';
 import { batches, findDocuments, highlightsAndArticles, listByLocation, unseenCounts, wantedOffline } from './queries.ts';
 
 let db: Db;
@@ -54,7 +55,6 @@ it('reads each document once across batches and stops after a search is abandone
   const ids = Array.from({ length: 1100 }, (_, i) => String(i).padStart(5, '0'));
   for (const id of ids) void tx.store.put(makeDoc({ id, seen: false, location: 'inbox' }));
   await tx.done;
-  expect((await unseenCounts(db)).inbox).toBe(ids.length);
   const seen: string[] = [];
   for await (const rows of batches(db, 'documents', () => true)) {
     expect(rows.length).toBeLessThan(ids.length);
@@ -70,7 +70,18 @@ it('reads each document once across batches and stops after a search is abandone
   expect((await search.next()).done).toBe(true);
 });
 
-it('counts what is unseen in each place and feed, without books from Kindle', async () => {
+it('upgrades unseen counts across batches without changing pending edits or counting Kindle books', async () => {
+  const user = crypto.randomUUID();
+  const old = await openDB(dbNameFor(user), 4, {
+    upgrade(db) {
+      db.createObjectStore('documents', { keyPath: 'id' });
+      db.createObjectStore('outbox', { keyPath: 'seq', autoIncrement: true });
+      db.createObjectStore('meta');
+    },
+  });
+  const pending = { op: { type: 'deleteHighlight', id: 'h' }, rev: 1 };
+  await old.put('meta', 77, 'cursor');
+  await old.add('outbox', pending);
   const docs = [
     makeDoc({ id: '1', location: 'inbox', seen: false }),
     makeDoc({ id: '2', location: 'inbox', seen: true }),
@@ -83,8 +94,16 @@ it('counts what is unseen in each place and feed, without books from Kindle', as
     makeDoc({ id: '8', location: 'feed', seen: false, subscription_id: 't' }),
     makeDoc({ id: '9', location: 'feed', seen: false, subscription_id: null }),
   ];
-  for (const d of docs) await db.put('documents', d);
-  expect(await unseenCounts(db)).toEqual({ inbox: 1, later: 2, feed: 4, bySubscription: { s: 2, t: 1 } });
+  const tx = old.transaction('documents', 'readwrite');
+  for (const doc of docs) void tx.store.put(doc);
+  for (let i = 0; i < 1100; i++) void tx.store.put(makeDoc({ id: 'x' + i, location: 'inbox' }));
+  await tx.done;
+  old.close();
+  const upgraded = await openReplica(user);
+  expect(await unseenCounts(upgraded)).toEqual({ inbox: 1101, later: 2, feed: 4, bySubscription: { s: 2, t: 1 } });
+  expect(await upgraded.get('meta', 'cursor')).toBe(0);
+  expect(await upgraded.getAll('outbox')).toEqual([{ ...pending, seq: 1 }]);
+  upgraded.close();
 });
 
 it('reads the article and its highlights from the same side of a concurrent replacement', async () => {

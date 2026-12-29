@@ -3,7 +3,8 @@
   import type { NavKind } from '../app/layout.svelte.ts';
   import type { Route } from '../app/router.ts';
   import { app } from '../app/session.svelte.ts';
-  import { allSubscriptions, unseenCounts, type Counts } from '../replica/queries.ts';
+  import { emptyCounts } from '../replica/counts.ts';
+  import { allSubscriptions, unseenCounts } from '../replica/queries.ts';
   import { live } from '../app/live.svelte.ts';
   import Icon, { type IconName } from './Icon.svelte';
   import Brand from './Brand.svelte';
@@ -22,10 +23,9 @@
 
   const status = $derived(app.status);
 
-  // Counting every partial download would scan the growing library once per sync page.
   const ready = $derived(status.ready && !hidden);
-  const empty: Counts = { inbox: 0, later: 0, feed: 0, bySubscription: {} };
-  const counts = live(() => ready, async (r, loaded, current) => (loaded ? unseenCounts(r.db, current) : empty), empty);
+  const empty = emptyCounts();
+  const counts = live(() => ready, async (r, loaded) => (loaded ? unseenCounts(r.db) : empty), empty);
   const subs = live(() => 0, (r) => allSubscriptions(r.db), [] as Subscription[]);
 
   interface Item { href: string; label: string; icon: IconName; name: string; count?: () => number }

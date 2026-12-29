@@ -17,7 +17,7 @@ it('names every store that a query reads, in every way there is to read one, and
   };
   expect(await read((d) => findDocument(d, 'temp'))).toEqual({ answer: doc, stores: ['documents', 'meta'] });
   expect(await read((d) => listByLocation(d, doc.location))).toEqual({ answer: [doc], stores: ['documents'] });
-  expect((await read(unseenCounts)).stores).toEqual(['documents']);
+  expect((await read(unseenCounts)).stores).toEqual(['counts']);
   expect((await read(highlightsAndArticles)).stores).toEqual(['documents', 'highlights', 'meta']);
   expect(await read((d) => highlightsOf(d, 'd1'))).toEqual({ answer: [], stores: ['highlights'] });
   expect(await read((d) => d.count('content'))).toEqual({ answer: 0, stores: ['content'] });

@@ -1,5 +1,6 @@
 import type { Document, Highlight, Location, Subscription } from '../api/types.ts';
 import { fromKindle } from '../lib/highlight.ts';
+import { emptyCounts, type Counts } from './counts.ts';
 import { currentId, type Db } from './db.ts';
 
 const locationRange = (location: Location) => IDBKeyRange.bound([location, -Infinity], [location, Infinity]);
@@ -72,13 +73,6 @@ export async function highlightsAndArticles(db: Db): Promise<{ highlights: Highl
 
 export const allSubscriptions = (db: Db): Promise<Subscription[]> => db.getAll('subscriptions');
 
-export interface Counts {
-  inbox: number;
-  later: number;
-  feed: number;
-  bySubscription: Record<string, number>;
-}
-
 /** Short reads give the article and local edits a turn while scanning a large library. */
 export async function* batches<S extends 'documents' | 'highlights'>(db: Db, store: S, current: () => boolean) {
   const size = 512;
@@ -92,21 +86,8 @@ export async function* batches<S extends 'documents' | 'highlights'>(db: Db, sto
   }
 }
 
-/** Unseen documents per place, counted from the replica. */
-export async function unseenCounts(db: Db, current: () => boolean = () => true): Promise<Counts> {
-  const counts: Counts = { inbox: 0, later: 0, feed: 0, bySubscription: {} };
-  for await (const rows of batches(db, 'documents', current)) {
-    for (const d of rows) {
-      if (d.seen || d.content_state === 'none') continue;
-      if (d.location === 'inbox') counts.inbox++;
-      else if (d.location === 'later') counts.later++;
-      else if (d.location === 'feed') {
-        counts.feed++;
-        if (d.subscription_id) counts.bySubscription[d.subscription_id] = (counts.bySubscription[d.subscription_id] ?? 0) + 1;
-      }
-    }
-  }
-  return counts;
+export async function unseenCounts(db: Db): Promise<Counts> {
+  return (await db.get('counts', 'unseen')) ?? emptyCounts();
 }
 
 export async function allTags(db: Db): Promise<string[]> {

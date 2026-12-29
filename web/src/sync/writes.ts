@@ -2,13 +2,14 @@ import type { Change, Document, Highlight, Subscription } from '../api/types.ts'
 import { fromKindle } from '../lib/highlight.ts';
 import { mergeNote } from '../lib/notes.ts';
 import { same } from '../lib/same.ts';
+import { countDocument, emptyCounts } from '../replica/counts.ts';
 import { currentId, REFETCH, replacedBy, type Db, type OutboxEntry } from '../replica/db.ts';
 import type { Scope } from '../replica/events.ts';
 import type { Replica } from '../replica/replica.ts';
 import { effectOf, isProgressOnly, reapply, rewriteOp, touchesOf, type Op } from './ops.ts';
 import { applyChange, cloneRows, keyOf, type Key, type Rows } from './rows.ts';
 
-const STORES = ['documents', 'highlights', 'subscriptions', 'content', 'outbox', 'meta'] as const;
+const STORES = ['documents', 'highlights', 'subscriptions', 'content', 'outbox', 'meta', 'counts'] as const;
 
 const beginTx = (db: Db) => db.transaction([...STORES], 'readwrite');
 export type Tx = ReturnType<typeof beginTx>;
@@ -51,6 +52,18 @@ async function loadRows(tx: Tx, keys: Iterable<Key>): Promise<Rows> {
   return { documents: byId(ds), highlights: byId([...of.flat(), ...hs]), subscriptions: byId(ss) };
 }
 
+async function updateCounts(tx: Tx, scopes: Set<Scope>, before: Iterable<Document>, after: Iterable<Document>) {
+  const store = tx.objectStore('counts');
+  const counts = (await store.get('unseen')) ?? emptyCounts();
+  const next = { ...counts, bySubscription: { ...counts.bySubscription } };
+  for (const doc of before) countDocument(next, doc, -1);
+  for (const doc of after) countDocument(next, doc, 1);
+  if (!same(counts, next)) {
+    await store.put(next, 'unseen');
+    scopes.add('counts');
+  }
+}
+
 /** Write what differs between two working sets. A document that vanished takes its highlights and body along. */
 async function persist(tx: Tx, before: Rows, after: Rows): Promise<Set<Scope>> {
   const scopes = new Set<Scope>();
@@ -70,6 +83,7 @@ async function persist(tx: Tx, before: Rows, after: Rows): Promise<Set<Scope>> {
     await Promise.all([...changed.map(([, row]) => os.put(row)), ...gone.map((id) => os.delete(id))]);
   };
   await sync('documents', before.documents, after.documents, 'documents');
+  if (scopes.has('documents')) await updateCounts(tx, scopes, before.documents.values(), after.documents.values());
   await sync('highlights', before.highlights, after.highlights, 'highlights');
   await sync('subscriptions', before.subscriptions, after.subscriptions, 'subscriptions');
   for (const id of before.documents.keys()) {
@@ -458,13 +472,16 @@ export async function sweepMissing(
       if (k.kind === 'subscription') keep.subscriptions.add(k.id);
     }
     const scopes = new Set<Scope>(missing.length ? ['outbox'] : []);
-    for (const id of await tx.objectStore('documents').getAllKeys()) {
-      if (!keep.documents.has(id)) {
-        await tx.objectStore('documents').delete(id);
-        await tx.objectStore('content').delete(id);
-        scopes.add('documents');
-        scopes.add('content');
-      }
+    const docs = tx.objectStore('documents');
+    const gone = (await docs.getAllKeys()).filter((id) => !keep.documents.has(id));
+    for (let i = 0; i < gone.length; i += 512) {
+      const batch = gone.slice(i, i + 512);
+      const removed = await Promise.all(batch.map((id) => docs.get(id)));
+      await updateCounts(tx, scopes, removed.filter((doc) => doc !== undefined), []);
+      const content = tx.objectStore('content');
+      await Promise.all(batch.flatMap((id) => [docs.delete(id), content.delete(id)]));
+      scopes.add('documents');
+      scopes.add('content');
     }
     for (const id of await tx.objectStore('subscriptions').getAllKeys()) {
       if (!keep.subscriptions.has(id)) {

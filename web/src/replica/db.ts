@@ -1,5 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { Document, FilePage, Highlight, Subscription } from '../api/types.ts';
+import { countDocument, emptyCounts, type Counts } from './counts.ts';
 import type { Op } from '../sync/ops.ts';
 
 export interface OutboxEntry {
@@ -36,6 +37,7 @@ interface Schema extends DBSchema {
     value: Highlight;
     indexes: { 'by-document': string; 'by-time': number };
   };
+  counts: { key: 'unseen'; value: Counts };
   subscriptions: { key: string; value: Subscription };
   content: { key: string; value: ContentRow };
   outbox: { key: number; value: OutboxEntry };
@@ -59,7 +61,7 @@ const SLOW_MS = 8000;
  * that the last version ignored, or queues a new kind of request. Upgrading reads the whole library
  * again. An app that is older than the copy then leaves it alone.
  */
-export const VERSION = 4;
+export const VERSION = 5;
 
 /** Every version has to let go when a later one wants to upgrade, or that one never opens. */
 export async function openReplica(userId: string, onTrouble: (t: Trouble) => void = () => {}, version = VERSION): Promise<Db> {
@@ -88,17 +90,30 @@ function open(userId: string, onTrouble: (t: Trouble) => void, version: number):
         const docs = tx.objectStore('documents') as unknown as IDBObjectStore;
         if (docs.indexNames.contains('by-subscription')) docs.deleteIndex('by-subscription');
         await tx.objectStore('meta').put(0, 'cursor');
-        return;
+      } else {
+        const docs = db.createObjectStore('documents', { keyPath: 'id' });
+        docs.createIndex('by-location', ['location', 'sort_at']);
+        const hls = db.createObjectStore('highlights', { keyPath: 'id' });
+        hls.createIndex('by-document', 'document_id');
+        hls.createIndex('by-time', 'highlighted_at');
+        db.createObjectStore('subscriptions', { keyPath: 'id' });
+        db.createObjectStore('content', { keyPath: 'document_id' });
+        db.createObjectStore('outbox', { keyPath: 'seq', autoIncrement: true });
+        db.createObjectStore('meta');
       }
-      const docs = db.createObjectStore('documents', { keyPath: 'id' });
-      docs.createIndex('by-location', ['location', 'sort_at']);
-      const hls = db.createObjectStore('highlights', { keyPath: 'id' });
-      hls.createIndex('by-document', 'document_id');
-      hls.createIndex('by-time', 'highlighted_at');
-      db.createObjectStore('subscriptions', { keyPath: 'id' });
-      db.createObjectStore('content', { keyPath: 'document_id' });
-      db.createObjectStore('outbox', { keyPath: 'seq', autoIncrement: true });
-      db.createObjectStore('meta');
+      if (!db.objectStoreNames.contains('counts')) {
+        const store = db.createObjectStore('counts');
+        const docs = tx.objectStore('documents');
+        const counts = emptyCounts();
+        let after: IDBKeyRange | undefined;
+        for (;;) {
+          const batch = await docs.getAll(after, 512);
+          for (const doc of batch) countDocument(counts, doc, 1);
+          if (batch.length < 512) break;
+          after = IDBKeyRange.lowerBound(batch[batch.length - 1]!.id, true);
+        }
+        await store.put(counts, 'unseen');
+      }
     },
   });
 }

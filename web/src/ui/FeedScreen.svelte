@@ -6,7 +6,8 @@
   import { app } from '../app/session.svelte.ts';
   import { isNewsletter, nameOf } from '../lib/feeds.ts';
   import { siteOf } from '../lib/format.ts';
-  import { allSubscriptions, unseenCounts, type Counts } from '../replica/queries.ts';
+  import type { Counts } from '../replica/counts.ts';
+  import { allSubscriptions, unseenCounts } from '../replica/queries.ts';
   import DocList from './DocList.svelte';
   import FeedEditor from './FeedEditor.svelte';
   import FeedTree from './FeedTree.svelte';
@@ -46,7 +47,7 @@
   let list = $state<DocList>();
   let picking = $state.raw<DOMRect | null>(null);
   let editing = $state.raw<DOMRect | null>(null);
-  const counts = live(() => !!picking, async (r, open, current) => (open ? unseenCounts(r.db, current) : null), null as Counts | null);
+  const counts = live(() => !!picking, async (r, open) => (open ? unseenCounts(r.db) : null), null as Counts | null);
 </script>
 
 <ScreenHead {title} note={seen ? '' : unseen ? `${unseen} unseen` : ''}>

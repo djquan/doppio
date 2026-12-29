@@ -37,18 +37,35 @@ pub struct Mail {
 
 /// `None` when there is nothing to read in it.
 pub fn read(raw: &[u8], images: &dyn ImageRewriter) -> Option<Mail> {
-    read_with(raw, images, html::blocks)
+    read_with(raw, images, html::blocks, |_| {})
+}
+
+/// Choose the same message part as `read`, then omit remote images before signing any URL.
+pub fn read_without_images(raw: &[u8], images: &dyn ImageRewriter) -> Option<Mail> {
+    read_with(raw, images, html::blocks, |doc| {
+        for img in doc.select("img").nodes() {
+            let alt = img.attr("alt").unwrap_or_default();
+            img.rename("span");
+            img.retain_attrs(&[]);
+            img.set_text(if alt.trim().is_empty() {
+                "[Image omitted]"
+            } else {
+                alt.as_ref()
+            });
+        }
+    })
 }
 
 /// As `read`, without the parts that are HTML when there is text to read instead.
 pub fn read_text(raw: &[u8], images: &dyn ImageRewriter) -> Option<Mail> {
-    read_with(raw, images, |_| Vec::new())
+    read_with(raw, images, |_| Vec::new(), |_| {})
 }
 
 fn read_with(
     raw: &[u8],
     images: &dyn ImageRewriter,
     from_html: impl Fn(&str) -> Vec<Block>,
+    shape: impl Fn(&dom_query::Document),
 ) -> Option<Mail> {
     let message = MessageParser::new().parse(raw)?;
     let root = message.root();
@@ -56,7 +73,8 @@ fn read_with(
 
     let found = body(&root, &from_html);
     let found = blocks::finish(found, subject.as_deref());
-    let body = article::sanitize(&blocks::render(&found.blocks), None, images);
+    let html = article::clean(&blocks::render(&found.blocks), None, images, &shape);
+    let body = article::measured(html);
     if body.text.trim().is_empty() && !body.html.contains("<img") {
         return None;
     }

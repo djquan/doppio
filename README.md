@@ -52,7 +52,9 @@ In **Settings > Newsletters**, connect a dedicated mailbox or a folder that rece
 
 The first check imports up to 50 recent messages from the past 30 days. Doppio then checks for new mail every ten minutes. Each sender appears as a feed. Unfollowing a sender mutes future messages. You can unmute the sender in **Newsletters**.
 
-Doppio leaves messages and read flags untouched. It fetches images through your server. A sender can still use a unique image URL to associate a request with your address.
+Doppio leaves messages and read flags untouched. By default it fetches images through your server. A sender can use a unique image URL to associate a request with your address.
+
+Set `DOPPIO_NEWSLETTER_IMAGES=0` and restart Doppio to omit remote images from new mail for everyone on the server. Doppio keeps image descriptions and links. Previously imported messages and images in other articles stay as they are. Opening a link can still identify you to the sender.
 
 ## Browser extension
 
@@ -123,6 +125,7 @@ For [Claude Code](https://code.claude.com/docs/en/mcp), use this entry in the pr
 | `DOPPIO_BACKUP_DIR` | `/data/backups` | Database snapshots and file copies. The example above overrides this with `/backups`. |
 | `DOPPIO_FEED_RETENTION_DAYS` | `90` | Age at which untagged feed items without highlights expire, even if unread. Moving an item out of Feed protects it. Set `0` to disable age-based expiry. |
 | `DOPPIO_IMAGE_CACHE_MB` | `2048` | Disk budget for cached images in MiB |
+| `DOPPIO_NEWSLETTER_IMAGES` | `1` | Set to `0` to omit remote images from newly imported newsletters |
 
 Doppio creates its data directory with mode `0700` and a new database with mode `0600`. It preserves permissions on existing directories and databases. If you supply a directory or restore a snapshot, keep access restricted to the server account.
 

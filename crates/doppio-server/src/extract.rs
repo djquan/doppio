@@ -207,6 +207,7 @@ enum Job {
     Mail {
         /// Leave its HTML alone, because that is what the parser fails at.
         text_only: bool,
+        include_images: bool,
     },
     File {
         path: PathBuf,
@@ -271,8 +272,11 @@ pub fn answer_one() -> std::io::Result<()> {
                     .collect();
                 serde_json::to_vec(&links)
             }
-            Job::Mail { text_only } => {
-                let mail = prepare_mail(input, text_only, &images);
+            Job::Mail {
+                text_only,
+                include_images,
+            } => {
+                let mail = prepare_mail(input, text_only, include_images, &images);
                 within_bounds(mail.iter().map(|mail| &mail.entry.html))?;
                 serde_json::to_vec(&mail)
             }
@@ -309,16 +313,18 @@ pub struct Extractor {
     pictures: Arc<Semaphore>,
     parser: Parser,
     images: SignedImages,
+    newsletter_images: bool,
 }
 
 impl Extractor {
-    pub fn new(images: SignedImages, parser: Parser) -> Self {
+    pub fn new(images: SignedImages, parser: Parser, newsletter_images: bool) -> Self {
         Self {
             gate: Arc::new(Semaphore::new(EXTRACTORS)),
             files: Arc::new(Semaphore::new(1)),
             pictures: Arc::new(Semaphore::new(EXTRACTORS)),
             parser,
             images,
+            newsletter_images,
         }
     }
 
@@ -426,7 +432,11 @@ impl Extractor {
     /// A mail as it was sent. If the parser gives no answer, the text in it is read instead.
     pub async fn mail(&self, raw: &[u8]) -> MailAnswer {
         for text_only in [false, true] {
-            let answer: Option<Option<PreparedMail>> = self.run(Job::Mail { text_only }, raw).await;
+            let job = Job::Mail {
+                text_only,
+                include_images: self.newsletter_images,
+            };
+            let answer: Option<Option<PreparedMail>> = self.run(job, raw).await;
             match answer {
                 Some(Some(mail)) => return MailAnswer::Mail(Box::new(mail)),
                 Some(None) if !text_only => return MailAnswer::Nothing,
@@ -634,9 +644,16 @@ fn prepare_entry(
 /// A longer `Message-ID` is not one, and would be stored with every mail.
 const MAX_MESSAGE_ID_BYTES: usize = 500;
 
-fn prepare_mail(raw: &[u8], text_only: bool, images: &SignedImages) -> Option<PreparedMail> {
+fn prepare_mail(
+    raw: &[u8],
+    text_only: bool,
+    include_images: bool,
+    images: &SignedImages,
+) -> Option<PreparedMail> {
     let read = if text_only {
         mail::read_text
+    } else if !include_images {
+        mail::read_without_images
     } else {
         mail::read
     };

@@ -164,6 +164,55 @@ const SPANS: &str = "Spans <Spans@Example.com>";
 const KETTLE: &str = "Kettle <news@kettle.example>";
 
 #[tokio::test]
+async fn newsletters_without_images_keep_links_and_descriptions_but_no_tracking_requests() {
+    let room = Mailroom::custom(|config, _| config.newsletter_images = false).await;
+    let text = r#"Here is the forecast for the coming week in the valley.
+        <a href="https://example.org/details"><img src="https://media.example/individual-id" alt="Forecast &amp; tide chart"></a>
+        <img src="//media.example/individual-id-2" alt="&lt;img src='https://example.org/injected'&gt;">
+        <img src="https://media.example/individual-id-3" width="1" height="1" alt="Beacon">"#;
+    room.arrive(&mail_with(KETTLE, "Weather", "one@x", text));
+    room.connect().await;
+    room.arrive(&mail_with(
+        KETTLE,
+        "Photo",
+        "two@x",
+        r#"<img src="https://media.example/individual-id-4" width="640">"#,
+    ));
+    room.next_check().await;
+    let docs = room.documents().await;
+    assert_eq!(docs.len(), 2);
+    for doc in docs {
+        let id = doc["id"].as_str().unwrap();
+        let content = room.alice.get(&format!("/documents/{id}/content")).await;
+        let html = content.json["html"].as_str().unwrap();
+        for forbidden in ["<img", "/api/v1/images/", "individual-id", "Beacon"] {
+            assert!(!html.contains(forbidden), "{html}");
+        }
+        assert!(!doc.to_string().contains("individual-id"));
+        if doc["title"] == "Weather" {
+            assert!(html.contains("coming week"), "{html}");
+            assert!(html.contains("https://example.org/details"), "{html}");
+            assert!(html.contains("Forecast &amp; tide chart"), "{html}");
+            assert!(html.contains("&lt;img"), "{html}");
+        } else {
+            assert_eq!(doc["title"], "Photo");
+            assert!(html.contains("[Image omitted]"), "{html}");
+        }
+    }
+    let saved = Uuid::now_v7();
+    let page = json!({"url": "https://example.org/weather", "html": format!("<p>{text}</p>"), "at": room.now()});
+    let reply = room.alice.put(&format!("/documents/{saved}"), &page).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.json);
+    let content = room.alice.get(&format!("/documents/{saved}/content")).await;
+    assert!(
+        content.json["html"]
+            .as_str()
+            .unwrap()
+            .contains("/api/v1/images/")
+    );
+}
+
+#[tokio::test]
 async fn a_mail_becomes_an_article_from_a_sender_that_is_followed_like_a_feed() {
     let room = Mailroom::new().await;
     let raw = include_bytes!("../../../doppio-ingest/tests/fixtures/mails/substack.eml");

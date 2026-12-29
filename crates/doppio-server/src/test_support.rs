@@ -67,6 +67,7 @@ impl TestServer {
             web_dir: None,
             feed_retention_days: 90,
             allow_private_network: true,
+            newsletter_images: true,
             image_cache_bytes: 256 * 1024 * 1024,
         };
         let clock = Clock::manual(now_ms());

@@ -17,6 +17,8 @@ pub struct Config {
     pub feed_retention_days: u32,
     /// Lifts the fetcher's public-address check, for tests.
     pub allow_private_network: bool,
+    /// Keep remote images in newly imported mail.
+    pub newsletter_images: bool,
     /// The most the image cache keeps on disk.
     pub image_cache_bytes: u64,
 }
@@ -31,7 +33,12 @@ impl Config {
         let listen = get("DOPPIO_LISTEN").unwrap_or_else(|| "127.0.0.1:7380".to_owned());
         let retention = get("DOPPIO_FEED_RETENTION_DAYS").unwrap_or_else(|| "90".to_owned());
         let image_mb = get("DOPPIO_IMAGE_CACHE_MB").unwrap_or_else(|| "2048".to_owned());
-        let private = get("DOPPIO_ALLOW_PRIVATE_NETWORK").unwrap_or_else(|| "0".to_owned());
+        let flag = |name, default| match get(name).as_deref() {
+            None => Ok(default),
+            Some("1" | "true") => Ok(true),
+            Some("0" | "false") => Ok(false),
+            Some(_) => Err(ConfigError(format!("{name} must be 0 or 1"))),
+        };
         let data_dir =
             get("DOPPIO_DATA_DIR").map_or_else(|| PathBuf::from("./data"), PathBuf::from);
         Ok(Self {
@@ -57,15 +64,8 @@ impl Config {
                     ))
                 })?
                 .saturating_mul(1024 * 1024),
-            allow_private_network: match private.as_str() {
-                "1" | "true" => true,
-                "0" | "false" => false,
-                other => {
-                    return Err(ConfigError(format!(
-                        "DOPPIO_ALLOW_PRIVATE_NETWORK must be 0 or 1, not {other:?}"
-                    )));
-                }
-            },
+            allow_private_network: flag("DOPPIO_ALLOW_PRIVATE_NETWORK", false)?,
+            newsletter_images: flag("DOPPIO_NEWSLETTER_IMAGES", true)?,
         })
     }
 
@@ -95,8 +95,20 @@ mod tests {
         assert_eq!(config.listen.to_string(), "127.0.0.1:7380");
         assert_eq!(config.feed_retention_days, 90);
         assert!(!config.allow_private_network);
+        assert!(config.newsletter_images);
         assert!(config.web_dir.is_none());
         assert_eq!(config.image_cache_bytes, 2048 * 1024 * 1024);
+    }
+
+    #[test]
+    fn newsletters_can_omit_images_without_enabling_private_addresses() {
+        for value in ["false", "0"] {
+            let config = config(&[("DOPPIO_NEWSLETTER_IMAGES", value)]).expect("valid setting");
+            assert!(!config.newsletter_images);
+            assert!(!config.allow_private_network);
+        }
+        let err = config(&[("DOPPIO_NEWSLETTER_IMAGES", "never")]).expect_err("invalid setting");
+        assert!(err.to_string().contains("DOPPIO_NEWSLETTER_IMAGES"));
     }
 
     #[test]

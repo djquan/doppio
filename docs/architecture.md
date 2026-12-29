@@ -224,6 +224,8 @@ Reading the mailbox:
 
 A newsletter is a mail laid out with tables inside tables. `doppio_ingest::mail` turns one into an article.
 
+With `DOPPIO_NEWSLETTER_IMAGES=0`, the mail parser replaces images with their descriptions or `[Image omitted]` before the sanitizer signs image URLs. The choice of MIME part stays the same. This affects new mail on every account. Existing bodies keep their text and highlight offsets.
+
 - **Which part.** The HTML, or the plain text if there is no HTML or if the HTML is one picture. Attachments and images inside the mail (`cid:`) are left out. A mail that says one charset and uses another is read by what its bytes are.
 - **From layout to blocks.** The converter walks what a mail program would show and makes a flat list of paragraphs, headings, lists, quotes, images and tables. It then renders that list as HTML, and the sanitizer for articles reads it like any other. A table stays a table only if it has at least two rows and two columns of short text and nothing else in it. All other tables are taken apart, cell by cell. A row of short cells becomes one line, and rows that begin with a bullet become a list.
 - **What goes.** Text that a style hides, in the element or in a rule for one class or id, text of one pixel, runs of invisible characters, counting pixels, spacer images, icons, and empty blocks. Rules inside `@media` do not count.

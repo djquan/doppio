@@ -195,7 +195,11 @@ impl Work {
         let fetcher = Fetcher::new(policy, runtime.limits)
             .map_err(|_| Error::internal("the fetcher could not start"))?;
         let key = store.write(store::image_key).await?;
-        let extractor = Extractor::new(SignedImages::new(key), runtime.parser);
+        let extractor = Extractor::new(
+            SignedImages::new(key),
+            runtime.parser,
+            config.newsletter_images,
+        );
         let tuning = runtime.tuning;
         let limiter = Limiter::new(tuning.concurrency, tuning.per_host);
         let interactive = Limiter::new(tuning.concurrency, tuning.per_host * 2);

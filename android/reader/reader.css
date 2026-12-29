@@ -1,6 +1,8 @@
 @import '../../web/src/styles/tokens.css';
 @import '../../web/src/styles/prose.css';
 
+#body::highlight(doppio-find) { color: var(--on-enamel); background-color: var(--enamel); text-decoration: underline; }
+
 @font-face { font-family: 'Literata Variable'; src: url('/font/literata.ttf'); font-weight: 200 900; }
 @font-face { font-family: 'Literata Variable'; src: url('/font/literata_italic.ttf'); font-weight: 200 900; font-style: italic; }
 @font-face { font-family: 'Schibsted Grotesk Variable'; src: url('/font/schibsted_grotesk.ttf'); font-weight: 400 900; }

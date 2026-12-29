@@ -34,7 +34,7 @@ The [Compose example](deploy/compose.yaml) uses an existing image. Adjust the ho
 - In **Settings > Feeds**, enter a site or feed address and select **Find feeds**. Doppio supports RSS, Atom, and JSON Feed. You can also import and export subscriptions as OPML.
 - Use **Save** to add a link, PDF, or EPUB. Uploads need a connection and can be up to 100 MiB each. The web reader can switch between reflowed PDF text and the original pages. Scanned pages without text have no searchable or selectable passages.
 - Select text to highlight it. Choose a color, write a note, or add tags. On a wide screen, notes appear beside the passage. On a phone, tap the highlights button to open the list.
-- In the web reader’s text view, press <kbd>F</kbd> or choose **More actions > Find in article**. Use <kbd>Enter</kbd> and <kbd>Shift</kbd>+<kbd>Enter</kbd> to step through matches, even offline. Press <kbd>Escape</kbd> to close.
+- In the web or Android reader’s text view, press <kbd>F</kbd> or choose **More actions > Find in article**. Use the arrow buttons, <kbd>Enter</kbd> or <kbd>Shift</kbd>+<kbd>Enter</kbd> to step through matches, even offline. Press <kbd>Escape</kbd> to close.
 - Open **Highlights** to find a passage by tag or review up to five highlights for the day. Press <kbd>?</kbd> to see keyboard shortcuts.
 - In the web app, use **Highlights > Export** to download your highlights, notes and tags as Markdown or JSON. Choose a tag first to export just that group. The file uses the copy on this device, even offline. Original links are optional because some grant access to private pages.
 

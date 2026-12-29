@@ -104,6 +104,7 @@ class AppState(
     var again by mutableStateOf<String?>(null)
     /** The page of the open article. */
     var page: Page? = null
+    var findInArticle by mutableStateOf<(() -> Unit)?>(null)
     /** The book from Kindle that is open, which has no page. */
     var book: BookKeys? = null
     /** The article that is open, as it is now. */

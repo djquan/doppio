@@ -74,7 +74,8 @@ data class Picked(val quote: String, val anchor: Anchor)
 @Serializable
 sealed interface PageEvent {
     @Serializable @SerialName("ready") data object Ready : PageEvent
-    @Serializable @SerialName("started") data class Started(val progress: Double? = null) : PageEvent
+    @Serializable @SerialName("started") data class Started(val progress: Double? = null, val searchable: Boolean = false) : PageEvent
+    @Serializable @SerialName("matches") data class Matches(val position: Int, val total: Int) : PageEvent
     @Serializable @SerialName("scroll") data class Scroll(val progress: Double, val tucked: Boolean, val past: Boolean) : PageEvent
     /** `progress` is only known in a book. */
     @Serializable @SerialName("line") data class At(val line: Line? = null, val progress: Double? = null) : PageEvent
@@ -135,6 +136,7 @@ class Page(
     }
 
     fun jump(highlight: String) = run("jump(${WireJson.encodeToString(highlight)})")
+    fun find(query: String?, by: Int = 0) = run("find(${WireJson.encodeToString(query)},$by)")
     fun turnPage(by: Int) = run("turnPage($by)")
     fun stepBlock(by: Int) = run("stepBlock($by)")
     fun take(note: Boolean) = run("take($note)")

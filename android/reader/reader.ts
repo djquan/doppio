@@ -1,6 +1,7 @@
 import type { Anchor, HighlightColor } from '../../web/src/api/types.ts';
 import { anchorFor, blocksOf, blockSpan, paintMarks, rangeAt, spanOfRange, textNodesOf, type Placement, type Span } from '../../web/src/reader/anchor.ts';
 import { resolveIn } from '../../web/src/reader/quotes.ts';
+import { indexArticle } from '../../web/src/reader/find.ts';
 import './reader.css';
 
 /** What the app shows here. The names are those of `PageState` in Page.kt. */
@@ -113,7 +114,11 @@ function mark(): void {
   }
   // Painting takes a selection apart, so it only happens when a highlight changed.
   const now = JSON.stringify([drawn, placed]);
-  if (now !== painted) paintMarks(body, placed);
+  if (now !== painted) {
+    paintMarks(body, placed);
+    // Marking a passage splits text nodes the active search may still point to.
+    if (search) find(search.query, 0, search.at);
+  }
   painted = now;
   marks = placed;
   tell('unplaced', { ids: lost });
@@ -138,7 +143,7 @@ function begin(at: State['start']): void {
   noteLine();
   const here = placeInBook();
   // The person may have scrolled before the fonts were here. That is a move, and not where the book opened.
-  tell('started', { progress: here === null || led ? here : 0 });
+  tell('started', { progress: here === null || led ? here : 0, searchable: !!(length && CSS.highlights) });
   tell('line', { line, progress: here });
 }
 
@@ -224,7 +229,12 @@ function resized(): void {
   if (!body.clientWidth || !innerHeight) return;
   const changed = isResized();
   [width, height, size] = [body.clientWidth, innerHeight, getComputedStyle(body).fontSize];
-  if (changed && started) goToLine();
+  if (changed && started) {
+    if (preview) {
+      preview.top = scrollY;
+      if (search) reveal(search.matches.range(search.at));
+    } else goToLine();
+  }
 }
 new ResizeObserver(resized).observe(body);
 // Eye level also moves when the viewport changes height without reflowing the text.
@@ -257,6 +267,48 @@ back.addEventListener('click', comeBack);
 
 const scrolledTo = () => (lowest() > 0 ? Math.min(1, Math.max(0, scrollY / lowest())) : 1);
 
+type Index = ReturnType<typeof indexArticle>;
+let search: { query: string; index: Index; matches: ReturnType<Index>; at: number } | null = null;
+/** A jump to a match is not reading progress, even when dismissing the keyboard moves the page. */
+let preview: { top: number; progress: number } | null = null;
+
+function find(query: string | null, by: number, repaintAt?: number): void {
+  if (!started || !CSS.highlights) return;
+  CSS.highlights.delete('doppio-find');
+  if (!query?.trim()) {
+    search = null;
+    return tell('matches', { position: 0, total: 0 });
+  }
+  if (repaintAt !== undefined || search?.query !== query) {
+    const index = repaintAt === undefined && search ? search.index : indexArticle(body);
+    search = { query, index, matches: index(query), at: repaintAt ?? 0 };
+  }
+  const total = search.matches.count;
+  search.at = total ? (search.at + by + total) % total : 0;
+  const range = search.matches.range(search.at);
+  if (range) {
+    CSS.highlights.set('doppio-find', new Highlight(range));
+    reveal(range);
+  }
+  tell('matches', { position: total ? search.at + 1 : 0, total });
+}
+
+function reveal(range: Range | null): void {
+  const box = range?.getClientRects()[0];
+  if (!range || !box) return;
+  const pane = range.startContainer.parentElement?.closest('pre, table');
+  if (pane) {
+    const rect = pane.getBoundingClientRect();
+    if (box.left < rect.left || box.right > rect.right) pane.scrollLeft += box.left - rect.left - 12;
+  }
+  const { top, bottom } = state!.look;
+  if (box.top >= top && box.bottom <= innerHeight - bottom) return;
+  const progress = preview?.progress ?? detour?.progress ?? scrolledTo();
+  endDetour();
+  scrollBy(0, box.top - Math.max(top, eye()));
+  preview = { top: scrollY, progress };
+}
+
 let turn = 0;
 let last = 0;
 let tucked = false;
@@ -269,7 +321,8 @@ function report(): void {
   else if (scrollY - turn > 40) tucked = true;
   // While every line moves, the note is elsewhere until the page went back to it.
   if (detour && !isResized() && Math.abs(detour.note.getBoundingClientRect().top) > 2 * innerHeight) endDetour();
-  tell('scroll', { progress: detour?.progress ?? scrolledTo(), tucked, past: title.getBoundingClientRect().bottom < state!.look.top });
+  if (preview && !isResized() && Math.abs(scrollY - preview.top) > 2) preview = null;
+  tell('scroll', { progress: preview?.progress ?? detour?.progress ?? scrolledTo(), tucked, past: title.getBoundingClientRect().bottom < state!.look.top });
 }
 let still: ReturnType<typeof setTimeout> | undefined;
 addEventListener('scroll', () => {
@@ -278,6 +331,7 @@ addEventListener('scroll', () => {
   due = true;
   clearTimeout(still);
   still = setTimeout(() => {
+    if (preview) return;
     noteLine();
     tell('line', { line: detour ? detour.line : line, progress: placeInBook() });
   }, 120);
@@ -351,5 +405,5 @@ function take(note: boolean): void {
   tell('take', { picked: pick(span), note, made: made ?? null });
 }
 
-Object.assign(window, { doppio: { show, jump, turnPage, stepBlock, take, deselect: () => getSelection()?.removeAllRanges() } });
+Object.assign(window, { doppio: { show, jump, turnPage, stepBlock, take, find, deselect: () => getSelection()?.removeAllRanges() } });
 tell('ready');

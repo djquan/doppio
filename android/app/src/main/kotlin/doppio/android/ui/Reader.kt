@@ -166,6 +166,9 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
     var unplaced by remember(doc.id) { mutableStateOf(emptySet<String>()) }
     var ready by remember(doc.id, pages) { mutableStateOf(false) }
     var started by remember(doc.id, pages) { mutableStateOf(false) }
+    var searchable by remember(doc.id, pages) { mutableStateOf(false) }
+    var finding by remember(doc.id, pages) { mutableStateOf(false) }
+    var matches by remember(doc.id, pages) { mutableStateOf(PageEvent.Matches(0, 0)) }
     val latest = remember(doc.id) { mutableStateOf(doc) }
     SideEffect { latest.value = doc }
     val progress = remember(doc.id) { Progress(latest::value) { session.triage.change { setProgress(doc.id, it) } } }
@@ -183,7 +186,7 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
     val scrolledOn by remember(doc.id) { derivedStateOf { scroll.tucked } }
     val past by remember(doc.id) { derivedStateOf { scroll.past } }
     val spoken = remember { app.speaks() }
-    val tucked = scrolledOn && picked == null && !spoken
+    val tucked = scrolledOn && picked == null && !spoken && !finding
     // The page still shows the selection for a moment, and a second tap must not highlight it again.
     var taken by remember(doc.id) { mutableStateOf<Picked?>(null) }
     val highlight = { chosen: Picked?, color: Ink, withNote: Boolean ->
@@ -211,8 +214,10 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
             PageEvent.Ready -> ready = true
             is PageEvent.Started -> {
                 event.progress?.let(progress::begin)
+                searchable = event.searchable
                 started = true
             }
+            is PageEvent.Matches -> matches = event
             is PageEvent.Scroll -> scroll = event
             is PageEvent.At -> {
                 line = event.line
@@ -304,12 +309,23 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
                 app.page = page
                 onDispose { if (app.page == page) app.page = null }
             }
+            DisposableEffect(page, searchable) {
+                val open = { finding = true }
+                if (searchable) app.findInArticle = open
+                onDispose { if (app.findInArticle === open) app.findInArticle = null }
+            }
             LaunchedEffect(page, started) { if (started && !page.isInTouchMode) page.requestFocus() }
             key(page) { AndroidView({ page }, Modifier.fillMaxSize(), onRelease = { it.destroy() }) }
 
             Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
                 Spacer(Modifier.fillMaxWidth().height(above).background(palette.ground))
-                AnimatedVisibility(!tucked, enter = expandVertically(), exit = shrinkVertically()) { TopBar(app, place, doc, beside, past, inset = false) }
+                AnimatedVisibility(!tucked, enter = expandVertically(), exit = shrinkVertically()) {
+                    if (finding) FindBar(page, matches, BAR) {
+                        finding = false
+                        page.find(null)
+                        page.requestFocus()
+                    } else TopBar(app, place, doc, beside, past, inset = false)
+                }
                 LinearProgressIndicator({ scroll.progress.toFloat() }, Modifier.fillMaxWidth().height(2.dp).clearAndSetSemantics {}, trackColor = palette.ground, drawStopIndicator = {})
             }
             if (table == null) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {

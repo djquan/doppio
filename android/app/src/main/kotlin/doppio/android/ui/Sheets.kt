@@ -363,6 +363,7 @@ private fun DocumentActions(app: AppState, id: String, onClose: () -> Unit) {
     val watched by remember(id) { app.session.db.documents().watch(id) }.collectAsStateWithLifecycle(null)
     val doc = watched ?: return
     SheetColumn {
+        app.findInArticle?.let { find -> Option(Glyph.SEARCH, "Find in article") { onClose(); find() } }
         if (!doc.fromKindle) Option(if (doc.seen) Glyph.UNSEEN else Glyph.CHECK, if (doc.seen) "Mark as unseen" else "Mark as seen") { onClose(); app.toggleSeen(doc) }
         Option(Glyph.TRASH, if (doc.fromKindle) "Delete book" else "Delete") { app.sheet = Sheet.DeleteDocument(id) }
     }

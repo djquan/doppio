@@ -56,6 +56,7 @@ val SHORTCUTS: List<Shortcut> = listOf(
     Shortcut("Up", Scope.READER, "Previous paragraph", held = true) { stepBlock(-1) },
     Shortcut("h", Scope.READER, "Highlight the selection or the paragraph") { page?.take(note = false) },
     Shortcut("n", Scope.READER, "Highlight with a note") { page?.take(note = true) },
+    Shortcut("f", Scope.READER, "Find in article") { findInArticle?.invoke() },
     Shortcut("u", Scope.READER, "Back to the list") { navigator.back() },
     Shortcut("e", Scope.READER, "Archive") { moveOpen(Location.ARCHIVE) },
     Shortcut("l", Scope.READER, "Read later") { moveOpen(Location.LATER) },

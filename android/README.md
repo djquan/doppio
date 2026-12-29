@@ -6,6 +6,8 @@ Doppio runs on Android 15 and later, including foldables. It uses the [same API]
 
 After the first sync, you can read downloaded articles, search the local library, edit highlights, and do the daily review offline. The app queues changes and sends them when the server is reachable. It prioritizes Later, then Inbox, then the newest unseen feed items. Adjust the number of articles kept on the device in the reading settings. The app also keeps articles you opened in the past day and articles with pending highlight changes.
 
+In a downloaded article, open **More actions > Find in article** to look for words in the text. The arrows move between matches. On a keyboard, press **F** to open Find, **Enter** or **Shift+Enter** to move between matches, and **Escape** to close it. The search stays on the device. It needs a WebView that supports CSS highlights.
+
 Use the web app to upload PDFs and EPUBs, view original PDF pages, or connect a newsletter mailbox. Connect Kindle in the [Chrome extension](../README.md#kindle-highlights). The Android app shows extracted text, newsletter articles, and the highlights and notes from Kindle books.
 
 ## How the app fits together
@@ -25,7 +27,7 @@ flowchart LR
 | [API](app/src/main/kotlin/doppio/android/api), [sync](app/src/main/kotlin/doppio/android/sync), [store](app/src/main/kotlin/doppio/android/store) | HTTP requests, the Room replica, and the outbox. Both clients follow the [sync contract](../docs/architecture.md#sync). |
 | [Session](app/src/main/kotlin/doppio/android/session) | Accounts, lists, undo, and background sync with WorkManager |
 | [UI](app/src/main/kotlin/doppio/android/ui) | Compose screens and keyboard shortcuts. Press <kbd>?</kbd> for help. |
-| [Reader](reader) | The article WebView bundles the web reader's [anchor code](../web/src/reader/anchor.ts), [quote matcher](../web/src/reader/quotes.ts), and styles. Both clients count text the same way. |
+| [Reader](reader) | The article WebView bundles the web reader's [anchor code](../web/src/reader/anchor.ts), [quote matcher](../web/src/reader/quotes.ts), [article search](../web/src/reader/find.ts), and styles. Both clients count text the same way. |
 | [Test server](testserver) | Starts real `doppio` servers for device tests |
 
 ## Build and install for development

@@ -172,6 +172,29 @@ class PageTest {
         assertEquals("two spouts", marked("m"))
     }
 
+    @Test fun findingAcrossMarksNeverChangesTheWordsOrFinishesTheBook() {
+        val passage = "<p>Two <em>rivers</em> meet.</p>"
+        val html = passage + "<p>Water runs down the valley.</p>".repeat(120) + passage
+        val mark = PageMark("m", "rivers", Anchor(1, 4, 10, "", ""), Ink.GREEN)
+        begin(html, listOf(mark), book = true)
+        val words = text
+        val matches = "CSS.highlights.get('doppio-find')"
+        scenario.onActivity { page.find("TWO rivers") }
+        until("two results across markup") { last<PageEvent.Matches>() == PageEvent.Matches(1, 2) }
+        assertEquals("Two rivers", page.string("[...$matches][0].toString()"))
+        scenario.onActivity { page.find("TWO rivers", -1) }
+        until("the last result is visible") { last<PageEvent.Matches>() == PageEvent.Matches(2, 2) && topOf(121) in 0.0..page.number("innerHeight") }
+        show(html, book = true)
+        until("the mark was removed") { marked("m").isEmpty() }
+        assertEquals("Two rivers", page.string("[...$matches][0].toString()"))
+        scenario.onActivity { page.find(null) }
+        until("the temporary highlight is gone") { page.number("CSS.highlights.size") == 0.0 }
+        assertEquals(words, text)
+        assertEquals(0.0, last<PageEvent.At>()!!.progress!!, 0.0)
+        page.ask("scrollBy(0, -500)")
+        until("a real scroll records the new place") { (last<PageEvent.At>()?.progress ?: 0.0) > 0.5 }
+    }
+
     @Test fun startsAtTheLineAtTheHighlightOrAtTheProgress() {
         val html = (1..80).joinToString("") { "<p>Paragraph $it of a long text that is here to have a place to keep in it.</p>" }
         val text = (1..80).joinToString("") { "Paragraph $it of a long text that is here to have a place to keep in it." }

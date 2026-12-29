@@ -5,6 +5,8 @@ import android.os.ParcelFileDescriptor
 import android.view.KeyEvent.KEYCODE_DPAD_DOWN
 import android.view.KeyEvent.KEYCODE_E
 import android.view.KeyEvent.KEYCODE_ENTER
+import android.view.KeyEvent.KEYCODE_ESCAPE
+import android.view.KeyEvent.KEYCODE_F
 import android.view.KeyEvent.KEYCODE_FORWARD_DEL
 import android.view.KeyEvent.KEYCODE_G
 import android.view.KeyEvent.KEYCODE_H
@@ -535,6 +537,46 @@ class AppTest {
         until("a field has the focus") { compose.onAllNodes(hasSetTextAction() and isFocused()).fetchSemanticsNodes().isNotEmpty() }
         press(KEYCODE_J, KEYCODE_E)
         until("letters are letters again") { compose.onAllNodes(hasSetTextAction() and hasText("je")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun findsArticleTextOfflineFromTheMenuAndKeyboard() {
+        size("320x680", 1.25f)
+        start()
+        tap(COFFEE)
+        val open = reading(COFFEE)
+        val original = open.string("document.getElementById('body').innerHTML")
+        val total = open.number("document.getElementById('body').textContent.match(/basket/gi).length").toInt()
+        assertTrue(total > 1)
+        server.way(Way.REFUSE)
+        try {
+            tap("More actions")
+            tap("Find in article")
+            val field = hasSetTextAction() and hasContentDescription("Find in article")
+            until("find is ready") { compose.onAllNodes(field and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(field).performTextReplacement("Basket")
+            see("1 of $total")
+            press(KEYCODE_ENTER)
+            see("2 of $total")
+            tap("Previous match")
+            see("1 of $total")
+            tap("Previous match")
+            see("$total of $total")
+            tap("Next match")
+            see("1 of $total")
+            compose.onNode(field).performTextReplacement("a completely different drink")
+            see("No matches")
+            tap("Close find")
+            gone("Close find")
+            press(KEYCODE_F)
+            until("find takes the keys") { compose.onAllNodes(field and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+            press(KEYCODE_J, KEYCODE_E)
+            until("letters do not change articles") { compose.onAllNodes(field and hasText("je")).fetchSemanticsNodes().isNotEmpty() }
+            press(KEYCODE_ESCAPE)
+            gone("Close find")
+            assertEquals(original, reading(COFFEE).string("document.getElementById('body').innerHTML"))
+        } finally {
+            server.way(Way.OPEN)
+        }
     }
 
     @Test fun readsAndHighlightsFromTheKeyboard() {

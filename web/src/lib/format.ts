@@ -33,9 +33,11 @@ export function ago(ms: number, now: number = Date.now()): string {
   return now - ms < DATED ? `${age(ms, now)} ago` : age(ms, now);
 }
 
+export const readingMinutes = (words: number): number => words ? Math.max(1, Math.round(words / 230)) : 0;
+
 export function readingTime(words: number): string {
   if (!words) return '';
-  const m = Math.max(1, Math.round(words / 230));
+  const m = readingMinutes(words);
   return m < 100 ? `${m} min read` : `${Math.round(m / 60)} h read`;
 }
 

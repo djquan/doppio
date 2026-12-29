@@ -12,6 +12,8 @@
   import DocList from './DocList.svelte';
   import FeedEditor from './FeedEditor.svelte';
   import FeedTree from './FeedTree.svelte';
+  import FilterArticles from './FilterArticles.svelte';
+  import FilterSummary from './FilterSummary.svelte';
   import Icon from './Icon.svelte';
   import Incoming from './Incoming.svelte';
   import Popup from './Popup.svelte';
@@ -53,6 +55,7 @@
 
 <ScreenHead {title} note={seen ? '' : unseen ? `${unseen} unseen` : ''}>
   <BulkActions {queue} rows={found.rows} {origin} />
+  <FilterArticles {queue} />
   {#if feed}
     <button type="button" class="btn quiet small" aria-label={edit} title={edit} onclick={(e) => (editing = e.currentTarget.getBoundingClientRect())}><Icon name="settings" size={20} /><span class="word">{edit}</span></button>
   {/if}
@@ -67,6 +70,7 @@
     </nav>
   {/snippet}
 </ScreenHead>
+<FilterSummary {queue} />
 <Incoming count={found.incoming} />
 
 {#if feed?.problem}<p class="problem">{isNewsletter(feed) ? 'The mailbox' : 'This feed'} has a problem: {feed.problem}</p>{/if}
@@ -75,6 +79,8 @@
   <DocList bind:this={list} {queue} rows={found.rows} label={title} {origin} sources={sub ? undefined : sources} />
 {:else if !app.status.ready}
   <p class="empty" role="status">Loading your library.</p>
+{:else if found.ready && subs.ready && queue.filter}
+  <p class="empty" role="status">No articles match these filters.</p>
 {:else if found.ready && subs.ready}
   <div class="empty">
     {#if subs.value.length === 0}

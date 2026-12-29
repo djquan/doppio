@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Document, Location } from '../api/types.ts';
   import { age } from '../lib/format.ts';
+  import { inProgress } from '../lib/filters.ts';
   import Icon, { type IconName } from './Icon.svelte';
   import { swipe } from './swipe.ts';
 
@@ -29,7 +30,7 @@
     { inbox: [archive, later], later: [archive, inbox], archive: [inbox, later], feed: [mark, later, archive] }[doc.location],
   );
 
-  const partial = $derived(doc.progress > 0.02 && doc.progress < 0.97);
+  const partial = $derived(inProgress(doc));
 
   let missing = $state(false);
 

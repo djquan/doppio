@@ -25,6 +25,11 @@
   .tools { margin-left: auto; display: flex; gap: 0.1rem; align-items: center; }
   .below { flex: 1 0 100%; margin: 0 -0.6rem -0.5rem -1.1rem; padding: 0 0.6rem 0 1.1rem; border-bottom: 1px solid var(--rule); }
   .tools :global(.btn .word) { display: none; }
+  @container side (max-width: 22rem) {
+    .head { column-gap: 0.4rem; padding-inline: 0.75rem 0.4rem; }
+    .tools :global(.btn.small:has(svg)) { width: 2.75rem; padding-inline: 0; }
+    .below { margin-inline: -0.75rem -0.4rem; }
+  }
   @container side (min-width: 34rem) {
     .head { padding-top: calc(1rem + var(--safe-t)); }
     .tools :global(.btn .word) { display: inline; }

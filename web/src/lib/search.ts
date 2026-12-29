@@ -13,7 +13,7 @@ const startsUnspaced = new RegExp(`^[${UNSPACED}]`, 'u');
 const patternOf = (term: string) => (startsUnspaced.test(term) ? `${term}\\p{M}*` : `(?<!${LETTER})${term}(?:${LETTER})*`);
 
 /** Without accents and capitals, as in the server's index. Every character keeps its place. */
-function fold(text: string): string {
+export function fold(text: string): string {
   if (!/[^\0-\x7f]/.test(text)) return text.toLowerCase();
   const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const simple = plain(text).normalize('NFC');

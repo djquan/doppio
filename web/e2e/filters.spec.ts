@@ -1,0 +1,55 @@
+import { authed, setupAdmin } from './support/api.ts';
+import { expect, installApp, signInThroughTheUi, test } from './support/test.ts';
+import { uuidv7 } from '../src/lib/uuid.ts';
+
+test('a saved filter works offline, keeps the next article in the filtered list and can be removed', async ({ page, doppio, context }) => {
+  const dan = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, dan);
+  const now = Date.now();
+  const titles = ['North coast', 'South coast', 'West coast', 'Eastern hills', 'Port towns'];
+  for (const [i, title] of titles.entries()) {
+    const html = `<article><h1>${title}</h1>${'<p>The fishing boats waited for the tide to come in.</p>'.repeat(20)}</article>`;
+    await api.put(`/documents/${uuidv7()}`, { title, html, at: now - i * 1000, url: `https://${i === 1 ? 'pier' : 'boats'}.example.test/${i}`, tags: i === 4 ? ['coast'] : [] });
+  }
+  await signInThroughTheUi(page, doppio, dan.username);
+  await installApp(page);
+  const rows = page.locator('.list .row');
+  await expect(rows).toHaveCount(5);
+  await context.setOffline(true);
+  const filter = page.getByRole('button', { name: 'Filter articles' });
+  const dialog = page.getByRole('dialog', { name: 'Filter articles' });
+  await filter.click();
+  await dialog.getByLabel('Words').fill('coast');
+  await dialog.getByLabel('Publication').fill('boats');
+  await dialog.getByLabel('Type').selectOption({ label: 'Articles' });
+  await dialog.getByLabel('Reading time').selectOption({ label: 'Up to 5 minutes' });
+  await dialog.getByLabel('Date').selectOption({ label: 'Last 7 days' });
+  await dialog.getByLabel('Save as').fill('Coastal reads');
+  await dialog.getByRole('button', { name: 'Save and apply' }).click();
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(2)).toContainText('Port towns');
+  await page.getByRole('link', { name: /North coast/ }).click();
+  await expect(page.locator('.reader h1')).toHaveText('North coast');
+  await page.reload();
+  await page.getByRole('button', { name: 'Next article' }).click();
+  await expect(page.locator('.reader h1')).toHaveText('West coast');
+  await page.goto(doppio.url + '/#/later');
+  await page.goto(doppio.url + '/#/inbox');
+  await expect(rows).toHaveCount(5);
+  await filter.click();
+  await dialog.getByRole('button', { name: 'Coastal reads', exact: true }).click();
+  await expect(rows).toHaveCount(3);
+  await page.getByRole('button', { name: 'Select articles' }).click();
+  await expect(page.getByRole('checkbox')).toHaveCount(3);
+  await page.keyboard.press('Escape');
+  await filter.click();
+  await dialog.getByRole('button', { name: 'Remove Coastal reads' }).click();
+  await dialog.getByLabel('Words').fill('unlikelyphrase');
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(page.getByText('No articles match these filters.')).toBeVisible();
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(rows).toHaveCount(5);
+  await page.reload();
+  await filter.click();
+  await expect(dialog.getByRole('button', { name: 'Coastal reads' })).toHaveCount(0);
+});

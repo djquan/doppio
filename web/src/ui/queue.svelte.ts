@@ -2,6 +2,7 @@ import type { Document, Location } from '../api/types.ts';
 import { live } from '../app/live.svelte.ts';
 import { go, listHere, route, setListHere } from '../app/router.ts';
 import { app } from '../app/session.svelte.ts';
+import { isFilter, matchesFilter, type ArticleFilter } from '../lib/filters.ts';
 import { findDocuments, locationReader } from '../replica/queries.ts';
 import type { Db } from '../replica/db.ts';
 
@@ -16,6 +17,7 @@ interface Kept {
   href: string;
   place: Location;
   seen?: boolean;
+  filter?: ArticleFilter | null;
   order: string[];
   opened: string[];
   focused: string | null;
@@ -33,6 +35,8 @@ export class Queue {
   /** Articles opened from here. They stay in the list of unseen articles, although they are seen now. */
   opened = $state.raw<ReadonlySet<string>>(new Set());
   focused = $state<string | null>(null);
+  filter = $state.raw<ArticleFilter | null>(null);
+  accepts = $derived(this.filter ? matchesFilter(this.filter) : null);
   /** How many rows are drawn. */
   limit = $state(PAGE);
   scroll = 0;
@@ -52,7 +56,16 @@ export class Queue {
 
   /** Is an article that was in the list still shown? */
   shows(d: Document): boolean {
+    if (this.accepts && !this.accepts(d)) return false;
     return this.matches(d) || (this.seen === false && d.location === this.place && this.opened.has(d.id));
+  }
+
+  filterBy(filter: ArticleFilter | null): void {
+    this.filter = filter;
+    this.focused = null;
+    this.limit = PAGE;
+    this.scroll = 0;
+    scroller().scrollTo(0, 0);
   }
 
   open(id: string): void {
@@ -158,7 +171,7 @@ export function addSaved(id: string, location: Location): boolean {
   if (current?.place !== location || !current.order) return false;
   const seen = scroller().scrollTop <= 0 && (route.get().name === 'list' || !!besideArticle());
   current.add([id]);
-  return seen;
+  return seen && !current.filter;
 }
 
 /** Go to what a person saved, at the top of its list. */
@@ -167,7 +180,10 @@ export function showSaved(id: string, location: Location): void {
   const here = besideArticle() ? current?.place === location : at.name === 'list' && at.place === location;
   if (!here) return go(`#/${location}`);
   // A list that was come back to is from before the save.
-  if (current?.order) current.add([id]);
+  if (current?.order) {
+    if (current.filter) current.filterBy(null);
+    current.add([id]);
+  }
   scroller().scrollTo(0, 0);
 }
 
@@ -208,7 +224,13 @@ export function queueRows(queue: () => Queue, within: () => ((d: Document) => bo
     { members: [] as Document[], byId: new Map<string, Document>() },
   );
   const ready = $derived(!!source && found.ready && within() !== null);
-  const matching = $derived(ready ? found.value.members.filter((d) => queue().matches(d) && within()!(d)) : []);
+  const matching = $derived.by(() => {
+    const q = queue();
+    const inside = within();
+    if (!ready || !inside) return [];
+    const accepts = q.accepts;
+    return found.value.members.filter((d) => q.matches(d) && inside(d) && (!accepts || accepts(d)));
+  });
   const rows = $derived.by(() => {
     const q = queue();
     return (q.order ?? []).map((id) => found.value.byId.get(id)).filter((d): d is Document => !!d && q.shows(d));
@@ -252,6 +274,7 @@ function restore(): void {
     if (!kept || route.get().name !== 'read') return;
     const queue = new Queue(kept.id, kept.user, kept.href, kept.place, kept.seen);
     queue.start(kept.order);
+    if (isFilter(kept.filter)) queue.filter = kept.filter;
     queue.opened = new Set(kept.opened);
     queue.focused = kept.focused;
     queue.limit = kept.limit;
@@ -264,8 +287,8 @@ function restore(): void {
 
 function keep(): void {
   if (!current?.order || route.get().name !== 'read') return;
-  const { id, user, href, place, seen, order, opened, focused, limit, scroll } = current;
-  const kept: Kept = { id, user, href, place, seen, order, opened: [...opened], focused, limit, scroll };
+  const { id, user, href, place, seen, filter, order, opened, focused, limit, scroll } = current;
+  const kept: Kept = { id, user, href, place, seen, filter, order, opened: [...opened], focused, limit, scroll };
   try {
     sessionStorage.setItem(KEPT, JSON.stringify(kept));
   } catch {

@@ -1,14 +1,18 @@
 import { openDB } from 'idb';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { applyServer } from '../sync/writes.ts';
 import { makeDoc, makeHighlight } from '../testing/factories.ts';
 import { dbNameFor, openReplica, replacedBy, type Db } from './db.ts';
+import { closeReplica, openUserReplica, type Replica } from './replica.ts';
 import { batches, findDocuments, highlightsAndArticles, listByLocation, searchLocal, unseenCounts, wantedOffline } from './queries.ts';
 
 let db: Db;
+let replica: Replica;
 beforeEach(async () => {
-  db = await openReplica(crypto.randomUUID());
+  replica = await openUserReplica(crypto.randomUUID());
+  db = replica.db;
 });
-afterEach(() => db.close());
+afterEach(() => closeReplica(replica));
 
 it('lists one place, newest first, and by id where the times are equal', async () => {
   const docs = [
@@ -34,19 +38,17 @@ it('fills the offline budget with Later, then Inbox, then unseen feed items, new
   const feedSeen = makeDoc({ location: 'feed', seen: true, sort_at: 200 });
   const archived = makeDoc({ location: 'archive' });
   const kindle = makeDoc({ kind: 'book', content_state: 'none', location: 'inbox' });
-  for (const d of [feedOld, pdf, archived, feedSeen, inbox, kindle, later, book, feedNew]) await db.put('documents', d);
+  const docs = [feedOld, pdf, archived, feedSeen, inbox, kindle, later, book, feedNew];
+  await applyServer(replica, docs.map((document) => ({ type: 'document', document })));
   const expected = [later, book, inbox, pdf, feedNew, feedOld];
   for (let budget = 0; budget <= 7; budget++) expect(await wantedOffline(db, budget)).toEqual(expected.slice(0, budget));
 });
 
 it('finds older unread items beyond a long run of seen feed items without any duplicates', async () => {
-  const tx = db.transaction('documents', 'readwrite');
   const newest = makeDoc({ location: 'feed', sort_at: 4000 });
   const oldest = makeDoc({ location: 'feed', sort_at: 0 });
-  await tx.store.put(newest);
-  await tx.store.put(oldest);
-  for (let i = 1; i <= 2100; i++) void tx.store.put(makeDoc({ location: 'feed', sort_at: i, seen: true }));
-  await tx.done;
+  const seen = Array.from({ length: 2100 }, (_, i) => makeDoc({ location: 'feed', sort_at: i + 1, seen: true }));
+  await applyServer(replica, [newest, oldest, ...seen].map((document) => ({ type: 'document', document })));
   expect(await wantedOffline(db, 2)).toEqual([newest, oldest]);
 }, 15_000);
 

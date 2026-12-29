@@ -13,7 +13,8 @@ export async function listByLocation(db: Db, location: Location): Promise<Docume
 
 /** Use one snapshot so an article moving between lists cannot occupy two places in the budget. */
 export async function wantedOffline(db: Db, budget: number): Promise<Document[]> {
-  const index = db.transaction('documents').store.index('by-location');
+  const tx = db.transaction(['documents', 'counts']);
+  const index = tx.objectStore('documents').index('by-location');
   const first = async (location: Location, limit: number): Promise<Document[]> => {
     const range = locationRange(location);
     const readable = (d: Document) => d.content_state !== 'none' && (location !== 'feed' || !d.seen);
@@ -29,8 +30,14 @@ export async function wantedOffline(db: Db, budget: number): Promise<Document[]>
   };
   let wanted: Document[] = [];
   for (const location of ['later', 'inbox', 'feed'] as const) {
-    const remaining = Math.floor(budget) - wanted.length;
+    let remaining = Math.floor(budget) - wanted.length;
     if (remaining <= 0) break;
+    if (location === 'feed') {
+      // The same snapshot tells us when there are no more unseen articles to find.
+      const counts = await tx.objectStore('counts').get('unseen');
+      if (counts) remaining = Math.min(remaining, counts.feed);
+      if (remaining <= 0) break;
+    }
     wanted = wanted.concat(await first(location, remaining));
   }
   return wanted;

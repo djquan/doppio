@@ -184,11 +184,13 @@ class Writes(private val db: Library) {
             if (op == null) db.outbox().delete(entry.seq) else db.outbox().edit(entry, op)
             op
         }
-        val before = load(listOf(Key(real.kind, tempId), real) + pending.flatMap { it.touches })
+        val moved = if (real.kind == Kind.DOCUMENT) listOf(tempId) else emptyList()
+        val before = load(listOf(Key(real.kind, tempId), real) + pending.flatMap { it.touches }, moved + deletedDocuments(pending))
         val after = before.copy()
-        after.highlights.replaceAll { _, h -> if (h.documentId == tempId) h.copy(documentId = real.id) else h }
-        after.documents.remove(tempId)
-        after.subscriptions.remove(tempId)
+        if (real.kind == Kind.DOCUMENT) {
+            after.highlights.replaceAll { _, h -> if (h.documentId == tempId) h.copy(documentId = real.id) else h }
+            after.documents.remove(tempId)
+        } else after.subscriptions.remove(tempId)
         if (existing != null) after.apply(existing)
         reapply(after, pending)
         if (real.kind == Kind.DOCUMENT && real.id in after.documents) db.pins().adopt(tempId, real.id)
@@ -204,7 +206,7 @@ class Writes(private val db: Library) {
     suspend fun sweepMissing(onServer: Set<Key>, cursor: Long, now: Long): Boolean = db.withWriteTransaction {
         val waiting = db.outbox().all()
         val created = createdBy(waiting)
-        val missing = db.highlights().all().filter { Key(Kind.HIGHLIGHT, it.id) !in onServer && it.id !in created }
+        val missing = db.highlights().owners().filter { Key(Kind.HIGHLIGHT, it.id) !in onServer && it.id !in created }
         // Kindle can import a missing book before its highlights are sent. They would then
         // succeed without a 404, so offer the book's tags before sending any highlights.
         val returning = waiting.mapNotNull { (it.op as? Op.PutBook)?.id }.toSet()
@@ -214,17 +216,23 @@ class Writes(private val db: Library) {
                 if (book.fromKindle && book.tags.isNotEmpty()) db.outbox().put(OutboxEntry(op = returnOf(book), queuedAt = now))
             }
         }
-        for (highlight in missing) createAgain(highlight, waiting, now)
-        val keep = onServer + db.outbox().all().flatMap { it.op.touches }
-        deleteDocuments(db.documents().ids().filter { Key(Kind.DOCUMENT, it) !in keep })
-        db.subscriptions().ids().filter { Key(Kind.SUBSCRIPTION, it) !in keep }.chunked(CHUNK).forEach { db.subscriptions().delete(it) }
+        val keep = waiting.flatMapTo(mutableSetOf()) { it.op.touches }
+        for (batch in missing.chunked(CHUNK)) {
+            for (highlight in db.highlights().get(batch.map { it.id })) {
+                keep.add(Key(Kind.DOCUMENT, highlight.documentId))
+                createAgain(highlight, waiting, now)
+            }
+        }
+        fun missingFromBoth(key: Key) = key !in onServer && key !in keep
+        deleteDocuments(db.documents().ids().filter { missingFromBoth(Key(Kind.DOCUMENT, it)) })
+        db.subscriptions().ids().filter { missingFromBoth(Key(Kind.SUBSCRIPTION, it)) }.chunked(CHUNK).forEach { db.subscriptions().delete(it) }
         db.meta().put(Meta(Library.CURSOR, cursor.toString()))
         missing.isNotEmpty()
     }
 
     private suspend fun queue(asked: List<Op>, now: Long) {
         val ops = asked.map { aimed(it) }
-        val before = load(ops.flatMap { it.touches })
+        val before = load(ops.flatMap { it.touches }, deletedDocuments(ops))
         val after = before.copy()
         for (op in ops) {
             op.effect(after)
@@ -249,7 +257,8 @@ class Writes(private val db: Library) {
     private suspend fun takeRows(changes: List<Change>, recovery: Recovery?): Boolean {
         keepTyped(changes)
         val pending = db.outbox().all().map { it.op }
-        val before = load(changes.map { it.key } + pending.flatMap { it.touches })
+        val removed = changes.mapNotNull { (it as? Change.DocGone)?.id }
+        val before = load(changes.map { it.key } + pending.flatMap { it.touches }, removed + deletedDocuments(pending))
         val offers = recovery?.let { recover(changes, before, pending, it) }.orEmpty()
         for (offer in offers) db.outbox().put(offer)
         val after = before.copy()
@@ -289,13 +298,13 @@ class Writes(private val db: Library) {
         h.reviewedAt?.let { db.outbox().put(OutboxEntry(op = reviewPatch(h.id, it), queuedAt = now)) }
     }
 
-    private suspend fun load(keys: List<Key>): Rows {
+    private fun deletedDocuments(ops: List<Op>) = ops.mapNotNull { (it as? Op.DeleteDoc)?.id }
+
+    private suspend fun load(keys: List<Key>, withHighlights: List<String>): Rows {
         val rows = Rows()
         val ids = keys.groupBy({ it.kind }, { it.id }).mapValues { (_, ids) -> ids.distinct().chunked(CHUNK) }
-        for (chunk in ids[Kind.DOCUMENT].orEmpty()) {
-            db.documents().get(chunk).associateByTo(rows.documents) { it.id }
-            db.highlights().onDocuments(chunk).associateByTo(rows.highlights) { it.id }
-        }
+        for (chunk in ids[Kind.DOCUMENT].orEmpty()) db.documents().get(chunk).associateByTo(rows.documents) { it.id }
+        for (chunk in withHighlights.distinct().chunked(CHUNK)) db.highlights().onDocuments(chunk).associateByTo(rows.highlights) { it.id }
         for (chunk in ids[Kind.HIGHLIGHT].orEmpty()) db.highlights().get(chunk).associateByTo(rows.highlights) { it.id }
         for (chunk in ids[Kind.SUBSCRIPTION].orEmpty()) db.subscriptions().get(chunk).associateByTo(rows.subscriptions) { it.id }
         return rows

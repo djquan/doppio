@@ -57,6 +57,8 @@ data class Meta(@PrimaryKey val name: String, val value: String)
 
 data class OfflineArticle(val id: String, val contentId: Long)
 
+data class HighlightOwner(val id: String, val documentId: String)
+
 data class UnfinishedArticle(val id: String, val contentId: Long, val title: String, val progress: Double)
 
 data class DownloadedArticle(
@@ -192,6 +194,9 @@ interface Highlights {
 
     @Query("SELECT * FROM highlights")
     suspend fun all(): List<Highlight>
+
+    @Query("SELECT id, documentId FROM highlights")
+    suspend fun owners(): List<HighlightOwner>
 
     @Query("SELECT * FROM highlights WHERE id > :after ORDER BY id LIMIT :limit")
     suspend fun pageAfter(after: String, limit: Int): List<Highlight>

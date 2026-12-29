@@ -28,6 +28,8 @@ import doppio.android.store.currentId
 import doppio.android.store.searchLocal
 import doppio.android.store.wantedOffline
 import doppio.android.sync.Body
+import doppio.android.sync.Key
+import doppio.android.sync.Kind
 import doppio.android.sync.Mutations
 import doppio.android.sync.Op
 import doppio.android.sync.Phase
@@ -822,6 +824,29 @@ class SyncTest {
         app.sync()
         assertEquals("typed offline", me.library().second.getValue(mark).note)
         assertSynced()
+    }
+
+    @Test fun aRestoreKeepsTheSourceArticleAndRequeuesSeveralBatchesOfMissingMarksOnce() = test {
+        val id = me.save("/long").id
+        val other = me.save("/long/320").id
+        app.sync()
+        val first = app.mutations.mark(other, "already synced")
+        app.sync()
+        server.way(Way.REFUSE)
+        val template = highlightHere(first)!!
+        val copies = List(1001) { template.copy(id = uuidv7(), documentId = id, note = "note $it") }
+        app.db.highlights().put(copies)
+        val fresh = app.mutations.mark(other, "unsent")
+        val writes = Writes(app.db)
+        val keep = setOf(Key(Kind.DOCUMENT, other), Key(Kind.HIGHLIGHT, first))
+        assertTrue(writes.sweepMissing(keep, 200, soon()))
+        assertFalse(writes.sweepMissing(keep, 201, soon()))
+        val queued = app.queued().filterIsInstance<Op.PutMark>()
+        assertEquals(copies.size + 1, queued.size)
+        assertEquals(copies.associate { it.id to it.note } + (fresh to "unsent"), queued.associate { it.id to it.body.note })
+        assertEquals(template, highlightHere(first))
+        assertEquals(id, documentHere(id)?.id)
+        assertEquals("201", app.db.meta().get(Library.CURSOR))
     }
 
     @Test fun offlineSearchReachesTheLastBatchAndLooksUpTitlesOutsideIt() = test {

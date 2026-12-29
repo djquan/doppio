@@ -21,6 +21,7 @@ export type DocumentPages = S['DocumentPages'];
 export type SearchHit = S['SearchHit'];
 export type SearchScope = S['SearchScope'];
 export type SnippetPart = S['SnippetPart'];
+export type OpmlResult = S['OpmlResult'];
 export type FeedCandidate = S['FeedCandidate'];
 export type Mailbox = S['Mailbox'];
 export type ErrorCode = S['ErrorCode'];

@@ -1,10 +1,10 @@
 <script lang="ts">
   import { settle } from '../api/client.ts';
-  import type { FeedCandidate, Subscription } from '../api/types.ts';
+  import type { FeedCandidate, OpmlResult, Subscription } from '../api/types.ts';
   import { live } from '../app/live.svelte.ts';
-  import { patientFetch } from '../app/identity.ts';
   import { app } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
+  import { OPML_BYTES } from '../lib/limits.ts';
   import { host } from '../lib/format.ts';
   import { download } from '../lib/download.ts';
   import { allSubscriptions } from '../replica/queries.ts';
@@ -21,7 +21,8 @@
   let finding = $state(false);
   let findProblem = $state('');
   let editing = $state.raw<{ feed: Subscription; from: DOMRect } | null>(null);
-  let opml = $state<{ added: number; already: number; rejected: string[] } | null>(null);
+  let opml = $state<OpmlResult | null>(null);
+  let importing = $state(false);
   let opmlProblem = $state('');
 
   async function find(e: SubmitEvent) {
@@ -55,28 +56,49 @@
   async function importFile(e: Event) {
     const input = e.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
-    if (!file) return;
+    input.value = '';
+    const engine = app.engine;
+    if (!file || !engine || importing) return;
     opml = null;
     opmlProblem = '';
-    const res = await settle<{ added: number; already_followed: number; rejected: string[] }>(
-      app.engine!.api.POST('/api/v1/opml', { body: await file.text(), bodySerializer: (b) => b as string, headers: { 'content-type': 'text/x-opml' } }),
-    );
-    input.value = '';
-    if (!res.ok) {
-      opmlProblem = res.failure.status === 'network' ? 'You are offline. Importing needs the server.' : res.failure.message;
+    if (file.size > OPML_BYTES) {
+      opmlProblem = 'OPML files can be up to 5 MiB.';
       return;
     }
-    opml = { added: res.data.added, already: res.data.already_followed, rejected: res.data.rejected };
-    void app.engine?.cycle({ force: true });
+    importing = true;
+    try {
+      const text = await file.text().catch(() => null);
+      if (engine !== app.engine) return;
+      if (text === null) {
+        opmlProblem = 'That file could not be read.';
+        return;
+      }
+      const res = await settle<OpmlResult>(
+        engine.api.POST('/api/v1/opml', { body: text, bodySerializer: () => text, headers: { 'content-type': 'text/x-opml' } }),
+        { added: 'number', already_followed: 'number', rejected: 'list' },
+      );
+      if (engine !== app.engine) return;
+      if (!res.ok) {
+        opmlProblem = res.failure.status === 'network' ? 'You are offline. Importing needs the server.' : res.failure.message;
+        return;
+      }
+      opml = res.data;
+      void engine.cycle({ force: true });
+    } finally {
+      importing = false;
+    }
   }
 
   async function exportFile() {
-    const res = await patientFetch('/api/v1/opml').catch(() => null);
-    if (!res?.ok) {
+    const engine = app.engine;
+    if (!engine) return;
+    const res = await engine.api.GET('/api/v1/opml', { parseAs: 'blob' }).catch(() => null);
+    if (engine !== app.engine) return;
+    if (!res?.data || res.data.type.split(';')[0] !== 'text/x-opml') {
       toast('Could not export. Check your connection and try again.');
       return;
     }
-    download(await res.blob(), 'doppio-feeds.opml');
+    download(res.data, 'doppio-feeds.opml');
   }
 </script>
 
@@ -131,13 +153,13 @@
   <h2>Import and export</h2>
   <p class="hint">OPML is the file other readers use to move feeds. Importing follows every feed in the file. Newsletters are not part of it.</p>
   <div class="row">
-    <label class="btn" for="opml-file">Import an OPML file</label>
-    <input id="opml-file" class="sr" type="file" accept=".opml,.xml,text/xml,text/x-opml" onchange={importFile} />
+    <label class="btn" for="opml-file">{importing ? 'Importing…' : 'Import an OPML file'}</label>
+    <input id="opml-file" class="sr" type="file" accept=".opml,.xml,text/xml,text/x-opml" disabled={importing} onchange={importFile} />
     <button type="button" class="btn" onclick={exportFile}>Export your feeds</button>
   </div>
   {#if opmlProblem}<p class="problem" role="alert">{opmlProblem}</p>{/if}
   {#if opml}
-    <p role="status">Followed {opml.added} new {opml.added === 1 ? 'feed' : 'feeds'}. {opml.already} {opml.already === 1 ? 'was' : 'were'} already followed.</p>
+    <p role="status">Followed {opml.added} new {opml.added === 1 ? 'feed' : 'feeds'}. {opml.already_followed} {opml.already_followed === 1 ? 'was' : 'were'} already followed.</p>
     {#if opml.rejected.length}
       <p class="hint">These entries had no usable address: {opml.rejected.join(', ')}</p>
     {/if}

@@ -31,7 +31,7 @@ The [Compose example](deploy/compose.yaml) uses an existing image. Adjust the ho
 
 ## Read and highlight
 
-- In **Settings > Feeds**, enter a site or feed address and select **Find feeds**. Doppio supports RSS, Atom, and JSON Feed. You can also import and export subscriptions as OPML.
+- In **Settings > Feeds**, enter a site or feed address and select **Find feeds**. Doppio supports RSS, Atom, and JSON Feed. You can export subscriptions as OPML and import OPML files up to 5 MiB.
 - Use **Save** to add a link, PDF, or EPUB. Uploads need a connection and can be up to 100 MiB each. The web reader can switch between reflowed PDF text and the original pages. Scanned pages without text have no searchable or selectable passages.
 - Select text to highlight it. Choose a color, write a note, or add tags. On a wide screen, notes appear beside the passage. On a phone, tap the highlights button to open the list.
 - In **Search**, choose **All**, **Articles**, or **Highlights**. Choose **Highlights** to find a note even when the same words occur in many articles. Offline search uses the titles, excerpts, tags, highlights and notes on this device.

@@ -1,5 +1,6 @@
 /** What the server refuses. The numbers are in crates/doppio-server/src/api and auth. */
 export const MAX = { note: 20_000, quote: 20_000, tag: 64, tags: 50, saveTitle: 500, feedName: 200, folder: 200 } as const;
+export const OPML_BYTES = 5 * 1024 * 1024;
 export const PASSWORD_MIN = 10;
 export const LOCKOUT_MINUTES = 15;
 

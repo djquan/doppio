@@ -28,6 +28,7 @@
   import BookHighlights from './BookHighlights.svelte';
   import Appearance from './Appearance.svelte';
   import Contents from './Contents.svelte';
+  import Related from './Related.svelte';
   import FindInArticle from './FindInArticle.svelte';
   import HighlightEditor from './HighlightEditor.svelte';
   import Icon from './Icon.svelte';
@@ -77,6 +78,7 @@
   let sheet = $state.raw<DOMRect | null>(null);
   let appearance = $state.raw<DOMRect | null>(null);
   let menu = $state.raw<DOMRect | null>(null);
+  let related = $state.raw<DOMRect | null>(null);
   const prefs = fromStore(reading);
 
   let root = $state<HTMLElement>();
@@ -735,9 +737,11 @@
   </div>
   {#if sheet}<MarginSheet highlights={hls.value} {unplaced} from={sheet} onjump={(h) => jump(h.id)} onedit={(h) => openEditor(h.id)} onclose={closeSheet} />{/if}
   {#if contents}<Contents {headings} here={contents.here} from={contents.from} onpick={(h) => place.goTo(h.start)} onclose={() => (contents = null)} />{/if}
+  {#if related && d}<Related source={d} from={related} onclose={() => (related = null)} />{/if}
   {#if menu && d}
     <Popup label="Actions for {d.title}" from={menu} width={240} onclose={() => (menu = null)}>
       {#if searchable}<button type="button" class="option" onclick={() => choose(find)}><Icon name="search" size={20} />Find in article</button>{/if}
+      <button type="button" class="option" aria-haspopup="dialog" onclick={() => choose(() => (related = more?.getBoundingClientRect() ?? null))}><Icon name="list" size={20} />Related articles</button>
       {#if !book}<button type="button" class="option" onclick={() => choose(toggleSeen)}><Icon name={d.seen ? 'unseen' : 'check'} size={20} />{d.seen ? 'Mark as unseen' : 'Mark as seen'}</button>{/if}
       {#if pinned.value || (d.content_state !== 'none' && (d.kind !== 'pdf' || row?.html.trim()))}
         <button type="button" class="option" disabled={!pinned.ready} onclick={() => choose(togglePin)}><Icon name={pinned.value ? 'check' : 'download'} size={20} />{pinned.value ? 'Remove offline pin' : 'Pin text offline'}</button>

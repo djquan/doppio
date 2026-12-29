@@ -1,6 +1,41 @@
 import { uuidv7 } from '../src/lib/uuid.ts';
 import { authed, setupAdmin } from './support/api.ts';
-import { expect, installApp, signInThroughTheUi, test } from './support/test.ts';
+import { bodiesStored, expect, installApp, signInThroughTheUi, test } from './support/test.ts';
+
+test('related reading opens a downloaded article offline and Back returns to the original', async ({ page, doppio, context }) => {
+  const owner = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, owner);
+  const titles = ['River mouth', 'Coastal walks', 'Further upstream', 'Distant hills', 'Archived crossing'];
+  for (const [i, title] of titles.entries()) {
+    const html = `<article><h1>${title}</h1>${`<p>${title} with the local walking club in May.</p>`.repeat(24)}</article>`;
+    await api.put(`/documents/${uuidv7()}`, {
+      title, html, url: `https://${i === 2 ? 0 : i}.example.test/walk/${i}`, at: i + 1,
+      location: i === 4 ? 'archive' : 'inbox', tags: [0, 1, 4].includes(i) ? ['coast'] : [],
+    });
+  }
+  await signInThroughTheUi(page, doppio, owner.username);
+  await installApp(page);
+  await expect.poll(() => bodiesStored(page)).toBe(4);
+  await context.setOffline(true);
+  await page.getByRole('link', { name: /River mouth/ }).click();
+  const more = page.locator('.reader').getByRole('button', { name: 'More actions' });
+  const openRelated = async () => {
+    await more.click();
+    await page.getByRole('button', { name: 'Related articles' }).click();
+  };
+  const related = page.getByRole('dialog', { name: 'Related articles' });
+  await openRelated();
+  await expect(related.getByRole('link')).toHaveCount(2);
+  await expect(related.getByRole('link').first()).toContainText('coast');
+  await expect(related.getByRole('link').last()).toContainText('Further upstream');
+  await page.keyboard.press('Escape');
+  await expect(more).toBeFocused();
+  await openRelated();
+  await related.getByRole('link', { name: /Coastal walks/ }).click();
+  await expect(page.locator('.body')).toContainText('Coastal walks with the local walking club');
+  await page.goBack();
+  await expect(page.locator('.body')).toContainText('River mouth with the local walking club');
+});
 
 test('Search offers an unfinished article offline and reopens it at the saved position', async ({ page, doppio, context }) => {
   const owner = await setupAdmin(doppio.url, doppio.setupToken);

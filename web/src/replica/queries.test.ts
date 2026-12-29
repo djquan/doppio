@@ -5,6 +5,7 @@ import { countIdb } from '../testing/idb-count.ts';
 import { makeDoc, makeHighlight } from '../testing/factories.ts';
 import { dbNameFor, openReplica, replacedBy, type Db } from './db.ts';
 import { closeReplica, openUserReplica, type Replica } from './replica.ts';
+import { relatedArticles } from './related.ts';
 import { batches, continueReading, findDocuments, highlightsAndArticles, locationReader, searchLocal, unseenCounts, wantedOffline } from './queries.ts';
 
 let db: Db;
@@ -14,6 +15,36 @@ beforeEach(async () => {
   db = replica.db;
 });
 afterEach(() => closeReplica(replica));
+
+it('ranks only downloads, preferring shared tags to author and publication without reading bodies', async () => {
+  const source = makeDoc({ id: 'a', tags: ['Coast', 'river'], author: 'J. Lee', site_name: 'Port', subscription_id: 'bridge' });
+  const docs = [
+    source,
+    makeDoc({ id: 'b', author: 'j. lee' }),
+    makeDoc({ id: 'c', site_name: 'Port', sort_at: 5 }),
+    makeDoc({ id: 'd', subscription_id: 'bridge', sort_at: 6 }),
+    makeDoc({ id: 'e', tags: ['coast'] }),
+    makeDoc({ id: 'f', kind: 'pdf', word_count: 0, tags: source.tags }),
+    makeDoc({ id: 'g', source: 'kindle', tags: source.tags }),
+    ...Array.from({ length: 140 }, (_, i) => makeDoc({ id: 'h' + i, site_name: 'Port', sort_at: 1 })),
+    makeDoc({ id: 'z', tags: source.tags }),
+  ];
+  for (const doc of docs) {
+    await db.put('documents', doc);
+    await db.put('contentInfo', { document_id: doc.id, content_id: 1, opened_at: 0, images: [], page_images: [] });
+  }
+  await db.put('documents', makeDoc({ ...source, id: 'not-downloaded' }));
+  const work = await countIdb(async () => {
+    const matches = await relatedArticles(db, source);
+    expect(matches.map((m) => m.document.id)).toEqual(['z', 'e', 'b', 'd', 'c']);
+    expect(matches.map((m) => m.reason)).toEqual(['Tagged Coast, river', 'Tagged coast', 'By j. lee', 'Same feed', 'Port']);
+  });
+  expect(work.read.documents).toBe(docs.length - 1);
+  expect(work.read.contentInfo).toBeUndefined();
+  expect(work.read.content).toBeUndefined();
+  expect(await relatedArticles(db, makeDoc({ kind: 'pdf' }))).toEqual([]);
+  expect(await relatedArticles(db, source, () => false)).toEqual([]);
+});
 
 it('offers the five most recently opened unfinished copies without reading their bodies or the whole library', async () => {
   for (let i = 0; i < 100; i++) {

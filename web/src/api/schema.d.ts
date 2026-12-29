@@ -79,7 +79,7 @@ export interface paths {
         delete: operations["deleteDocument"];
         options?: never;
         head?: never;
-        /** Each field has its own last-writer-wins clock: a field changed after `at` keeps its value. */
+        /** Each field has its own clock. With `tag_edit`, merge tag additions and removals regardless of `at`. */
         patch: operations["patchDocument"];
         trace?: never;
     };
@@ -199,8 +199,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Each of note, color and tags has its own last-writer-wins clock. A note sent with `note_was` is
-         *     merged instead: if it changed meanwhile, both texts are kept. `reviewed_at` only moves forward.
+         * Each field has its own clock. Use `note_was` to keep concurrent notes and `tag_edit` to
+         *     merge tag additions and removals. `reviewed_at` only moves forward.
          */
         patch: operations["patchHighlight"];
         trace?: never;
@@ -969,6 +969,7 @@ export interface components {
             /** Format: double */
             progress?: number | null;
             seen?: boolean | null;
+            tag_edit?: components["schemas"]["TagEdit"] | null;
             tags?: string[] | null;
         };
         /** @description Absent fields stay as they are. */
@@ -980,6 +981,7 @@ export interface components {
             /** @description The note this edit started from. If it changed meanwhile, both texts are kept. */
             note_was?: string | null;
             reviewed_at?: number | null;
+            tag_edit?: components["schemas"]["TagEdit"] | null;
             tags?: string[] | null;
         };
         /** @description Absent fields stay as they are. An empty string clears one. */
@@ -1096,6 +1098,16 @@ export interface components {
              * @description The newest revision there was when this page was read.
              */
             rev: number;
+        };
+        /** @description Identify a change to the tags a person saw. Reuse this id only to retry the same edit. */
+        TagEdit: {
+            /** @description The tags shown when editing began. */
+            before: string[];
+            /**
+             * Format: uuid
+             * @description A fresh UUIDv7, stable across retries.
+             */
+            id: string;
         };
         UnmuteRequest: {
             address: string;

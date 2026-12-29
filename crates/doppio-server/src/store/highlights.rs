@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 use super::contents::{document_content_id, text_of};
 use super::documents::{add_tags, last_writer_wins, restore_document};
+use super::tags::{TagChange, Target};
 use super::text::{Binds, Keyset, Page, Text, enum_col, tags_col, tags_json, uuid_col};
 use super::tx::WriteTx;
 use crate::anchoring;
@@ -285,7 +286,7 @@ pub struct HighlightChange {
     /// The note the edit started from. With it the note is merged, not decided by the clock.
     pub note_was: Option<String>,
     pub color: Option<HighlightColor>,
-    pub tags: Option<Vec<String>>,
+    pub tags: Option<TagChange>,
     pub reviewed_at: Option<Millis>,
     pub at: Millis,
 }
@@ -371,14 +372,23 @@ pub fn change_highlight(
         (new, _) => last_writer_wins(&mut note, &mut note_at, new, at),
     };
     changed |= last_writer_wins(&mut color, &mut color_at, change.color, at);
-    changed |= last_writer_wins(&mut tags, &mut tags_at, change.tags, at);
+    if let Some(edit) = change.tags {
+        changed |= edit.apply(
+            tx,
+            &user,
+            Target::Highlight(id),
+            &mut tags,
+            &mut tags_at,
+            at,
+        )?;
+    }
     let reviewed_now = reviewed_at.max(change.reviewed_at);
     changed |= reviewed_now != reviewed_at;
     if changed {
         let rev = tx.bump(&user)?.get();
         tx.conn().execute(
             "UPDATE highlights SET note = ?2, note_at = ?3, color = ?4, color_at = ?5,
-                tags = ?6, tags_at = ?7, reviewed_at = ?8, rev = ?9 WHERE id = ?1",
+                tags = ?6, tags_at = ?7, reviewed_at = ?8, rev = ?9 WHERE id = ?1 AND user_id = ?10",
             params![
                 id_text,
                 note,
@@ -388,7 +398,8 @@ pub fn change_highlight(
                 tags_json(&tags),
                 tags_at,
                 reviewed_now,
-                rev
+                rev,
+                user
             ],
         )?;
     }
@@ -420,7 +431,7 @@ pub fn annotate_highlight(
         note: (!note.is_empty()).then(|| note.to_owned()),
         note_was: Some(String::new()),
         color: None,
-        tags: (tags != had).then_some(tags),
+        tags: (tags != had).then_some(TagChange::Replace(tags)),
         reviewed_at: None,
         at: now.max(tags_at + 1),
     };

@@ -207,7 +207,7 @@ async fn get_document(
     document.map(Json).ok_or_else(Error::not_found)
 }
 
-/// Each field has its own last-writer-wins clock: a field changed after `at` keeps its value.
+/// Each field has its own clock. With `tag_edit`, merge tag additions and removals regardless of `at`.
 #[utoipa::path(
     patch, path = "/documents/{id}", operation_id = "patchDocument", tag = "documents",
     security(("cookie" = []), ("bearer" = [])),
@@ -228,7 +228,7 @@ async fn patch_document(
         location: request.location,
         seen: request.seen,
         progress: request.progress,
-        tags: request.tags.map(validate::tags).transpose()?,
+        tags: store::TagChange::from_request(request.tags, request.tag_edit)?,
         at: validate::clamp_at(request.at),
     };
     let user = auth.user.id;

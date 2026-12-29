@@ -159,7 +159,7 @@ fn take_out_of_feed(
         location: Some(to),
         seen: None,
         progress: None,
-        tags,
+        tags: tags.map(super::TagChange::Replace),
         at,
     };
     change_document(tx, user, id, change)

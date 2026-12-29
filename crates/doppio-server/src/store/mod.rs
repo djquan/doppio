@@ -15,6 +15,7 @@ mod saving;
 mod search;
 mod subscriptions;
 mod sync;
+mod tags;
 mod text;
 mod tx;
 
@@ -44,6 +45,7 @@ pub use saving::*;
 pub use search::*;
 pub use subscriptions::*;
 pub use sync::*;
+pub use tags::TagChange;
 pub use text::{Keyset, Page};
 pub use tx::WriteTx;
 
@@ -56,6 +58,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0006_kindle.sql"),
     include_str!("../../migrations/0007_obsolete_page_fetches.sql"),
     include_str!("../../migrations/0008_search_candidates.sql"),
+    include_str!("../../migrations/0009_tag_edits.sql"),
 ];
 
 const READERS: usize = 4;

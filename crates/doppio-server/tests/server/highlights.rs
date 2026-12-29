@@ -524,3 +524,88 @@ async fn kindle_highlights_keep_their_position_and_source() {
     assert_eq!(found["source"], "kindle");
     assert_eq!(found["position"], 4242);
 }
+
+fn tag_edit(before: &[&str], tags: &[&str], at: i64) -> Value {
+    json!({"tags": tags, "tag_edit": {"id": Uuid::now_v7(), "before": before}, "at": at})
+}
+
+#[tokio::test]
+async fn offline_tag_edits_preserve_other_devices_changes_and_retries_do_not_undo_removals() {
+    let w = world().await;
+    let bob = w.server.member(&w.alice, "bob").await;
+    let mark = format!("/highlights/{}", Uuid::now_v7());
+    w.alice.put(&mark, &create(&w, "fox", None)).await;
+    for path in [format!("/documents/{}", w.document), mark] {
+        let t = now_ms();
+        let first = tag_edit(&[], &["old", "keep"], t);
+        assert_eq!(bob.patch(&path, &first).await.status, StatusCode::NOT_FOUND);
+        let seeded = w.alice.patch(&path, &first).await;
+        assert_eq!(seeded.json["tags"], json!(["old", "keep"]));
+        let laptop = tag_edit(&["old", "keep"], &["keep", "desk"], t + 1);
+        let phone = tag_edit(&["old", "keep"], &["old", "keep", "train"], t - 5000);
+        let desk = w.alice.patch(&path, &laptop).await;
+        assert_eq!(desk.json["tags"], json!(["keep", "desk"]));
+        let both = w.alice.patch(&path, &phone).await;
+        assert_eq!(both.json["tags"], json!(["keep", "desk", "train"]));
+        let remove = tag_edit(&["keep", "desk", "train"], &["keep", "desk"], t + 2);
+        let removed = w.alice.patch(&path, &remove).await;
+        assert_eq!(removed.json["tags"], json!(["keep", "desk"]));
+        let cursor = w.alice.get("/sync").await.json["cursor"].as_i64().unwrap();
+        assert_eq!(w.alice.patch(&path, &phone).await.json, removed.json);
+        let sync = w.alice.get(&format!("/sync?cursor={cursor}")).await;
+        assert_eq!(sync.json["changes"], json!([]));
+    }
+}
+
+#[tokio::test]
+async fn offline_tag_edits_reject_overflow_atomically_and_can_retry_after_freeing_space() {
+    let w = world().await;
+    let path = format!("/documents/{}", w.document);
+    let t = now_ms();
+    let full: Vec<_> = (1..=50).map(|n| n.to_string()).collect();
+    let mut seed = tag_edit(&[], &[], t);
+    seed["tags"] = json!(full);
+    let saved = w.alice.patch(&path, &seed).await;
+    assert_eq!(saved.json["tags"], json!(full));
+    let add = tag_edit(&[], &["new"], t - 100);
+    let cursor = w.alice.get("/sync").await.json["cursor"].as_i64().unwrap();
+    for invalid in [
+        add.clone(),
+        json!({"tag_edit":{"id":Uuid::now_v7(),"before":[]},"at":t}),
+        json!({"tag_edit":{"id":Uuid::nil(),"before":[]},"tags":["1"],"at":t}),
+    ] {
+        assert_eq!(
+            w.alice.patch(&path, &invalid).await.status,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let sync = w.alice.get(&format!("/sync?cursor={cursor}")).await;
+    assert_eq!(sync.json["changes"], json!([]));
+    let remove = tag_edit(&["50"], &[], t);
+    assert_eq!(
+        w.alice.patch(&path, &remove).await.json["tags"],
+        json!(full[..49])
+    );
+    let retried = w.alice.patch(&path, &add).await;
+    assert_eq!(retried.json["tags"][49], "new");
+    assert_eq!(retried.json["tags"].as_array().unwrap().len(), 50);
+}
+
+#[tokio::test]
+async fn offline_tag_edits_that_add_an_existing_tag_are_still_acknowledged() {
+    let w = world().await;
+    let path = format!("/documents/{}", w.document);
+    let t = now_ms();
+    let add = tag_edit(&[], &["tea"], t);
+    let same = tag_edit(&[], &["tea"], t);
+    w.alice.patch(&path, &add).await;
+    let cursor = w.alice.get("/sync").await.json["cursor"].as_i64().unwrap();
+    assert_eq!(
+        w.alice.patch(&path, &same).await.json["tags"],
+        json!(["tea"])
+    );
+    let sync = w.alice.get(&format!("/sync?cursor={cursor}")).await;
+    assert_eq!(sync.json["changes"], json!([]));
+    w.alice.patch(&path, &tag_edit(&["tea"], &[], t)).await;
+    assert_eq!(w.alice.patch(&path, &same).await.json["tags"], json!([]));
+}

@@ -3,6 +3,7 @@ use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use uuid::Uuid;
 
 use super::highlights::delete_highlight_in;
+use super::tags::{TagChange, Target};
 use super::text::{
     Binds, Keyset, Page, Text, enum_col, opt_uuid_col, tags_col, tags_json, uuid_col,
 };
@@ -213,7 +214,7 @@ pub struct DocumentChange {
     pub location: Option<Location>,
     pub seen: Option<bool>,
     pub progress: Option<f64>,
-    pub tags: Option<Vec<String>>,
+    pub tags: Option<TagChange>,
     pub at: Millis,
 }
 
@@ -291,17 +292,20 @@ pub fn change_document(
         change.progress,
         at,
     );
-    changed |= last_writer_wins(&mut state.tags, &mut state.tags_at, change.tags, at);
+    if let Some(edit) = change.tags {
+        changed |= edit.apply(
+            tx,
+            &user,
+            Target::Document(id),
+            &mut state.tags,
+            &mut state.tags_at,
+            at,
+        )?;
+    }
     if changed {
         write_clocks(tx, &user, &doc_id, &state)?;
     }
-    tx.conn()
-        .query_row(
-            &format!("SELECT {DOCUMENT_COLUMNS} FROM documents d WHERE d.id = ?1"),
-            [&doc_id],
-            document_from_row,
-        )
-        .map_err(Error::from)
+    get_document(tx.conn(), user_id, id)?.ok_or_else(Error::not_found)
 }
 
 /// What someone asks for in words: put these there, add this tag. It is worked out here, against
@@ -335,7 +339,7 @@ pub fn edit_document(
         location: edit.location.filter(|location| *location != state.location),
         seen: edit.seen.filter(|seen| *seen != state.seen),
         progress: None,
-        tags: (tags != state.tags).then_some(tags),
+        tags: (tags != state.tags).then_some(TagChange::Replace(tags)),
         at: now.max(last + 1),
     };
     change_document(tx, user_id, id, change)
@@ -354,7 +358,7 @@ fn write_clocks(tx: &mut WriteTx<'_>, user: &str, id: &str, state: &Clocks) -> R
         .prepare_cached(
             "UPDATE documents SET location = ?2, location_at = ?3, seen = ?4, seen_at = ?5,
             progress = ?6, progress_at = ?7, tags = ?8, tags_at = ?9, rev = ?10
-         WHERE id = ?1",
+         WHERE id = ?1 AND user_id = ?11",
         )?
         .execute(params![
             id,
@@ -366,7 +370,8 @@ fn write_clocks(tx: &mut WriteTx<'_>, user: &str, id: &str, state: &Clocks) -> R
             state.progress_at,
             tags_json(&state.tags),
             state.tags_at,
-            rev
+            rev,
+            user
         ])?;
     Ok(())
 }

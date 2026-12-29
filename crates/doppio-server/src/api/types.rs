@@ -225,6 +225,15 @@ pub struct SaveDocumentRequest {
     pub at: Millis,
 }
 
+/// Identify a change to the tags a person saw. Reuse this id only to retry the same edit.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TagEdit {
+    /// A fresh UUIDv7, stable across retries.
+    pub id: Uuid,
+    /// The tags shown when editing began.
+    pub before: Vec<String>,
+}
+
 /// Absent fields stay as they are.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct PatchDocumentRequest {
@@ -232,6 +241,8 @@ pub struct PatchDocumentRequest {
     pub seen: Option<bool>,
     pub progress: Option<f64>,
     pub tags: Option<Vec<String>>,
+    /// With `tags`, merge additions and removals into the current list. Omit for a clock-based replacement.
+    pub tag_edit: Option<TagEdit>,
     /// When the person acted. A field changed later than this keeps its value.
     pub at: Millis,
 }
@@ -379,6 +390,8 @@ pub struct PatchHighlightRequest {
     pub note_was: Option<String>,
     pub color: Option<HighlightColor>,
     pub tags: Option<Vec<String>>,
+    /// With `tags`, merge additions and removals into the current list. Omit for a clock-based replacement.
+    pub tag_edit: Option<TagEdit>,
     /// When the person looked at it in a review. The latest one is kept.
     pub reviewed_at: Option<Millis>,
     /// When the person acted. A highlight edited later than this keeps its values.

@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -48,6 +49,7 @@ import doppio.android.sync.Phase
 import doppio.android.text.age
 import doppio.android.text.origin
 import java.net.URLEncoder
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -145,7 +147,8 @@ fun SearchScreen(app: AppState) {
             Quiet(notice, Modifier.padding(horizontal = 18.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
         }
         when {
-            text.isBlank() -> Empty("Type a few words. Every word has to match, and the last one can be the start of a word.")
+            text.isBlank() && scope != SearchScope.HIGHLIGHTS -> ContinueReading(app)
+            text.isBlank() -> Empty(SEARCH_HINT)
             results == null -> {}
             hits.isEmpty() -> if (results.source == SearchSource.WAITING) Empty("Searching.") else Empty("Nothing matches $text. Try fewer words, or the start of a word.")
             else -> LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp)) {
@@ -155,6 +158,36 @@ fun SearchScreen(app: AppState) {
         }
     }
 }
+
+@Composable
+private fun ContinueReading(app: AppState) {
+    val rows by remember(app.session) { app.session.offline.unfinished() }.collectAsStateWithLifecycle(null)
+    val articles = rows ?: return
+    if (articles.isEmpty()) return Empty(SEARCH_HINT)
+    val palette = LocalPalette.current
+    LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp)) {
+        item {
+            Text(
+                "Continue reading", Modifier.padding(horizontal = 18.dp, vertical = 8.dp).semantics { heading() },
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+        items(articles, key = { it.id }) { article ->
+            Column(
+                Modifier.fillMaxWidth().clickable(onClickLabel = "Open") { app.navigator.read(article.id) }
+                    .background(if (app.navigator.open?.id == article.id) palette.enamelSoft else palette.ground)
+                    .padding(horizontal = 18.dp, vertical = 11.dp),
+            ) {
+                Text(article.title, fontWeight = FontWeight.SemiBold)
+                Text("${(article.progress * 100).roundToInt()}% read", color = palette.steel, style = MaterialTheme.typography.bodySmall)
+            }
+            HorizontalDivider(color = palette.rule)
+        }
+        item { BottomRoom() }
+    }
+}
+
+private const val SEARCH_HINT = "Type a few words. Every word has to match, and the last one can be the start of a word."
 
 @Composable
 private fun Hit(app: AppState, hit: SearchHit) {

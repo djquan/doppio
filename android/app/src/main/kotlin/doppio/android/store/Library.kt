@@ -57,6 +57,8 @@ data class Meta(@PrimaryKey val name: String, val value: String)
 
 data class OfflineArticle(val id: String, val contentId: Long)
 
+data class UnfinishedArticle(val id: String, val contentId: Long, val title: String, val progress: Double)
+
 @Entity(tableName = "pins")
 data class Pin(@PrimaryKey val id: String)
 
@@ -213,6 +215,14 @@ interface Contents {
 
     @Query("SELECT documentId AS id, contentId FROM content")
     fun watch(): Flow<List<OfflineArticle>>
+
+    @Query(
+        """SELECT d.id, c.contentId, d.title, d.progress
+           FROM content c JOIN documents d ON d.id = c.documentId
+           WHERE c.openedAt > 0 AND d.progress > 0.02 AND d.progress < 0.97
+           ORDER BY c.openedAt DESC, d.id DESC LIMIT 5""",
+    )
+    fun unfinished(): Flow<List<UnfinishedArticle>>
 
     @Query("SELECT COUNT(*) FROM content")
     suspend fun count(): Int

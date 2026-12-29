@@ -1293,6 +1293,29 @@ class AppTest {
         gone("Pinned on this device")
     }
 
+    @Test fun emptySearchReopensAnUnfinishedDownloadAtItsLineOffline() {
+        start()
+        see("A long article").touch()
+        val page = reading("A long article")
+        page.scrollDown()
+        val line = page.eyeLine()
+        until("the new position is saved on the device") {
+            runBlocking { session.db.documents().all().single { it.title == "A long article" }.progress > 0.02 }
+        }
+        server.way(Way.REFUSE)
+        device.pressBack()
+        go("Search")
+        see("Continue reading")
+        val scopes = hasAnyAncestor(hasContentDescription("Search in"))
+        compose.onNode(hasText("Highlights") and scopes).touch()
+        gone("Continue reading")
+        compose.onNode(hasText("Articles") and scopes).touch()
+        see("Continue reading")
+        see("A long article").touch()
+        val reopened = reading("A long article")
+        until("the saved line is visible again") { reopened.eyeLine() == line }
+    }
+
     @Test fun offlineSearchOpensTextBeyondTheArticleExcerpt() {
         start()
         until("long article downloaded") {

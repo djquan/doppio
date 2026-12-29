@@ -14,6 +14,7 @@ import doppio.android.store.Library
 import doppio.android.store.OfflineArticle
 import doppio.android.store.PinnedArticle
 import doppio.android.store.Texts
+import doppio.android.store.UnfinishedArticle
 import doppio.android.store.imagesIn
 import doppio.android.store.stage
 import doppio.android.store.wantedOffline
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -145,6 +147,10 @@ class Offline(
     }
 
     suspend fun stored(): Int = db.contents().count()
+
+    fun unfinished(): Flow<List<UnfinishedArticle>> = db.contents().unfinished().map { rows ->
+        rows.filter { texts.fileFor(it.id, it.contentId).isFile }
+    }.flowOn(Dispatchers.IO)
 
     fun downloads(): Flow<Downloads> = combine(db.contents().watch(), db.pins().watchAll().distinctUntilChanged()) { rows, pins ->
         val versions = mutableMapOf<String, Long>()

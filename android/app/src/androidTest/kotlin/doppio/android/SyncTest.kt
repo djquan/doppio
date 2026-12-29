@@ -87,6 +87,18 @@ class SyncTest {
     private suspend fun elsewhere(op: Op) = op.send(me.api).data
     private fun soon() = System.currentTimeMillis() + 1
 
+    @Test fun anImmediateSyncConsumesTheScheduledRoundAndLeavesLaterEditsAlone() = test {
+        app.engine.cycleFully()
+        fun pulls() = server.requests().count { it == "GET /api/v1/sync" }
+        val before = pulls()
+        app.engine.kick()
+        app.engine.cycleFully()
+        kotlinx.coroutines.delay(1000)
+        assertEquals("one explicit pull also covers the pending kick", before + 1, pulls())
+        app.engine.kick()
+        eventually("a new kick still runs") { pulls() == before + 2 }
+    }
+
     @Test fun downloadsEverythingAndShowsIt() = test {
         assertFalse(app.status.value.ready)
         repeat(3) { me.save("/p/$it") }

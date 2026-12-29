@@ -435,6 +435,8 @@ export function createEngine(deps: EngineDeps): Engine {
 
   async function once(force: boolean): Promise<void> {
     if (!force && retryTimer) return;
+    // Only the tab that got the lock can take over the pending flush.
+    clearTimeout(kickTimer);
     status.update((s) => ({ ...s, phase: 'syncing' }));
     await refreshPending();
     const sent = await flush();

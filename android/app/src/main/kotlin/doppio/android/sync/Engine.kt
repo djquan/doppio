@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 enum class Phase { IDLE, SYNCING, OFFLINE, RETRYING, SIGNED_OUT }
@@ -137,11 +138,16 @@ class Engine(
     }
 
     /** Run again soon, after a local change. */
-    fun kick() {
+    fun kick() = synchronized(turn) {
         kick?.cancel()
         kick = scope.launch {
             delay(250)
-            cycle()
+            synchronized(turn) {
+                if (isActive) {
+                    kick = null
+                    cycle()
+                }
+            }
         }
     }
 
@@ -156,6 +162,10 @@ class Engine(
         if (force) synchronized(turn) { renewed = false }
         val signedOut = phase == Phase.SIGNED_OUT
         if (!force && (signedOut || SystemClock.elapsedRealtime() < retryAt)) return
+        synchronized(turn) {
+            kick?.cancel()
+            kick = null
+        }
         if (!signedOut) enter(Phase.SYNCING)
         try {
             val sent = flush()

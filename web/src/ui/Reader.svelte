@@ -661,7 +661,7 @@
             {#if d.published_at}<span title={fullDate(d.published_at)}>{ago(d.published_at)}</span>{/if}
             {#if d.word_count}<span>{readingTime(d.word_count)}</span>{/if}
             {#if d.content_state !== 'none' && d.kind !== 'article'}<a href={`/api/v1/documents/${d.id}/file`} download>Download the {d.kind === 'pdf' ? 'PDF' : 'EPUB'}</a>{/if}
-            <TagEditor quiet bind:asked={tagging} tags={d.tags} suggestions={docTags.value} label={book ? 'Book tags' : 'Article tags'} onchange={(tags) => change((m) => m.setDocumentTags(d.id, tags))} />
+            <TagEditor quiet bind:asked={tagging} tags={d.tags} suggestions={docTags.value} label={book ? 'Book tags' : 'Article tags'} onchange={(tags) => change((m) => m.setDocumentTags(d.id, { before: d.tags, tags }))} />
           </div>
         </header>
 

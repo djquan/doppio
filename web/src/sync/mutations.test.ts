@@ -77,8 +77,8 @@ describe('editing a note', () => {
 
 it('refuses what the server would refuse, before anything is queued', async () => {
   const long = 'x'.repeat(201);
-  await expect(c.m.setDocumentTags(DOC, [long])).rejects.toThrow('at most 64');
-  await expect(c.m.editHighlight(HL, { tags: [long] })).rejects.toThrow('at most 64');
+  await expect(c.m.setDocumentTags(DOC, { before: [], tags: [long] })).rejects.toThrow('at most 64');
+  await expect(c.m.editHighlight(HL, { before: [], tags: [long] })).rejects.toThrow('at most 64');
   await expect(c.m.editSubscription('s', { title: long })).rejects.toThrow('A feed name can have at most 200');
   await expect(c.m.editSubscription('s', { folder: long })).rejects.toThrow('A folder name can have at most 200');
   await expect(c.m.createHighlight({ documentId: DOC, quote: 'x'.repeat(20_001), anchor: null, color: 'blue' })).rejects.toThrow('A highlight can have at most 20,000');

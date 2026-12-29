@@ -832,7 +832,7 @@ describe('a create that finds the row already there', () => {
     const tempId = await c.m.saveUrl('https://a.test/same');
     const highlight = await c.m.createHighlight({ documentId: tempId, quote: 'q', anchor: null, color: 'pink' });
     await c.m.editNote(highlight, '', 'n');
-    await c.m.setDocumentTags(tempId, ['x']);
+    await c.m.setDocumentTags(tempId, { before: [], tags: ['x'] });
     await c.m.setSeen([tempId, 'other'], true);
     await c.m.deleteDocument(tempId);
     await c.engine.cycle({ force: true });
@@ -861,7 +861,7 @@ describe('a create that finds the row already there', () => {
     const c = await connect(server);
     const tempId = await c.m.saveUrl('https://a.test/same');
     await c.m.moveDocument(tempId, 'later');
-    await c.m.setDocumentTags(tempId, ['x']);
+    await c.m.setDocumentTags(tempId, { before: [], tags: ['x'] });
     let whileSending: unknown;
     server.fault = (req) => (req.method === 'PATCH' ? 'lost-response' : 'none');
     server.inFlight = async (req) => {
@@ -884,7 +884,7 @@ describe('a create that finds the row already there', () => {
     const c = await connect(server);
     const tempId = await c.m.saveUrl('https://a.test/same');
     await c.engine.cycle({ force: true });
-    await c.m.setDocumentTags(tempId, ['late']);
+    await c.m.setDocumentTags(tempId, { before: [], tags: ['late'] });
     await c.m.createHighlight({ documentId: tempId, quote: 'q', anchor: null, color: 'pink' });
     await c.engine.cycle({ force: true });
     expect(server.documents.get('server-id')!.value.tags).toEqual(['late']);
@@ -901,7 +901,7 @@ it('keeps every highlight of a document with more than one page of them after a 
   const c = await connect(server);
   await c.engine.cycle({ force: true });
   expect(await c.r.db.count('highlights')).toBe(450);
-  await c.m.setDocumentTags('d1', ['x']);
+  await c.m.setDocumentTags('d1', { before: [], tags: ['x'] });
   server.fault = (req) => (req.method === 'PATCH' ? 'refused' : 'none');
   await c.engine.cycle({ force: true });
   expect(await c.r.db.count('highlights')).toBe(450);
@@ -917,7 +917,7 @@ describe('a change the server keeps failing on', () => {
     server.external.saveDocument('d2', 'https://a.test/2');
     const c = await connect(server);
     await c.engine.cycle({ force: true });
-    await c.m.setDocumentTags('d1', ['x']);
+    await c.m.setDocumentTags('d1', { before: [], tags: ['x'] });
     const behindIt = await c.m.createHighlight({ documentId: 'd1', quote: 'one', anchor: null, color: 'pink' });
     await c.m.editNote(behindIt, '', 'n');
     const elsewhere = await c.m.createHighlight({ documentId: 'd2', quote: 'two', anchor: null, color: 'pink' });
@@ -1071,7 +1071,7 @@ describe('a change that loses to a later one', () => {
     server.external.patchDocument('d1', { location: 'archive', seen: true, tags: ['laptop'] });
     await c.engine.cycle({ force: true });
     await c.m.moveDocument('d1', 'later');
-    await c.m.setDocumentTags('d1', ['phone']);
+    await c.m.setDocumentTags('d1', { before: ['laptop'], tags: ['phone'] });
     await c.engine.cycle({ force: true });
     expect(await c.r.db.get('documents', 'd1')).toMatchObject({ location: 'archive', tags: ['laptop'] });
     expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
@@ -1095,7 +1095,7 @@ describe('a change that loses to a later one', () => {
     server.inFlight = async (req) => {
       if (req.method !== 'PATCH') return;
       server.inFlight = () => {};
-      await c.m.setDocumentTags('d1', ['typed meanwhile']);
+      await c.m.setDocumentTags('d1', { before: [], tags: ['typed meanwhile'] });
       server.fault = () => 'network';
     };
     await c.engine.cycle({ force: true });
@@ -1344,7 +1344,7 @@ describe('convergence', () => {
         else if (roll < 0.2 && doc) await c.m.moveDocument(doc.id, pick(['inbox', 'later', 'archive'] as const));
         else if (roll < 0.28 && doc) await c.m.setSeen([doc.id], !late && rng() < 0.5);
         else if (roll < 0.33 && doc) await c.m.setProgress(doc.id, Math.round(rng() * 100) / 100);
-        else if (roll < 0.4 && doc) await c.m.setDocumentTags(doc.id, rng() < 0.5 ? ['x'] : ['x', 'y']);
+        else if (roll < 0.4 && doc) await c.m.setDocumentTags(doc.id, { before: 'tags' in doc ? doc.tags : [], tags: rng() < 0.5 ? ['x'] : ['x', 'y'] });
         else if (roll < 0.45 && doc) await c.m.deleteDocument(doc.id);
         else if (roll < 0.55 && doc) await c.m.createHighlight({ documentId: doc.id, quote: 'q' + step, anchor: null, color: pick(['yellow', 'green', 'blue', 'pink'] as const) });
         else if (roll < 0.6 && hls.length) {

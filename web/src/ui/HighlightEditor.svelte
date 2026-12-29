@@ -185,7 +185,7 @@
     {#if keptBoth}<p class="hint" role="status">{KEPT_BOTH}</p>{/if}
     <div class="field">
       <span>Tags</span>
-      <TagEditor bind:asked={tagging} tags={highlight.tags} suggestions={tags.value} label="Highlight tags" onchange={(tags) => change((m) => m.editHighlight(id, { tags }))} />
+      <TagEditor bind:asked={tagging} tags={highlight.tags} suggestions={tags.value} label="Highlight tags" onchange={(tags) => change((m) => m.editHighlight(id, { before: highlight.tags, tags }))} />
     </div>
   </div>
   <div class="row">

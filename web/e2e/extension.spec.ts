@@ -482,6 +482,8 @@ test('tags changed right after each other all stay', async ({ ext, doppio, site,
   await page.goto(`${site.url}/story`);
   const popup = await ext.pressOn(page);
   await expect.poll(popup.text).toContain('Already in Doppio');
+  const [saved] = await library(doppio.url, dan);
+  await authed(doppio.url, dan).patch(`/documents/${saved.id}`, { tags: ['a', 'b', 'c', 'phone'], at: Date.now() });
   line.delay = 400;
   await popup.run(`(() => {
     const field = document.querySelector('input[aria-label="Add a tag"]');
@@ -493,7 +495,7 @@ test('tags changed right after each other all stay', async ({ ext, doppio, site,
   await popup.press('Remove tag a');
   await popup.press('Remove tag b');
   await popup.close();
-  await expect.poll(async () => (await library(doppio.url, dan))[0].tags.sort()).toEqual(['c', 'fresh']);
+  await expect.poll(async () => (await library(doppio.url, dan))[0].tags.sort()).toEqual(['c', 'fresh', 'phone']);
 });
 
 test('a page goes to the person whose token it is, whoever is signed in to the web app', async ({ ext, doppio, site, line, dan }) => {

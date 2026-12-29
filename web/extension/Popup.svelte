@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { settle } from '../src/api/client.ts';
   import type { Document, Location, PatchDocumentRequest } from '../src/api/types.ts';
+  import { tagPatch } from '../src/lib/tags.ts';
   import Brand from '../src/ui/Brand.svelte';
   import Choices from '../src/ui/Choices.svelte';
   import Icon from '../src/ui/Icon.svelte';
@@ -62,21 +63,25 @@
   const params = () => ({ path: { id: doc!.id } });
   let lastAt = 0;
   let waiting = 0;
-  let refused = false;
+  let reread = false;
   /**
    * Shown and sent at once, because the popup may close and the next change builds on this one.
-   * They may arrive in any order: the server keeps the one with the latest time.
+   * Tag edits carry the list shown here so unrelated edits can arrive in any order.
    */
   async function patch(change: Omit<PatchDocumentRequest, 'at'>): Promise<string> {
-    waiting++;
-    lastAt = Math.max(Date.now(), lastAt + 1);
-    doc = { ...doc!, ...change } as Document;
-    const res = await settle<Document>(apiOf(to!, { keepalive: true }).PATCH('/api/v1/documents/{id}', { params: params(), body: { ...change, at: lastAt } }));
-    if (!res.ok) refused = true;
-    if (!--waiting && refused) {
-      const now = await settle<Document>(apiOf(to!).GET('/api/v1/documents/{id}', { params: params() }));
-      if (now.ok && !waiting) doc = now.data;
-      refused = false;
+    if (waiting++) reread = true;
+    const target = params();
+    const at = lastAt = Math.max(Date.now(), lastAt + 1);
+    if (doc) doc = { ...doc, tags: change.tags ?? doc.tags, location: change.location ?? doc.location };
+    const res = await settle<Document>(apiOf(to!, { keepalive: true }).PATCH('/api/v1/documents/{id}', { params: target, body: { ...change, at } }));
+    if (!res.ok) reread = true;
+    if (!--waiting && doc?.id === target.path.id) {
+      if (reread) {
+        reread = false;
+        const sent = lastAt;
+        const now = await settle<Document>(apiOf(to!).GET('/api/v1/documents/{id}', { params: target }));
+        if (now.ok && lastAt === sent && doc?.id === target.path.id) doc = now.data;
+      } else if (res.ok) doc = res.data;
     }
     return res.ok ? '' : res.failure.message;
   }
@@ -131,7 +136,7 @@
 
   {#if doc && saved?.ok && !removed}
     <Choices label="Where it goes" joined options={PLACES} value={doc.location} onpick={(l) => void move(l)} />
-    <TagEditor tags={doc.tags} label="Tags" onchange={(tags) => patch({ tags })} />
+    <TagEditor tags={doc.tags} label="Tags" onchange={(tags) => patch(tagPatch({ before: doc!.tags, tags }))} />
     {#if trouble}<p class="problem" role="alert">{trouble}</p>{/if}
     <footer>
       <a class="btn primary" href="{to!.server}/#/read/{doc.id}" target="_blank" rel="noopener">Open in Doppio</a>

@@ -398,3 +398,47 @@ test('a text size override cannot push the reader controls past the window edge'
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   }
 });
+
+test('offline article and highlight tags merge with edits from another device across a restart', async ({ page, doppio, context }) => {
+  const dan = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, dan);
+  const doc = uuidv7();
+  const mark = uuidv7();
+  const html = '<article><h1>A train ride</h1><p>Sunrise at the station</p></article>';
+  await api.put(`/documents/${doc}`, { url: `${origin.url}/train`, html, at: 1 });
+  await api.put(`/highlights/${mark}`, { document_id: doc, quote: 'Sunrise', at: 2 });
+  await signInThroughTheUi(page, doppio, dan.username);
+  await page.locator('.row a.open').click();
+  const words = page.locator(`mark[data-hid="${mark}"]`).first();
+  await expect(words).toBeVisible();
+  await installApp(page);
+  await context.setOffline(true);
+  const byline = page.locator('.byline');
+  await byline.getByRole('button', { name: 'Add a tag' }).click();
+  const field = byline.getByRole('combobox', { name: 'Add a tag' });
+  await field.fill('train');
+  await field.press('Enter');
+  await expect(byline.getByRole('button', { name: 'Remove tag train' })).toBeVisible();
+  await field.blur();
+  await words.focus();
+  await words.press('Enter');
+  const editor = page.getByRole('dialog', { name: 'Edit highlight' });
+  const input = editor.getByRole('combobox', { name: 'Add a tag' });
+  await expect(editor).toBeVisible();
+  await input.fill('morning');
+  await input.press('Enter');
+  await expect(editor.getByRole('button', { name: 'Remove tag morning' })).toBeVisible();
+  await editor.getByRole('button', { name: 'Done' }).click();
+  await page.reload();
+  await expect(byline.getByRole('button', { name: 'Remove tag train' })).toBeVisible();
+  for (const path of [`/documents/${doc}`, `/highlights/${mark}`]) await api.patch(path, { tags: ['desk'], at: Date.now() });
+  await context.setOffline(false);
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect.poll(async () => (await api.get(`/documents/${doc}`)).tags).toEqual(['desk', 'train']);
+  await expect.poll(async () => (await api.get('/highlights')).highlights[0].tags).toEqual(['desk', 'morning']);
+  await expect(byline.getByRole('button', { name: 'Remove tag desk' })).toBeVisible();
+  await expect(byline.getByRole('button', { name: 'Remove tag train' })).toBeVisible();
+  await words.click();
+  await expect(editor.getByRole('button', { name: 'Remove tag desk' })).toBeVisible();
+  await expect(editor.getByRole('button', { name: 'Remove tag morning' })).toBeVisible();
+});

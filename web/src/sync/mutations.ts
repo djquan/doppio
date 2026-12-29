@@ -1,6 +1,7 @@
 import type { HighlightColor, Anchor, Location } from '../api/types.ts';
 import { badTags, clip, MAX, tooLong } from '../lib/limits.ts';
 import { pageKey } from '../lib/page-key.ts';
+import { tagPatch, type TagChange } from '../lib/tags.ts';
 import { uuidv7 } from '../lib/uuid.ts';
 import type { Replica } from '../replica/replica.ts';
 import type { Op } from './ops.ts';
@@ -27,7 +28,7 @@ export interface Mutations {
   undoMove(id: string, was: { location: Location; seen?: boolean }): Promise<void>;
   setSeen(ids: string[], seen: boolean): Promise<void>;
   setProgress(id: string, progress: number): Promise<void>;
-  setDocumentTags(id: string, tags: string[]): Promise<void>;
+  setDocumentTags(id: string, change: TagChange): Promise<void>;
   deleteDocument(id: string): Promise<void>;
   createHighlight(input: {
     documentId: string;
@@ -36,7 +37,7 @@ export interface Mutations {
     color: HighlightColor;
     note?: string;
   }): Promise<string>;
-  editHighlight(id: string, patch: { color?: HighlightColor; tags?: string[] }): Promise<void>;
+  editHighlight(id: string, patch: { color: HighlightColor } | TagChange): Promise<void>;
   /**
    * Replace the text the person started from. If another device changed the note since, the result
    * holds both texts. Returns the note as stored.
@@ -83,9 +84,9 @@ export function createMutations(r: Replica, afterWrite: () => void, now: () => n
       return run(ops);
     },
     setProgress: (id, progress) => run([{ type: 'patchDocument', id, body: { progress, at: now() } }]),
-    async setDocumentTags(id, tags) {
-      accept(badTags(tags));
-      await run([{ type: 'patchDocument', id, body: { tags, at: now() } }]);
+    async setDocumentTags(id, change) {
+      accept(badTags(change.tags));
+      await run([{ type: 'patchDocument', id, body: { ...tagPatch(change), at: now() } }]);
     },
     deleteDocument: (id) => run([{ type: 'deleteDocument', id }]),
     async createHighlight({ documentId, quote, anchor, color, note }) {
@@ -97,8 +98,9 @@ export function createMutations(r: Replica, afterWrite: () => void, now: () => n
       return id;
     },
     async editHighlight(id, patch) {
-      accept(badTags(patch.tags ?? []));
-      await run([{ type: 'patchHighlight', id, body: { ...patch, at: now() } }]);
+      if ('tags' in patch) accept(badTags(patch.tags));
+      const change = 'tags' in patch ? tagPatch(patch) : patch;
+      await run([{ type: 'patchHighlight', id, body: { ...change, at: now() } }]);
     },
     async editNote(id, from, to) {
       accept(tooLong('note', to));

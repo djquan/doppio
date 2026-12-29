@@ -13,6 +13,7 @@ import type {
 } from '../api/types.ts';
 import type { Expected } from '../api/client.ts';
 import { wholeContext } from '../lib/highlight.ts';
+import { applyTags } from '../lib/tags.ts';
 import { mergeNote } from '../lib/notes.ts';
 import { removeDocument, type Key, type Rows } from './rows.ts';
 
@@ -96,7 +97,7 @@ function patchedDocument(doc: Document, patch: PatchDocumentRequest): Document {
     location: patch.location ?? doc.location,
     seen: patch.seen ?? doc.seen,
     progress: patch.progress ?? doc.progress,
-    tags: patch.tags ?? doc.tags,
+    tags: applyTags(doc.tags, patch),
   };
 }
 
@@ -105,7 +106,7 @@ function patchedHighlight(h: Highlight, patch: PatchHighlightRequest): Highlight
     ...h,
     note: patch.note != null && patch.note_was != null ? mergeNote(h.note, patch.note_was, patch.note) : (patch.note ?? h.note),
     color: patch.color ?? h.color,
-    tags: patch.tags ?? h.tags,
+    tags: applyTags(h.tags, patch),
     reviewed_at: patch.reviewed_at == null ? h.reviewed_at : Math.max(h.reviewed_at ?? 0, patch.reviewed_at),
   };
 }

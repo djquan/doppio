@@ -2,6 +2,7 @@ package doppio.android.ui
 
 import android.content.ClipData
 import android.content.ClipDescription
+import android.content.ContentResolver
 import android.net.Uri
 import android.os.PersistableBundle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -78,6 +79,8 @@ import doppio.android.session.After
 import doppio.android.session.LineLength
 import doppio.android.session.TextSize
 import doppio.android.session.Theme
+import doppio.android.text.OpmlTooLarge
+import doppio.android.text.readOpml
 import doppio.android.text.PASSWORD_MIN
 import doppio.android.text.address
 import doppio.android.text.ago
@@ -217,8 +220,18 @@ private fun Opml(app: AppState) {
         result = null
         busy = true
         val text = try {
-            withContext(Dispatchers.IO) { files.openInputStream(file)?.use { it.readBytes().decodeToString() } }
+            withContext(Dispatchers.IO) {
+                if (file.scheme == ContentResolver.SCHEME_CONTENT) files.openInputStream(file)?.use { it.readOpml() } else null
+            }
+        } catch (error: OpmlTooLarge) {
+            problem = error.message
+            busy = false
+            return@launch
         } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IllegalArgumentException) {
             null
         }
         if (text == null) {
@@ -235,11 +248,7 @@ private fun Opml(app: AppState) {
 
     fun export(file: Uri) = scope.launch {
         val reply = session.api.text("/opml")
-        val written = reply is Reply.Ok && try {
-            withContext(Dispatchers.IO) { files.openOutputStream(file, "wt")?.use { it.write(reply.data.encodeToByteArray()) } != null }
-        } catch (_: IOException) {
-            false
-        }
+        val written = reply is Reply.Ok && files.writeDocument(file) { it.write(reply.data.encodeToByteArray()) }
         session.messages.say(if (written) "Exported your feeds." else "Could not export. Check your connection and try again.")
     }
 

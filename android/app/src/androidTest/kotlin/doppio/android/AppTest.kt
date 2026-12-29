@@ -470,6 +470,7 @@ class AppTest {
         // Android remembers deleted files for a while, so the name is new each time.
         val name = "feeds-${System.currentTimeMillis()}"
         val file = "/sdcard/Download/$name.opml"
+        val large = "/sdcard/Download/large-$name.opml"
         val opml = """<opml version="2.0"><body><outline text="Imported" type="rss" xmlUrl="http://127.0.0.1:1/imported.xml"/></body></opml>"""
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         try {
@@ -481,23 +482,29 @@ class AppTest {
             start()
             go("Settings")
             tap("Feeds")
-            tap("Import an OPML file")
-            // The picker can replace the file list while the drawer slides.
-            until("the file picker shows the file") {
-                val next = device.findObject(By.textStartsWith(name)) ?: device.findObject(By.text("Downloads")) ?: device.findObject(By.desc("Show roots"))
-                val point = try {
-                    next?.visibleCenter
-                } catch (_: StaleObjectException) {
-                    return@until false
+            fun choose(name: String) {
+                tap("Import an OPML file")
+                // The picker can replace the file list while the drawer slides.
+                until("the file picker shows the file") {
+                    val next = device.findObject(By.textStartsWith(name)) ?: device.findObject(By.text("Downloads")) ?: device.findObject(By.desc("Show roots"))
+                    val point = try {
+                        next?.visibleCenter
+                    } catch (_: StaleObjectException) {
+                        return@until false
+                    }
+                    if (point != null) device.click(point.x, point.y)
+                    Thread.sleep(1_000)
+                    isOnTop()
                 }
-                if (point != null) device.click(point.x, point.y)
-                Thread.sleep(1_000)
-                isOnTop()
             }
+            device.executeShellCommand("dd if=/dev/zero of=$large bs=1024 count=5121")
+            choose("large-$name")
+            see("OPML files can be up to 5 MiB.")
+            choose(name)
             see("Followed 1 new feed. 0 were already followed.")
             onServer("it is followed") { (_, _, feeds) -> feeds.values.any { it.feedUrl.endsWith("/imported.xml") } }
         } finally {
-            device.executeShellCommand("rm $file")
+            device.executeShellCommand("rm $file $large")
         }
     }
 

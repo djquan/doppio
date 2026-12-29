@@ -28,6 +28,7 @@
   import BookHighlights from './BookHighlights.svelte';
   import Appearance from './Appearance.svelte';
   import Contents from './Contents.svelte';
+  import FindInArticle from './FindInArticle.svelte';
   import HighlightEditor from './HighlightEditor.svelte';
   import Icon from './Icon.svelte';
   import MarginNotes from './MarginNotes.svelte';
@@ -210,6 +211,17 @@
 
   let rendered = $state.raw<{ text: string; headings: Heading[] } | null>(null);
   const text = $derived(rendered?.text ?? '');
+  let finding = $state(false);
+  let more = $state<HTMLButtonElement>();
+  const searchable = $derived(!book && !paged && text && CSS.highlights && bodyEl);
+  function find() {
+    if (searchable) finding = true;
+  }
+  async function closeFind() {
+    finding = false;
+    await tick();
+    more?.focus({ preventScroll: true });
+  }
   const headings = $derived(rendered?.headings ?? []);
   /** Where the words of the article are now. */
   const surface = $derived<Surface | undefined>(rendered ? (paged ? pagesView : textView) : undefined);
@@ -279,6 +291,7 @@
 
   function togglePages() {
     if (d?.kind !== 'pdf' || scan) return;
+    finding = false;
     place.leave();
     textView?.pick(null);
     rememberAsPages(id, !asPages);
@@ -514,6 +527,7 @@
       page,
       list: toggleList,
       contents: () => openContents(null),
+      find,
       pages: togglePages,
       size: (by) => stepReading('size', by),
       width: (by) => stepReading('width', by),
@@ -563,43 +577,47 @@
 <svelte:window onscroll={onScroll} onresize={onResize} />
 <svelte:document onselectionchange={onSelectionChange} onpointerup={onPointerUp} />
 
-<div class={['reader', paged && 'paged', below && tucked && !sel && !place.detour && 'quiet']} bind:this={root}>
+<div class={['reader', paged && 'paged', below && tucked && !finding && !sel && !place.detour && 'quiet']} bind:this={root}>
   <p id="mark-hint" hidden>Highlight. Press Enter to edit.</p>
   <div class="meter" aria-hidden="true"><i style:width="{Math.round(progressNow * 100)}%"></i></div>
   <header class="top">
-    <button type="button" class="btn quiet tool" onclick={leave} aria-label={beside ? 'Close the article' : 'Back to the list'} title={`${beside ? 'Close the article' : 'Back to the list'} (U)`}><Icon name={beside ? 'close' : 'back'} /></button>
-    {#if d}
-      {#if hasList}
-        <button type="button" class="btn quiet tool" aria-label="List beside the article" aria-pressed={beside} title={`${beside ? 'Hide' : 'Show'} the list ([)`} onclick={toggleList}><Icon name="list" /></button>
-      {/if}
-      {#if !below && near}
-        <button type="button" class="btn quiet tool" aria-label="Previous article" title="Previous article (K)" disabled={!near.previous} onclick={() => step(-1)}><Icon name="up" /></button>
-        <button type="button" class="btn quiet tool" aria-label="Next article" title="Next article (J)" disabled={!near.next} onclick={() => step(1)}><Icon name="down" /></button>
-      {/if}
-      <p class={['running', past && 'past']} aria-hidden="true">{d.title}</p>
-      {#if !below && !book}
-        <div class="places" role="group" aria-label="Where this article lives">
-          {#each places as p (p.to)}
-            <button type="button" class="place" aria-label={p.label} aria-pressed={d.location === p.to} onclick={() => relocate(p.to)} title={`${p.label} (${p.key})`}>
-              <Icon name={p.icon} size={20} /><span>{p.label}</span>
-            </button>
-          {/each}
-        </div>
-        {#if !margins && hls.value.length}
-          <button type="button" class="btn quiet tool" aria-label={plural(hls.value.length, 'highlight')} aria-haspopup="dialog" title="Highlights" onclick={(e) => (sheet = e.currentTarget.getBoundingClientRect())}><Icon name="highlights" /><span class="count num">{hls.value.length}</span></button>
+    {#if finding && searchable}
+      <FindInArticle body={searchable} reveal={place.preview} close={closeFind} />
+    {:else}
+      <button type="button" class="btn quiet tool" onclick={leave} aria-label={beside ? 'Close the article' : 'Back to the list'} title={`${beside ? 'Close the article' : 'Back to the list'} (U)`}><Icon name={beside ? 'close' : 'back'} /></button>
+      {#if d}
+        {#if hasList}
+          <button type="button" class="btn quiet tool" aria-label="List beside the article" aria-pressed={beside} title={`${beside ? 'Hide' : 'Show'} the list ([)`} onclick={toggleList}><Icon name="list" /></button>
         {/if}
+        {#if !below && near}
+          <button type="button" class="btn quiet tool" aria-label="Previous article" title="Previous article (K)" disabled={!near.previous} onclick={() => step(-1)}><Icon name="up" /></button>
+          <button type="button" class="btn quiet tool" aria-label="Next article" title="Next article (J)" disabled={!near.next} onclick={() => step(1)}><Icon name="down" /></button>
+        {/if}
+        <p class={['running', past && 'past']} aria-hidden="true">{d.title}</p>
+        {#if !below && !book}
+          <div class="places" role="group" aria-label="Where this article lives">
+            {#each places as p (p.to)}
+              <button type="button" class="place" aria-label={p.label} aria-pressed={d.location === p.to} onclick={() => relocate(p.to)} title={`${p.label} (${p.key})`}>
+                <Icon name={p.icon} size={20} /><span>{p.label}</span>
+              </button>
+            {/each}
+          </div>
+          {#if !margins && hls.value.length}
+            <button type="button" class="btn quiet tool" aria-label={plural(hls.value.length, 'highlight')} aria-haspopup="dialog" title="Highlights" onclick={(e) => (sheet = e.currentTarget.getBoundingClientRect())}><Icon name="highlights" /><span class="count num">{hls.value.length}</span></button>
+          {/if}
+        {/if}
+        {#if headings.length}
+          <button type="button" class="btn quiet tool" aria-label="Contents" aria-haspopup="dialog" title="Contents (C)" onclick={(e) => openContents(e.currentTarget.getBoundingClientRect())}><Icon name="contents" /></button>
+        {/if}
+        {#if d.kind === 'pdf' && !scan}
+          <button type="button" class="btn quiet tool" aria-label="Original pages" aria-pressed={asPages} title={`${asPages ? 'Show the text' : 'Show the original pages'} (O)`} onclick={togglePages}><Icon name="pages" /></button>
+        {/if}
+        <button type="button" class="btn quiet tool" aria-label="Appearance" aria-haspopup="dialog" title="Text size, line length and theme" onclick={(e) => (appearance = e.currentTarget.getBoundingClientRect())}><Icon name="text" /></button>
+        {#if d.url}
+          <a class="btn quiet tool" aria-label="Open original" title="Open original" href={d.url} target="_blank" rel="noopener noreferrer"><Icon name="open" size={20} /></a>
+        {/if}
+        <button bind:this={more} type="button" class="btn quiet tool" aria-label="More actions" aria-haspopup="dialog" title="More actions" onclick={(e) => (menu = e.currentTarget.getBoundingClientRect())}><Icon name="more" /></button>
       {/if}
-      {#if headings.length}
-        <button type="button" class="btn quiet tool" aria-label="Contents" aria-haspopup="dialog" title="Contents (C)" onclick={(e) => openContents(e.currentTarget.getBoundingClientRect())}><Icon name="contents" /></button>
-      {/if}
-      {#if d.kind === 'pdf' && !scan}
-        <button type="button" class="btn quiet tool" aria-label="Original pages" aria-pressed={asPages} title={`${asPages ? 'Show the text' : 'Show the original pages'} (O)`} onclick={togglePages}><Icon name="pages" /></button>
-      {/if}
-      <button type="button" class="btn quiet tool" aria-label="Appearance" aria-haspopup="dialog" title="Text size, line length and theme" onclick={(e) => (appearance = e.currentTarget.getBoundingClientRect())}><Icon name="text" /></button>
-      {#if d.url}
-        <a class="btn quiet tool" aria-label="Open original" title="Open original" href={d.url} target="_blank" rel="noopener noreferrer"><Icon name="open" size={20} /></a>
-      {/if}
-      <button type="button" class="btn quiet tool" aria-label="More actions" aria-haspopup="dialog" title="More actions" onclick={(e) => (menu = e.currentTarget.getBoundingClientRect())}><Icon name="more" /></button>
     {/if}
   </header>
 
@@ -686,6 +704,7 @@
   {#if contents}<Contents {headings} here={contents.here} from={contents.from} onpick={(h) => place.goTo(h.start)} onclose={() => (contents = null)} />{/if}
   {#if menu && d}
     <Popup label="Actions for {d.title}" from={menu} width={240} onclose={() => (menu = null)}>
+      {#if searchable}<button type="button" class="option" onclick={() => choose(find)}><Icon name="search" size={20} />Find in article</button>{/if}
       {#if !book}<button type="button" class="option" onclick={() => choose(toggleSeen)}><Icon name={d.seen ? 'unseen' : 'check'} size={20} />{d.seen ? 'Mark as unseen' : 'Mark as seen'}</button>{/if}
       <button type="button" class="option" onclick={() => choose(remove)}><Icon name="trash" size={20} />Delete</button>
     </Popup>

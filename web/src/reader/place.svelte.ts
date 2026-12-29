@@ -114,10 +114,15 @@ export function keepPlace(on: Reading) {
     const changed = moved();
     laidOut = on.layout();
     if (!changed) return;
+    // A keyboard closing or a font settling can clamp a preview to a new end of the page.
+    if (landed !== null) landed = scrollY;
     if (!line?.block.isConnected) return note();
     const at = line.block.getBoundingClientRect();
     const by = at.top + at.height * line.part + line.past - Math.min(line.y, eyes());
-    if (Math.abs(by) > 2) scrollBy(0, by);
+    if (Math.abs(by) > 2) {
+      scrollBy(0, by);
+      if (landed !== null) landed = scrollY;
+    }
   }
 
   /** Before another surface takes over. */
@@ -162,7 +167,7 @@ export function keepPlace(on: Reading) {
     note();
     // While every line moves, the note is elsewhere until the page went back to it.
     if (detour && !moved() && isFar(detour.note)) detour = null;
-    if (lowest() <= 0 || detour) return;
+    if (lowest() <= 0 || detour || landed !== null) return;
     furthest = Math.max(furthest, Math.min(1, scrollY / lowest()));
     clearTimeout(timer);
     timer = setTimeout(save, 1500);
@@ -211,6 +216,21 @@ export function keepPlace(on: Reading) {
     show(at, TOP);
   }
 
+  /** Looking up a passage should not mark a book finished. Save again when the reader scrolls. */
+  function preview(range: Range) {
+    const box = range.getClientRects()[0];
+    if (!box) return;
+    const pane = range.startContainer.parentElement?.closest('pre, table');
+    if (pane) {
+      const rect = pane.getBoundingClientRect();
+      if (box.left < rect.left || box.right > rect.right) pane.scrollLeft += box.left - rect.left - 12;
+    }
+    const height = window.visualViewport?.height ?? innerHeight;
+    if (box.top >= TOP && box.bottom < height - TOP) return;
+    scrollBy({ top: box.top - Math.max(TOP, height / 3), behavior: 'instant' });
+    landed = scrollY;
+  }
+
   return {
     get detour() {
       return detour !== null;
@@ -222,5 +242,6 @@ export function keepPlace(on: Reading) {
     follow,
     comeBack,
     goTo,
+    preview,
   };
 }

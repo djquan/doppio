@@ -15,13 +15,14 @@
   import { onMount, tick } from 'svelte';
   import { settle } from '../api/client.ts';
   import { live } from '../app/live.svelte.ts';
+  import { searchOnDevice } from '../app/local-search.ts';
   import { layout } from '../app/layout.svelte.ts';
   import { fromStore } from 'svelte/store';
   import { go, hrefFor, route } from '../app/router.ts';
   import { app } from '../app/session.svelte.ts';
   import { age, siteOf } from '../lib/format.ts';
   import { fromKindle } from '../lib/highlight.ts';
-  import { findDocuments, searchLocal } from '../replica/queries.ts';
+  import { findDocuments } from '../replica/queries.ts';
   import { deleted } from './triage.ts';
   import Choices from './Choices.svelte';
   import ScreenHead from './ScreenHead.svelte';
@@ -42,6 +43,7 @@
   let foundWith = $state(known?.q ?? '');
   let input = $state<HTMLInputElement>();
   let turn = 0;
+  let scan: AbortController | undefined;
   /** The address this screen last went by. Another one is a step in the history. */
   // svelte-ignore state_referenced_locally
   let asked = { q, scope };
@@ -67,6 +69,7 @@
   const idOf = (h: SearchHit) => h.type === 'document' ? `document:${h.document.id}` : `highlight:${h.highlight.id}`;
 
   async function run(query: string, filter: SearchScope | undefined) {
+    scan?.abort();
     const mine = ++turn;
     if (filter !== asked.scope) {
       hits = [];
@@ -94,7 +97,10 @@
     const current = () => mine === turn && searching && replica.open;
     let stored: Promise<SearchHit[]> | undefined;
     const showStored = async (from: Exclude<Source, 'online'>) => {
-      stored ??= searchLocal(replica.db, query, filter, current);
+      if (!stored) {
+        scan = new AbortController();
+        stored = searchOnDevice(replica, query, filter, scan.signal);
+      }
       const found = await stored;
       if (current()) show(found, from);
     };
@@ -110,7 +116,10 @@
       // Older servers ignore scope. Filtering a combined page would hide matches below the limit.
       await showStored('unsupported');
     } else show(res.data.hits, 'online');
-    if (mine === turn) searching = false;
+    if (mine === turn) {
+      searching = false;
+      scan?.abort();
+    }
   }
 
   function submit(event?: SubmitEvent, choice: SearchScope | 'all' = scope ?? 'all') {
@@ -138,6 +147,7 @@
     if (q) void run(q, scope);
     return () => {
       clearTimeout(timer);
+      scan?.abort();
       turn += 1;
     };
   });
@@ -154,9 +164,9 @@
 {#if mode === 'unsupported'}
   <p class="offline" role="status">This server doesn’t support filtered search yet. Showing matches stored on this device.</p>
 {:else if mode === 'offline'}
-  <p class="offline" role="status">You are offline, so this only looks at titles, excerpts and highlights stored on this device.</p>
+  <p class="offline" role="status">You are offline, so this only looks at articles, downloaded text, highlights and notes on this device.</p>
 {:else if mode === 'waiting'}
-  <p class="offline" role="status">The server has not answered yet. Until it does, this only looks at titles, excerpts and highlights stored on this device.</p>
+  <p class="offline" role="status">The server has not answered yet. Showing matches on this device, including downloaded text.</p>
 {/if}
 
 <ul class="hits" aria-busy={searching && foundWith !== text}>

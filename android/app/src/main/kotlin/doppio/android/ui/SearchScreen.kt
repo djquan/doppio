@@ -81,7 +81,7 @@ private fun SearchScope.accepts(hits: List<SearchHit>) = when (this) {
 
 /** Stop the local scan as soon as a complete answer arrives. Reuse it if the connection fails. */
 private fun Session.search(request: SearchRequest): Flow<Results> = channelFlow {
-    val local = async(start = CoroutineStart.LAZY) { db.searchLocal(request.query, request.scope) }
+    val local = async(start = CoroutineStart.LAZY) { db.searchLocal(request.query, request.scope, texts) }
     val waiting = launch {
         delay(500)
         send(Results(request, local.await(), SearchSource.WAITING))
@@ -137,7 +137,7 @@ fun SearchScreen(app: AppState) {
             Modifier.padding(horizontal = 18.dp).semantics { contentDescription = "Search in" },
         ) { scope = it }
         val notice = when (results?.source) {
-            SearchSource.OFFLINE -> "You are offline, so this only looks at titles, excerpts and highlights stored on this device."
+            SearchSource.OFFLINE -> "You are offline. Searching articles, downloaded text, highlights and notes on this device."
             SearchSource.UNSUPPORTED -> "This server doesn’t support filtered search yet. Showing matches stored on this device."
             else -> null
         }

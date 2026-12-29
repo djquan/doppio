@@ -184,7 +184,7 @@ function open(userId: string, onTrouble: (t: Trouble) => void, version: number, 
 }
 
 /** Inspect a library of any version without creating one if it disappeared meanwhile. */
-async function openExisting(name: string): Promise<Db | null> {
+export async function openExisting(name: string): Promise<Db | null> {
   let missing = false;
   try {
     return await openDB<Schema>(name, undefined, {

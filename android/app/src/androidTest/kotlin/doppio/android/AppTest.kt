@@ -1259,7 +1259,7 @@ class AppTest {
         see("The portafilter holds")
         server.way(Way.REFUSE)
         type("portafilter", "basket size")
-        see("You are offline, so this only looks at titles, excerpts and highlights stored on this device.")
+        see("You are offline. Searching articles, downloaded text, highlights and notes on this device.")
         see("Basket size")
         see(COFFEE)
         choose("Articles")
@@ -1269,6 +1269,22 @@ class AppTest {
         reading(COFFEE)
     }
 
+    @Test fun offlineSearchOpensTextBeyondTheArticleExcerpt() {
+        start()
+        until("long article downloaded") {
+            runBlocking {
+                val doc = session.db.documents().all().find { it.title == "A long article" }
+                doc != null && session.db.contents().get(doc.id) != null
+            }
+        }
+        server.way(Way.REFUSE)
+        go("Search")
+        type("Articles and highlights", "paragraph 120")
+        see("You are offline. Searching articles, downloaded text, highlights and notes on this device.")
+        see("A long article").touch()
+        reading("A long article")
+    }
+
     @Test fun searchesOnTheServerAndOnTheDevice() {
         start()
         go("Search")
@@ -1276,7 +1292,7 @@ class AppTest {
         see(COFFEE)
         server.way(Way.REFUSE)
         type("portafilter", "slow softw")
-        see("You are offline, so this only looks at titles, excerpts and highlights stored on this device.")
+        see("You are offline. Searching articles, downloaded text, highlights and notes on this device.")
         see(SLOW).touch()
         reading(SLOW)
     }

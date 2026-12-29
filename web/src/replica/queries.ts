@@ -111,12 +111,28 @@ export const allSubscriptions = (db: Db): Promise<Subscription[]> => db.getAll('
 export async function searchLocal(db: Db, query: string, scope: SearchScope | undefined, current: () => boolean): Promise<SearchHit[]> {
   const documents = scope === 'highlights' ? [] : batches(db, 'documents', current);
   const highlights = scope === 'articles' ? [] : batches(db, 'highlights', current);
-  const hits = await scanLocal(documents, highlights, query);
+  const bodies = scope === 'highlights' ? undefined : (skip: Set<string>) => downloaded(db, skip, current);
+  const hits = await scanLocal(documents, highlights, query, 40, bodies);
   if (!current()) return [];
   const ids = [...new Set(hits.flatMap((hit) => hit.type === 'highlight' ? [hit.highlight.document_id] : []))];
   const docs = ids.length ? await findDocuments(db, ids) : [];
   const titles = new Map(ids.map((id, i) => [id, docs[i]?.title ?? '']));
   return hits.map((hit) => hit.type === 'document' ? hit : { ...hit, document_title: titles.get(hit.highlight.document_id) ?? '' });
+}
+
+/** Keep each body and its title in one snapshot without copying an entire shelf of books. */
+async function* downloaded(db: Db, skip: Set<string>, current: () => boolean) {
+  if (!current()) return;
+  for (const id of await db.getAllKeys('content')) {
+    if (!current()) return;
+    if (skip.has(id)) continue;
+    const tx = db.transaction(['documents', 'content']);
+    const document = await tx.objectStore('documents').get(id);
+    if (!document) continue;
+    const body = await tx.objectStore('content').get(id);
+    if (!current()) return;
+    if (body?.html) yield { document, html: body.html };
+  }
 }
 
 /** Short reads give the article and local edits a turn while scanning a large library. */

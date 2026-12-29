@@ -779,12 +779,31 @@ class SyncTest {
         app.db.documents().put(ids.map { first.copy(id = it, title = if (it == ids.last()) "Last lighthouse" else "Sea") })
         app.db.highlights().put(ids.map { mark.copy(id = it, note = if (it == ids.last()) "Lighthouse at dusk" else "Bay") })
 
-        val articles = app.db.searchLocal("lighthouse", SearchScope.ARTICLES)
+        val articles = app.db.searchLocal("lighthouse", SearchScope.ARTICLES, app.texts)
         assertEquals(ids.last(), (articles.single() as SearchHit.Doc).document.id)
-        val notes = app.db.searchLocal("lighthouse", SearchScope.HIGHLIGHTS)
+        val notes = app.db.searchLocal("lighthouse", SearchScope.HIGHLIGHTS, app.texts)
         assertEquals(first.title, (notes.single() as SearchHit.Mark).documentTitle)
-        assertEquals(articles + notes, app.db.searchLocal("lighthouse", SearchScope.ALL))
-        assertEquals(40, app.db.searchLocal("Bay", SearchScope.HIGHLIGHTS).size)
+        assertEquals(articles + notes, app.db.searchLocal("lighthouse", SearchScope.ALL, app.texts))
+        assertEquals(40, app.db.searchLocal("Bay", SearchScope.HIGHLIGHTS, app.texts).size)
+    }
+
+    @Test fun offlineSearchFindsDownloadedPassagesAndIgnoresMissingFiles() = test {
+        val id = me.save("/long").id
+        eventually("download ready") { me.library().first[id]?.contentState == ContentState.READY }
+        app.engine.cycleFully()
+        val row = documentHere(id)!!
+        assertFalse(row.excerpt.contains("120"))
+        val file = File(server.context.filesDir, "${me.user.id}/texts/$id-${row.contentId}")
+        assertTrue(file.exists())
+        server.way(Way.REFUSE)
+        val query = "paragraph 120"
+        val found = app.db.searchLocal(query, SearchScope.ARTICLES, app.texts)
+        assertEquals(1, found.size)
+        assertEquals(id, (found.single() as SearchHit.Doc).document.id)
+        assertTrue(app.db.searchLocal(query, SearchScope.HIGHLIGHTS, app.texts).isEmpty())
+        assertEquals(1, app.db.searchLocal("a long article", SearchScope.ALL, app.texts).size)
+        assertTrue(file.delete())
+        assertTrue(app.db.searchLocal(query, SearchScope.ALL, app.texts).isEmpty())
     }
 
     @Test fun offlineSpaceGoesToLaterThenInboxThenUnseenFeedItemsNewestFirst() = test {

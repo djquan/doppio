@@ -60,7 +60,8 @@ class Session(context: Context, signedIn: Account, secret: String, prefs: Prefs)
     val pictures = picturesFor(context, account.user.id)
     private val folder = folderFor(context, account.user.id)
     val images = Images(File(folder, "images"), api)
-    val offline = Offline(scope, db, api, Texts(File(folder, "texts")), images) { prefs.reading.value.budget }
+    internal val texts = Texts(File(folder, "texts"))
+    val offline = Offline(scope, db, api, texts, images) { prefs.reading.value.budget }
     val queues = Queues(File(folder, "queues"))
 
     private val writes = Writes(db)

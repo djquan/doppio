@@ -149,6 +149,20 @@ class TextTest {
         assertEquals("https://Pour.example.org/feed", feed("Pour").address)
     }
 
+    @Test fun `downloaded text matches tags and words across inline markup without exposing attributes`() {
+        val doc = document(title = "The crossing").copy(tags = listOf("travel"))
+        val html = """<p>Our <a title="1 > hidden" href="https://secret.test/">ca<em>fé</em></a> &amp; bakery</p><p>東京&#x6e2f;</p>"""
+        fun find(q: String) = LocalSearch(q).run {
+            addArticles(listOf(doc))
+            addText(doc, html)
+            results(emptyList())
+        }
+        assertEquals("Our café & bakery 東京港", find("travel café 東京").single().snippet.joinToString("") { it.text }.trim())
+        assertTrue(find("hidden").isEmpty())
+        assertTrue(find("secret").isEmpty())
+        assertEquals(1, find("crossing").size)
+    }
+
     @Test fun `searching here needs every word, in any order, ignoring case`() {
         val documents = listOf(document("1", "Espresso machines compared", "Pressure and boilers"), document("2", "Tea", "Leaves"))
         val highlights = listOf(highlight("h", "2", "A cup of Espresso is small", "note about tea"))

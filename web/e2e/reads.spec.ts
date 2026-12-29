@@ -139,6 +139,10 @@ test('a slow search that goes offline keeps the local answer without scanning tw
   await quiet(page);
   await page.evaluate(() => (window.reads = []));
   const disconnect = Promise.withResolvers<void>();
+  const scans: string[] = [];
+  page.on('worker', (worker) => {
+    if (worker.url().includes('search.worker')) scans.push(worker.url());
+  });
   await page.route('**/api/v1/search?*', async (route) => {
     await disconnect.promise;
     await route.abort('internetdisconnected');
@@ -155,7 +159,8 @@ test('a slow search that goes offline keeps the local answer without scanning tw
   await expect(page.getByText('You are offline, so this only looks at')).toBeVisible();
   await expect(hit).toContainText('Find the lighthouse');
   const lookups = (await reads(page)).filter((r) => r === 'getAll highlights');
-  expect(lookups).toHaveLength(1);
+  expect(scans).toHaveLength(1);
+  expect(lookups).toHaveLength(0);
 });
 
 test('unseen totals follow edits in another tab without rereading the library', async ({ page, context, doppio }) => {

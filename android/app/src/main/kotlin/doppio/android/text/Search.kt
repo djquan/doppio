@@ -19,10 +19,11 @@ fun snippet(text: String, terms: List<String>, radius: Int = 70): List<SnippetPa
     return buildList {
         if (from > 0) add(SnippetPart("…", false))
         var last = from
-        for (match in any.findAll(text.substring(0, to), from)) {
-            if (match.range.first > last) add(SnippetPart(text.substring(last, match.range.first), false))
+        for (match in any.findAll(text.substring(from, to))) {
+            val start = from + match.range.first
+            if (start > last) add(SnippetPart(text.substring(last, start), false))
             add(SnippetPart(match.value, true))
-            last = match.range.last + 1
+            last = from + match.range.last + 1
         }
         if (last < to) add(SnippetPart(text.substring(last, to), false))
         if (to < text.length) add(SnippetPart("…", false))
@@ -40,10 +41,23 @@ class LocalSearch(query: String, private val limit: Int = 40) {
 
     private fun all(text: String) = words.all { text.contains(it, ignoreCase = true) }
 
+    private fun metadata(d: Document) = "${d.title} ${d.excerpt} ${d.tags.joinToString(" ")} ${d.siteName.orEmpty()} ${d.author.orEmpty()}"
+
+    fun needsText(id: String) = !full && articles.none { it.document.id == id }
+
+    fun addText(d: Document, html: String) {
+        if (!needsText(d.id)) return
+        val fields = metadata(d)
+        val missing = words.filterNot { fields.contains(it, ignoreCase = true) }
+        if (missing.isEmpty()) return
+        val text = articleText(html)
+        if (missing.all { text.contains(it, ignoreCase = true) }) articles += SearchHit.Doc(d, snippet(text, missing))
+    }
+
     fun addArticles(rows: List<Document>) {
         for (d in rows) {
             if (full) break
-            if (all("${d.title} ${d.excerpt} ${d.tags.joinToString(" ")} ${d.siteName.orEmpty()} ${d.author.orEmpty()}")) {
+            if (all(metadata(d))) {
                 articles += SearchHit.Doc(d, snippet(if (all(d.title)) d.title else d.excerpt.ifEmpty { d.title }, words))
             }
         }

@@ -6,7 +6,7 @@ Doppio runs on Android 15 and later, including foldables. It uses the [same API]
 
 After the first sync, you can read downloaded articles, search the local library, edit highlights, and do the daily review offline. The app queues changes and sends them when the server is reachable. It prioritizes Later, then Inbox, then the newest unseen feed items. Adjust the number of articles kept on the device in the reading settings. The app also keeps articles you opened in the past day and articles with pending highlight changes.
 
-In **Search**, choose **Articles** or **Highlights** to search only those items. **All** searches both. Without a connection, the app reads short batches from this device and stops after 40 matches. Highlight searches include notes and tags, and article searches use titles, excerpts, tags, author and site names.
+In **Search**, choose **Articles** or **Highlights** to search only those items. **All** searches both. Without a connection, the app reads short batches from this device and stops after 40 matches. Highlight searches include notes and tags. Article searches include titles, excerpts, tags, author and site names, and the full text of downloaded articles.
 
 In **Highlights**, tap **Export highlights** to save Markdown or JSON with the Android file picker. Choose a tag before exporting to save just those highlights. The file includes notes and tags, even changes waiting to sync. Keep it private. Leave **Include original links** off unless you want to share the source addresses too.
 

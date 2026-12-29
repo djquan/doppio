@@ -1,4 +1,5 @@
 import type { Document, Highlight, SearchHit, SnippetPart } from '../api/types.ts';
+import { articleText } from './article-text.ts';
 
 /** Scripts that put no space between words. Where a word begins there is not to be seen. */
 const UNSPACED = ['Han', 'Hiragana', 'Katakana', 'Hangul', 'Thai', 'Lao', 'Khmer', 'Myanmar'].map((s) => `\\p{scx=${s}}`).join('');
@@ -13,11 +14,15 @@ const patternOf = (term: string) => (startsUnspaced.test(term) ? `${term}\\p{M}*
 
 /** Without accents and capitals, as in the server's index. Every character keeps its place. */
 function fold(text: string): string {
-  const plain = (c: string) => {
-    const base = c.normalize('NFD').replace(/[̀-ͯ]/g, '');
+  if (!/[^\0-\x7f]/.test(text)) return text.toLowerCase();
+  const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const simple = plain(text).normalize('NFC');
+  // A standalone combining mark still takes a position in the highlighted snippet.
+  const sameLength = simple.length === text.length ? simple : text.replace(/[^\0-\x7f]/gu, (c) => {
+    const base = plain(c);
     return base.length === c.length ? base : c;
-  };
-  return text.replace(/[^\0-\x7f]/gu, plain).toLowerCase().replaceAll('ς', 'σ');
+  });
+  return sameLength.toLowerCase().replaceAll('ς', 'σ');
 }
 
 export function terms(q: string): string[] {
@@ -34,9 +39,10 @@ export function terms(q: string): string[] {
 /** A short run of text around the first match, split so matches can be styled. */
 export function snippet(source: string, ts: string[], radius = 70): SnippetPart[] {
   const text = source.normalize('NFC');
-  const marks = ts.length ? [...fold(text).matchAll(new RegExp(ts.map(patternOf).join('|'), 'gu'))] : [];
-  const first = marks[0]?.index ?? 0;
-  const firstEnd = first + (marks[0]?.[0].length ?? 0);
+  const marks = ts.length ? fold(text).matchAll(new RegExp(ts.map(patternOf).join('|'), 'gu')) : undefined;
+  let match = marks?.next().value;
+  const first = match?.index ?? 0;
+  const firstEnd = first + (match?.[0].length ?? 0);
   let from = Math.max(0, first - radius);
   let to = Math.min(text.length, first + radius * 2);
   // Whole words, if there is a gap to cut at.
@@ -47,11 +53,13 @@ export function snippet(source: string, ts: string[], radius = 70): SnippetPart[
   }
   const parts: SnippetPart[] = [];
   let last = from;
-  for (const { index, 0: { length } } of marks) {
+  while (match && match.index < to) {
+    const { index, 0: { length } } = match;
     if (index + length > to) break;
     if (index > last) parts.push({ text: text.slice(last, index), matched: false });
     parts.push({ text: text.slice(index, index + length), matched: true });
     last = index + length;
+    match = marks?.next().value;
   }
   if (last < to) parts.push({ text: text.slice(last, to), matched: false });
   if (from > 0) parts.unshift({ text: '…', matched: false });
@@ -63,8 +71,12 @@ type Batches<T> = AsyncIterable<T[]> | Iterable<T[]>;
 
 type LocalHit = Extract<SearchHit, { type: 'document' }> | Omit<Extract<SearchHit, { type: 'highlight' }>, 'document_title'>;
 
+const metadata = (d: Document) => `${d.title} ${d.excerpt} ${d.tags.join(' ')} ${d.site_name ?? ''} ${d.author ?? ''}`;
+
+type Bodies = (skip: Set<string>) => AsyncIterable<{ document: Document; html: string }>;
+
 /** Read documents first. Look up titles only after finding the matching highlights. */
-export async function scanLocal(documents: Batches<Document>, highlights: Batches<Highlight>, q: string, limit = 40): Promise<LocalHit[]> {
+export async function scanLocal(documents: Batches<Document>, highlights: Batches<Highlight>, q: string, limit = 40, bodies?: Bodies): Promise<LocalHit[]> {
   const ts = terms(q);
   if (!ts.length || limit <= 0) return [];
   const begins = ts.map((t) => new RegExp(patternOf(t), 'u'));
@@ -75,7 +87,7 @@ export async function scanLocal(documents: Batches<Document>, highlights: Batche
   const hits: LocalHit[] = [];
   for await (const rows of documents) {
     for (const d of rows) {
-      if (!all(`${d.title} ${d.excerpt} ${d.tags.join(' ')} ${d.site_name ?? ''} ${d.author ?? ''}`)) continue;
+      if (!all(metadata(d))) continue;
       const field = all(d.title) ? d.title : d.excerpt || d.title;
       hits.push({ type: 'document', document: d, snippet: snippet(field, ts) });
       if (hits.length >= limit) return hits;
@@ -92,5 +104,43 @@ export async function scanLocal(documents: Batches<Document>, highlights: Batche
       if (hits.length >= limit) return hits;
     }
   }
+  if (bodies) {
+    const found = new Set(hits.flatMap((h) => h.type === 'document' ? [h.document.id] : []));
+    for await (const { document, html } of bodies(found)) {
+      const fields = fold(metadata(document).normalize('NFC'));
+      const missing = ts.filter((_, i) => !begins[i]!.test(fields));
+      const parts = searchText(articleText(html), missing);
+      if (parts) hits.push({ type: 'document', document, snippet: parts });
+      if (hits.length >= limit) break;
+    }
+  }
   return hits;
+}
+
+/** Fold a book a piece at a time. Include the preceding character and enough overlap for a 64-code-point term. */
+function searchText(source: string, missing: string[]): SnippetPart[] | undefined {
+  const text = source.normalize('NFC');
+  const needed = missing.map((term) => ({ term, pattern: new RegExp(patternOf(term), 'gu') }));
+  let first: number | undefined;
+  const size = 16384;
+  for (let at = 0; at < text.length && needed.length; at += size) {
+    const from = Math.max(0, at - 2);
+    const section = fold(text.slice(from, at + size + 128));
+    for (let i = needed.length - 1; i >= 0; i--) {
+      const { term, pattern } = needed[i]!;
+      if (!section.includes(term)) continue;
+      pattern.lastIndex = at - from;
+      const hit = pattern.exec(section);
+      if (!hit) continue;
+      first = Math.min(first ?? Infinity, from + hit.index);
+      needed.splice(i, 1);
+    }
+  }
+  if (needed.length || first === undefined) return;
+  const from = Math.max(0, first - 96);
+  const to = first + 240;
+  const parts = snippet(text.slice(from, to), missing);
+  if (from && parts[0]?.text !== '…') parts.unshift({ text: '…', matched: false });
+  if (to < text.length && parts.at(-1)?.text !== '…') parts.push({ text: '…', matched: false });
+  return parts;
 }

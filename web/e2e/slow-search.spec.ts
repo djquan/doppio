@@ -1,6 +1,37 @@
 import { uuidv7 } from '../src/lib/uuid.ts';
 import { authed, setupAdmin } from './support/api.ts';
-import { expect, signInThroughTheUi, signOutThroughTheUi, test } from './support/test.ts';
+import { bodiesStored, expect, installApp, signInThroughTheUi, signOutThroughTheUi, test } from './support/test.ts';
+
+test('an offline restart can find a passage beyond the excerpt without visiting its links', async ({ page, doppio, context }) => {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, user);
+  const title = 'The lighthouse keeper';
+  const html = `<article><h1>${title}</h1>${'<p>A long afternoon by the sea.</p>'.repeat(250)}
+    <p>The <a href="https://example.test/secretpath">marble</a> stair leads to a ca<em>fé</em> &amp; terrace.</p></article>`;
+  const doc = await api.put(`/documents/${uuidv7()}`, { title, url: 'https://example.test/shore', html, at: 1 });
+  expect(doc.excerpt).not.toContain('terrace');
+  await signInThroughTheUi(page, doppio, user.username);
+  await installApp(page);
+  await expect.poll(() => bodiesStored(page)).toBe(1);
+  await context.setOffline(true);
+  const workers: string[] = [];
+  const external: string[] = [];
+  page.on('worker', (w) => workers.push(w.url()));
+  page.on('request', (req) => {
+    if (new URL(req.url()).hostname === 'example.test') external.push(req.url());
+  });
+  await page.goto(`${doppio.url}/#/search?q=keeper%20cafe%20terrace`);
+  await page.reload();
+  await expect(page.locator('.hits a')).toContainText(title);
+  await expect(page.locator('.hits b')).toHaveText(['café', 'terrace']);
+  await expect(page.locator('.offline')).toContainText('downloaded text');
+  expect(workers.some((url) => url.includes('search.worker'))).toBe(true);
+  const input = page.getByRole('searchbox');
+  await input.fill('secretpath');
+  await input.press('Enter');
+  await expect(page.getByText('Nothing matches secretpath.')).toBeVisible();
+  expect(external).toEqual([]);
+});
 
 test('a new sign-in never shows search results saved by the previous session', async ({ page, doppio }) => {
   const user = await setupAdmin(doppio.url, doppio.setupToken);
@@ -108,16 +139,19 @@ test('a server that goes quiet does not keep the articles on this device from be
 
 test('a late answer takes the place of what this device found', async ({ page, doppio }) => {
   const dan = await setupAdmin(doppio.url, doppio.setupToken);
-  const save = (name: string, title: string, last: string) =>
+  const save = (name: string, title: string, last: string, location: 'inbox' | 'archive') =>
     authed(doppio.url, dan).put(`/documents/${uuidv7()}`, {
       url: `https://coffee.example.net/${name}`,
+      location,
       at: Date.now(),
       html: `<html><head><title>${title}</title></head><body><article><h1>${title}</h1>${'<p>The water runs through the grounds and into the cup below, a little at a time.</p>'.repeat(20)}<p>${last}</p></article></body></html>`,
     });
-  await save('basket', 'What a basket does', 'That is all.');
-  await save('deep', 'What the water does', 'Basket after basket, the basket fills. '.repeat(20));
+  await save('basket', 'What a basket does', 'That is all.', 'inbox');
+  // Only the server can find a passage in an article that was never downloaded.
+  await save('deep', 'What the water does', 'Basket after basket, the basket fills. '.repeat(20), 'archive');
   await signInThroughTheUi(page, doppio, 'dan');
-  await expect(page.locator('main li')).toHaveCount(2);
+  await expect(page.locator('main li')).toHaveCount(1);
+  await expect.poll(() => bodiesStored(page)).toBe(1);
   await page.goto(`${doppio.url}/#/search`);
   let answer = () => {};
   const held = new Promise<void>((ok) => (answer = ok));

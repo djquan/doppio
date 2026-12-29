@@ -32,7 +32,7 @@ async fn search(
     let user = auth.user.id;
     let hits = app
         .store
-        .read(move |conn| store::search(conn, user, &query.q, limit))
+        .read(move |conn| store::search(conn, user, &query.q, query.scope, limit))
         .await?;
     Ok(Json(SearchResults { hits }))
 }

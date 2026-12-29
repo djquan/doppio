@@ -1029,6 +1029,8 @@ export interface components {
             /** @description Best match first. */
             hits: components["schemas"]["SearchHit"][];
         };
+        /** @enum {string} */
+        SearchScope: "articles" | "highlights";
         SetupRequest: {
             password: string;
             setup_token: string;
@@ -3068,6 +3070,8 @@ export interface operations {
             query: {
                 /** @description Plain words. Every word must match, and the last one matches as a prefix. */
                 q: string;
+                /** @description Search only articles or only highlights. Omit to search both. */
+                scope?: components["schemas"]["SearchScope"];
                 /** @description From 1 to 50. Defaults to 20. */
                 limit?: number;
             };

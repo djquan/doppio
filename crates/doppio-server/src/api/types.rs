@@ -629,11 +629,20 @@ pub struct SnippetPart {
     pub matched: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchScope {
+    Articles,
+    Highlights,
+}
+
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct SearchQuery {
     /// Plain words. Every word must match, and the last one matches as a prefix.
     pub q: String,
+    /// Search only articles or only highlights. Omit to search both.
+    pub scope: Option<SearchScope>,
     /// From 1 to 50. Defaults to 20.
     pub limit: Option<u32>,
 }

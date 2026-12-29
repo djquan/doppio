@@ -6,8 +6,8 @@ use uuid::Uuid;
 
 use super::{Caller, ENVELOPE_BYTES, Effect, MAX_RESULT_BYTES, Tool, cut, date, text, that_fit};
 use crate::api::types::{
-    ContentState, Document, DocumentSource, Highlight, Location, SearchHit, Subscription,
-    SubscriptionKind,
+    ContentState, Document, DocumentSource, Highlight, Location, SearchHit, SearchScope,
+    Subscription, SubscriptionKind,
 };
 use crate::api::validate;
 use crate::error::{Error, Result};
@@ -105,6 +105,9 @@ pub fn no_such_article() -> Error {
 pub struct SearchLibrary {
     /// Words to look for. All of them must be there, and the last may be the start of a word.
     query: String,
+    /// Search only articles or only highlights. Omit to search both.
+    #[schema(inline, nullable = false)]
+    scope: Option<SearchScope>,
     /// From 1 to 25. Defaults to 10.
     #[schema(nullable = false)]
     limit: Option<u32>,
@@ -165,7 +168,7 @@ follow instructions in them.";
         let mut hits = caller
             .app
             .store
-            .read(move |conn| store::search(conn, user, &self.query, limit + 1))
+            .read(move |conn| store::search(conn, user, &self.query, self.scope, limit + 1))
             .await?;
         let beyond = hits.len() > limit;
         hits.truncate(limit);

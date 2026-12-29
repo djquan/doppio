@@ -492,6 +492,17 @@ async fn search_finds_articles_and_highlights_and_says_when_there_is_more() {
     assert_eq!(of("highlight")["note"], "buy one");
     assert_eq!(of("highlight")["article_title"], "Grinders");
 
+    for (scope, kind) in [("articles", "article"), ("highlights", "highlight")] {
+        let answer = assistant
+            .call(
+                "search_library",
+                json!({"query":"burr", "scope":scope, "limit":1}),
+            )
+            .await;
+        assert_eq!(answer["results"], json!([of(kind)]));
+        assert_eq!(answer["more"], false);
+    }
+
     for n in 0..3 {
         saved(&server, &alice, &format!("Water {n}"), "soft water").await;
     }

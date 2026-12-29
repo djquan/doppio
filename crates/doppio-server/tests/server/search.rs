@@ -105,6 +105,36 @@ async fn a_title_match_ranks_above_a_body_match() {
 }
 
 #[tokio::test]
+async fn a_search_scope_applies_before_the_page_limit_and_never_crosses_accounts() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let bob = server.member(&alice, "bob").await;
+    let (doc, _) = add_saved_document(
+        &server.store(),
+        alice.id,
+        "Dunes",
+        "wind across sand",
+        Location::Inbox,
+    )
+    .await;
+    let id = Uuid::now_v7();
+    let mark = json!({"document_id": doc, "quote": "wind", "note": "across sand", "at": now_ms()});
+    alice.put(&format!("/highlights/{id}"), &mark).await;
+
+    for (term, scope, expected) in [
+        ("wind", "articles", "Dunes"),
+        ("sand", "highlights", "highlight:wind"),
+    ] {
+        let combined = format!("/search?q={term}&limit=1");
+        assert_ne!(titles(&alice.get(&combined).await.json), [expected]);
+        let path = format!("{combined}&scope={scope}");
+        assert_eq!(titles(&alice.get(&path).await.json), [expected]);
+        assert_eq!(bob.get(&path).await.json["hits"], json!([]));
+    }
+    assert_eq!(alice.get("/search?q=wind&scope=unknown").await.status, 400);
+}
+
+#[tokio::test]
 async fn documents_win_tied_scores_and_a_short_highlight_page_leaves_room_for_articles() {
     let server = TestServer::start().await;
     let alice = server.admin("alice").await;

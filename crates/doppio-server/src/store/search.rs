@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use super::documents::{DOCUMENT_COLUMNS, document_from_row};
 use super::highlights::{HIGHLIGHT_COLUMNS, highlight_from_row};
-use crate::api::types::{SearchHit, SnippetPart};
+use crate::api::types::{SearchHit, SearchScope, SnippetPart};
 use crate::error::Result;
 
 /// Ranking looks at this many of the person's newest matches. A word in most of a large library
@@ -107,6 +107,7 @@ pub fn search(
     conn: &Connection,
     user_id: Uuid,
     input: &str,
+    scope: Option<SearchScope>,
     limit: usize,
 ) -> Result<Vec<SearchHit>> {
     let Some(query) = fts_query(input) else {
@@ -114,6 +115,34 @@ pub fn search(
     };
     let user = user_id.to_string();
     let page = i64::try_from(limit).unwrap_or(i64::MAX);
+    let highlights = if scope == Some(SearchScope::Articles) {
+        Vec::new()
+    } else {
+        matching_highlights(conn, &query, &user, page)?
+    };
+
+    // A full page of better highlights can save the whole second pass over article text.
+    // Lower ranks win. Keep tied documents first, as in the stable sort below.
+    let cutoff = highlights
+        .get(limit.saturating_sub(1))
+        .map_or(f64::INFINITY, |hit| hit.0);
+    let mut ranked = if scope == Some(SearchScope::Highlights) {
+        Vec::new()
+    } else {
+        matching_documents(conn, &query, &user, page, cutoff)?
+    };
+    ranked.extend(highlights);
+    ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+    ranked.truncate(limit);
+    Ok(ranked.into_iter().map(|(_, hit)| hit).collect())
+}
+
+fn matching_highlights(
+    conn: &Connection,
+    query: &str,
+    user: &str,
+    page: i64,
+) -> rusqlite::Result<Vec<(f64, SearchHit)>> {
     let mut stmt = conn.prepare_cached(&highlight_sql())?;
     let rows = stmt.query_map(params![query, user, page], |row| {
         let hit = SearchHit::Highlight {
@@ -123,13 +152,16 @@ pub fn search(
         };
         Ok((row.get::<_, f64>("rank")?, hit))
     })?;
-    let highlights = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.collect()
+}
 
-    // A full page of better highlights can save the whole second pass over article text.
-    // Lower ranks win. Keep tied documents first, as in the stable sort below.
-    let cutoff = highlights
-        .get(limit.saturating_sub(1))
-        .map_or(f64::INFINITY, |hit| hit.0);
+fn matching_documents(
+    conn: &Connection,
+    query: &str,
+    user: &str,
+    page: i64,
+    cutoff: f64,
+) -> rusqlite::Result<Vec<(f64, SearchHit)>> {
     let mut stmt = conn.prepare_cached(&document_sql())?;
     let rows = stmt.query_map(params![query, user, page, cutoff], |row| {
         let hit = SearchHit::Document {
@@ -138,11 +170,7 @@ pub fn search(
         };
         Ok((row.get::<_, f64>("rank")?, hit))
     })?;
-    let mut ranked = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-    ranked.extend(highlights);
-    ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
-    ranked.truncate(limit);
-    Ok(ranked.into_iter().map(|(_, hit)| hit).collect())
+    rows.collect()
 }
 
 /// Splits a snippet at the markers SQLite put around matches. No HTML is involved.

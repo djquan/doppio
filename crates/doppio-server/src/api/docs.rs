@@ -3,7 +3,7 @@
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 
-use super::types::{ErrorBody, ErrorCode, ErrorDetail};
+use super::types::{ErrorBody, ErrorCode, ErrorDetail, SearchScope};
 
 pub const SESSION_COOKIE: &str = "doppio_session";
 
@@ -65,7 +65,7 @@ impl Modify for Security {
         version = "1"
     ),
     modifiers(&Security),
-    components(schemas(ErrorBody, ErrorDetail, ErrorCode)),
+    components(schemas(ErrorBody, ErrorDetail, ErrorCode, SearchScope)),
     tags(
         (name = "accounts"),
         (name = "tokens"),

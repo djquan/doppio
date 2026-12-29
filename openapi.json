@@ -1412,6 +1412,13 @@
         ],
         "type": "object"
       },
+      "SearchScope": {
+        "enum": [
+          "articles",
+          "highlights"
+        ],
+        "type": "string"
+      },
       "SetupRequest": {
         "properties": {
           "password": {
@@ -4308,6 +4315,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "Search only articles or only highlights. Omit to search both.",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SearchScope"
             }
           },
           {

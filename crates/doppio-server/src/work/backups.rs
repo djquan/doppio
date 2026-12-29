@@ -29,13 +29,20 @@ impl Work {
         let files = self.files().clone();
         let copied = tokio::task::spawn_blocking(move || {
             let due = store::daily_backup_is_due(&dir, now);
-            if due {
-                match store::back_up_daily(&database, &dir, now) {
-                    Ok(()) => tracing::info!("the database was backed up"),
+            let snapshot = due.then(|| store::back_up_daily(&database, &dir, now));
+            let copied = files.back_up(due);
+            if let Some(result) = snapshot {
+                match result {
                     Err(err) => tracing::error!(%err, "the daily backup failed"),
+                    Ok(()) => match store::verify_daily_backup(&dir, now, &files) {
+                        Ok(checked) => {
+                            tracing::info!(checked, "verified the daily backup and its originals")
+                        }
+                        Err(err) => tracing::error!(%err, "daily backup verification failed"),
+                    },
                 }
             }
-            files.back_up(due)
+            copied
         })
         .await
         .unwrap_or_else(|_| Err(Error::internal("the backup panicked")));

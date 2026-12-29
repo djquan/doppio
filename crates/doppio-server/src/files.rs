@@ -246,6 +246,29 @@ impl FileShelf {
         failed.map_or(Ok(made), Err)
     }
 
+    /// Check the bytes on the backup disk, even when the size looked right. A bad source
+    /// cannot replace the copy because the digest is checked before the atomic rename.
+    pub(crate) fn check_backup(&self, name: &str, size: u64) -> Result<()> {
+        let dir = &self.0.backups;
+        if let Err(error) = verify_original(dir, name, size) {
+            if !is_hash(name) || !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                return Err(error);
+            }
+            let source = self.path(name);
+            if !source
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file() && m.len() == size)
+            {
+                return Err(error);
+            }
+            copy_original(&source, &dir.join(name), name)
+                .map_err(|err| io_error("repair a backup file", &err))?;
+            verify_original(dir, name, size)?;
+            tracing::warn!("repaired a damaged backup file");
+        }
+        Ok(())
+    }
+
     fn copied(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
         self.0.copied.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -348,8 +371,16 @@ fn copy_if_needed(from: &Path, to: &Path, name: &str) -> io::Result<bool> {
     {
         return Ok(false);
     }
+    copy_original(from, to, name)?;
+    Ok(true)
+}
+
+fn copy_original(from: &Path, to: &Path, name: &str) -> io::Result<()> {
     let dir = to.parent().ok_or(io::ErrorKind::NotFound)?;
     private_dir(dir)?;
+    if !dir.symlink_metadata()?.is_dir() {
+        return Err(io::Error::other("the backup files need a directory"));
+    }
     let part = to.with_extension("part");
     if let Err(err) = fs::remove_file(&part)
         && err.kind() != io::ErrorKind::NotFound
@@ -367,7 +398,7 @@ fn copy_if_needed(from: &Path, to: &Path, name: &str) -> io::Result<bool> {
     if copied.is_err() {
         let _ = fs::remove_file(&part);
     }
-    copied.map(|()| true)
+    copied
 }
 
 fn copy_verified(from: &Path, mut target: fs::File, name: &str) -> io::Result<()> {

@@ -103,6 +103,25 @@ fn schema_entries(db: &Connection) -> Result<BTreeSet<(String, String, String, S
 
 /// Check a standalone snapshot without migrating it or creating SQLite side files.
 pub fn verify_backup(snapshot: &Path, files: &Path) -> Result<usize> {
+    check_snapshot(snapshot, |name, size| {
+        crate::files::verify_original(files, name, size)
+    })
+}
+
+pub(crate) fn verify_daily_backup(
+    dir: &Path,
+    now: Millis,
+    files: &crate::files::FileShelf,
+) -> Result<usize> {
+    check_snapshot(&daily_path(dir, now)?, |name, size| {
+        files.check_backup(name, size)
+    })
+}
+
+fn check_snapshot(
+    snapshot: &Path,
+    mut original: impl FnMut(&str, u64) -> Result<()>,
+) -> Result<usize> {
     if !snapshot.symlink_metadata().is_ok_and(|m| m.is_file()) {
         return Err(Error::internal("expected a regular snapshot file"));
     }
@@ -165,7 +184,7 @@ pub fn verify_backup(snapshot: &Path, files: &Path) -> Result<usize> {
                     return Err(Error::internal("conflicting sizes for a shared original"));
                 }
                 Some(_) => continue,
-                None => crate::files::verify_original(files, &name, size)?,
+                None => original(&name, size)?,
             }
             checked.insert(name, size);
         }

@@ -727,6 +727,45 @@ async fn a_torn_idle_timestamp_cannot_expire_a_file_and_its_backup_early() {
 }
 
 #[tokio::test]
+async fn daily_verification_repairs_equal_length_damage_only_from_a_good_original() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let paper = pdf("A line that matters.", "");
+    send(&alice, "paper.pdf", &paper).await;
+    server.advance(DAY);
+    server.settle().await;
+    let source = &stored(&server.dir.join("files"))[0];
+    let copy = &stored(&server.dir.join("backups/files"))[0];
+    let latest = || {
+        stored(&server.dir.join("backups"))
+            .into_iter()
+            .filter(|path| path.extension().is_some_and(|ext| ext == "db"))
+            .max()
+            .unwrap()
+    };
+    let mut damaged = paper.clone();
+    damaged[30] ^= 1;
+
+    std::fs::write(copy, &damaged).unwrap();
+    server.advance(DAY);
+    server.settle().await;
+    assert!(
+        std::fs::read(copy).unwrap() == paper,
+        "the backup still has the wrong bytes"
+    );
+    assert!(verify(&latest(), None).status.success());
+
+    std::fs::write(source, &damaged).unwrap();
+    server.advance(DAY);
+    server.settle().await;
+    assert!(
+        std::fs::read(copy).unwrap() == paper,
+        "lost the last good copy"
+    );
+    assert!(verify(&latest(), None).status.success());
+}
+
+#[tokio::test]
 async fn an_incomplete_file_backup_is_replaced_only_with_a_complete_original() {
     let mut server = TestServer::start().await;
     let alice = server.admin("alice").await;

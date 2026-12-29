@@ -21,7 +21,14 @@ function fold(text: string): string {
 }
 
 export function terms(q: string): string[] {
-  return (fold(q.normalize('NFC')).match(words) ?? []).filter((t) => /[\p{L}\p{N}]/u.test(t));
+  // Match the server's limits before building regular expressions from pasted text.
+  const result: string[] = [];
+  for (const [word] of fold(q.normalize('NFC')).matchAll(words)) {
+    const term = word.match(/^.{1,64}/u)?.[0];
+    if (term && /[\p{L}\p{N}]/u.test(term)) result.push(term);
+    if (result.length === 12) break;
+  }
+  return result;
 }
 
 /** A short run of text around the first match, split so matches can be styled. */

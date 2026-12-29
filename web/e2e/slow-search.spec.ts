@@ -2,6 +2,28 @@ import { uuidv7 } from '../src/lib/uuid.ts';
 import { authed, setupAdmin } from './support/api.ts';
 import { expect, signInThroughTheUi, test } from './support/test.ts';
 
+test('a pasted passage uses the same word limits offline and leaves search usable', async ({ page, doppio }) => {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  const word = 'a'.repeat(64);
+  await authed(doppio.url, user).put(`/documents/${uuidv7()}`, {
+    url: 'https://example.org/samples', title: 'Samples', html: `<article><p>Sample ${word}.</p></article>`, at: 1,
+  });
+  await signInThroughTheUi(page, doppio, user.username);
+  await expect(page.locator('.row a.open')).toBeVisible();
+  await page.goto(`${doppio.url}/#/search`);
+  const input = page.getByRole('searchbox');
+  await expect(input).toBeVisible();
+  await page.context().setOffline(true);
+  await input.fill('a'.repeat(45_000));
+  await input.press('Enter');
+  await expect(page.locator('.hits b')).toHaveText(word);
+  await input.fill('sample '.repeat(12) + 'missing');
+  await input.press('Enter');
+  await expect(page.locator('.hits b')).toHaveText('Samples');
+  await input.fill('missing');
+  await expect(page.getByText('Nothing matches missing.')).toBeVisible();
+});
+
 test('a search submitted with Enter survives a reload', async ({ page, doppio }) => {
   const user = await setupAdmin(doppio.url, doppio.setupToken);
   await authed(doppio.url, user).put(`/documents/${uuidv7()}`, {

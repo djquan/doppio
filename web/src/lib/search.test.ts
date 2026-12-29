@@ -62,6 +62,15 @@ describe('scanLocal', () => {
   it('returns nothing for an empty query', async () => {
     expect(await scanLocal([docs], [hs], '  ')).toEqual([]);
   });
+
+  it('uses the first twelve words of a pasted passage and keeps whole Unicode characters', async () => {
+    const long = '𐐀'.repeat(50_000);
+    const word = '𐐀'.repeat(64);
+    expect(terms(long)).toEqual([word.toLowerCase()]);
+    expect(await scanLocal([[doc('1', word)]], [], long)).toHaveLength(1);
+    expect(await scanLocal([docs], [], 'espresso '.repeat(12) + 'absent')).toHaveLength(1);
+    expect(await scanLocal([docs], [], 'espresso '.repeat(11) + 'absent')).toEqual([]);
+  });
 });
 
 describe('snippet', () => {

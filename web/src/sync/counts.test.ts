@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { locationReader, unseenCounts, wantedOffline } from '../replica/queries.ts';
 import { closeReplica, openUserReplica, type Replica } from '../replica/replica.ts';
 import { countIdb } from '../testing/idb-count.ts';
-import { makeDoc } from '../testing/factories.ts';
+import { makeDoc, makeHighlight } from '../testing/factories.ts';
 import { createMutations } from './mutations.ts';
 import { adoptExisting, applyServer, sweepMissing } from './writes.ts';
 
@@ -11,6 +11,52 @@ beforeEach(async () => {
   r = await openUserReplica(crypto.randomUUID());
 });
 afterEach(() => closeReplica(r));
+
+it('inserts a new page in an empty key range without reading each missing row', async () => {
+  const docs = Array.from({ length: 500 }, (_, i) => makeDoc({ id: String(1500 - i), location: 'inbox' }));
+  const page = docs.map((document) => ({ type: 'document' as const, document }));
+  await applyServer(r, [{ type: 'document', document: makeDoc({ id: '0001', seen: true }) }]);
+  const work = await countIdb(() => applyServer(r, page));
+  // One document and one lookup write each, plus page bookkeeping.
+  expect(work.requests).toBeLessThan(1050);
+  expect((await unseenCounts(r.db)).inbox).toBe(500);
+  const updated = page.map(({ document }, i) => ({ type: 'document' as const, document: { ...document, seen: i % 2 === 0 } }));
+  const again = await countIdb(() => applyServer(r, updated));
+  expect(again.requests).toBeLessThan(300);
+  expect((await unseenCounts(r.db)).inbox).toBe(250);
+});
+
+it('keeps unrelated rows between the requested IDs out of the sync page', async () => {
+  const docs = Array.from({ length: 500 }, (_, i) => makeDoc({ id: String(1000 + i), location: 'inbox' }));
+  await applyServer(r, docs.map((document) => ({ type: 'document', document })));
+  const page = docs.filter((_, i) => i % 10 === 0).map((doc) => ({ type: 'document' as const, document: { ...doc, seen: true } }));
+  const work = await countIdb(() => applyServer(r, page));
+  expect(work.read.documents).toBe(50);
+  expect((await unseenCounts(r.db)).inbox).toBe(450);
+  expect(await r.db.count('documents')).toBe(500);
+});
+
+it('reads only the missing highlight when a full download ends', async () => {
+  const doc = makeDoc();
+  const marks = Array.from({ length: 500 }, () => makeHighlight({ document_id: doc.id }));
+  await applyServer(r, [{ type: 'document', document: doc }, ...marks.map((highlight) => ({ type: 'highlight' as const, highlight }))]);
+  const keep = { documents: new Set([doc.id]), highlights: new Set(marks.slice(1).map((h) => h.id)), subscriptions: new Set<string>() };
+  const work = await countIdb(() => sweepMissing(r, keep, 123));
+  expect(work.read.highlights).toBe(1);
+  expect((await r.db.getAll('outbox')).map((e) => e.op)).toMatchObject([{ type: 'putHighlight', id: marks[0]!.id }]);
+  expect(await r.db.get('meta', 'cursor')).toBe(123);
+});
+
+it('queues every missing highlight across pages after a restore without a separate read for each', async () => {
+  const doc = makeDoc();
+  const marks = Array.from({ length: 1100 }, () => makeHighlight({ document_id: doc.id }));
+  await applyServer(r, [{ type: 'document', document: doc }, ...marks.map((highlight) => ({ type: 'highlight' as const, highlight }))]);
+  const keep = { documents: new Set([doc.id]), highlights: new Set<string>(), subscriptions: new Set<string>() };
+  const work = await countIdb(() => sweepMissing(r, keep, 123));
+  expect(work.requests).toBeLessThan(marks.length + 50);
+  expect((await r.db.getAll('outbox')).map((e) => e.op)).toMatchObject(marks.map((h) => h.id).sort().map((id) => ({ type: 'putHighlight', id })));
+  expect(await r.db.count('highlights')).toBe(marks.length);
+});
 
 it('changes counts once per article across local moves, undo, retries and remote edits', async () => {
   const a = makeDoc({ location: 'feed', subscription_id: 's' });

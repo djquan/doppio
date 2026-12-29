@@ -37,7 +37,24 @@ async function inTx<T>(db: Db, work: (tx: Tx) => Promise<T>): Promise<T> {
   }
 }
 
-/** Asks for all rows at once: a first download has thousands, and waiting for each takes most of its time. */
+/** A page of time-ordered IDs often covers an empty or contiguous range. Check in this
+ * transaction and cap the probe in case the page spans the whole library. */
+async function existing<T>(store: {
+  getAllKeys(range: IDBKeyRange, limit: number): Promise<string[]>;
+  getAll(range: IDBKeyRange): Promise<T[]>;
+  get(id: string): Promise<T | undefined>;
+}, ids: Set<string>) {
+  const keys = [...ids];
+  if (keys.length >= 32) {
+    keys.sort();
+    const range = IDBKeyRange.bound(keys[0]!, keys[keys.length - 1]!);
+    const present = await store.getAllKeys(range, keys.length + 1);
+    if (!present.length) return [];
+    if (present.every((id) => ids.has(id))) return store.getAll(range);
+  }
+  return Promise.all(keys.map((id) => store.get(id)));
+}
+
 async function loadRows(tx: Tx, keys: Iterable<Key>, withHighlights: string[] = []): Promise<Rows> {
   const ids: Record<Key['kind'], Set<string>> = { document: new Set(), highlight: new Set(), subscription: new Set() };
   for (const k of keys) ids[k.kind].add(k.id);
@@ -45,10 +62,10 @@ async function loadRows(tx: Tx, keys: Iterable<Key>, withHighlights: string[] = 
   const highlights = tx.objectStore('highlights');
   const subscriptions = tx.objectStore('subscriptions');
   const [ds, of, hs, ss] = await Promise.all([
-    Promise.all([...ids.document].map((id) => documents.get(id))),
+    existing(documents, ids.document),
     Promise.all(withHighlights.map((id) => highlights.index('by-document').getAll(id))),
-    Promise.all([...ids.highlight].map((id) => highlights.get(id))),
-    Promise.all([...ids.subscription].map((id) => subscriptions.get(id))),
+    existing(highlights, ids.highlight),
+    existing(subscriptions, ids.subscription),
   ]);
   const byId = <T extends { id: string }>(rows: (T | undefined)[]) => new Map(rows.flatMap((row) => (row ? [[row.id, row] as const] : [])));
   return { documents: byId(ds), highlights: byId([...of.flat(), ...hs]), subscriptions: byId(ss) };
@@ -565,7 +582,13 @@ export async function sweepMissing(
   const { scopes, again } = await inTx(r.db, async (tx) => {
     const waiting = await pendingOps(tx);
     const created = createdBy(waiting);
-    const missing = (await tx.objectStore('highlights').getAll()).filter((h) => !keep.highlights.has(h.id) && !created.has(h.id));
+    const highlights = tx.objectStore('highlights');
+    const ids = (await highlights.getAllKeys()).filter((id) => !keep.highlights.has(id) && !created.has(id));
+    const missing: Highlight[] = [];
+    for (let i = 0; i < ids.length; i += 512) {
+      const batch = await existing(highlights, new Set(ids.slice(i, i + 512)));
+      for (const h of batch) if (h) missing.push(h);
+    }
     // Kindle can import a missing book before its highlights are sent. They would then
     // succeed without a 404, so offer the book's tags before sending any highlights.
     const lost = new Set(missing.map((h) => h.document_id).filter((id) => !keep.documents.has(id)));

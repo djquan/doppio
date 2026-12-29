@@ -3,7 +3,7 @@ import { createApi } from '../api/client.ts';
 import { deleteReplica, imagesInUse, type ContentRow, type Db } from '../replica/db.ts';
 import { closeReplica, openUserReplica } from '../replica/replica.ts';
 import { ensureContent, ensurePages, imagesIn, planContent, syncContent } from './content.ts';
-import { applyServer, sweepMissing } from './writes.ts';
+import { adoptExisting, applyServer, sweepMissing } from './writes.ts';
 import { createMutations } from './mutations.ts';
 import { makeDoc } from '../testing/factories.ts';
 import { serve } from '../testing/http-server.ts';
@@ -246,6 +246,59 @@ describe('the bodies on this device', () => {
       expect(await d.stored()).toEqual(['new-a', 'new-b']);
     } finally {
       broken.close();
+      await d.close();
+    }
+  });
+
+  it('keeps pinned articles in addition to the automatic budget across a restart and a duplicate save', async () => {
+    const saved = doc({ id: 'saved', location: 'archive' });
+    const copy = doc({ id: 'copy', location: 'later' });
+    const inbox = doc({ id: 'inbox' });
+    const d = await device([saved, copy, inbox]);
+    try {
+      const m = createMutations(d.r, () => {});
+      expect(await m.pinOffline(copy.id, true)).toBe('waiting');
+      await d.sync(1);
+      expect(await d.stored()).toEqual(['copy', 'inbox']);
+      expect(await m.pinOffline(copy.id, true)).toBe('ready');
+      await adoptExisting(d.r, null, copy.id, { type: 'document', document: saved });
+      await d.sync(1);
+      expect(await d.stored()).toEqual(['inbox', 'saved']);
+      expect(await d.r.db.count('outbox')).toBe(0);
+      closeReplica(d.r);
+      const reopened = await openUserReplica(d.r.userId);
+      try {
+        expect(await reopened.db.getAllKeys('pins')).toEqual(['saved']);
+        await sweepMissing(reopened, { documents: new Set([inbox.id]), highlights: new Set(), subscriptions: new Set() }, 13);
+        expect(await reopened.db.count('pins')).toBe(0);
+        expect(await reopened.db.getAllKeys('content')).toEqual(['inbox']);
+      } finally {
+        closeReplica(reopened);
+      }
+    } finally {
+      await d.close();
+    }
+  });
+
+  it('honors an offline pin added while a replacement downloads and releases it after unpinning', async () => {
+    const saved = doc({ id: 'saved' });
+    const d = await device([saved]);
+    const m = createMutations(d.r, () => {});
+    await d.sync(1);
+    await applyServer(d.r, [{ type: 'document', document: doc({ id: 'new' }) }]);
+    const server = await serve(async (_, res) => {
+      await m.pinOffline(saved.id, true);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ document_id: 'new', content_id: 1, html: '<p>new</p>' }));
+    });
+    try {
+      await syncContent(d.r, createApi(fetch, server.url), { budget: 1 });
+      expect(await d.stored()).toEqual(['new', 'saved']);
+      expect(await m.pinOffline(saved.id, false)).toBe('removed');
+      await d.sync(1);
+      expect(await d.stored()).toEqual(['new']);
+    } finally {
+      server.close();
       await d.close();
     }
   });

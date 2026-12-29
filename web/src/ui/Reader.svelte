@@ -53,6 +53,7 @@
   let { id, highlight: focusHighlight, queue, from, beside }: Props = $props();
 
   const doc = live(() => id, (r, i) => findDocument(r.db, i), undefined as Document | undefined);
+  const pinned = live(() => doc.value?.id, async (r, i) => i ? !!(await r.db.get('pins', i)) : false, false);
   const hls = live(() => id, (r, i) => highlightsOf(r.db, i), [] as Highlight[]);
   /** The text of a book is long and does not change, so it is read again only once the article has another one. */
   const content: Live<ContentRow | undefined> = live(
@@ -525,6 +526,20 @@
   };
   const toggleSeen = () => d && !book && void markArticles([d], !d.seen, queue);
 
+  async function togglePin() {
+    if (!d || !pinned.ready) return;
+    const article = d.id;
+    const keep = !pinned.value;
+    let message = '';
+    const problem = await change(async (m) => {
+      const status = await m.pinOffline(article, keep);
+      if (status === 'removed') message = 'Offline pin removed.';
+      else if (status === 'ready') message = 'Text pinned on this device.';
+      else message = 'Pinned. Text will download when available.';
+    });
+    toast(problem || message);
+  }
+
   /** Close the menu first, so focus is back on the page. */
   function choose(act: () => void) {
     menu = null;
@@ -724,6 +739,9 @@
     <Popup label="Actions for {d.title}" from={menu} width={240} onclose={() => (menu = null)}>
       {#if searchable}<button type="button" class="option" onclick={() => choose(find)}><Icon name="search" size={20} />Find in article</button>{/if}
       {#if !book}<button type="button" class="option" onclick={() => choose(toggleSeen)}><Icon name={d.seen ? 'unseen' : 'check'} size={20} />{d.seen ? 'Mark as unseen' : 'Mark as seen'}</button>{/if}
+      {#if pinned.value || (d.content_state !== 'none' && (d.kind !== 'pdf' || row?.html.trim()))}
+        <button type="button" class="option" disabled={!pinned.ready} onclick={() => choose(togglePin)}><Icon name={pinned.value ? 'check' : 'download'} size={20} />{pinned.value ? 'Remove offline pin' : 'Pin text offline'}</button>
+      {/if}
       <button type="button" class="option" onclick={() => choose(remove)}><Icon name="trash" size={20} />Delete</button>
     </Popup>
   {/if}

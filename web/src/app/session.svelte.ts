@@ -30,10 +30,11 @@ const BUDGET_KEY = 'doppio.offlineBudget';
 
 export function offlineBudget(): number {
   const n = Number(localStorage.getItem(BUDGET_KEY));
-  return Number.isFinite(n) && n > 0 ? n : DEFAULT_BUDGET;
+  return Number.isInteger(n) && n > 0 && n <= 500 ? n : DEFAULT_BUDGET;
 }
 export function setOfflineBudget(n: number): void {
   localStorage.setItem(BUDGET_KEY, String(n));
+  app.engine?.kick();
 }
 
 class App {

@@ -4,7 +4,7 @@ import { tagPatch, type TagChange } from '../lib/tags.ts';
 import { uuidv7 } from '../lib/uuid.ts';
 import type { Replica } from '../replica/replica.ts';
 import type { Op } from './ops.ts';
-import { enqueue, enqueueNote, enqueueSave, reviewPatch } from './writes.ts';
+import { enqueue, enqueueNote, enqueueSave, pinOffline, reviewPatch, type PinStatus } from './writes.ts';
 
 const SEEN_CHUNK = 1000;
 
@@ -29,6 +29,7 @@ export interface Mutations {
   setProgress(id: string, progress: number): Promise<void>;
   setDocumentTags(id: string, change: TagChange): Promise<void>;
   deleteDocument(id: string): Promise<void>;
+  pinOffline(id: string, keep: boolean): Promise<Exclude<PinStatus, 'gone'>>;
   createHighlight(input: {
     documentId: string;
     quote: string;
@@ -84,6 +85,12 @@ export function createMutations(r: Replica, afterWrite: () => void, now: () => n
       await run([{ type: 'patchDocument', id, body: { ...tagPatch(change), at: now() } }]);
     },
     deleteDocument: (id) => run([{ type: 'deleteDocument', id }]),
+    async pinOffline(id, keep) {
+      const status = await pinOffline(r, id, keep);
+      if (status === 'gone') throw new Refused('This article is no longer available.');
+      if (status === 'waiting') afterWrite();
+      return status;
+    },
     async createHighlight({ documentId, quote, anchor, color, note }) {
       accept(tooLong('quote', quote) || tooLong('note', note ?? ''));
       const id = uuidv7(now());

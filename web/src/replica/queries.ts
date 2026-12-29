@@ -38,24 +38,36 @@ export function locationReader() {
 
 /** Use one snapshot so an article moving between lists cannot occupy two places in the budget. */
 export async function wantedOffline(db: Db, budget: number): Promise<Document[]> {
-  const limit = Math.floor(budget);
-  if (!(limit > 0)) return [];
-  const tx = db.transaction(['documents', 'lookup']);
+  const limit = Math.max(0, Math.floor(budget));
+  const tx = db.transaction(['documents', 'lookup', 'pins']);
   const docs = tx.objectStore('documents');
   const index = tx.objectStore('lookup').index('by-download');
+  const pins = new Set(await tx.objectStore('pins').getAllKeys());
+  const ids = [...pins];
   // A small library fits in one request. For a longer list walk back from the newest Later item.
-  const batch = Math.max(512, limit);
-  let ids = await index.getAllKeys(null, batch + 1);
-  if (ids.length <= batch) {
-    ids = ids.reverse().slice(0, limit);
+  const keys = limit ? await index.getAllKeys(null, 513) : [];
+  if (keys.length <= 512) {
+    ids.push(...keys.reverse().filter((id) => !pins.has(id)).slice(0, limit));
   } else {
-    ids = [];
     for (let at = await index.openKeyCursor(null, 'prev'); at; at = await at.continue()) {
-      ids.push(at.primaryKey);
-      if (ids.length === limit) break;
+      if (!pins.has(at.primaryKey)) ids.push(at.primaryKey);
+      if (ids.length === limit + pins.size) break;
     }
   }
   return (await Promise.all(ids.map((id) => docs.get(id)))).filter((doc) => doc !== undefined);
+}
+
+export async function offlineStatus(db: Db) {
+  const tx = db.transaction(['pins', 'documents', 'contentInfo']);
+  const info = tx.objectStore('contentInfo');
+  const ids = await tx.objectStore('pins').getAllKeys();
+  const pins = await Promise.all(ids.map(async (id) => {
+    const [doc, copy] = await Promise.all([tx.objectStore('documents').get(id), info.get(id)]);
+    if (!doc) return;
+    const status = !copy ? 'Waiting for text' : copy.content_id === doc.content_id ? 'Text saved' : 'Earlier copy saved';
+    return { id, title: doc.title, status };
+  }));
+  return { stored: await info.count(), pins: pins.filter((p) => p !== undefined) };
 }
 
 const readArticles = (db: Db, ...also: 'highlights'[]) => db.transaction(['documents', 'meta', ...also]);

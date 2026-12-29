@@ -1,8 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { live } from '../app/live.svelte.ts';
   import { reading, setReading, SIZES, THEMES, WIDTHS, type Reading } from '../app/prefs.ts';
-  import { app, offlineBudget, setOfflineBudget } from '../app/session.svelte.ts';
+  import { hrefFor } from '../app/router.ts';
+  import { offlineBudget, setOfflineBudget } from '../app/session.svelte.ts';
+  import { fileSize } from '../lib/files.ts';
+  import { offlineStatus } from '../replica/queries.ts';
   import { fromStore } from 'svelte/store';
+  import { changeAndSay } from './change.ts';
   import Choices from './Choices.svelte';
 
   const prefs = fromStore(reading);
@@ -11,12 +16,25 @@
 
   // svelte-ignore state_referenced_locally
   let budget = $state(offlineBudget());
-  let stored = $state(0);
+  const copies = live(() => null, (r) => offlineStatus(r.db), { stored: 0, pins: [] });
+  let usage = $state<number | undefined>();
   let persisted = $state<boolean | null>(null);
 
   onMount(async () => {
-    stored = (await app.replica?.db.count('content')) ?? 0;
-    persisted = (await navigator.storage?.persisted?.()) ?? null;
+    persisted = (await navigator.storage?.persisted?.().catch(() => null)) ?? null;
+  });
+
+  $effect(() => {
+    if (!copies.ready || !copies.value) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      const estimate = await navigator.storage?.estimate?.().catch(() => undefined);
+      if (active) usage = estimate?.usage;
+    }, 250);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   });
 </script>
 
@@ -55,12 +73,34 @@
       {#each budgets as b (b)}<option value={b}>{b}</option>{/each}
     </select>
   </label>
-  <p class="hint">Doppio keeps your later list, your inbox and the newest unseen feed items, with their images. Articles with a highlight waiting to be sent are never removed.</p>
-  <p class="hint">{stored} {stored === 1 ? 'article is' : 'articles are'} stored now.
-    {#if persisted === false}The browser may clear this storage when space runs low. Installing Doppio to your home screen usually prevents that.{/if}
-  </p>
+  <p class="hint">Doppio downloads Later first, then Inbox and unseen feed articles. In an article, choose More actions → Pin text offline to keep its text in addition to this limit. Images and original PDF pages may still need a connection.</p>
+  {#if copies.ready}
+    <p class="hint num">{copies.value.stored} {copies.value.stored === 1 ? 'article is' : 'articles are'} stored now.
+      {#if usage != null}This site uses about {fileSize(usage)} on this device.{/if}
+      {#if persisted === false}Your browser may clear local copies if space runs low.{/if}
+    </p>
+  {/if}
+  {#if copies.value.pins.length}
+    <h3>Pinned on this device</h3>
+    <ul>
+      {#each copies.value.pins as pin (pin.id)}
+        <li>
+          <div>
+            <a href={hrefFor({ name: 'read', id: pin.id })}>{pin.title}</a>
+            <p class="hint">{pin.status}</p>
+          </div>
+          <button type="button" class="btn quiet" aria-label="Unpin {pin.title}" onclick={() => changeAndSay((m) => m.pinOffline(pin.id, false), 'Offline pin removed.')}>Unpin</button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
 </section>
 
 <style>
   .preview { padding: 1rem 1.1rem; background: var(--surface); border: 1px solid var(--rule); border-radius: 0.6rem; }
+  h3 { font-size: 1rem; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.65rem 0; border-top: 1px solid var(--rule); }
+  li div { min-width: 0; overflow-wrap: anywhere; }
+  li button { flex: none; }
 </style>

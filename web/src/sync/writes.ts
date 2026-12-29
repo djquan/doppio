@@ -11,7 +11,7 @@ import type { Replica } from '../replica/replica.ts';
 import { effectOf, isProgressOnly, reapply, rewriteOp, touchesOf, type Op } from './ops.ts';
 import { applyChange, cloneRows, keyOf, type Key, type Rows } from './rows.ts';
 
-const STORES = ['documents', 'highlights', 'subscriptions', 'content', 'contentInfo', 'outbox', 'meta', 'counts', 'lookup'] as const;
+const STORES = ['documents', 'highlights', 'subscriptions', 'content', 'contentInfo', 'outbox', 'meta', 'counts', 'lookup', 'pins'] as const;
 
 const beginTx = (db: Db) => db.transaction([...STORES], 'readwrite');
 export type Tx = ReturnType<typeof beginTx>;
@@ -112,7 +112,8 @@ async function persist(tx: Tx, before: Rows, after: Rows): Promise<Set<Scope>> {
   await sync('subscriptions', before.subscriptions, after.subscriptions, 'subscriptions');
   for (const id of before.documents.keys()) {
     if (after.documents.has(id)) continue;
-    await Promise.all([tx.objectStore('content').delete(id), tx.objectStore('contentInfo').delete(id)]);
+    await Promise.all([tx.objectStore('content').delete(id), tx.objectStore('contentInfo').delete(id), tx.objectStore('pins').delete(id)]);
+    scopes.add('pins');
     scopes.add('content');
     const orphans = await tx.objectStore('highlights').index('by-document').getAllKeys(id);
     for (const hid of orphans) await tx.objectStore('highlights').delete(hid);
@@ -126,6 +127,27 @@ export async function pendingOps(tx: Tx): Promise<OutboxEntry[]> {
 }
 
 const currentIdIn = (tx: Tx, id: string): Promise<string> => currentId((key) => tx.objectStore('meta').get(key), id);
+
+export type PinStatus = 'ready' | 'waiting' | 'removed' | 'gone';
+
+/** A pin belongs to this account on this device and never goes into the outbox. */
+export async function pinOffline(r: Replica, id: string, keep: boolean): Promise<PinStatus> {
+  const status = await inTx<PinStatus>(r.db, async (tx) => {
+    const real = await currentIdIn(tx, id);
+    const pins = tx.objectStore('pins');
+    if (!keep) {
+      await pins.delete(real);
+      return 'removed';
+    }
+    const doc = await tx.objectStore('documents').get(real);
+    if (!doc || doc.content_state === 'none') return 'gone';
+    await pins.put(true, real);
+    const cached = await tx.objectStore('contentInfo').get(real);
+    return cached?.content_id === doc.content_id ? 'ready' : 'waiting';
+  });
+  if (status !== 'gone') r.bus.emit(['pins']);
+  return status;
+}
 
 /** The same request, aimed at the real rows if it names ones that were replaced. */
 async function aimed(tx: Tx, op: Op): Promise<Op> {
@@ -476,6 +498,8 @@ export async function adoptExisting(r: Replica, finished: OutboxEntry | null, te
     after.subscriptions.delete(tempId);
     applyChange(after, existing);
     reapply(after, ops);
+    const pins = tx.objectStore('pins');
+    if (real.kind === 'document' && after.documents.has(real.id) && await pins.get(tempId)) await pins.put(true, real.id);
     return persist(tx, before, after);
   });
   r.bus.emit([...scopes, 'outbox']);
@@ -522,7 +546,9 @@ export async function sweepMissing(
       const content = tx.objectStore('content');
       const info = tx.objectStore('contentInfo');
       const lookup = tx.objectStore('lookup');
-      await Promise.all(batch.flatMap((id) => [docs.delete(id), content.delete(id), info.delete(id), lookup.delete(id)]));
+      const pins = tx.objectStore('pins');
+      await Promise.all(batch.flatMap((id) => [docs.delete(id), content.delete(id), info.delete(id), lookup.delete(id), pins.delete(id)]));
+      scopes.add('pins');
       scopes.add('documents');
       scopes.add('content');
     }

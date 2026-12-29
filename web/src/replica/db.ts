@@ -55,6 +55,7 @@ interface Schema extends DBSchema {
     indexes: { 'by-document': string; 'by-time': number };
   };
   counts: { key: 'unseen'; value: Counts };
+  pins: { key: string; value: true };
   lookup: {
     key: string;
     value: Lookup;
@@ -84,7 +85,7 @@ const SLOW_MS = 8000;
  * that the last version ignored, or queues a new kind of request. Upgrading reads the whole library
  * again. An app that is older than the copy then leaves it alone.
  */
-export const VERSION = 9;
+export const VERSION = 10;
 
 async function eachDocument(
   read: (after: IDBKeyRange | undefined, limit: number) => Promise<Document[]>,
@@ -161,6 +162,7 @@ function open(userId: string, onTrouble: (t: Trouble) => void, version: number, 
           }, progress);
           await countsStore?.put(counts, 'unseen');
         }
+        if (!db.objectStoreNames.contains('pins')) db.createObjectStore('pins');
         if (!db.objectStoreNames.contains('content')) db.createObjectStore('content', { keyPath: 'document_id' });
         if (!db.objectStoreNames.contains('contentInfo')) {
           const info = db.createObjectStore('contentInfo', { keyPath: 'document_id' });

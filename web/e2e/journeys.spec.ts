@@ -35,6 +35,44 @@ test('save a page, read it offline, highlight it, and the highlight survives a r
   await expect(page.locator('mark[data-hid]')).toHaveText('quick brown fox');
 });
 
+test('pinning an archived article offline downloads it on reconnect and keeps it through a reload', async ({ page, doppio, context }) => {
+  const dan = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, dan);
+  const id = uuidv7();
+  const title = 'Crossing the harbor';
+  const html = `<article><h1>${title}</h1>${'<p>Seven fishing boats waited for high tide.</p>'.repeat(12)}</article>`;
+  await api.put(`/documents/${id}`, { url: `${origin.url}/harbor`, title, html, location: 'archive', at: 1 });
+  await signInThroughTheUi(page, doppio, dan.username);
+  await page.goto(`${doppio.url}/#/archive`);
+  const link = page.getByRole('link', { name: new RegExp(title) });
+  await expect(link).toBeVisible();
+  await installApp(page);
+  await expect(link).toBeVisible();
+  expect(await bodiesStored(page)).toBe(0);
+  await context.setOffline(true);
+  await link.click();
+  await page.locator('.reader').getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('button', { name: 'Pin text offline' }).click();
+  await expect(page.getByText('Pinned. Text will download when available.').first()).toBeVisible();
+  await page.goto(`${doppio.url}/#/settings/reading`);
+  await page.reload();
+  await expect(page.getByText('Waiting for text')).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.getByText('Text saved', { exact: true })).toBeVisible();
+  await expect(page.getByText(/This site uses about/)).toBeVisible();
+  await context.setOffline(true);
+  await page.reload();
+  await page.getByRole('link', { name: title, exact: true }).click();
+  await expect(page.locator('.body')).toContainText('Seven fishing boats');
+  await page.locator('.reader').getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('button', { name: 'Remove offline pin' }).click();
+  await expect(page.getByText('Offline pin removed.').first()).toBeVisible();
+  await page.goto(`${doppio.url}/#/settings/reading`);
+  await expect(page.getByText(/1 article is stored now/)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Pinned on this device' })).toHaveCount(0);
+  expect((await api.get(`/documents/${id}`)).location).toBe('archive');
+});
+
 test('a saved article has its highlights in place when focus moves to the title', async ({ page, doppio, context }) => {
   const dan = await setupAdmin(doppio.url, doppio.setupToken);
   const api = authed(doppio.url, dan);

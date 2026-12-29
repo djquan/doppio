@@ -45,7 +45,7 @@ The [Compose example](deploy/compose.yaml) uses an existing image. Adjust the ho
   <img width="31%" src="docs/screenshots/highlights-phone-dark.png" alt="Highlights grouped by article in dark mode with a daily review button">
 </p>
 
-Open the web app over HTTPS on your phone and install it from the browser. In **Settings > Reading > Offline**, choose how many articles to keep on this device. The default is 200. Give the app time to sync before going offline. You can read downloaded articles, search locally, and edit highlights without a connection. Open any original PDF pages you need before disconnecting.
+Open the web app over HTTPS on your phone and install it from the browser. In **Settings > Reading > Offline**, choose how many articles to keep on this device. The default is 200. In the web reader, choose **More actions > Pin text offline** to keep an article even after archiving it. Pins are extra and stay on this device. In **Settings > Reading**, check which pinned texts have downloaded, see estimated storage for this site, or remove a pin. Give the app time to sync before going offline. You can read downloaded articles, search locally, and edit highlights without a connection. Open any original PDF pages you need before disconnecting.
 
 ## Newsletters
 

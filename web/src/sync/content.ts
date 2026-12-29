@@ -38,8 +38,8 @@ export function imagesIn(html: string): string[] {
 
 /** A person can open or highlight a document while the downloads run. Check again in the transaction that evicts it. */
 async function evict(r: Replica, candidates: string[]): Promise<string[]> {
-  const tx = r.db.transaction(['content', 'contentInfo', 'outbox', 'highlights'], 'readwrite');
-  const pending = new Set<string>();
+  const tx = r.db.transaction(['content', 'contentInfo', 'outbox', 'highlights', 'pins'], 'readwrite');
+  const pending = new Set(await tx.objectStore('pins').getAllKeys());
   for (const { op } of await tx.objectStore('outbox').getAll()) {
     if (op.type === 'putHighlight') pending.add(op.body.document_id);
     else if (op.type === 'patchHighlight' || op.type === 'deleteHighlight') {

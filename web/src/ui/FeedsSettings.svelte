@@ -6,6 +6,7 @@
   import { app } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
   import { host } from '../lib/format.ts';
+  import { download } from '../lib/download.ts';
   import { allSubscriptions } from '../replica/queries.ts';
   import { addressOf, byFolder, isNewsletter, nameOf } from '../lib/feeds.ts';
   import { changeAndSay } from './change.ts';
@@ -75,12 +76,7 @@
       toast('Could not export. Check your connection and try again.');
       return;
     }
-    const url = URL.createObjectURL(await res.blob());
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'doppio-feeds.opml';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    download(await res.blob(), 'doppio-feeds.opml');
   }
 </script>
 

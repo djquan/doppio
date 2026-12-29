@@ -1,0 +1,59 @@
+import { readFile } from 'node:fs/promises';
+import { uuidv7 } from '../src/lib/uuid.ts';
+import { authed, setupAdmin } from './support/api.ts';
+import { expect, signInThroughTheUi, test } from './support/test.ts';
+
+test('offline exports include every matching highlight even below the last rendered row', async ({ page, doppio, context }) => {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, user);
+  const doc = uuidv7();
+  const url = 'https://example.org/shore?edition=7';
+  const quotes = Array.from({ length: 90 }, (_, i) => `A walk along the shore number ${i}.`);
+  await api.put(`/documents/${doc}`, {
+    at: 1, url, html: `<article>${quotes.map((q) => `<p>${q}</p>`).join('')}</article>`,
+  });
+  for (const quote of quotes) {
+    await api.put(`/highlights/${uuidv7()}`, {
+      document_id: doc, quote, note: quote === quotes[0] ? 'Other note' : 'On the water',
+      tags: quote === quotes[0] ? [] : ['sea'], at: 2,
+    });
+  }
+  await signInThroughTheUi(page, doppio, user.username);
+  await page.goto(`${doppio.url}/#/highlights`);
+  await expect(page.locator('.head')).toContainText('90 highlights');
+  await context.setOffline(true);
+  await page.locator('.filters').getByRole('link', { name: 'sea' }).click();
+  const open = page.getByRole('button', { name: 'Export highlights' });
+  const dialog = page.getByRole('dialog', { name: 'Export highlights' });
+  const links = dialog.getByLabel('Include original links');
+  const save = async (name: string, suffix: string) => {
+    const done = page.waitForEvent('download');
+    await dialog.getByRole('button', { name }).click();
+    const file = await done;
+    expect(file.suggestedFilename()).toBe('doppio-highlights.' + suffix);
+    await expect(dialog).toHaveCount(0);
+    return readFile(await file.path(), 'utf8');
+  };
+  await expect(page.locator('.wrap .quote')).toHaveCount(60);
+  await open.click();
+  await expect(dialog).toContainText('89 highlights');
+  await expect(dialog).toContainText('Tagged sea');
+  await expect(links).not.toBeChecked();
+  const md = await save('Markdown', 'md');
+  expect(md).not.toContain('example.org');
+  expect(md).not.toContain('Other note');
+  expect(md.split('\n').filter((line) => line.startsWith('> '))).toEqual(quotes.slice(1).map((q) => '> ' + q));
+  await page.locator('.filters').getByRole('link', { name: 'All' }).click();
+  await open.click();
+  await links.check();
+  const json = JSON.parse(await save('JSON', 'json'));
+  expect(json).toHaveLength(1);
+  expect(json[0].url).toBe(url);
+  expect(json[0].highlights).toHaveLength(90);
+  expect(json[0].highlights[0].note).toBe('Other note');
+  expect(json[0].highlights.at(-1).quote).toBe(quotes.at(-1));
+  await open.click();
+  await expect(links).not.toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});

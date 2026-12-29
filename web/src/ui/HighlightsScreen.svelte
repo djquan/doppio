@@ -10,12 +10,17 @@
   import { fromStore } from 'svelte/store';
   import { hrefFor, route, spot } from '../app/router.ts';
   import { today } from '../app/today.svelte.ts';
+  import { app } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
+  import { download } from '../lib/download.ts';
+  import { exportHighlights } from '../lib/exportHighlights.ts';
   import { age, plural, siteOf } from '../lib/format.ts';
   import { asText, byPlace, fromKindle, locationOf } from '../lib/highlight.ts';
   import { reviewOf } from '../lib/review.ts';
   import { highlightsAndArticles } from '../replica/queries.ts';
   import ScreenHead from './ScreenHead.svelte';
+  import Icon from './Icon.svelte';
+  import Popup from './Popup.svelte';
 
   let { tag }: { tag?: string } = $props();
 
@@ -73,6 +78,18 @@
     return () => more.disconnect();
   });
 
+  let exporting = $state.raw<DOMRect | null>(null);
+  let links = $state(false);
+
+  function save(format: 'md' | 'json') {
+    try {
+      download(exportHighlights(groups, format, links), `doppio-highlights.${format}`);
+      exporting = null;
+    } catch {
+      toast('Could not download the highlights. Try a smaller set by choosing a tag.');
+    }
+  }
+
   async function copy(h: Highlight) {
     try {
       await navigator.clipboard.writeText(asText(h));
@@ -87,7 +104,29 @@
   {#if review.list.length}
     <a class={['btn small review', due ? 'primary' : 'quiet']} href="#/review">{due ? `Review ${due} today` : 'Reviewed today'}</a>
   {/if}
+  {#if filtered.length && app.status.ready}
+    <button type="button" class="btn quiet small" aria-label="Export highlights" title="Export highlights" aria-haspopup="dialog" onclick={(event) => {
+      links = false;
+      exporting = event.currentTarget.getBoundingClientRect();
+    }}><Icon name="download" size={20} /><span class="word">Export</span></button>
+  {/if}
 </ScreenHead>
+
+{#if exporting && filtered.length && app.status.ready}
+  <Popup label="Export highlights" from={exporting} width={338} onclose={() => (exporting = null)}>
+    <div class="export">
+      <h2>Export {plural(filtered.length, 'highlight')}</h2>
+      {#if tag}<p>Tagged <strong>{tag}</strong></p>{/if}
+      <p class="hint">Includes notes and tags on this device. Keep the file private.</p>
+      <label><input type="checkbox" bind:checked={links} />Include original links</label>
+      {#if links}<p class="hint">Some links may give access to private pages.</p>{/if}
+      <div class="formats">
+        <button type="button" class="btn primary" onclick={() => save('md')}>Markdown</button>
+        <button type="button" class="btn" onclick={() => save('json')}>JSON</button>
+      </div>
+    </div>
+  </Popup>
+{/if}
 
 {#if tags.length}
   <nav class="filters" aria-label="Filter by tag">
@@ -138,6 +177,9 @@
 </div>
 
 <style>
+  .export { display: grid; gap: 0.6rem; padding: 0.7rem; }
+  .export label, .formats { display: flex; align-items: center; gap: 0.6rem; min-height: 2.75rem; flex-wrap: wrap; }
+  .formats button { flex: 1; }
   .review { text-decoration: none; }
   .filters { display: flex; gap: 0.4rem; padding: 0.3rem 1.1rem 1.2rem; overflow-x: auto; scrollbar-width: none; }
   .filters a { flex: none; text-decoration: none; padding: 0 0.85rem; min-height: 2.25rem; display: inline-flex; align-items: center; border-radius: 1.2rem; border: 1px solid var(--rule); font-size: 0.9rem; }

@@ -105,6 +105,38 @@ async fn a_title_match_ranks_above_a_body_match() {
 }
 
 #[tokio::test]
+async fn documents_win_tied_scores_and_a_short_highlight_page_leaves_room_for_articles() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let (doc, _) = add_saved_document(
+        &server.store(),
+        alice.id,
+        "Dunes",
+        "wind across sand",
+        Location::Inbox,
+    )
+    .await;
+    let id = Uuid::now_v7();
+    let mark = json!({"document_id": doc, "quote": "wind", "note": "across sand", "at": now_ms()});
+    alice.put(&format!("/highlights/{id}"), &mark).await;
+    let first = |q: &str| format!("/search?q={q}&limit=1");
+    // Each index has one row. The body and note give "sand" identical weight.
+    assert_eq!(titles(&alice.get(&first("sand")).await.json), ["Dunes"]);
+    assert_eq!(
+        titles(&search(&alice, "sand").await),
+        ["Dunes", "highlight:wind"]
+    );
+    assert_eq!(
+        titles(&alice.get(&first("wind")).await.json),
+        ["highlight:wind"]
+    );
+    assert_eq!(
+        titles(&search(&alice, "wind").await),
+        ["highlight:wind", "Dunes"]
+    );
+}
+
+#[tokio::test]
 async fn snippets_are_plain_parts_with_the_matches_marked_and_no_html() {
     let server = TestServer::start().await;
     let alice = server.admin("alice").await;

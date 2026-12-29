@@ -123,7 +123,12 @@ async fn search_ranks_matches_first_and_looks_rows_up_by_key_without_a_temporary
         let plan = server
             .store()
             .read(move |conn| {
-                doppio_server::store::explain(conn, &sql, rusqlite::params!["\"bababa\"", user, 20])
+                let args = rusqlite::params!["\"bababa\"", user, 20, f64::INFINITY];
+                doppio_server::store::explain(
+                    conn,
+                    &sql,
+                    if is_document { args } else { &args[..3] },
+                )
             })
             .await
             .expect("plan")

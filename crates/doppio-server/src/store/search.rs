@@ -73,6 +73,7 @@ fn document_sql() -> String {
          SELECT {DOCUMENT_COLUMNS}, snippets.snippet, top.rank
          FROM top JOIN documents d ON d.rowid = top.doc_rowid AND d.user_id = ?2
          CROSS JOIN snippets ON +snippets.source = +top.source
+         WHERE top.rank <= ?4
          ORDER BY top.rank",
         snippets("contents_fts")
     )
@@ -112,22 +113,9 @@ pub fn search(
         return Ok(Vec::new());
     };
     let user = user_id.to_string();
-    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-
-    let mut ranked: Vec<(f64, SearchHit)> = Vec::new();
-    let mut stmt = conn.prepare_cached(&document_sql())?;
-    let rows = stmt.query_map(params![query, user, limit], |row| {
-        let hit = SearchHit::Document {
-            document: document_from_row(row)?,
-            snippet: snippet_parts(&row.get::<_, String>("snippet")?),
-        };
-        Ok((row.get::<_, f64>("rank")?, hit))
-    })?;
-    for row in rows {
-        ranked.push(row?);
-    }
+    let page = i64::try_from(limit).unwrap_or(i64::MAX);
     let mut stmt = conn.prepare_cached(&highlight_sql())?;
-    let rows = stmt.query_map(params![query, user, limit], |row| {
+    let rows = stmt.query_map(params![query, user, page], |row| {
         let hit = SearchHit::Highlight {
             highlight: highlight_from_row(row)?,
             document_title: row.get("document_title")?,
@@ -135,11 +123,25 @@ pub fn search(
         };
         Ok((row.get::<_, f64>("rank")?, hit))
     })?;
-    for row in rows {
-        ranked.push(row?);
-    }
+    let highlights = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+
+    // A full page of better highlights can save the whole second pass over article text.
+    // Lower ranks win. Keep tied documents first, as in the stable sort below.
+    let cutoff = highlights
+        .get(limit.saturating_sub(1))
+        .map_or(f64::INFINITY, |hit| hit.0);
+    let mut stmt = conn.prepare_cached(&document_sql())?;
+    let rows = stmt.query_map(params![query, user, page, cutoff], |row| {
+        let hit = SearchHit::Document {
+            document: document_from_row(row)?,
+            snippet: snippet_parts(&row.get::<_, String>("snippet")?),
+        };
+        Ok((row.get::<_, f64>("rank")?, hit))
+    })?;
+    let mut ranked = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    ranked.extend(highlights);
     ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
-    ranked.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    ranked.truncate(limit);
     Ok(ranked.into_iter().map(|(_, hit)| hit).collect())
 }
 

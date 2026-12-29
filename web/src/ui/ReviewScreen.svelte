@@ -49,7 +49,7 @@
   const more = () => (asked = { day: day.start, goal: review.done + DAILY });
 
   let editing = $state<{ id: string; focusNote: boolean } | null>(null);
-  const edited = $derived(editing && review.list.find((h) => h.id === editing!.id));
+  const edited = $derived(editing && found.value.highlights.find((h) => h.id === editing!.id));
   const edit = (focusNote = false) => current && (editing = { id: current.id, focusNote });
 
   $effect(() =>

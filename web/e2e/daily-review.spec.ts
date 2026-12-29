@@ -210,6 +210,42 @@ test('without highlights the review says how to begin, and Highlights does not o
   await expect(page.getByRole('link', { name: /^Review/ })).toHaveCount(0);
 });
 
+test('finishing the review elsewhere leaves an open note on its original highlight', async ({ page, doppio }) => {
+  const api = authed(doppio.url, await setupAdmin(doppio.url, doppio.setupToken));
+  const at = Date.now() - 60_000;
+  const doc = uuidv7();
+  const words = ['one', 'two', 'three', 'four', 'five', 'six'];
+  await api.put(`/documents/${doc}`, { url: 'https://example.com/numbers', html: `<p>${words.join(', ')}</p>`, at });
+  const ids = words.map(() => uuidv7());
+  for (const [i, id] of ids.entries()) {
+    await api.put(`/highlights/${id}`, { document_id: doc, quote: words[i], at: at + i });
+  }
+  await signInThroughTheUi(page, doppio, 'dan');
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await page.goto(`${doppio.url}/#/review`);
+  await expect(quote(page)).toHaveText('one');
+  await page.keyboard.press('n');
+  const editor = page.getByRole('dialog', { name: 'Edit highlight' });
+  const note = editor.getByLabel('Note');
+  await note.fill('Keep');
+  for (const id of ids.slice(1)) {
+    const now = Date.now();
+    await api.patch(`/highlights/${id}`, { at: now, reviewed_at: now });
+  }
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.locator('.empty h2')).toHaveText('That was today’s review');
+  await expect(note).toBeFocused();
+  await expect(note).toHaveValue('Keep');
+  await note.press('End');
+  await note.pressSequentially(' this');
+  await editor.getByRole('button', { name: 'Done' }).click();
+  await expect(finished(page)).toBeVisible();
+  await expect.poll(async () => {
+    const all = (await api.get('/highlights')).highlights as { quote: string; note: string }[];
+    return all.filter((h) => h.note).map((h) => [h.quote, h.note]);
+  }).toEqual([['one', 'Keep this']]);
+});
+
 test('a review that began on one device goes on on another, and each person has their own', async ({ browser, doppio }) => {
   const admin = await setupAdmin(doppio.url, doppio.setupToken);
   const guest = await invite(doppio.url, admin, 'guest');

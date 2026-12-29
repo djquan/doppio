@@ -1,9 +1,10 @@
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Page } from '@playwright/test';
 import type { Highlight } from '../src/api/types.ts';
 import { authed, invite, setupAdmin, type Account } from './support/api.ts';
-import { connected, library, startExtension, type Extension } from './support/extension.ts';
+import { connect, connected, library, startExtension, type Extension } from './support/extension.ts';
 import { highlighterOn } from './support/highlighter.ts';
 import { startLine, type Line } from './support/line.ts';
 import { expect, signInThroughTheUi, test as base } from './support/test.ts';
@@ -366,7 +367,7 @@ test('the script from before an update leaves the page to the new one', async ({
   expect(await asksWhenLeft(page, `${site.url}/teapots`)).toBe(false);
 });
 
-test('what an update cut off is still there to copy', async ({ ext, doppio, site, line, dan }) => {
+test('an update retries the note and keeps the cut-off editor available for copying', async ({ ext, doppio, site, line, dan }) => {
   const { page, on } = await reading(ext, `${site.url}/kettles`);
   await on.select('made of glass');
   await on.press('button', 'Highlight green');
@@ -379,6 +380,7 @@ test('what an update cut off is still there to copy', async ({ ext, doppio, site
   await expect.poll(on.says).toContain('The change is not saved.');
   line.state = 'up';
   await ext.reload();
+  await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => h.note)).toEqual(['Copy me']);
   await press(ext, page);
   await expect.poll(on.says).toContain('The change is not saved. The extension was updated before that. Copy what you want to keep, and highlight it again.');
   await on.press('button', 'Show it');
@@ -386,7 +388,7 @@ test('what an update cut off is still there to copy', async ({ ext, doppio, site
   await page.keyboard.press('Escape');
   await expect.poll(() => page.locator('doppio-highlighter').count()).toBe(1);
   await on.clickOn('made of glass');
-  expect((await on.see('textbox', 'Note')).value, 'the new one shows what Doppio has').toBe('');
+  expect((await on.see('textbox', 'Note')).value, 'the new one shows what Doppio has').toBe('Copy me');
 });
 
 test.describe('the shortcut', () => {
@@ -438,6 +440,22 @@ test.describe('the shortcut', () => {
     await on.press('button', 'Try again');
     await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => [h.quote, !!h.anchor])).toEqual([['made of glass', true]]);
     await expect.poll(on.painted).toEqual({ yellow: ['made of glass'] });
+  });
+
+  test('closing an unsaved page offline keeps the shortcut selection and its link', async ({ ext, doppio, site, line, dan }) => {
+    const page = await ext.context.newPage();
+    await page.goto(`${site.url}/kettles`);
+    const on = await highlighterOn(page);
+    line.state = 'down';
+    await on.select('made of glass');
+    await ext.shortcutOn(page);
+    await expect.poll(on.says).toContain('Kept in this browser');
+    await page.close();
+    expect(await library(doppio.url, dan)).toEqual([]);
+    line.state = 'up';
+    await ext.reload();
+    await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => h.quote)).toEqual(['made of glass']);
+    expect((await library(doppio.url, dan)).map((doc) => doc.url)).toEqual([`${site.url}/kettles`]);
   });
 
   test('without a selection it says what to do', async ({ ext, site }) => {
@@ -1186,4 +1204,83 @@ test('pressing the button again shows what was changed elsewhere', async ({ ext,
   await expect.poll(on.painted).toEqual({ pink: ['made of glass'] });
   await on.clickOn('made of glass');
   expect((await on.see('textbox', 'Note')).value).toBe('From my phone');
+});
+
+test('a note made offline survives closing its tab and reloading the extension', async ({ ext, doppio, site, line, dan }) => {
+  const { page, on } = await reading(ext, `${site.url}/kettles`);
+  line.state = 'down';
+  await on.select('made of glass');
+  await on.press('button', 'Note');
+  await on.see('textbox', 'Note');
+  await page.keyboard.type('Saved in the train');
+  await page.keyboard.press('Escape');
+  await expect.poll(on.says).toContain('Kept in this browser');
+  await page.close();
+  await ext.reload();
+  const options = await ext.context.newPage();
+  await options.goto(ext.options);
+  await expect(options.getByText('1 highlight change waiting to send.')).toBeVisible();
+  expect(await highlights(doppio.url, dan)).toEqual([]);
+  const file = options.waitForEvent('download');
+  await options.getByRole('button', { name: 'Download pending changes' }).click();
+  expect(JSON.parse(await readFile(await (await file).path(), 'utf8'))).toEqual([
+    { quote: 'made of glass', color: 'yellow', note: 'Saved in the train' },
+  ]);
+  line.state = 'up';
+  await options.getByRole('button', { name: 'Retry now' }).click();
+  await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => [h.quote, h.note])).toEqual([['made of glass', 'Saved in the train']]);
+  await expect(options.getByText('1 highlight change waiting to send.')).toHaveCount(0);
+});
+
+test('only the original account receives a queued change after disconnecting and reconnecting', async ({ ext, doppio, site, line, dan }) => {
+  const { page, on } = await reading(ext, `${site.url}/kettles`);
+  line.state = 'down';
+  await on.select('made of glass');
+  await on.press('button', 'Highlight green');
+  await expect.poll(on.says).toContain('Kept in this browser');
+  await page.close();
+  const options = await ext.context.newPage();
+  await options.goto(ext.options);
+  await expect(options.getByText('1 highlight change waiting to send.')).toBeVisible();
+  expect(await options.evaluate(async () => {
+    const pending = (await chrome.storage.local.getKeys()).filter((name) => name.startsWith('highlight '));
+    const value = JSON.stringify(await chrome.storage.local.get(pending[0]!));
+    return pending.length === 1 && !value.includes('dpt_') && !value.includes('kettles') && !value.includes('token');
+  })).toBe(true);
+  await options.getByRole('button', { name: 'Disconnect' }).click();
+  await expect(options.getByLabel('API token')).toBeVisible();
+  line.state = 'up';
+  const eve = await invite(doppio.url, dan, 'eve');
+  const other = await connect(ext, line.url, eve.token);
+  await expect(other.getByText('Connected as eve')).toBeVisible();
+  await expect(other.getByText(/waiting to send/)).toHaveCount(0);
+  expect(await highlights(doppio.url, eve)).toEqual([]);
+  expect(await highlights(doppio.url, dan)).toEqual([]);
+  await other.getByRole('button', { name: 'Disconnect' }).click();
+  await expect(other.getByLabel('API token')).toBeVisible();
+  await connected(ext, line.url, dan);
+  await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => h.quote)).toEqual(['made of glass']);
+  expect(await highlights(doppio.url, eve)).toEqual([]);
+});
+
+test('replaying a lost reply after the tab closes keeps both contributions exactly once', async ({ ext, doppio, site, line, dan }) => {
+  const { page, on } = await reading(ext, `${site.url}/kettles`);
+  await on.select('made of glass');
+  await on.press('button', 'Note');
+  await on.see('textbox', 'Note');
+  await expect.poll(() => highlights(doppio.url, dan)).toHaveLength(1);
+  line.state = 'deaf';
+  await page.keyboard.type('On the train');
+  await page.keyboard.press('Escape');
+  await expect.poll(on.says).toContain('Kept in this browser');
+  await page.close();
+  const [first] = await highlights(doppio.url, dan);
+  expect(first!.note).toBe('On the train');
+  await authed(doppio.url, dan).patch(`/highlights/${first!.id}`, { note: 'At home', note_was: '', at: Date.now() });
+  line.state = 'up';
+  await ext.reload();
+  const options = await ext.context.newPage();
+  await options.goto(ext.options);
+  await expect.poll(() => options.evaluate(async () => (await chrome.storage.local.getKeys()).filter((key) => key.startsWith('highlight ')))).toEqual([]);
+  expect((await highlights(doppio.url, dan)).map((h) => h.note)).toEqual(['On the train\n\nAt home']);
 });

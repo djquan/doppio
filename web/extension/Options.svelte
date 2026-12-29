@@ -3,10 +3,45 @@
   import Brand from '../src/ui/Brand.svelte';
   import Kindle from './kindle/Kindle.svelte';
   import { tellKindle } from './kindle/messages.ts';
-  import { check, connect, connection, disconnect, isOpen, mayReach, serverFrom, type Connection } from './connection.ts';
+  import { check, connect, connection, disconnect, libraryOf, isOpen, mayReach, serverFrom, type Connection } from './connection.ts';
+  import { download } from '../src/lib/download.ts';
+  import { recoveryCopy, waiting } from './outbox.ts';
   import { tell } from './messages.ts';
 
   const READ_ONLY = 'This token is read-only. The extension needs one with full access to save and highlight. Create one in Doppio with Read only left off.';
+
+  let count = $state(0);
+  let retrying = $state(false);
+  $effect(() => {
+    count = 0;
+    const current = to;
+    if (!current) return;
+    let generation = 0;
+    const refresh = async () => {
+      const requested = ++generation;
+      const n = await waiting(current);
+      if (generation === requested && to === current) count = n;
+    };
+    chrome.storage.onChanged.addListener(refresh);
+    void refresh();
+    return () => chrome.storage.onChanged.removeListener(refresh);
+  });
+
+  async function keepCopy() {
+    if (!to) return;
+    const changes = await recoveryCopy(to);
+    if (changes.length) download(new Blob([JSON.stringify(changes, null, 2)], { type: 'application/json' }), 'pending-highlights.json');
+  }
+
+  async function again() {
+    if (!to || retrying) return;
+    retrying = true;
+    try {
+      await tell({ kind: 'retry', library: libraryOf(to) });
+    } finally {
+      retrying = false;
+    }
+  }
 
   let ready = $state(false);
   let to = $state.raw<Connection | null>(null);
@@ -24,7 +59,11 @@
     ready = true;
     if (!to) return;
     const who = await check(to);
-    if (who.ok || (who.failure.status !== 401 && who.failure.status !== 403)) return;
+    if (who.ok) {
+      if (to && !to.userId) to = { ...to, userId: who.data.id };
+      return;
+    }
+    if ((who.failure.status !== 401 && who.failure.status !== 403)) return;
     to = null;
     problem = who.failure.status === 401 ? 'Doppio does not accept the token any more. Create a new one.' : READ_ONLY;
   });
@@ -73,6 +112,14 @@
       <h2 tabindex="-1" bind:this={heading}>Connected as {to.username}</h2>
       <p>{to.server}</p>
     </section>
+    {#if count}
+      <section aria-label="Pending highlights">
+        <p role="status">{count} highlight {count === 1 ? 'change' : 'changes'} waiting to send.</p>
+        <p class="hint">Chrome keeps these changes on this device and retries while connected to this account.</p>
+        <button type="button" class="btn" disabled={retrying} onclick={again}>{retrying ? 'Retrying…' : 'Retry now'}</button>
+        <button type="button" class="btn" onclick={keepCopy}>Download pending changes</button>
+      </section>
+    {/if}
     <p>Press the Doppio button in the toolbar, or Alt+Shift+D, to save the page you are on. Doppio gets the page as you see it, also when it is behind a login. Chrome keeps new buttons behind the puzzle piece. Pin it there.</p>
     <p>Then select text on the page to highlight it. Alt+Shift+H highlights the selection at once, and saves the page first if you have not. It goes on until you leave the page or press Stop. Chrome lists both shortcuts, and lets you change them, under <strong>chrome://extensions/shortcuts</strong>.</p>
     <p class="hint">The extension reads a page only when you press the button or a shortcut. It cannot save pictures that need your login, or what a page shows inside a frame.</p>

@@ -68,7 +68,9 @@ The desktop extension requires [Chrome 144 or newer](web/extension/public/manife
 
 Click the extension or press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> to save a page. **Replace copy** updates an earlier capture unless highlights depend on it. Select text on the saved page to highlight it. <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> highlights the selection and saves the page first if necessary.
 
-Click a highlight to edit it or open it in Doppio. **Keep the tab open while a change is unsaved.** A wavy underline appears after two seconds. Retry a failed save before leaving. The extension has no offline queue.
+Click a highlight to edit it or open it in Doppio. A wavy underline means the change is still waiting for confirmation. Once you see **Kept in this browser for retry**, you can close the tab. The extension retries automatically when Chrome is running and the same account is connected. Check the pending count or choose **Retry now** in extension settings.
+
+If you highlight an unsaved page offline with the shortcut, the extension keeps the link and your highlight. After you close the tab, it can save only the link and the highlight. Reopen the page to capture text behind a login. Keep the tab open for any error without the browser confirmation. Removing the extension or clearing its storage erases unsent changes. Use **Download pending changes** first to keep a plain JSON copy of the quotes and notes.
 
 When the extension reports an update, replace the files in the same folder and click reload in `chrome://extensions`. Chrome does not automatically update unpacked extensions.
 

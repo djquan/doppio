@@ -28,13 +28,13 @@ export async function read({ tabId, url, title }: Pick<SaveRequest, 'tabId' | 'u
   return { url, title, html: null };
 }
 
-export async function save(to: Connection, { url, title, html }: Read, { loading, replace }: Pick<SaveRequest, 'loading' | 'replace'>): Promise<Saved> {
+export async function save(to: Connection, { url, title, html }: Read, { loading, replace }: Pick<SaveRequest, 'loading' | 'replace'>, initial?: { id: string; at: number }): Promise<Saved> {
   // Chrome takes back its permission to read the page if that was given just as the page came in.
   if (!url && loading) return { ok: false, why: 'too-early', message: '' };
   if (!/^https?:/.test(url)) return { ok: false, why: 'not-a-page', message: '' };
-  const id = uuidv7();
+  const { id, at } = initial ?? { id: uuidv7(), at: Date.now() };
   const params = { path: { id } };
-  const body = { url, at: Date.now() };
+  const body = { url, at };
   // The document has our id only if this made it, also when an answer was lost on the way.
   const saved = (document: Document, whole: boolean): Saved => ({ ok: true, document, isNew: document.id === id, whole, highlighting: false });
 

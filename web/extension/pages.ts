@@ -1,8 +1,11 @@
-import { isNotFound, settle } from '../src/api/client.ts';
-import type { Document, Highlight, HighlightColor } from '../src/api/types.ts';
+import { settle } from '../src/api/client.ts';
+import type { Highlight, HighlightColor } from '../src/api/types.ts';
+import { pageAddress } from '../src/lib/limits.ts';
+import { uuidv7 } from '../src/lib/uuid.ts';
 import { pageKey } from '../src/lib/page-key.ts';
 import { apiOf, connection, libraryOf, type Connection } from './connection.ts';
 import type { Answer, Order, PageAnswers, PageHighlight, PageMessage, Refusal } from './messages.ts';
+import { account, enqueue, forPage, type Target } from './outbox.ts';
 import { problem, read, save, type Read } from './save.ts';
 
 /**
@@ -12,10 +15,10 @@ import { problem, read, save, type Read } from './save.ts';
  * not with their tab, because a page that closes still sends the note that was being typed.
  */
 interface Entry {
-  /** Null while the page is not saved, which the first request then does. */
-  document: string | null;
+  document: Target;
   /** Whose library that is, because the person may connect to another. */
   library: string;
+  user: string | undefined;
 }
 const PREFIX = 'page ';
 const nameOf = (tabId: number, page: string, address: string) => `${PREFIX}${tabId} ${page} ${pageKey(address)}`;
@@ -29,7 +32,14 @@ export const isOpen = (read: Read): read is Open => read.page !== undefined && r
 
 /** Let the highlighter into a page. Without a document, the first request from there saves the page. */
 export async function letIn(to: Connection, tabId: number, { page, url }: Open, document: string | null): Promise<void> {
-  await chrome.storage.session.set({ [nameOf(tabId, page, url)]: { document, library: libraryOf(to) } satisfies Entry });
+  const address = pageAddress(url);
+  if (!document && 'problem' in address) return;
+  const entry: Entry = {
+    document: document ?? { url, id: uuidv7(), at: Date.now() },
+    library: libraryOf(to),
+    user: await account(to),
+  };
+  await chrome.storage.session.set({ [nameOf(tabId, page, url)]: entry });
 }
 
 /** False when the tab shows another page by now. */
@@ -66,7 +76,10 @@ function saveFor(to: Connection, name: string, tabId: number, captured?: Open): 
   const work = reading
     .then(async (now) => {
       if (!isOpen(now) || nameOf(tabId, now.page, now.url) !== name) return NO_PAGE;
-      const saved = await save(to, now, { loading: false, replace: false });
+      const source = (await chrome.storage.session.get(name))[name] as Entry | undefined;
+      if (!source || source.library !== library || (to.userId && source.user !== to.userId)) return NO_PAGE;
+      if (typeof source.document === 'string') return source.document;
+      const saved = await save(to, now, { loading: false, replace: false }, source.document);
       if (!saved.ok) return saved;
       const entry = (await chrome.storage.session.get(name))[name] as Entry | undefined;
       if (entry?.library === library) await chrome.storage.session.set({ [name]: { ...entry, document: saved.document.id } satisfies Entry });
@@ -88,47 +101,44 @@ export async function shortcut({ id: tabId, url = '', title = '' }: chrome.tabs.
   if (!to || !isOpen(now)) return chrome.action.openPopup().catch(() => chrome.action.setBadgeText({ tabId, text: '!' }));
   const name = nameOf(tabId, now.page, now.url);
   const known = (await chrome.storage.session.get(name))[name] as Entry | undefined;
-  if (!known?.document || known.library !== libraryOf(to)) {
+  if (typeof known?.document !== 'string' || known.library !== libraryOf(to)) {
     await letIn(to, tabId, now, null);
     void saveFor(to, name, tabId, now);
   }
   if (await start(tabId, now)) await press();
 }
 
-async function documentOf(sender: chrome.runtime.Sender, address: string): Promise<{ to: Connection; document: string } | Refusal> {
+async function pageOf(sender: chrome.runtime.Sender, address: string) {
   const to = await connection();
-  if (!to) return { ok: false, why: 'not-connected', message: '' };
+  if (!to) return { ok: false, why: 'not-connected', message: '' } satisfies Refusal;
   const tabId = sender.tab?.id;
   if (tabId === undefined || !sender.documentId) return NO_PAGE;
   const name = nameOf(tabId, sender.documentId, address);
   const entry = (await chrome.storage.session.get(name))[name] as Entry | undefined;
   if (!entry || entry.library !== libraryOf(to)) return NO_PAGE;
-  const document = entry.document ?? (await saveFor(to, name, tabId));
-  return typeof document === 'string' ? { to, document } : document;
+  const user = entry.user ?? await account(to);
+  if (!user || (to.userId && to.userId !== user)) return NO_PAGE;
+  const savePage = () => saveFor(to, name, tabId);
+  return { to, user, tabId, page: sender.documentId, target: entry.document, savePage };
 }
 
 const INK = 'ink';
 const lastInk = async () => ((await chrome.storage.local.get(INK))[INK] as HighlightColor | undefined) ?? 'yellow';
 const rememberInk = (ink: HighlightColor) => chrome.storage.local.set({ [INK]: ink });
 
-const forPage = ({ id, quote, note, color, anchor }: Highlight): PageHighlight => ({
-  id,
-  quote,
-  note,
-  color,
-  around: anchor ? { start: anchor.start, prefix: anchor.prefix, suffix: anchor.suffix } : null,
-});
-
 /** What the highlighter in a page asks for. */
 export async function answer(message: PageMessage, sender: chrome.runtime.Sender): Promise<Answer<PageAnswers[PageMessage['kind']]>> {
-  const found = await documentOf(sender, message.address);
+  const found = await pageOf(sender, message.address);
   if ('ok' in found) return found;
-  const { to, document } = found;
+  const { to, user, tabId, page, target, savePage } = found;
+  if (message.kind === 'store') {
+    const { edit } = message;
+    if (edit.previousColor !== edit.color && !edit.remove) void rememberInk(edit.color).catch(() => {});
+    return enqueue(to, user, { document: target, tabId, page, edit }, savePage);
+  }
+  const document = typeof target === 'string' ? target : await savePage();
+  if (typeof document !== 'string') return document;
   const api = apiOf(to);
-  const one = async (call: Parameters<typeof settle>[0]): Promise<Answer<{ highlight: PageHighlight }>> => {
-    const res = await settle<Highlight>(call, { id: 'string', quote: 'string' });
-    return res.ok ? { ok: true, highlight: forPage(res.data) } : problem(res.failure);
-  };
   switch (message.kind) {
     case 'list': {
       const highlights: PageHighlight[] = [];
@@ -143,31 +153,6 @@ export async function answer(message: PageMessage, sender: chrome.runtime.Sender
         before = res.data.next ?? undefined;
       } while (before);
       return { ok: true, highlights, ink: await lastInk() };
-    }
-    case 'highlight': {
-      const { id, quote, prefix, suffix, color, at } = message;
-      await rememberInk(color);
-      // Where it is on the page says nothing about Doppio's copy. An empty span makes the server look for the words.
-      const anchor = { content_id: 0, start: 0, end: 0, prefix, suffix };
-      const made = await one(api.PUT('/api/v1/highlights/{id}', { params: { path: { id } }, body: { document_id: document, quote, anchor, color, at } }));
-      if (made.ok || made.why !== 'gone') return made;
-      // Either a highlight with this id was deleted, or Doppio does not know the document.
-      const there = await settle<Document>(api.GET('/api/v1/documents/{id}', { params: { path: { id: document } } }));
-      if (there.ok) return made;
-      return isNotFound(there.failure) ? NO_PAGE : problem(there.failure);
-    }
-    case 'color': {
-      const { id, color, at } = message;
-      await rememberInk(color);
-      return one(api.PATCH('/api/v1/highlights/{id}', { params: { path: { id } }, body: { color, at } }));
-    }
-    case 'note': {
-      const { id, note, was, at } = message;
-      return one(api.PATCH('/api/v1/highlights/{id}', { params: { path: { id } }, body: { note, note_was: was, at } }));
-    }
-    case 'delete': {
-      const res = await settle<undefined>(api.DELETE('/api/v1/highlights/{id}', { params: { path: { id: message.id } } }), 'nothing');
-      return res.ok || isNotFound(res.failure) ? { ok: true } : problem(res.failure);
     }
     case 'open': {
       const { id: openerTabId, index } = sender.tab!;

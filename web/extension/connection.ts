@@ -7,6 +7,8 @@ export interface Connection {
   server: string;
   token: string;
   username: string;
+  /** Connections made before 1.3 have only a name. */
+  userId?: string;
 }
 
 const KEY = 'connection';
@@ -72,7 +74,7 @@ export async function check(to: Pick<Connection, 'server' | 'token'>): Promise<R
 export async function connect(server: string, token: string): Promise<Result<User>> {
   const before = await connection();
   const who = await check({ server, token });
-  if (who.ok) await chrome.storage.local.set({ [KEY]: { server, token, username: who.data.username } satisfies Connection });
+  if (who.ok) await chrome.storage.local.set({ [KEY]: { server, token, username: who.data.username, userId: who.data.id } satisfies Connection });
   const unused = who.ok ? before?.server : server;
   if (unused && unused !== (who.ok ? server : before?.server)) await forget(unused);
   return who;

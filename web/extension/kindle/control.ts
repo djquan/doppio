@@ -26,7 +26,7 @@ const DAY = 24 * HOUR;
 const PASSING: readonly (Stop | null)[] = ['doppio-unreachable', 'amazon-unreachable'];
 
 /** Chrome gives these without asking. Only the address is a question to the person. */
-const access = (site: Site) => ({ permissions: ['alarms', 'offscreen'], origins: [`${site}/*`] });
+const access = (site: Site) => ({ permissions: ['offscreen'], origins: [`${site}/*`] });
 
 /** Chrome asks the person. It only does so right after a click, so nothing may come before this. */
 export const mayReadKindle = (site: Site) => chrome.permissions.request(access(site));
@@ -47,10 +47,7 @@ export function watchKindle() {
     return true;
   });
   // A listener that is not there when the worker starts hears nothing of what woke it.
-  chrome.alarms?.onAlarm.addListener(onAlarm);
-  chrome.permissions.onAdded.addListener(() => {
-    if (chrome.alarms && !chrome.alarms.onAlarm.hasListener(onAlarm)) chrome.alarms.onAlarm.addListener(onAlarm);
-  });
+  chrome.alarms.onAlarm.addListener(onAlarm);
   // Starts the worker with the browser, and the worker picks up below.
   chrome.runtime.onStartup.addListener(() => {});
   void inTurn(pickUp);
@@ -100,7 +97,7 @@ async function pickUp() {
 
 /** Chrome can lose both of these, when it starts and when the extension gets a new version. */
 async function settleIn(site: Site) {
-  if (!(await chrome.alarms?.get(NAME))) await chrome.alarms?.create(NAME, { periodInMinutes: 60 });
+  if (!(await chrome.alarms.get(NAME))) await chrome.alarms.create(NAME, { periodInMinutes: 60 });
   if (!(await chrome.scripting.getRegisteredContentScripts({ ids: [NAME] })).length)
     await chrome.scripting.registerContentScripts([{ id: NAME, matches: [`${notebookOf(site)}*`], js: ['kindle-visit.js'] }]);
 }
@@ -109,7 +106,7 @@ async function disconnect() {
   const state = await anyKindleState();
   await stopReading();
   await clearKindleState();
-  await chrome.alarms?.clear(NAME);
+  await chrome.alarms.clear(NAME);
   await chrome.scripting.unregisterContentScripts({ ids: [NAME] }).catch(() => {});
   if (state) await chrome.permissions.remove(access(state.site)).catch(() => false);
 }

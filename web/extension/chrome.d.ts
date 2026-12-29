@@ -27,8 +27,9 @@ declare namespace chrome {
   }
   namespace storage {
     interface Area {
+      getKeys(): Promise<string[]>;
       /** Null gets everything. */
-      get(key: string | null): Promise<Record<string, unknown>>;
+      get(key: string | string[] | null): Promise<Record<string, unknown>>;
       set(items: Record<string, unknown>): Promise<void>;
       remove(keys: string | string[]): Promise<void>;
       setAccessLevel(of: { accessLevel: 'TRUSTED_CONTEXTS' }): Promise<void>;
@@ -36,7 +37,7 @@ declare namespace chrome {
     const local: Area;
     /** In memory, until the browser closes. */
     const session: Area;
-    const onChanged: Event<() => void> & { removeListener(listener: () => void): void };
+    const onChanged: Event<(changes: Record<string, unknown>, area: string) => void> & { removeListener(listener: () => void): void };
   }
   namespace permissions {
     interface Of {
@@ -46,17 +47,13 @@ declare namespace chrome {
     function request(of: Of): Promise<boolean>;
     function remove(of: Of): Promise<boolean>;
     function contains(of: Of): Promise<boolean>;
-    const onAdded: Event<() => void>;
   }
-  /** Not there until the person connects Kindle. */
-  const alarms:
-    | undefined
-    | {
-        create(name: string, of: { periodInMinutes: number }): Promise<void>;
-        get(name: string): Promise<unknown>;
-        clear(name: string): Promise<boolean>;
-        onAlarm: Event<(alarm: { name: string }) => void> & { hasListener(listener: unknown): boolean };
-      };
+  namespace alarms {
+    function create(name: string, of: { periodInMinutes: number }): Promise<void>;
+    function get(name: string): Promise<unknown>;
+    function clear(name: string): Promise<boolean>;
+    const onAlarm: Event<(alarm: { name: string }) => void>;
+  }
   namespace offscreen {
     function createDocument(of: { url: string; reasons: 'DOM_PARSER'[]; justification: string }): Promise<void>;
     function closeDocument(): Promise<void>;

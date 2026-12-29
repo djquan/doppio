@@ -6,6 +6,7 @@ import type { Document, Highlight, HighlightColor } from '../src/api/types.ts';
  */
 export interface Refusal {
   ok: false;
+  queued?: boolean;
   why: 'not-connected' | 'not-a-page' | 'too-early' | 'signed-out' | 'read-only' | 'unreachable' | 'no-page' | 'cut-off' | 'gone' | 'refused';
   message: string;
 }
@@ -16,7 +17,8 @@ export type OwnMessage =
   /** Save what is in this tab. */
   | ({ kind: 'save'; library: string } & SaveRequest)
   | { kind: 'remove'; library: string; document: string }
-  | { kind: 'disconnect' };
+  | { kind: 'disconnect' }
+  | { kind: 'retry'; library: string };
 
 export interface SaveRequest {
   tabId: number;
@@ -40,31 +42,35 @@ export type PageHighlight = Pick<Highlight, 'id' | 'quote' | 'note' | 'color'> &
   around: { start: number; prefix: string; suffix: string } | null;
 };
 
-/** The highlighter says these. `address` is the one the page had when the person acted. */
+/** A complete edit, including the original values needed after a lost reply. No page URL or credentials. */
+export interface Edit {
+  slot: string;
+  revision: number;
+  id: string;
+  at: number;
+  quote: string;
+  around: PageHighlight['around'];
+  color: HighlightColor;
+  colorAt: number;
+  previousColor: HighlightColor | null;
+  note: string;
+  from: string;
+  remove: boolean;
+}
+
 export type PageMessage = { address: string } & (
   | { kind: 'list' }
-  | { kind: 'highlight'; id: string; quote: string; prefix: string; suffix: string; color: HighlightColor; at: number }
-  | { kind: 'color'; id: string; color: HighlightColor; at: number }
-  | { kind: 'note'; id: string; note: string; was: string; at: number }
-  | { kind: 'delete'; id: string }
+  | { kind: 'store'; edit: Edit }
   | { kind: 'open'; id: string }
 );
 
-interface Done {
-  highlight: PageHighlight;
-}
-/** What the answer to each of them holds. */
 export interface PageAnswers {
   list: { highlights: PageHighlight[]; ink: HighlightColor };
-  highlight: Done;
-  color: Done;
-  note: Done;
-  delete: object;
+  store: { highlight: PageHighlight | null };
   open: object;
 }
 
-/** The extension says these to a page. The answer to `shortcut` is whether the highlighter is on. */
-export type Order = 'shortcut' | 'stop';
+export type Order = 'shortcut' | 'stop' | { retry: string };
 
 export const ask = <M extends PageMessage>(message: M): Promise<Answer<PageAnswers[M['kind']]>> => chrome.runtime.sendMessage(message);
 export const tell = <T>(message: OwnMessage): Promise<T> => chrome.runtime.sendMessage(message);

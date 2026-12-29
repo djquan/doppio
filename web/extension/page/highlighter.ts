@@ -52,6 +52,10 @@ function createHighlighter() {
     },
     type(mark, note) {
       mark.note = note;
+      if (mark.problem?.queued) {
+        mark.problem.queued = false;
+        complain();
+      }
       warn();
     },
     leave: (mark) => void save(mark),
@@ -186,6 +190,10 @@ function createHighlighter() {
 
   async function save(mark: Mark, isNew = false) {
     if (!marks.includes(mark) || (isStored(mark) && !mark.problem && !mark.merged) || replaced) return;
+    if (mark.problem?.queued) {
+      mark.problem.queued = false;
+      complain();
+    }
     // Before the wait: the person may leave during it.
     warn();
     const late = setTimeout(() => {
@@ -196,6 +204,7 @@ function createHighlighter() {
     }, PATIENCE);
     const saved = await store(mark);
     clearTimeout(late);
+    if (saved === null) return;
     mark.late = false;
     if (!marks.includes(mark) || replaced) return;
     if (!saved && mark.problem?.why === 'gone') {
@@ -225,7 +234,8 @@ function createHighlighter() {
     if (!last) return false;
     const one = last.fate === 'delete' ? 'The highlight is not deleted.' : last.kept ? 'The change is not saved.' : 'The highlight is not saved.';
     const many = `${failed.length} ${failed.some((mark) => mark.kept || mark.fate === 'delete') ? 'changes' : 'highlights'} are not saved.`;
-    const text = `${failed.length > 1 ? many : one} ${wordsFor(last.problem!)}`;
+    const queued = failed.every((mark) => mark.problem?.queued);
+    const text = `${failed.length > 1 ? many : one} ${wordsFor(last.problem!)}${queued ? ' Kept in this browser for retry.' : ''}`;
     const words = isHere(last) ? last.range : null;
     const again = () => {
       ui.say(null);
@@ -419,7 +429,13 @@ function createHighlighter() {
   document.addEventListener(REPLACED, giveWay);
   return {
     start,
-    obey: (order: Order) => (order === 'stop' ? stop() : shortcut()),
+    obey(order: Order) {
+      if (typeof order === 'string') return order === 'stop' ? stop() : shortcut();
+      const mark = marks.find((m) => m.slot === order.retry);
+      if (!mark || replaced || !isHere(mark)) return false;
+      if (!mark.sending && mark.problem?.queued && ui.editing !== mark) void save(mark, !mark.kept);
+      return true;
+    },
   };
 }
 

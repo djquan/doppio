@@ -1,3 +1,4 @@
+import { retry, watchOutbox } from './outbox.ts';
 import { settle } from '../src/api/client.ts';
 import { apiOf, connection, libraryOf, type Connection } from './connection.ts';
 import { watchKindle } from './kindle/control.ts';
@@ -38,6 +39,7 @@ async function obey(message: OwnMessage): Promise<unknown> {
   if (!to || libraryOf(to) !== message.library) {
     return { ok: false, why: 'refused', message: 'The connected account changed. Close this popup and open it again.' } satisfies Refusal;
   }
+  if (message.kind === 'retry') return retry();
   if (message.kind === 'save') return savePage(to, message);
   if (message.kind === 'remove') return remove(to, message.document);
 }
@@ -54,6 +56,7 @@ chrome.commands.onCommand.addListener((command, tab) => {
 });
 
 watchKindle();
+watchOutbox();
 
 chrome.runtime.onInstalled.addListener(({ reason }) => {
   if (reason === 'install') void chrome.runtime.openOptionsPage();

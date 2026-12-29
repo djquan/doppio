@@ -59,6 +59,17 @@ data class OfflineArticle(val id: String, val contentId: Long)
 
 data class UnfinishedArticle(val id: String, val contentId: Long, val title: String, val progress: Double)
 
+data class DownloadedArticle(
+    val id: String,
+    val contentId: Long,
+    val title: String,
+    val tags: List<String>,
+    val author: String?,
+    val siteName: String?,
+    val url: String?,
+    val subscriptionId: String?,
+)
+
 @Entity(tableName = "pins")
 data class Pin(@PrimaryKey val id: String)
 
@@ -226,6 +237,14 @@ interface Contents {
            ORDER BY c.openedAt DESC, d.id DESC LIMIT 5""",
     )
     fun unfinished(): Flow<List<UnfinishedArticle>>
+
+    @Query(
+        """SELECT d.id, c.contentId, d.title, d.tags, d.author, d.siteName, d.url, d.subscriptionId
+           FROM content c JOIN documents d ON d.id = c.documentId
+           WHERE d.id != :id AND d.source != 'KINDLE' AND (d.kind != 'PDF' OR d.wordCount > 0)
+           ORDER BY d.sortAt DESC, d.id DESC""",
+    )
+    fun otherDownloads(id: String): Flow<List<DownloadedArticle>>
 
     @Query("SELECT COUNT(*) FROM content")
     suspend fun count(): Int

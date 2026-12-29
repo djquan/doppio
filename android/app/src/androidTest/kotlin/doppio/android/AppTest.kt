@@ -68,6 +68,7 @@ import doppio.android.api.WireJson
 import doppio.android.session.Reading
 import doppio.android.sync.Op
 import doppio.android.sync.Phase
+import doppio.android.sync.TagChange
 import doppio.android.text.reviewOf
 import doppio.android.text.name
 import doppio.android.ui.Page
@@ -1331,6 +1332,41 @@ class AppTest {
         device.pressBack()
         see("Articles kept on this device")
         gone("Pinned on this device")
+    }
+
+    @Test fun relatedReadingUsesOfflineTagsAndBackReturnsToTheOriginalDownload() {
+        size("390x844")
+        start()
+        val long = "A long article"
+        until("both texts are downloaded") {
+            runBlocking {
+                val docs = session.db.documents().all().filter { it.title == long || it.title == COFFEE }
+                docs.size == 2 && docs.all { session.db.contents().get(it.id) != null }
+            }
+        }
+        server.way(Way.REFUSE)
+        runBlocking {
+            session.db.documents().all().filter { it.title == long || it.title == COFFEE }.forEach {
+                session.mutations.setDocumentTags(it.id, TagChange(it.tags, listOf("reading club")))
+            }
+        }
+        see(COFFEE).touch()
+        reading(COFFEE)
+        tap("More actions")
+        tap("Related articles")
+        see("Tagged reading club")
+        tap(long)
+        reading(long)
+        device.pressBack()
+        reading(COFFEE)
+        tap("More actions")
+        tap("Related articles")
+        tap(long)
+        reading(long)
+        tap("Back to previous article")
+        reading(COFFEE)
+        device.pressBack()
+        see("Inbox")
     }
 
     @Test fun emptySearchReopensAnUnfinishedDownloadAtItsLineOffline() {

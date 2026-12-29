@@ -200,6 +200,24 @@ class ServerAddressTest {
 class NavigatorTest {
     private val inbox = visiting(ListSpec(Location.INBOX))
 
+    @Test fun followingRelatedArticlesKeepsTheOriginalQueueAndDoesNotStackLoops() {
+        val navigator = Navigator(mutableStateListOf(inbox))
+        navigator.read("a", inbox.visit)
+        navigator.related("b")
+        navigator.related("c")
+        navigator.related("b")
+        assertEquals(listOf(inbox, Read("a", visit = inbox.visit), Read("b")), navigator.stack.toList())
+        navigator.back()
+        assertEquals(Read("a", visit = inbox.visit), navigator.here)
+        navigator.related("local-copy")
+        navigator.renamed(navigator.open!!, "a")
+        assertEquals(listOf(inbox, Read("a", visit = inbox.visit)), navigator.stack.toList())
+        navigator.related("b")
+        navigator.read("c", inbox.visit)
+        navigator.back()
+        assertEquals(listOf(inbox), navigator.stack.toList())
+    }
+
     @Test fun theNextArticleTakesThePlaceOfTheOneBefore() {
         val navigator = Navigator(mutableStateListOf(inbox))
         navigator.read("a", inbox.visit)

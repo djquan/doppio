@@ -18,6 +18,8 @@ import doppio.android.store.UnfinishedArticle
 import doppio.android.store.imagesIn
 import doppio.android.store.stage
 import doppio.android.store.wantedOffline
+import doppio.android.text.RelatedArticle
+import doppio.android.text.relatedArticles
 import java.io.IOException
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.CoroutineScope
@@ -147,6 +149,10 @@ class Offline(
     }
 
     suspend fun stored(): Int = db.contents().count()
+
+    fun related(source: Document): Flow<List<RelatedArticle>> = db.contents().otherDownloads(source.id).map { rows ->
+        relatedArticles(source, rows) { texts.fileFor(it.id, it.contentId).isFile }
+    }.flowOn(Dispatchers.IO)
 
     fun unfinished(): Flow<List<UnfinishedArticle>> = db.contents().unfinished().map { rows ->
         rows.filter { texts.fileFor(it.id, it.contentId).isFile }

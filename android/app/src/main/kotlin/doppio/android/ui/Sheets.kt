@@ -367,8 +367,32 @@ private fun DocumentActions(app: AppState, id: String, onClose: () -> Unit) {
     val watched by remember(id) { app.session.db.documents().watch(id) }.collectAsStateWithLifecycle(null)
     val pinned by remember(id) { app.session.db.pins().watch(id) }.collectAsStateWithLifecycle(null)
     val doc = watched ?: return
+    var related by rememberSaveable(id) { mutableStateOf(false) }
+    if (related) {
+        val matches by remember(doc) { app.session.offline.related(doc) }.collectAsStateWithLifecycle(null)
+        SheetForm("Related articles") {
+            val rows = matches
+            when {
+                rows == null -> Quiet("Checking downloads…")
+                rows.isEmpty() -> Quiet("No other downloads share a tag, author, feed or publication with this article.")
+                else -> rows.forEach { row ->
+                    Column(
+                        Modifier.fillMaxWidth().clickable(onClickLabel = "Open") {
+                            app.sheet = null
+                            app.navigator.related(row.id)
+                        }.padding(vertical = 10.dp),
+                    ) {
+                        Text(row.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Quiet(row.reason)
+                    }
+                }
+            }
+        }
+        return
+    }
     SheetColumn {
         app.findInArticle?.let { find -> Option(Glyph.SEARCH, "Find in article") { onClose(); find() } }
+        Option(Glyph.LIST, "Related articles") { related = true }
         pinned?.let { keep ->
             if (keep || doc.contentState != ContentState.NONE) {
                 Option(Glyph.DOWNLOAD, if (keep) "Remove offline pin" else "Pin text offline") { onClose(); app.pinOffline(id, !keep) }

@@ -45,6 +45,7 @@ class Navigator(val stack: SnapshotStateList<Place>) {
     /** Beside an open article, this is the list. */
     val main: Place get() = stack.last { it !is Read }
     val open: Read? get() = here as? Read
+    val fromArticle: Boolean get() = stack.getOrNull(stack.lastIndex - 1) is Read
 
     fun go(place: Place) {
         replaceAll(
@@ -59,11 +60,21 @@ class Navigator(val stack: SnapshotStateList<Place>) {
     /** Another article takes the place of the one that is open. */
     fun read(id: String, visit: String? = null, highlight: String? = null) {
         val place = Read(id, highlight, visit)
-        if (here is Read) stack[stack.lastIndex] = place else stack.add(place)
+        replaceAll(stack.dropLastWhile { it is Read } + place)
+    }
+
+    /** Keep the original article for Back. Following a link back to it closes the detour. */
+    fun related(id: String) {
+        val index = stack.indexOfLast { it is Read && it.id == id }
+        if (index < 0) stack.add(Read(id)) else stack.removeRange(index + 1, stack.size)
     }
 
     /** The article that is open has another id now. */
-    fun renamed(from: Read, to: String) = stack.replaceAll { if (it == from) from.copy(id = to) else it }
+    fun renamed(from: Read, to: String) {
+        if (here != from) return
+        if (stack.any { it is Read && it.id == to }) related(to)
+        else stack[stack.lastIndex] = from.copy(id = to)
+    }
 
     /** Stay at this depth, with something else to see. */
     fun swap(place: Place) {

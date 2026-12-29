@@ -355,7 +355,13 @@ fun TopBar(app: AppState, place: Read, doc: Document?, beside: Boolean, past: Bo
     val palette = LocalPalette.current
     val above = if (inset) WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding() else 0.dp
     Row(Modifier.fillMaxWidth().background(palette.ground).padding(top = above).height(BAR).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        GlyphButton(if (beside) Glyph.CLOSE else Glyph.BACK, if (beside) "Close the ${if (doc?.fromKindle == true) "book" else "article"}" else "Back to the list", { app.navigator.leave(place) })
+        val close = beside && !app.navigator.fromArticle
+        val label = when {
+            app.navigator.fromArticle -> "Back to previous article"
+            close -> if (doc?.fromKindle == true) "Close the book" else "Close the article"
+            else -> "Back to the list"
+        }
+        GlyphButton(if (close) Glyph.CLOSE else Glyph.BACK, label, { app.navigator.leave(place) })
         if (doc == null) return@Row
         if (app.layout.twoPanes && !app.layout.book) {
             GlyphButton(Glyph.LIST, if (beside) "Hide the list" else "Show the list", { app.prefs.change { it.copy(beside = !it.beside) } })

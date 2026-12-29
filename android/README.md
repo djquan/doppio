@@ -4,6 +4,8 @@ Doppio runs on Android 15 and later, including foldables. It uses the [same API]
 
 ## What works offline
 
+In the reader, choose **More actions > Related articles** to find other downloads by tag, author, feed or publication. Press Back to return to the previous article.
+
 Leave **Search** empty to continue reading a recent download. If a restored server cannot accept a new highlight, open **Settings > Account > Recovered highlights** on the original device to save the quote and note as JSON. Signing out clears these local copies.
 
 After the first sync, you can read downloaded articles, search the local library, edit highlights, and do the daily review offline. The app queues changes and sends them when the server is reachable. It prioritizes Later, then Inbox, then the newest unseen feed items. Adjust the number of articles kept on the device in the reading settings. The app also keeps articles you opened in the past day and articles with pending highlight changes.

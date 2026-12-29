@@ -14,6 +14,7 @@ import doppio.android.store.Library
 import doppio.android.store.OfflineArticle
 import doppio.android.store.Texts
 import doppio.android.store.imagesIn
+import doppio.android.store.stage
 import doppio.android.store.wantedOffline
 import java.io.IOException
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -67,45 +68,57 @@ class Offline(
             is Reply.Failed -> return stored ?: if (reply.failure.offline) Body.Offline else Body.Missing
             is Reply.Ok -> reply.data
         }
-        if (keep(got, now)) scope.launch { keepImages(imagesIn(got.html)) }
+        when (keep(got, document.contentId, now)) {
+            Saved.CURRENT -> scope.launch { keepImages(imagesIn(got.html)) }
+            Saved.OBSOLETE -> return Body.Missing
+            null -> Unit
+        }
         return Body.Ready(got.contentId, got.html)
     }
 
-    private suspend fun keep(got: DocumentContent, openedAt: Long?): Boolean = bestEffort {
+    private enum class Saved { CURRENT, OBSOLETE }
+
+    private suspend fun keep(got: DocumentContent, requested: Long, openedAt: Long?): Saved? = bestEffort {
         val id = got.documentId
-        texts.write(id, got.contentId, got.html)
         val paths = imagesIn(got.html)
-        db.withWriteTransaction {
-            val latest = maxOf(openedAt ?: 0, db.contents().get(id)?.openedAt ?: 0)
-            db.contents().put(Content(id, got.contentId, paths, latest))
+        texts.fileFor(id, got.contentId).stage(got.html.toByteArray()) { commit ->
+            db.withWriteTransaction {
+                val current = db.documents().get(id)?.contentId
+                if (current != requested && current != got.contentId) return@withWriteTransaction Saved.OBSOLETE
+                val latest = maxOf(openedAt ?: 0, db.contents().get(id)?.openedAt ?: 0)
+                commit()
+                db.contents().put(Content(id, got.contentId, paths, latest))
+                Saved.CURRENT
+            }
         }
     }
 
-    /** A device without room left can still show an article. It is only not kept. Returns whether it was. */
-    private suspend fun bestEffort(store: suspend () -> Unit): Boolean = try {
+    /** Even a device without room for a copy can show the text in memory. */
+    private suspend fun <T> bestEffort(store: suspend () -> T): T? = try {
         store()
-        true
     } catch (e: IOException) {
         Log.w("Doppio", "an article was not kept", e)
-        false
+        null
     } catch (e: SQLiteException) {
         Log.w("Doppio", "an article was not kept", e)
-        false
+        null
     }
 
     /** Keep the offline set current: download what is missing and drop what no longer fits. */
     suspend fun sync() {
         val cached = db.contents().all()
         val recent = System.currentTimeMillis() - RECENTLY_OPENED_MS
+        val wanted = db.wantedOffline(budget())
         val plan = planContent(
-            wanted = db.wantedOffline(budget()),
+            wanted = wanted,
             cached = texts.available(cached),
             protected = cached.filter { it.openedAt > recent }.map { it.documentId }.toSet(),
         )
+        val requested = wanted.associate { it.id to it.contentId }
         inParallel(plan.fetch) { id ->
             when (val reply = api.content(id)) {
                 is Reply.Failed -> !reply.failure.offline
-                is Reply.Ok -> keep(reply.data, openedAt = null)
+                is Reply.Ok -> keep(reply.data, requested.getValue(id), openedAt = null) != null
             }
         }
         if (plan.evict.isNotEmpty()) {

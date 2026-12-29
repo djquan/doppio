@@ -860,6 +860,26 @@ class SyncTest {
         assertEquals(Body.Offline, app.offline.open(documentHere(old)!!))
     }
 
+    @Test fun aLateDownloadCannotRestoreTheTextOfADeletedArticle() = test {
+        val id = me.save("/long/1").id
+        eventually("article ready") { me.library().first[id]?.contentState == ContentState.READY }
+        server.way(Way.HOLD_CONTENT)
+        try {
+            app.sync()
+            eventually("download in flight") { "GET /api/v1/documents/$id/content" in server.requests() }
+            app.mutations.deleteDocument(id)
+            assertNull(documentHere(id))
+        } finally {
+            server.way(Way.REFUSE)
+        }
+        app.engine.cycleFully()
+        assertNull(app.db.contents().get(id))
+        val texts = File(server.context.filesDir, "${me.user.id}/texts")
+        assertTrue(texts.list()!!.none { it.startsWith("$id-") })
+        assertNull(documentHere(id))
+        assertEquals(1, app.queued().size)
+    }
+
     @Test fun keepsArticlesOpenedOrHighlightedWhileAnotherDownloadIsInFlight() = test {
         val old = (1..3).map { me.save("/long/$it").id }
         eventually("original articles ready") { me.library().first.values.all { it.contentState == ContentState.READY } }

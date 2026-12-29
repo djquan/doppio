@@ -23,13 +23,12 @@ class Texts(private val folder: File) {
     }
 
     fun read(documentId: String, contentId: Long): String? = try {
-        File(folder, nameFor(documentId, contentId)).readText()
+        fileFor(documentId, contentId).readText()
     } catch (_: IOException) {
         null
     }
 
-    fun write(documentId: String, contentId: Long, html: String) =
-        File(folder, nameFor(documentId, contentId)).replaceWith(html.toByteArray())
+    internal fun fileFor(documentId: String, contentId: Long) = File(folder, nameFor(documentId, contentId))
 
     fun sweep(kept: List<Content>) = folder.keepOnly(kept.map { nameFor(it.documentId, it.contentId) }.toSet())
 }
@@ -37,11 +36,16 @@ class Texts(private val folder: File) {
 private const val PART = ".part"
 
 /** Writes the whole file or leaves the old one. */
-fun File.replaceWith(bytes: ByteArray) {
+fun File.replaceWith(bytes: ByteArray) = stage(bytes) { commit -> commit() }
+
+/** Write large files outside the database transaction. Only the final rename needs its lock. */
+internal inline fun <T> File.stage(bytes: ByteArray, use: (commit: () -> Unit) -> T): T {
     val part = File.createTempFile(name, PART, parentFile)
     try {
         part.writeBytes(bytes)
-        if (!part.renameTo(this)) throw IOException("could not write $name")
+        return use {
+            if (!part.renameTo(this)) throw IOException("could not write $name")
+        }
     } finally {
         part.delete()
     }

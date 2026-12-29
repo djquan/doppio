@@ -370,6 +370,15 @@
     if (hid) setTimeout(() => document.activeElement === document.body && markOf(hid)?.focus({ preventScroll: true }), 80);
   }
 
+  async function closeSheet() {
+    sheet = null;
+    await tick();
+    // Resizing can move the opener between toolbars or replace it with the margin.
+    if (document.activeElement === document.body) {
+      (root?.querySelector<HTMLButtonElement>('[data-open-highlights]') ?? titleEl)?.focus({ preventScroll: true });
+    }
+  }
+
   function flash(hid: string) {
     for (const m of marksOf(hid)) {
       m.dataset.flash = '';
@@ -603,7 +612,7 @@
             {/each}
           </div>
           {#if !margins && hls.value.length}
-            <button type="button" class="btn quiet tool" aria-label={plural(hls.value.length, 'highlight')} aria-haspopup="dialog" title="Highlights" onclick={(e) => (sheet = e.currentTarget.getBoundingClientRect())}><Icon name="highlights" /><span class="count num">{hls.value.length}</span></button>
+            <button type="button" class="btn quiet tool" data-open-highlights aria-label={plural(hls.value.length, 'highlight')} aria-haspopup="dialog" title="Highlights" onclick={(e) => (sheet = e.currentTarget.getBoundingClientRect())}><Icon name="highlights" /><span class="count num">{hls.value.length}</span></button>
           {/if}
         {/if}
         {#if headings.length}
@@ -700,7 +709,7 @@
       <ReaderBar location={d.location} {near} highlights={hls.value.length} onmove={relocate} onstep={step} onsheet={(from) => (sheet = from)} />
     {/if}
   </div>
-  {#if sheet}<MarginSheet highlights={hls.value} {unplaced} from={sheet} onjump={(h) => jump(h.id)} onedit={(h) => openEditor(h.id)} onclose={() => (sheet = null)} />{/if}
+  {#if sheet}<MarginSheet highlights={hls.value} {unplaced} from={sheet} onjump={(h) => jump(h.id)} onedit={(h) => openEditor(h.id)} onclose={closeSheet} />{/if}
   {#if contents}<Contents {headings} here={contents.here} from={contents.from} onpick={(h) => place.goTo(h.start)} onclose={() => (contents = null)} />{/if}
   {#if menu && d}
     <Popup label="Actions for {d.title}" from={menu} width={240} onclose={() => (menu = null)}>

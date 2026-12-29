@@ -34,7 +34,7 @@
   <button type="button" aria-label="Inbox" aria-pressed={location === 'inbox'} onclick={() => onmove('inbox')}><Icon name="inbox" /></button>
   <button type="button" aria-label="Later" aria-pressed={location === 'later'} onclick={() => onmove('later')}><Icon name="later" /></button>
   <button type="button" aria-label="Archive" aria-pressed={location === 'archive'} onclick={() => onmove('archive')}><Icon name="archive" /></button>
-  <button type="button" aria-label={highlights === 1 ? '1 highlight' : `${highlights || 'No'} highlights`} aria-haspopup="dialog" onclick={(e) => onsheet(e.currentTarget.getBoundingClientRect())}><Icon name="highlights" />{#if highlights}<span class="count num">{highlights}</span>{/if}</button>
+  <button type="button" data-open-highlights aria-label={highlights === 1 ? '1 highlight' : `${highlights || 'No'} highlights`} aria-haspopup="dialog" onclick={(e) => onsheet(e.currentTarget.getBoundingClientRect())}><Icon name="highlights" />{#if highlights}<span class="count num">{highlights}</span>{/if}</button>
   {#if near}<button type="button" aria-label="Next article" disabled={!near.next} onclick={() => onstep(1)}><Icon name="down" /></button>{/if}
 </div>
 

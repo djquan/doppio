@@ -6,8 +6,8 @@ import { plural } from '../lib/format.ts';
 import { fromKindle } from '../lib/highlight.ts';
 import { store } from '../lib/store.ts';
 import { findDocuments, highlightsOf } from '../replica/queries.ts';
-import type { Mutations } from '../sync/mutations.ts';
-import { changeAndSay } from './change.ts';
+import type { Mutations, SelectedArticle, SelectionEdit } from '../sync/mutations.ts';
+import { change, changeAndSay, SIGNED_OUT } from './change.ts';
 import type { Queue } from './queue.svelte.ts';
 
 const SAID: Record<Location, string> = { archive: 'Archived.', later: 'Saved for later.', inbox: 'Moved to inbox.', feed: 'Moved to feed.' };
@@ -28,6 +28,27 @@ const undoFor = async (ids: string[], write: (m: Mutations) => Promise<unknown>)
 export const moveArticle = (doc: Document, to: Location): Promise<boolean> => inTurn(() => move(doc, to));
 /** Marked as seen, an article also leaves the list that kept it because it was opened there. */
 export const markArticles = (docs: Document[], seen: boolean, queue: Queue | null): Promise<boolean> => inTurn(() => mark(docs, seen, queue));
+
+/** Undo only the rows this action changed. A tag someone already had stays put. */
+export function editArticles(docs: Document[], edit: SelectionEdit): Promise<string> {
+  const replica = app.replica;
+  return inTurn(async () => {
+    if (!replica || replica !== app.replica) return SIGNED_OUT;
+    let changed: SelectedArticle[] = [];
+    const problem = await change(async (m) => { changed = await m.editSelected(docs, edit); });
+    if (replica !== app.replica) return SIGNED_OUT;
+    if (problem) return problem;
+    if (!changed.length) return edit.type === 'archive' ? 'These articles have moved.' : 'These articles already have that tag.';
+    const what = plural(changed.length, 'article');
+    sayUndoable(edit.type === 'archive' ? `Archived ${what}.` : `Tagged ${what}.`, async () => {
+      if (replica !== app.replica) return 'changed';
+      let undone = 0;
+      const ok = await changeAndSay(async (m) => { undone = (await m.editSelected(changed, edit, true)).length; });
+      return !ok ? 'failed' : undone ? 'done' : 'changed';
+    });
+    return '';
+  });
+}
 
 /** Ask first, because nothing brings a deleted article back. `run` does it, and what the screen has to do around it. */
 export async function askToDelete(doc: Document, run: () => void): Promise<void> {

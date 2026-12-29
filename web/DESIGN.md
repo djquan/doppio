@@ -48,6 +48,7 @@ The web reader uses [Literata](../licenses/Literata-OFL.txt) for articles and qu
 - A list never reshuffles under the reader. New items wait behind "N new items. Show". Items
   moved away stay as a row with an Undo.
 - Moving, archiving, and marking read offer Undo. Restore the previous read state along with the previous location. Deleting an article also deletes its highlights. Confirm the deletion and clear the undo history.
+- **Select articles** opens a checklist for the current list, with 50 rows at a time. Name how many will be selected when more are available. Keep a failed selection open for correction. Bulk actions offer Undo and leave existing tags and newer moves alone.
 - With a mouse, a row's actions wait behind its date and take its place on hover and on focus.
 - Show the local library before waiting for the network.
 - [Reader notices](src/reader/notice.ts) distinguish a pending download, a missing offline copy, a failed fetch, and content with no text. If storage is full, show downloaded content with an explicit warning that it is not saved offline. Keep the previous body visible when possible. Offer a retry for failed extraction or missing server text when the source supports it.

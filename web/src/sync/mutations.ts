@@ -1,12 +1,15 @@
-import type { HighlightColor, Anchor, Location } from '../api/types.ts';
+import type { Document, HighlightColor, Anchor, Location } from '../api/types.ts';
 import { badTags, clip, MAX, tooLong } from '../lib/limits.ts';
 import { tagPatch, type TagChange } from '../lib/tags.ts';
 import { uuidv7 } from '../lib/uuid.ts';
 import type { Replica } from '../replica/replica.ts';
 import type { Op } from './ops.ts';
-import { enqueue, enqueueNote, enqueueSave, pinOffline, reviewPatch, type PinStatus } from './writes.ts';
+import { editSelection, enqueue, enqueueNote, enqueueSave, pinOffline, reviewPatch, type PinStatus } from './writes.ts';
 
 const SEEN_CHUNK = 1000;
+
+export type SelectionEdit = { type: 'archive' } | { type: 'addTag'; tag: string };
+export type SelectedArticle = Pick<Document, 'id' | 'location' | 'seen'>;
 
 /** The change was not made. The message is for the person. */
 export class Refused extends Error {}
@@ -28,6 +31,7 @@ export interface Mutations {
   setSeen(ids: string[], seen: boolean): Promise<void>;
   setProgress(id: string, progress: number): Promise<void>;
   setDocumentTags(id: string, change: TagChange): Promise<void>;
+  editSelected(docs: SelectedArticle[], edit: SelectionEdit, undo?: boolean): Promise<SelectedArticle[]>;
   deleteDocument(id: string): Promise<void>;
   pinOffline(id: string, keep: boolean): Promise<Exclude<PinStatus, 'gone'>>;
   createHighlight(input: {
@@ -83,6 +87,23 @@ export function createMutations(r: Replica, afterWrite: () => void, now: () => n
     async setDocumentTags(id, change) {
       accept(badTags(change.tags));
       await run([{ type: 'patchDocument', id, body: { ...tagPatch(change), at: now() } }]);
+    },
+    async editSelected(docs, edit, undo = false) {
+      const at = now();
+      const previous = new Map(docs.map((d) => [d.id, d]));
+      const changed = await editSelection(r, [...previous.keys()], (doc, selectedId) => {
+        const was = previous.get(selectedId)!;
+        if (edit.type === 'archive') {
+          if (undo) return doc.location === 'archive' && doc.seen ? { location: was.location, seen: was.seen, at } : null;
+          return doc.location === was.location && doc.location !== 'archive' ? { location: 'archive', seen: true, at } : null;
+        }
+        if (doc.tags.includes(edit.tag) !== undo) return null;
+        const tags = undo ? doc.tags.filter((tag) => tag !== edit.tag) : [...doc.tags, edit.tag];
+        accept(badTags(tags));
+        return { ...tagPatch({ before: doc.tags, tags }), at };
+      });
+      if (changed.length) afterWrite();
+      return changed.map(({ id, location, seen }) => ({ id, location, seen }));
     },
     deleteDocument: (id) => run([{ type: 'deleteDocument', id }]),
     async pinOffline(id, keep) {

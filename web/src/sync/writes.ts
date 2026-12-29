@@ -160,14 +160,17 @@ async function aimed(tx: Tx, op: Op): Promise<Op> {
 }
 
 async function queue(tx: Tx, asked: Op[]): Promise<Set<Scope>> {
-  const ops: Op[] = [];
-  for (const op of asked) ops.push(await aimed(tx, op));
+  const ops = await Promise.all(asked.map((op) => aimed(tx, op)));
   const before = await loadRows(tx, ops.flatMap(touchesOf), deletedDocuments(ops));
+  return applyAndQueue(tx, before, ops);
+}
+
+async function applyAndQueue(tx: Tx, before: Rows, ops: Op[]): Promise<Set<Scope>> {
   const after = cloneRows(before);
   const outbox = tx.objectStore('outbox');
   for (const op of ops) {
     effectOf(after, op);
-    const last = (await outbox.openCursor(null, 'prev'))?.value;
+    const last = isProgressOnly(op) ? (await outbox.openCursor(null, 'prev'))?.value : undefined;
     if (last && isProgressOnly(op) && isProgressOnly(last.op) && last.op.id === op.id) {
       await outbox.put({ ...last, op: { ...last.op, body: { ...last.op.body, ...op.body } }, rev: last.rev + 1 });
     } else {
@@ -177,6 +180,30 @@ async function queue(tx: Tx, asked: Op[]): Promise<Set<Scope>> {
   const scopes = await persist(tx, before, after);
   scopes.add('outbox');
   return scopes;
+}
+
+/** Compute a batch against the latest rows in the same transaction that queues it. */
+export async function editSelection(
+  r: Replica, ids: string[], plan: (doc: Document, selectedId: string) => Extract<Op, { type: 'patchDocument' }>['body'] | null,
+): Promise<Document[]> {
+  const changed: Document[] = [];
+  const scopes = await inTx(r.db, async (tx) => {
+    const current = await Promise.all(ids.map((id) => currentIdIn(tx, id)));
+    const selected = new Map(current.map((id, i) => [id, ids[i]!]));
+    const rows = await loadRows(tx, current.map((id) => ({ kind: 'document', id })));
+    const ops: Op[] = [];
+    for (const doc of rows.documents.values()) {
+      if (fromKindle(doc)) continue;
+      const body = plan(doc, selected.get(doc.id)!);
+      if (body) {
+        changed.push(doc);
+        ops.push({ type: 'patchDocument', id: doc.id, body });
+      }
+    }
+    return ops.length ? applyAndQueue(tx, rows, ops) : null;
+  });
+  if (scopes) r.bus.emit([...scopes]);
+  return changed;
 }
 
 /**

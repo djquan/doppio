@@ -2,11 +2,12 @@
   export type IconName =
     | 'inbox' | 'later' | 'archive' | 'feed' | 'highlights' | 'search' | 'settings'
     | 'plus' | 'check' | 'more' | 'close' | 'checks' | 'back' | 'next' | 'note' | 'copy' | 'trash' | 'up' | 'down' | 'unseen' | 'open' | 'tag'
-    | 'offline' | 'text' | 'list' | 'contents' | 'pages' | 'file' | 'mail' | 'download';
+    | 'offline' | 'text' | 'list' | 'contents' | 'pages' | 'file' | 'mail' | 'download' | 'select';
 
   let { name, size = 22 }: { name: IconName; size?: number } = $props();
 
   const paths: Record<IconName, string> = {
+    select: 'M18 12v7H4V5h10M8 11l3 3 9-10',
     download: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
     inbox: 'M3.5 13.5 6.2 5.5h11.6l2.7 8M3.5 13.5V19h17v-5.5M3.5 13.5h5l1 2.2h5l1-2.2h5',
     later: 'M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17ZM12 7.5V12l3 2',

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Attachment } from 'svelte/attachments';
   import { tooLong } from '../lib/limits.ts';
+  import { tagIn } from '../lib/tags.ts';
   import Icon from './Icon.svelte';
 
   interface Props {
@@ -21,7 +22,6 @@
   let failed = $state('');
   const id = `tags-${Math.random().toString(36).slice(2, 8)}`;
 
-  const tagIn = (text: string) => text.trim().toLowerCase().replace(/\s+/g, '-');
   const problem = $derived(tooLong('tag', tagIn(draft)) || failed);
 
   async function store(next: string[]) {

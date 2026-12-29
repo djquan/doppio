@@ -1,0 +1,60 @@
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { uuidv7 } from '../lib/uuid.ts';
+import { closeReplica, openUserReplica, type Replica } from '../replica/replica.ts';
+import { makeDoc } from '../testing/factories.ts';
+import { createMutations, type Mutations } from './mutations.ts';
+import { adoptExisting, applyServer } from './writes.ts';
+
+let replica: Replica;
+let actions: Mutations;
+
+beforeEach(async () => {
+  replica = await openUserReplica(uuidv7());
+  actions = createMutations(replica, () => {});
+});
+afterEach(() => closeReplica(replica));
+
+const read = (id: string) => replica.db.get('documents', id);
+
+it('refuses the whole selection when one article has no room for a new tag', async () => {
+  const docs = [makeDoc(), makeDoc({ tags: Array.from({ length: 50 }, (_, i) => 'tag' + i) })];
+  await applyServer(replica, docs.map((document) => ({ type: 'document', document })));
+  await expect(actions.editSelected(docs, { type: 'addTag', tag: 'shore' })).rejects.toThrow('at most 50 tags');
+  expect(await replica.db.count('outbox')).toBe(0);
+  expect(await Promise.all(docs.map((d) => read(d.id)))).toEqual(docs);
+});
+
+it('undo removes only the tag that the batch added to each article', async () => {
+  const first = makeDoc({ tags: ['shore'] });
+  const second = makeDoc({ tags: ['dusk'] });
+  const docs = [first, second];
+  await applyServer(replica, docs.map((document) => ({ type: 'document', document })));
+  const add = { type: 'addTag', tag: 'shore' } as const;
+  const changed = await actions.editSelected(docs, add);
+  expect(changed.map((d) => d.id)).toEqual([second.id]);
+  await applyServer(replica, [{ type: 'document', document: { ...second, tags: ['sky'] } }]);
+  expect((await read(second.id))?.tags).toEqual(['sky', 'shore']);
+  await actions.editSelected(changed, add, true);
+  expect((await read(first.id))?.tags).toEqual(['shore']);
+  expect((await read(second.id))?.tags).toEqual(['sky']);
+  expect(await replica.db.count('outbox')).toBe(2);
+});
+
+it('a duplicate is archived once and a later move wins over undo', async () => {
+  const temporary = makeDoc();
+  const real = makeDoc();
+  const moved = makeDoc();
+  const docs = [temporary, real, moved];
+  await applyServer(replica, docs.map((document) => ({ type: 'document', document })));
+  await adoptExisting(replica, null, temporary.id, { type: 'document', document: real });
+  await actions.moveDocument(moved.id, 'later');
+  const archive = { type: 'archive' } as const;
+  const changed = await actions.editSelected(docs, archive);
+  expect(changed.map((d) => d.id)).toEqual([real.id]);
+  expect((await read(real.id))?.location).toBe('archive');
+  await actions.moveDocument(real.id, 'later');
+  expect(await actions.editSelected(changed, archive, true)).toEqual([]);
+  expect(await replica.db.count('outbox')).toBe(3);
+  expect((await read(real.id))?.location).toBe('later');
+  expect((await read(moved.id))?.location).toBe('later');
+});

@@ -3,6 +3,8 @@ import { uuidv7 } from './uuid.ts';
 
 export type TagChange = { before: string[]; tags: string[] };
 
+export const tagIn = (text: string) => text.trim().toLowerCase().replace(/\s+/g, '-');
+
 export const tagPatch = ({ before, tags }: TagChange) => ({ tags, tag_edit: { before, id: uuidv7() } });
 
 /** Apply only the differences the editor saw. Older outbox entries still replace the list. */

@@ -3,6 +3,7 @@
   import { hrefFor, type Place } from '../app/router.ts';
   import { app } from '../app/session.svelte.ts';
   import { plural, siteOf } from '../lib/format.ts';
+  import BulkActions from './BulkActions.svelte';
   import DocList from './DocList.svelte';
   import Incoming from './Incoming.svelte';
   import ScreenHead from './ScreenHead.svelte';
@@ -25,7 +26,9 @@
   } as const;
 </script>
 
-<ScreenHead title={titles[place]} note={unseen ? `${unseen} unseen` : found.rows.length ? plural(found.rows.length, 'item') : ''} />
+<ScreenHead title={titles[place]} note={unseen ? `${unseen} unseen` : found.rows.length ? plural(found.rows.length, 'item') : ''}>
+  <BulkActions {queue} rows={found.rows} origin={siteOf} />
+</ScreenHead>
 <Incoming count={found.incoming} />
 
 {#if found.rows.length}

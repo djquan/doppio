@@ -33,6 +33,7 @@ The [Compose example](deploy/compose.yaml) uses an existing image. Adjust the ho
 
 - In **Settings > Feeds**, enter a site or feed address and select **Find feeds**. Doppio supports RSS, Atom, and JSON Feed. You can export subscriptions as OPML and import OPML files up to 5 MiB.
 - Use **Save** to add a link, PDF, or EPUB. Uploads need a connection and can be up to 100 MiB each. The web reader can switch between reflowed PDF text and the original pages. Scanned pages without text have no searchable or selectable passages.
+- On the web, choose **Select articles** in Inbox, Later, Archive or Feed. Check the articles you want, then archive them, mark them as seen or unseen, or add a tag. These actions work offline. **Undo** restores the previous read states after archiving and leaves tags that were already there.
 - Select text to highlight it. Choose a color, write a note, or add tags. On a wide screen, notes appear beside the passage. On a phone, tap the highlights button to open the list.
 - In **Search**, choose **All**, **Articles**, or **Highlights**. Choose **Highlights** to find a note even when the same words occur in many articles. Offline search includes downloaded article text as well as titles, excerpts, tags, highlights and notes on this device.
 - In the web or Android reader’s text view, press <kbd>F</kbd> or choose **More actions > Find in article**. Use the arrow buttons, <kbd>Enter</kbd> or <kbd>Shift</kbd>+<kbd>Enter</kbd> to step through matches, even offline. Press <kbd>Escape</kbd> to close.

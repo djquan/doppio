@@ -8,6 +8,7 @@
   import { siteOf } from '../lib/format.ts';
   import type { Counts } from '../replica/counts.ts';
   import { allSubscriptions, unseenCounts } from '../replica/queries.ts';
+  import BulkActions from './BulkActions.svelte';
   import DocList from './DocList.svelte';
   import FeedEditor from './FeedEditor.svelte';
   import FeedTree from './FeedTree.svelte';
@@ -51,6 +52,7 @@
 </script>
 
 <ScreenHead {title} note={seen ? '' : unseen ? `${unseen} unseen` : ''}>
+  <BulkActions {queue} rows={found.rows} {origin} />
   {#if feed}
     <button type="button" class="btn quiet small" aria-label={edit} title={edit} onclick={(e) => (editing = e.currentTarget.getBoundingClientRect())}><Icon name="settings" size={20} /><span class="word">{edit}</span></button>
   {/if}

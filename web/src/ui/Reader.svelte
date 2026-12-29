@@ -100,13 +100,14 @@
   let origin: Location | null = null;
 
   const d = $derived(doc.value);
-  const row = $derived(content.value);
+  let unstored = $state.raw<ContentRow>();
+  const row = $derived(content.value && content.value.content_id === d?.content_id ? content.value : unstored ?? content.value);
 
   // A PDF can be read as text, or as the pages that were printed. Both have the same words, so a
   // highlight, a chapter and the place a person is at mean the same in either.
   // svelte-ignore state_referenced_locally
   let asPages = $state(readsAsPages(id));
-  let pages = $state.raw<{ of: number; list: FilePage[] } | null>(null);
+  let pages = $state.raw<{ of: number; list: FilePage[]; temporary: boolean } | null>(null);
   let pagesView = $state<Pages>();
   let textView = $state<TextBody>();
   let noPages = $state<'offline' | 'missing' | null>(null);
@@ -114,6 +115,7 @@
   const scan = $derived(d?.kind === 'pdf' && d.content_state === 'ready' && row !== undefined && !row.html.trim());
   const paged = $derived(d?.kind === 'pdf' && (asPages || scan));
   const notice = $derived(d && !(book && hls.value.length) ? noticeFor(d, row?.html, download, offline, paged ? (noPages ?? 'shown') : null) : null);
+  const notSaved = $derived(row && (row === unstored || (paged && pages?.of === row.content_id && pages.temporary)));
   const synced = $derived(app.status.lastSyncedAt);
   let pagesAsked = '';
   $effect(() => {
@@ -124,9 +126,12 @@
     if (!paged || !body || !r || !e || key === pagesAsked || here()) return;
     pagesAsked = key;
     void ensurePages(r, e.api, body).then((got) => {
-      if (here()) return;
+      if (!r.open || here() || key !== pagesAsked) return;
       noPages = typeof got === 'string' ? got : null;
-      if (typeof got !== 'string') pages = { of: body.content_id, list: got };
+      if (typeof got !== 'string') {
+        const temporary = 'temporary' in got;
+        pages = { of: body.content_id, list: temporary ? got.temporary : got, temporary };
+      }
     });
   });
 
@@ -166,8 +171,11 @@
     asked = key;
     askedAfter = synced;
     download = 'loading';
+    unstored = undefined;
     void ensureContent(r, e.api, cur, { fetchImage: patientFetch }).then((got) => {
-      if (asked === key && typeof got === 'string') download = got;
+      if (!r.open || asked !== key) return;
+      if (typeof got === 'string') download = got;
+      else if ('temporary' in got) unstored = got.temporary;
     });
   });
 
@@ -657,11 +665,12 @@
           </div>
         </header>
 
-        {#if notice}
+        {#if notice || notSaved}
           <div class="block" role="status" data-testid="body-notice">
-            <p>{notice.text}</p>
-            {#if notice.hint}<p class="hint">{notice.hint}</p>{/if}
-            {#if notice.failed}
+            {#if notice}<p>{notice.text}</p>{/if}
+            {#if notice?.hint}<p class="hint">{notice.hint}</p>{/if}
+            {#if notSaved}<p>Doppio is out of storage. This copy is not saved for offline reading.</p>{/if}
+            {#if notice?.failed}
               <p class="again">
                 <button type="button" class="btn small" disabled={retrying} onclick={tryAgain}>Try again</button>
                 {#if d.url}<a class="btn quiet small" href={d.url} target="_blank" rel="noopener noreferrer">Open original</a>{/if}

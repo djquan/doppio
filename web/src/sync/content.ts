@@ -123,8 +123,23 @@ export async function sweepImages(storage: CacheStorage | undefined): Promise<vo
 /** Why there is no body: no answer from the server, or it has none. */
 export type NoBody = 'offline' | 'missing';
 
+interface Temporary<T> {
+  temporary: T;
+}
+
+/** The browser may reject a request or the commit itself when the disk is full. */
+async function cacheIfRoom(...operations: Promise<unknown>[]): Promise<boolean> {
+  try {
+    await Promise.all(operations);
+    return true;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'QuotaExceededError') return false;
+    throw error;
+  }
+}
+
 /** `openedAt` says that the person is opening it now. */
-async function store(r: Replica, api: Api, doc: Document, openedAt?: number): Promise<ContentInfo | NoBody> {
+async function store(r: Replica, api: Api, doc: Document, openedAt?: number): Promise<ContentInfo | Temporary<ContentRow> | NoBody> {
   const { id } = doc;
   const res = await settle<{ document_id: string; content_id: number; html: string }>(
     api.GET('/api/v1/documents/{id}/content', { params: { path: { id } } }),
@@ -151,32 +166,31 @@ async function store(r: Replica, api: Api, doc: Document, openedAt?: number): Pr
     page_images: same ? cached.page_images : [],
     opened_at: Math.max(openedAt ?? 0, cached?.opened_at ?? 0),
   };
-  await Promise.all([content.put({ document_id: id, content_id, html, pages }), info.put(row)]);
-  await tx.done;
+  const body = { document_id: id, content_id, html, pages };
+  if (!(await cacheIfRoom(content.put(body), info.put(row), tx.done))) return { temporary: body };
   r.bus.emit(['content']);
   return row;
 }
 
 /** Keep the copy on screen safe from eviction, even while fetching a newer one. */
-export async function ensureContent(r: Replica, api: Api, doc: Document, deps: Pick<ContentDeps, 'fetchImage'> = {}): Promise<ContentInfo | NoBody> {
+export async function ensureContent(r: Replica, api: Api, doc: Document, deps: Pick<ContentDeps, 'fetchImage'> = {}): Promise<ContentInfo | Temporary<ContentRow> | NoBody> {
   const now = Date.now();
   const tx = r.db.transaction('contentInfo', 'readwrite');
   const have = await tx.store.get(doc.id);
   if (have) {
     have.opened_at = now;
-    await tx.store.put(have);
-  }
-  await tx.done;
+    await cacheIfRoom(tx.store.put(have), tx.done);
+  } else await tx.done;
   if (have?.content_id === doc.content_id) return have;
   const got = await store(r, api, doc, now);
   // The reader still shows the stored copy. It needs the failure to retry after reconnection.
-  if (typeof got === 'string') return got;
+  if (typeof got === 'string' || 'temporary' in got) return got;
   void keepImages(r, got.images, { fetchImage: deps.fetchImage, caches: globalThis.caches });
   return got;
 }
 
 /** The pages of a PDF whose body is here, from the replica when it has them. */
-export async function ensurePages(r: Replica, api: Api, body: ContentRow): Promise<FilePage[] | NoBody> {
+export async function ensurePages(r: Replica, api: Api, body: ContentRow): Promise<FilePage[] | Temporary<FilePage[]> | NoBody> {
   if (body.pages) return body.pages;
   const id = body.document_id;
   const res = await settle<DocumentPages>(api.GET('/api/v1/documents/{id}/pages', { params: { path: { id } } }), {
@@ -191,9 +205,13 @@ export async function ensurePages(r: Replica, api: Api, body: ContentRow): Promi
   const info = tx.objectStore('contentInfo');
   const [now, cached] = await Promise.all([content.get(id), info.get(id)]);
   if (now?.content_id === content_id && cached?.content_id === content_id) {
-    await Promise.all([content.put({ ...now, pages }), info.put({ ...cached, page_images: pages.map((p) => p.image_url) })]);
-  }
-  await tx.done;
+    const saved = await cacheIfRoom(
+      content.put({ ...now, pages }),
+      info.put({ ...cached, page_images: pages.map((p) => p.image_url) }),
+      tx.done,
+    );
+    if (!saved) return { temporary: pages };
+  } else await tx.done;
   return pages;
 }
 
@@ -215,7 +233,12 @@ export async function syncContent(r: Replica, api: Api, deps: ContentDeps): Prom
       if (deps.online && !deps.online()) return;
       const got = await store(r, api, doc);
       if (got === 'offline') return;
-      if (got !== 'missing') stored.set(doc.id, got);
+      if (got === 'missing') continue;
+      if ('temporary' in got) {
+        queue.length = 0;
+        return;
+      }
+      stored.set(doc.id, got);
     }
   };
   await Promise.all([worker(), worker(), worker()]);

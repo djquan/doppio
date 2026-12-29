@@ -50,7 +50,7 @@ The web reader uses [Literata](../licenses/Literata-OFL.txt) for articles and qu
 - Moving, archiving, and marking read offer Undo. Restore the previous read state along with the previous location. Deleting an article also deletes its highlights. Confirm the deletion and clear the undo history.
 - With a mouse, a row's actions wait behind its date and take its place on hover and on focus.
 - Show the local library before waiting for the network.
-- [Reader notices](src/reader/notice.ts) distinguish a pending download, a missing offline copy, a failed fetch, and content with no text. Keep the previous body visible when possible. Offer a retry for failed extraction or missing server text when the source supports it.
+- [Reader notices](src/reader/notice.ts) distinguish a pending download, a missing offline copy, a failed fetch, and content with no text. If storage is full, show downloaded content with an explicit warning that it is not saved offline. Keep the previous body visible when possible. Offer a retry for failed extraction or missing server text when the source supports it.
 - A shared link opens a prefilled save dialog. Keep the link in the address through sign-in until the person confirms or cancels.
 - All tabs share one session. Follow [identity changes](src/app/identity.ts) across tabs. Never send or store a change under the wrong account.
 - A Kindle book shows its cover, author, and highlights in reading order. Omit the article location controls.

@@ -169,6 +169,7 @@ class Writes(private val db: Library) {
         after.subscriptions.remove(tempId)
         if (existing != null) after.apply(existing)
         reapply(after, pending)
+        if (real.kind == Kind.DOCUMENT && real.id in after.documents) db.pins().adopt(tempId, real.id)
         persist(before, after)
     }
 
@@ -287,6 +288,7 @@ class Writes(private val db: Library) {
     private suspend fun deleteDocuments(ids: Collection<String>) = ids.chunked(CHUNK).forEach {
         db.documents().delete(it)
         db.contents().delete(it)
+        db.pins().delete(it)
     }
 
     private suspend fun Outbox.edit(entry: OutboxEntry, op: Op) {

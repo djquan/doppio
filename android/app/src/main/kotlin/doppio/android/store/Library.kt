@@ -57,6 +57,34 @@ data class Meta(@PrimaryKey val name: String, val value: String)
 
 data class OfflineArticle(val id: String, val contentId: Long)
 
+@Entity(tableName = "pins")
+data class Pin(@PrimaryKey val id: String)
+
+data class PinnedArticle(val id: String, val title: String, val contentId: Long)
+
+@Dao
+interface Pins {
+    @Upsert suspend fun put(pin: Pin)
+
+    @Query("DELETE FROM pins WHERE id IN (:ids)")
+    suspend fun delete(ids: Collection<String>)
+
+    @Query("SELECT id FROM pins")
+    suspend fun ids(): List<String>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM pins WHERE id = :id)")
+    fun watch(id: String): Flow<Boolean>
+
+    @Query("INSERT OR IGNORE INTO pins (id) SELECT :real FROM pins WHERE id = :temporary")
+    suspend fun adopt(temporary: String, real: String)
+
+    @Query("SELECT id, contentId FROM documents JOIN pins USING(id) WHERE contentState != 'NONE' ORDER BY id")
+    suspend fun wanted(): List<OfflineArticle>
+
+    @Query("SELECT id, title, contentId FROM documents JOIN pins USING(id) ORDER BY title, id")
+    fun watchAll(): Flow<List<PinnedArticle>>
+}
+
 data class SavedAddress(val url: String, val location: Location)
 
 data class SeenCount(val location: Location, val subscriptionId: String?, val unseen: Int)
@@ -97,6 +125,7 @@ interface Documents {
     @Query(
         """SELECT id, contentId FROM documents
            WHERE location = :location AND contentState != 'NONE' AND (location != 'FEED' OR NOT seen)
+           AND NOT EXISTS (SELECT 1 FROM pins WHERE pins.id = documents.id)
            ORDER BY sortAt DESC, id DESC LIMIT :limit""",
     )
     suspend fun offlineAt(location: Location, limit: Int): List<OfflineArticle>
@@ -182,6 +211,9 @@ interface Contents {
     @Query("SELECT * FROM content")
     suspend fun all(): List<Content>
 
+    @Query("SELECT documentId AS id, contentId FROM content")
+    fun watch(): Flow<List<OfflineArticle>>
+
     @Query("SELECT COUNT(*) FROM content")
     suspend fun count(): Int
 
@@ -265,6 +297,13 @@ private val TAG_EDITS = object : Migration(3, 4) {
     }
 }
 
+private val OFFLINE_PINS = object : Migration(4, 5) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("CREATE TABLE pins (id TEXT NOT NULL PRIMARY KEY)")
+        connection.readAgain()
+    }
+}
+
 private fun SQLiteConnection.readAgain() = execSQL("UPDATE meta SET value = '0' WHERE name = '${Library.CURSOR}'")
 
 /**
@@ -275,8 +314,8 @@ private fun SQLiteConnection.readAgain() = execSQL("UPDATE meta SET value = '0' 
  * app ask for the whole library again.
  */
 @Database(
-    entities = [Document::class, Highlight::class, Subscription::class, Content::class, OutboxEntry::class, Meta::class],
-    version = 4,
+    entities = [Document::class, Highlight::class, Subscription::class, Content::class, Pin::class, OutboxEntry::class, Meta::class],
+    version = 5,
 )
 @ColumnTypeConverters(Converters::class)
 abstract class Library : RoomDatabase() {
@@ -284,6 +323,7 @@ abstract class Library : RoomDatabase() {
     abstract fun highlights(): Highlights
     abstract fun subscriptions(): Subscriptions
     abstract fun contents(): Contents
+    abstract fun pins(): Pins
     abstract fun outbox(): Outbox
     abstract fun meta(): Metas
 
@@ -301,7 +341,7 @@ abstract class Library : RoomDatabase() {
         fun open(context: Context, userId: String): Library =
             Room.databaseBuilder<Library>(context, context.getDatabasePath(nameFor(userId)).path)
                 .setDriver(AndroidSQLiteDriver())
-                .addMigrations(REVIEWS, SUBSCRIPTION_KINDS, TAG_EDITS)
+                .addMigrations(REVIEWS, SUBSCRIPTION_KINDS, TAG_EDITS, OFFLINE_PINS)
                 .setQueryCoroutineContext(Dispatchers.IO)
                 .build()
 
@@ -313,7 +353,7 @@ abstract class Library : RoomDatabase() {
 
 /** Read only enough rows to fill the offline budget, in the same order as the lists on screen. */
 suspend fun Library.wantedOffline(budget: Int): List<OfflineArticle> = withReadTransaction {
-    buildList {
+    pins().wanted() + buildList {
         for (location in listOf(Location.LATER, Location.INBOX, Location.FEED)) {
             if (size >= budget) break
             addAll(documents().offlineAt(location, budget - size))

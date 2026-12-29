@@ -172,6 +172,13 @@ class AppState(
         takeOut(document) { session.triage.delete(document).also { if (!it) deleted -= document.id } }
     }
 
+    fun pinOffline(id: String, keep: Boolean) {
+        session.scope.launch {
+            val message = if (keep) "Pinned on this device." else "Offline pin removed."
+            session.triage.changeAndSay(message) { this.pinOffline(id, keep) }
+        }
+    }
+
     fun toggleSeen(document: Document) {
         if (document.fromKindle) return
         session.scope.launch { session.triage.mark(listOf(document), !document.seen, shownList()) }

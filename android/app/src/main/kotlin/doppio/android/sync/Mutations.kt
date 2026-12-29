@@ -1,6 +1,8 @@
 package doppio.android.sync
 
+import androidx.room3.withWriteTransaction
 import doppio.android.api.Anchor
+import doppio.android.api.ContentState
 import doppio.android.api.CreateHighlight
 import doppio.android.api.Ink
 import doppio.android.api.Location
@@ -12,6 +14,8 @@ import doppio.android.api.SaveDocument
 import doppio.android.api.Subscribe
 import doppio.android.api.TagEdit
 import doppio.android.store.Library
+import doppio.android.store.Pin
+import doppio.android.store.currentId
 import doppio.android.text.Limit
 import doppio.android.text.badTags
 import doppio.android.text.clip
@@ -44,6 +48,20 @@ class Mutations(private val db: Library, private val writes: Writes, private val
 
     private fun accept(problem: String?) {
         if (problem != null) throw Refused(problem)
+    }
+
+    suspend fun pinOffline(id: String, keep: Boolean) {
+        db.withWriteTransaction {
+            val current = db.currentId(id)
+            if (keep) {
+                val doc = db.documents().get(current) ?: throw Refused("This article was deleted.")
+                if (doc.contentState == ContentState.NONE) throw Refused("This article has no text to download.")
+                db.pins().put(Pin(current))
+            } else {
+                db.pins().delete(listOf(current))
+            }
+        }
+        afterWrite()
     }
 
     /** A page that is already saved moves to the location too. */

@@ -1269,6 +1269,30 @@ class AppTest {
         reading(COFFEE)
     }
 
+    @Test fun aPinnedArticleOpensFromReadingSettingsOffline() {
+        size("390x844", 1f)
+        start()
+        see(COFFEE).touch()
+        reading(COFFEE)
+        server.way(Way.REFUSE)
+        tap("More actions")
+        tap("Pin text offline")
+        see("Pinned on this device.")
+        device.pressBack()
+        go("Settings")
+        tap("Reading")
+        see("Pinned on this device").performScrollTo()
+        see("Text saved").performScrollTo()
+        see(COFFEE).touch()
+        reading(COFFEE)
+        tap("More actions")
+        tap("Remove offline pin")
+        see("Offline pin removed.")
+        device.pressBack()
+        see("Articles kept on this device")
+        gone("Pinned on this device")
+    }
+
     @Test fun offlineSearchOpensTextBeyondTheArticleExcerpt() {
         start()
         until("long article downloaded") {

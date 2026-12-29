@@ -697,12 +697,37 @@ class SyncTest {
         assertSynced()
     }
 
+    @Test fun upgradingFromVersionFourKeepsQueuedHighlightsAndDownloadedText() = test {
+        val id = me.save("/long").id
+        eventually("download ready") { me.library().first[id]?.contentState == ContentState.READY }
+        app.engine.cycleFully()
+        server.way(Way.REFUSE)
+        val mark = app.mutations.mark(id, "on the train")
+        val queued = app.queued()
+        app.close()
+        asInVersion(server.context.getDatabasePath("doppio-${me.user.id}.db"), 4)
+        server.way(Way.OPEN)
+        app = me.session()
+        server.way(Way.REFUSE)
+        assertEquals("0", app.db.meta().get(Library.CURSOR))
+        assertTrue(app.db.pins().ids().isEmpty())
+        assertTrue(app.offline.open(documentHere(id)!!) is Body.Ready)
+        app.mutations.pinOffline(id, true)
+        assertEquals(queued, app.queued())
+        server.way(Way.OPEN)
+        app.sync()
+        assertSynced()
+        assertEquals("on the train", me.library().second.getValue(mark).note)
+        assertEquals(listOf(id), app.db.pins().ids())
+    }
+
     /** Puts the library in the tables of an earlier version, as its schema file has them, and leaves out what they have no room for. */
     private fun asInVersion(file: File, version: Int = 1) {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val schema = assets.open("doppio.android.store.Library/$version.json").use { Json.parseToJsonElement(it.reader().readText()) }.jsonObject["database"]!!.jsonObject
         fun JsonObject.text(name: String) = getValue(name).jsonPrimitive.content
         SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            if (version < 5) db.execSQL("DROP TABLE IF EXISTS pins")
             for (table in schema["entities"]!!.jsonArray.map { it.jsonObject }) {
                 val name = table.text("tableName")
                 val columns = table["fields"]!!.jsonArray.joinToString { it.jsonObject.text("columnName") }
@@ -822,6 +847,36 @@ class SyncTest {
         val order = listOf(later, book, inbox) + listOf(newest, tied).sortedByDescending { it.id } + old
         val expected = order.map { OfflineArticle(it.id, it.contentId) }
         for (budget in 0..7) assertEquals(expected.take(budget), app.db.wantedOffline(budget))
+        app.mutations.pinOffline(later.id, true)
+        app.mutations.pinOffline(archived.id, true)
+        val pins = listOf(expected.first(), OfflineArticle(archived.id, archived.contentId)).sortedBy { it.id }
+        for (budget in 0..7) assertEquals(pins + expected.drop(1).take(budget), app.db.wantedOffline(budget))
+    }
+
+    @Test fun aPinFollowsADuplicateSaveAndSurvivesReopeningUntilDeletion() = test {
+        val id = me.save("/long").id
+        server.way(Way.REFUSE)
+        val local = app.mutations.saveUrl(server.site.url + "/long")
+        app.mutations.pinOffline(local, true)
+        assertEquals(listOf(local), app.db.pins().ids())
+        server.way(Way.OPEN)
+        app.sync()
+        assertSynced()
+        assertEquals(listOf(id), app.db.pins().ids())
+        elsewhere(Op.PatchDoc(id, PatchDocument(soon(), Location.ARCHIVE)))
+        app.engine.cycleFully()
+        assertEquals(listOf(id), app.db.wantedOffline(0).map { it.id })
+        app.close()
+        app = me.session()
+        server.way(Way.REFUSE)
+        val saved = app.offline.downloads().first()
+        assertEquals(id, saved.pins.single().id)
+        assertEquals(documentHere(id)!!.contentId, saved.versions[id])
+        assertTrue(saved.bytes > 0)
+        assertTrue(app.offline.open(documentHere(id)!!) is Body.Ready)
+        app.mutations.deleteDocument(id)
+        assertTrue(app.db.pins().ids().isEmpty())
+        assertTrue(app.offline.downloads().first().versions.isEmpty())
     }
 
     @Test fun keepsArticlesToReadOffline() = test {
@@ -897,6 +952,27 @@ class SyncTest {
         assertTrue(texts.list()!!.none { it.startsWith("$id-") })
         assertNull(documentHere(id))
         assertEquals(1, app.queued().size)
+    }
+
+    @Test fun aPinAddedDuringADownloadProtectsTheArchivedTextFromEviction() = test {
+        val old = me.save("/long/1").id
+        eventually("article ready") { me.library().first[old]?.contentState == ContentState.READY }
+        app.engine.cycleFully()
+        elsewhere(Op.PatchDoc(old, PatchDocument(soon(), Location.ARCHIVE)))
+        val next = me.save("/long/2").id
+        eventually("next article ready") { me.library().first[next]?.contentState == ContentState.READY }
+        server.way(Way.HOLD_CONTENT)
+        try {
+            app.sync()
+            eventually("download in flight") { "GET /api/v1/documents/$next/content" in server.requests() }
+            app.mutations.pinOffline(old, true)
+        } finally {
+            server.way(Way.REFUSE)
+        }
+        app.engine.cycleFully()
+        assertTrue(app.queued().isEmpty())
+        assertTrue(app.offline.open(documentHere(next)!!) is Body.Ready)
+        assertTrue(app.offline.open(documentHere(old)!!) is Body.Ready)
     }
 
     @Test fun keepsArticlesOpenedOrHighlightedWhileAnotherDownloadIsInFlight() = test {

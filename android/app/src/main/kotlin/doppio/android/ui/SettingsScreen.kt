@@ -271,8 +271,7 @@ private val BUDGETS = listOf(50, 100, 200, 500)
 @Composable
 private fun ReadingSettings(app: AppState) {
     val reading by app.prefs.reading.collectAsStateWithLifecycle()
-    var stored by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(Unit) { stored = app.session.offline.stored() }
+    val downloads by remember(app.session) { app.session.offline.downloads() }.collectAsStateWithLifecycle(null)
     Section("Theme") { Choices(Theme.entries, reading.theme, { it.label }) { theme -> app.prefs.change { it.copy(theme = theme) } } }
     Section("Text size") {
         Choices(TextSize.entries, reading.size, { it.label }) { size -> app.prefs.change { it.copy(size = size) } }
@@ -292,9 +291,27 @@ private fun ReadingSettings(app: AppState) {
         Quiet("This is about archiving an open article, or moving it to your inbox or to later. With the list beside the article, the next one always opens.")
     }
     Section("Articles kept on this device") {
-        Choices(BUDGETS, reading.budget, { "$it" }) { budget -> app.prefs.change { it.copy(budget = budget) } }
-        Quiet("Doppio keeps your later list, your inbox and the newest unseen feed items, with their images. Articles with a highlight waiting to be sent are never removed.")
-        stored?.let { Quiet("${plural(it, "article is", "articles are")} stored now.") }
+        Choices(BUDGETS, reading.budget, { "$it" }) { budget ->
+            app.prefs.change { it.copy(budget = budget) }
+            app.session.engine.kick()
+        }
+        Quiet("Doppio keeps Later, Inbox and the newest unseen feed items, with their images when available. Pinned text and articles with pending highlights stay on this device outside this limit.")
+        downloads?.let {
+            val size = android.text.format.Formatter.formatShortFileSize(LocalContext.current, it.bytes)
+            Quiet("${plural(it.versions.size, "article is", "articles are")} stored now. Downloaded text uses $size.")
+        }
+    }
+    downloads?.let { saved ->
+        if (saved.pins.isNotEmpty()) Section("Pinned on this device") {
+            for (pin in saved.pins) {
+                TextButton({ app.navigator.read(pin.id) }) { Text(pin.title.ifBlank { "Untitled article" }) }
+                Quiet(when (saved.versions[pin.id]) {
+                    null -> "Waiting for text"
+                    pin.contentId -> "Text saved"
+                    else -> "Earlier copy saved"
+                })
+            }
+        }
     }
 }
 

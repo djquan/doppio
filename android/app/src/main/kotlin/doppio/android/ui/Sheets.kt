@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import doppio.android.DoppioApp
+import doppio.android.api.ContentState
 import doppio.android.api.Document
 import doppio.android.api.Location
 import doppio.android.api.WireJson
@@ -364,9 +365,15 @@ fun <T> Choices(options: List<T>, value: T, label: (T) -> String, modifier: Modi
 @Composable
 private fun DocumentActions(app: AppState, id: String, onClose: () -> Unit) {
     val watched by remember(id) { app.session.db.documents().watch(id) }.collectAsStateWithLifecycle(null)
+    val pinned by remember(id) { app.session.db.pins().watch(id) }.collectAsStateWithLifecycle(null)
     val doc = watched ?: return
     SheetColumn {
         app.findInArticle?.let { find -> Option(Glyph.SEARCH, "Find in article") { onClose(); find() } }
+        pinned?.let { keep ->
+            if (keep || doc.contentState != ContentState.NONE) {
+                Option(Glyph.DOWNLOAD, if (keep) "Remove offline pin" else "Pin text offline") { onClose(); app.pinOffline(id, !keep) }
+            }
+        }
         if (!doc.fromKindle) Option(if (doc.seen) Glyph.UNSEEN else Glyph.CHECK, if (doc.seen) "Mark as unseen" else "Mark as seen") { onClose(); app.toggleSeen(doc) }
         Option(Glyph.TRASH, if (doc.fromKindle) "Delete book" else "Delete") { app.sheet = Sheet.DeleteDocument(id) }
     }

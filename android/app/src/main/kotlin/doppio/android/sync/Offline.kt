@@ -12,6 +12,7 @@ import doppio.android.store.Content
 import doppio.android.store.Images
 import doppio.android.store.Library
 import doppio.android.store.OfflineArticle
+import doppio.android.store.PinnedArticle
 import doppio.android.store.Texts
 import doppio.android.store.imagesIn
 import doppio.android.store.stage
@@ -21,10 +22,16 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class ContentPlan(val fetch: List<String>, val evict: List<String>)
+
+data class Downloads(val versions: Map<String, Long>, val bytes: Long, val pins: List<PinnedArticle>)
 
 /** The wanted list already fits the offline budget. */
 fun planContent(wanted: List<OfflineArticle>, cached: Map<String, Long?>, protected: Set<String>): ContentPlan {
@@ -139,9 +146,22 @@ class Offline(
 
     suspend fun stored(): Int = db.contents().count()
 
+    fun downloads(): Flow<Downloads> = combine(db.contents().watch(), db.pins().watchAll().distinctUntilChanged()) { rows, pins ->
+        val versions = mutableMapOf<String, Long>()
+        var bytes = 0L
+        for (row in rows) {
+            val file = texts.fileFor(row.id, row.contentId)
+            val size = file.length()
+            if (size == 0L && !file.isFile) continue
+            versions[row.id] = row.contentId
+            bytes += size
+        }
+        Downloads(versions, bytes, pins)
+    }.flowOn(Dispatchers.IO)
+
     /** A reader can open an article or queue a highlight while the downloads are in flight. */
     private suspend fun evict(candidates: List<String>) = db.withWriteTransaction {
-        val pending = mutableSetOf<String>()
+        val pending = db.pins().ids().toMutableSet()
         val marks = mutableSetOf<String>()
         for (entry in db.outbox().all()) {
             when (val op = entry.op) {

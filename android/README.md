@@ -14,6 +14,12 @@ In a downloaded article, open **More actions > Find in article** to look for wor
 
 Use the web app to upload PDFs and EPUBs, view original PDF pages, or connect a newsletter mailbox. Connect Kindle in the [Chrome extension](../README.md#kindle-highlights). The Android app shows extracted text, newsletter articles, and the highlights and notes from Kindle books.
 
+### Keep individual articles
+
+Choose **More actions > Pin text offline** in an article to keep its text after archiving it. Pins stay on this device outside the automatic limit. Check **Settings > Reading** for the downloaded text size and the status of each pin. Wait for **Text saved** before disconnecting. **Earlier copy saved** means the previous version is still readable. Images depend on a separate download.
+
+Tap a pinned title to read it, then choose **More actions > Remove offline pin** to let the app reclaim the space. Signing out clears this account's pins and downloads.
+
 ## How the app fits together
 
 ```mermaid

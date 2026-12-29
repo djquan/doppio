@@ -839,6 +839,27 @@ class SyncTest {
         )
     }
 
+    @Test fun anInterruptedDownloadKeepsThePreviousOfflineCopyUntilTheReplacementArrives() = test {
+        val old = me.save("/long/1").id
+        eventually("first article ready") { me.library().first[old]?.contentState == ContentState.READY }
+        app.engine.cycleFully()
+        assertEquals(1, app.offline.stored())
+        elsewhere(Op.PatchDoc(old, PatchDocument(soon(), Location.ARCHIVE)))
+        val next = me.save("/long/2").id
+        eventually("replacement ready") { me.library().first[next]?.contentState == ContentState.READY }
+        app.db.documents().put(me.library().first.values.toList())
+
+        server.way(Way.REFUSE)
+        app.offline.sync()
+        assertTrue("the previous article is still on disk", app.db.contents().get(old) != null)
+        assertNull(app.db.contents().get(next))
+        server.way(Way.OPEN)
+        app.offline.sync()
+        server.way(Way.REFUSE)
+        assertTrue(app.offline.open(documentHere(next)!!) is Body.Ready)
+        assertEquals(Body.Offline, app.offline.open(documentHere(old)!!))
+    }
+
     @Test fun keepsArticlesOpenedOrHighlightedWhileAnotherDownloadIsInFlight() = test {
         val old = (1..3).map { me.save("/long/$it").id }
         eventually("original articles ready") { me.library().first.values.all { it.contentState == ContentState.READY } }

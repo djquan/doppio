@@ -243,6 +243,12 @@ export async function syncContent(r: Replica, api: Api, deps: ContentDeps): Prom
   };
   await Promise.all([worker(), worker(), worker()]);
 
+  // Keep a readable fallback for each empty slot until its replacement reaches disk.
+  const missing = plan.fetch.filter((id) => !stored.has(id)).length;
+  if (missing) {
+    plan.evict.sort((a, b) => stored.get(b)!.opened_at - stored.get(a)!.opened_at);
+    plan.evict = plan.evict.slice(missing);
+  }
   if (plan.evict.length) plan.evict = await evict(r, plan.evict);
   if (plan.evict.length) {
     for (const id of plan.evict) stored.delete(id);

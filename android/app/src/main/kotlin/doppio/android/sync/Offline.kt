@@ -108,7 +108,15 @@ class Offline(
                 is Reply.Ok -> keep(reply.data, openedAt = null)
             }
         }
-        if (plan.evict.isNotEmpty()) evict(plan.evict)
+        if (plan.evict.isNotEmpty()) {
+            // A failed replacement should not leave an empty slot on a device that just went offline.
+            val available = if (plan.fetch.isEmpty()) emptyMap() else texts.available(db.contents().all())
+            val missing = plan.fetch.count { available[it] == null }
+            val candidates = plan.evict.toSet()
+            val fallback = cached.filter { it.documentId in candidates && available[it.documentId] != null }
+                .sortedByDescending { it.openedAt }.take(missing).map { it.documentId }.toSet()
+            evict(plan.evict.filterNot { it in fallback })
+        }
         val kept = db.contents().all()
         val used = kept.flatMap { it.images }.toSet()
         texts.sweep(kept)

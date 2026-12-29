@@ -220,6 +220,36 @@ describe('the bodies on this device', () => {
     }
   });
 
+  it('keeps a readable fallback for each interrupted download until its replacement arrives', async () => {
+    const originals = [doc({ id: 'old-a' }), doc({ id: 'old-b' })];
+    const d = await device(originals);
+    const broken = await serve((req, res) => {
+      if (req.url?.includes('new-b')) return void res.destroy();
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ document_id: 'new-a', content_id: 1, html: '<p>new-a</p>' }));
+    });
+    try {
+      await d.sync(2);
+      const next = [doc({ id: 'new-a' }), doc({ id: 'new-b' })];
+      await applyServer(d.r, next.map((document) => ({ type: 'document', document })));
+      const api = createApi(fetch, broken.url);
+      const interrupted = await syncContent(d.r, api, { budget: 2, online: () => false });
+      expect(interrupted.evict).toEqual([]);
+      expect(await d.stored()).toEqual(['old-a', 'old-b']);
+      const partial = await syncContent(d.r, api, { budget: 2 });
+      expect(partial.evict).toHaveLength(1);
+      const kept = await d.stored();
+      expect(kept).toHaveLength(2);
+      expect(kept).toContain('new-a');
+      expect((await d.r.db.get('content', kept[1]!))?.html).toContain('old-');
+      await d.sync(2);
+      expect(await d.stored()).toEqual(['new-a', 'new-b']);
+    } finally {
+      broken.close();
+      await d.close();
+    }
+  });
+
   it('keeps articles opened or highlighted while a newer one downloads', async () => {
     const opened = doc({ id: 'opened' });
     const marked = doc({ id: 'marked' });

@@ -33,3 +33,18 @@ it('returns no range for a missing phrase or an empty query', () => {
   expect(find('nothing').range(1)).toBeNull();
   expect(article('')('empty').count).toBe(0);
 });
+
+it('visits frequent matches out of order across a long text with variable spacing', () => {
+  const passages = Array.from({ length: 513 }, (_, i) => `<p data-n="${i}">🌊 <em>Sea</em>${' '.repeat(i % 5 + 1)}salt.</p>`);
+  const find = article(passages.join(''));
+  const matches = find('sea salt');
+  expect(matches.count).toBe(513);
+  for (const i of [512, 0, 129, 128, 127, 255, 256, 257, 512]) {
+    const range = matches.range(i)!;
+    expect(range.startContainer.parentElement?.closest('p')?.dataset.n).toBe(String(i));
+    expect(range.toString()).toBe(`Sea${' '.repeat(i % 5 + 1)}salt`);
+  }
+  expect(matches.range(-1)).toBeNull();
+  expect(matches.range(513)).toBeNull();
+  expect(find('🌊').range(256)?.toString()).toBe('🌊');
+});

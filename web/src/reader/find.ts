@@ -30,19 +30,25 @@ export function indexArticle(body: HTMLElement) {
   const text = pieces.join('');
   const runAt = (offset: number) => runs[firstWhere(runs.length, (i) => runs[i]!.start > offset) - 1]!;
   return (query: string) => {
-    const hits: number[] = [];
     const term = query.trim();
-    if (term) {
-      const literal = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
-      for (const match of text.matchAll(new RegExp(literal, 'giu'))) hits.push(match.index, match.index + match[0].length);
+    const literal = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    const pattern = new RegExp(literal, 'giu');
+    // A common letter in a book can match millions of times. Keep a starting point per group.
+    const stride = 128;
+    const starts = [0];
+    let count = 0;
+    while (term && pattern.test(text)) {
+      if (++count % stride === 0) starts.push(pattern.lastIndex);
     }
     return {
-      count: hits.length / 2,
-      // Only the active result needs a live DOM Range, even in a whole book.
+      count,
       range(index: number): Range | null {
-        const start = hits[2 * index];
-        const end = hits[2 * index + 1];
-        if (start === undefined || end === undefined) return null;
+        if (!Number.isInteger(index) || index < 0 || index >= count) return null;
+        pattern.lastIndex = starts[Math.floor(index / stride)]!;
+        for (let n = index % stride; n > 0; n--) pattern.test(text);
+        const hit = pattern.exec(text)!;
+        const start = hit.index;
+        const end = pattern.lastIndex;
         const from = runAt(start);
         const to = runAt(end - 1);
         const range = document.createRange();

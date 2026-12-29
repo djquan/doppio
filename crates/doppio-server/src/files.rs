@@ -371,6 +371,31 @@ fn copy_if_needed(from: &Path, to: &Path, name: &str) -> io::Result<bool> {
 }
 
 fn copy_verified(from: &Path, mut target: fs::File, name: &str) -> io::Result<()> {
+    check_bytes(from, &mut target, name)?;
+    target.sync_all()
+}
+
+pub(crate) fn verify_original(dir: &Path, name: &str, size: u64) -> Result<()> {
+    if !is_hash(name) {
+        return Err(Error::internal("an original has an invalid file name"));
+    }
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err(Error::internal("expected a directory of original files"));
+    }
+    let from = dir.join(name);
+    let metadata = from
+        .symlink_metadata()
+        .map_err(|err| io_error(&format!("inspect original {name}"), &err))?;
+    if !metadata.is_file() || metadata.len() != size || size == 0 {
+        return Err(Error::internal(format!(
+            "expected a regular file of {size} bytes for {name}"
+        )));
+    }
+    check_bytes(&from, io::sink(), name)
+        .map_err(|err| io_error(&format!("verify original {name}"), &err))
+}
+
+fn check_bytes(from: &Path, mut target: impl Write, name: &str) -> io::Result<()> {
     let mut source = fs::File::open(from)?;
     let mut digest = Sha256::new();
     let mut buf = [0; 64 * 1024];
@@ -388,7 +413,7 @@ fn copy_verified(from: &Path, mut target: fs::File, name: &str) -> io::Result<()
             "the original does not match its name",
         ));
     }
-    target.sync_all()
+    Ok(())
 }
 
 fn hex(bytes: &[u8]) -> String {

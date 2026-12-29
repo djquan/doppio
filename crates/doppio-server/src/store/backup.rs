@@ -1,5 +1,6 @@
 //! Copies of the database, whole and consistent, made while it is in use.
 
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -36,6 +37,11 @@ fn is_snapshot(path: &Path) -> bool {
 // Reading the schema catches a truncated database without scanning every page on a health check.
 fn open_snapshot(path: &Path) -> Result<Connection> {
     let copy = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    check_tables(&copy)?;
+    Ok(copy)
+}
+
+fn check_tables(copy: &Connection) -> Result<()> {
     let tables: i64 = copy.query_row(
         "SELECT count(*) FROM sqlite_schema
          WHERE type = 'table' AND name IN ('users', 'documents', 'highlights')",
@@ -45,7 +51,85 @@ fn open_snapshot(path: &Path) -> Result<Connection> {
     if tables != 3 {
         return Err(Error::internal("the backup is missing library tables"));
     }
-    Ok(copy)
+    Ok(())
+}
+
+/// Check a standalone snapshot without migrating it or creating SQLite side files.
+pub fn verify_backup(snapshot: &Path, files: &Path) -> Result<usize> {
+    if !snapshot.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return Err(Error::internal("expected a regular snapshot file"));
+    }
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut side = snapshot.as_os_str().to_owned();
+        side.push(suffix);
+        if !matches!(fs::symlink_metadata(side), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Err(Error::internal(
+                "expected a standalone snapshot without SQLite side files",
+            ));
+        }
+    }
+    let absolute =
+        std::path::absolute(snapshot).map_err(|err| io_error("locate the snapshot", &err))?;
+    let mut uri =
+        url::Url::from_file_path(absolute).map_err(|_| Error::internal("invalid snapshot path"))?;
+    uri.set_query(Some("immutable=1"));
+    let copy = Connection::open_with_flags(
+        uri.as_str(),
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_URI
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    copy.execute_batch("PRAGMA trusted_schema = OFF; PRAGMA temp_store = MEMORY;")?;
+    check_tables(&copy)?;
+    let version: i64 = copy.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if !(1..=super::MIGRATIONS.len() as i64).contains(&version) {
+        return Err(Error::internal("unsupported snapshot version"));
+    }
+    if copy.query_row("PRAGMA integrity_check(1)", [], |row| {
+        row.get::<_, String>(0)
+    })? != "ok"
+    {
+        return Err(Error::internal("SQLite found damage in the snapshot"));
+    }
+    check_references(&copy)?;
+    if version < 3 {
+        return Ok(0);
+    }
+    let mut checked = HashMap::new();
+    let mut owners = copy.prepare("SELECT id FROM users")?;
+    let mut originals = copy.prepare(
+        "SELECT f.sha256, f.size FROM documents d LEFT JOIN files f ON d.id = f.document_id
+         WHERE d.user_id = ?1 AND d.deleted_at IS NULL
+           AND (f.document_id IS NOT NULL OR d.source = 'file' OR d.kind = 'pdf'
+                OR (d.kind = 'book' AND d.source != 'kindle'))",
+    )?;
+    for owner in owners.query_map([], |row| row.get::<_, String>(0))? {
+        let mut rows = originals.query([owner?])?;
+        while let Some(row) = rows.next()? {
+            let name = row
+                .get::<_, Option<String>>(0)?
+                .ok_or_else(|| Error::internal("a document has no original file record"))?;
+            let size = u64::try_from(row.get::<_, i64>(1)?)
+                .map_err(|_| Error::internal("invalid original file size"))?;
+            match checked.get(&name) {
+                Some(previous) if *previous != size => {
+                    return Err(Error::internal("conflicting sizes for a shared original"));
+                }
+                Some(_) => continue,
+                None => crate::files::verify_original(files, &name, size)?,
+            }
+            checked.insert(name, size);
+        }
+    }
+    Ok(checked.len())
+}
+
+fn check_references(copy: &Connection) -> Result<()> {
+    if copy.prepare("PRAGMA foreign_key_check")?.exists([])? {
+        return Err(Error::internal("the backup has broken foreign keys"));
+    }
+    Ok(())
 }
 
 /// The daily copies, oldest first.
@@ -201,9 +285,7 @@ fn write_copy(database: &Path, dir: &Path, to: &Path) -> Result<()> {
     if verdict != "ok" {
         return Err(Error::internal(format!("the backup is damaged: {verdict}")));
     }
-    if copy.prepare("PRAGMA foreign_key_check")?.exists([])? {
-        return Err(Error::internal("the backup has broken foreign keys"));
-    }
+    check_references(&copy)?;
     drop(copy);
 
     let synced = |path: &Path| File::open(path).and_then(|file| file.sync_all());

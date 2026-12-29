@@ -138,7 +138,7 @@ Backups contain private reading data and password hashes. Mailbox app passwords 
 
 ### Restore a snapshot
 
-[Check the snapshot and its original files](docs/verify-backup.md) before replacing any data. A database can pass its integrity check while an uploaded file is missing or damaged.
+Run [`doppio verify-backup`](docs/verify-backup.md) on a copy of the snapshot and its originals before replacing any data. A database can pass its integrity check while an uploaded file is missing or damaged.
 
 1. Stop Doppio. Keep a copy of the current data directory in case you need to undo the restore.
 2. Move the old `doppio.db` and any `doppio.db-wal` and `doppio.db-shm` files out of the data directory together.

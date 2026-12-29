@@ -1072,3 +1072,110 @@ async fn a_file_that_cannot_be_copied_does_not_keep_others_from_the_backups() {
     server.settle().await;
     assert_eq!(on_disk(&server), (3, 2));
 }
+
+fn verify(snapshot: &Path, files: Option<&Path>) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_doppio"))
+        .arg("verify-backup")
+        .arg(snapshot)
+        .args(files)
+        .output()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn verifying_a_snapshot_checks_shared_originals_once_without_changing_the_backup() {
+    let mut server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let bob = server.member(&alice, "bob").await;
+    let bytes = pdf("The private passage.", "");
+    let book = epub("The essay", &["<p>Beyond the hill.</p>"], &[]);
+    send(&alice, "a.pdf", &bytes).await;
+    send(&bob, "private-name.pdf", &bytes).await;
+    send(&bob, "b.epub", &book).await;
+    server.settle().await;
+    let db = server.stop().await;
+    let backups = server.dir.join("backups");
+    let files = backups.join("files");
+    store::back_up_daily(&db, &backups, 0).unwrap();
+    let snapshot = backups.join("doppio-1970-01-01.db");
+    let renamed = backups.join("copy #1 ? x.db");
+    std::fs::rename(snapshot, &renamed).unwrap();
+    let original = std::fs::read(&renamed).unwrap();
+    let before = stored(&backups);
+    let result = verify(&renamed, None);
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        result.stdout,
+        b"Checked the database and 2 original files.\n"
+    );
+    assert!(result.stderr.is_empty());
+    assert_eq!(stored(&backups), before);
+    assert_eq!(std::fs::read(&renamed).unwrap(), original);
+
+    let file = stored(&files)
+        .into_iter()
+        .find(|p| std::fs::read(p).unwrap() == bytes)
+        .unwrap();
+    let mut damaged = bytes.clone();
+    damaged[30] ^= 1;
+    std::fs::write(&file, &damaged).unwrap();
+    let result = verify(&renamed, None);
+    assert!(!result.status.success());
+    let why = String::from_utf8(result.stderr).unwrap();
+    assert!(why.contains("does not match"), "{why}");
+    assert!(!why.contains("private-name") && !why.contains("alice"));
+    assert_eq!(std::fs::read(&file).unwrap(), damaged);
+    assert!(
+        verify(&renamed, Some(&server.dir.join("files")))
+            .status
+            .success()
+    );
+
+    std::fs::remove_file(&file).unwrap();
+    assert!(!verify(&renamed, None).status.success());
+    std::os::unix::fs::symlink(
+        server.dir.join("files").join(file.file_name().unwrap()),
+        &file,
+    )
+    .unwrap();
+    assert!(!verify(&renamed, None).status.success());
+    assert_eq!(std::fs::read(&renamed).unwrap(), original);
+}
+
+#[tokio::test]
+async fn verification_rejects_a_truncated_database_and_an_incomplete_set_of_file_records() {
+    let mut server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    send(&alice, "paper.pdf", &pdf("Keep this.", "")).await;
+    server.settle().await;
+    let db = server.stop().await;
+    let backups = server.dir.join("backups");
+    store::back_up_daily(&db, &backups, 0).unwrap();
+    let copy = backups.join("doppio-1970-01-01.db");
+    assert!(verify(&copy, None).status.success());
+    std::fs::write(copy.with_extension("db-wal"), b"leftover").unwrap();
+    assert!(!verify(&copy, None).status.success());
+    std::fs::remove_file(copy.with_extension("db-wal")).unwrap();
+    rusqlite::Connection::open(&copy)
+        .unwrap()
+        .execute("DELETE FROM files", [])
+        .unwrap();
+    let result = verify(&copy, None);
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8(result.stderr)
+            .unwrap()
+            .contains("no original file record")
+    );
+    std::fs::File::options()
+        .write(true)
+        .open(&copy)
+        .unwrap()
+        .set_len(96)
+        .unwrap();
+    assert!(!verify(&copy, None).status.success());
+    assert_eq!(copy.metadata().unwrap().len(), 96);
+    let absent = backups.join("absent.db");
+    assert!(!verify(&absent, None).status.success());
+    assert!(!absent.exists());
+}

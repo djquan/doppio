@@ -132,6 +132,14 @@ backup() { ls "$work"/backups/doppio-*.db; }
 expect "it backs up the database" eventually 20 backup
 copied() { cmp "$pdf" "$work"/backups/files/*; }
 expect "it backs up the original PDF" eventually 20 copied
+verify() {
+  local copy
+  copy=$(backup) || return 1
+  docker run --rm --network none --read-only --cap-drop ALL \
+    --user "$(id -u):$(id -g)" -v "$work/backups:/backups:ro" \
+    "$image" verify-backup "/backups/${copy##*/}"
+}
+expect "the read-only backup passes verification" verify
 restored() {
   docker rm -f "$name" > /dev/null || return 1
   mkdir -m 0700 "$work/restored" && cp "$(backup)" "$work/restored/doppio.db" || return 1

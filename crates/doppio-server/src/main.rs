@@ -1,26 +1,54 @@
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use doppio_server::config::Config;
 use doppio_server::{extract, logging, parser};
 
 fn main() -> ExitCode {
-    let command = std::env::args().nth(1);
-    match command.as_deref() {
+    let mut args = std::env::args_os().skip(1);
+    match args.next().as_deref().and_then(|arg| arg.to_str()) {
         Some("openapi") => {
             print!("{}", doppio_server::api::openapi_json());
             ExitCode::SUCCESS
         }
         Some("serve") => run(serve),
         Some("health") => run(health),
+        Some("verify-backup") => {
+            let Some(snapshot) = args.next().map(PathBuf::from) else {
+                return usage();
+            };
+            let files = args
+                .next()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| snapshot.with_file_name("files"));
+            if args.next().is_some() {
+                return usage();
+            }
+            match doppio_server::store::verify_backup(&snapshot, &files) {
+                Ok(count) => {
+                    let noun = if count == 1 { "file" } else { "files" };
+                    println!("Checked the database and {count} original {noun}.");
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    eprintln!("Backup verification failed. {}", err.message);
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some(parser::COMMAND) => match extract::answer_one() {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
         },
-        _ => {
-            eprintln!("usage: doppio <serve|health|openapi>");
-            ExitCode::from(2)
-        }
+        _ => usage(),
     }
+}
+
+fn usage() -> ExitCode {
+    eprintln!(
+        "usage: doppio <serve|health|openapi>\n       doppio verify-backup SNAPSHOT [FILES_DIRECTORY]"
+    );
+    ExitCode::from(2)
 }
 
 fn run<F: std::future::Future<Output = Result<bool, String>>>(

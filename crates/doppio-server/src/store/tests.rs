@@ -363,6 +363,53 @@ fn a_damaged_copy_does_not_push_a_good_one_out_of_the_last_fourteen() {
 }
 
 #[test]
+fn verification_accepts_early_snapshots_without_migrating_and_rejects_a_future_version() {
+    let dir = Dir::new();
+    drop(dir.open_at(&MIGRATIONS[..1]).expect("the first version"));
+    let backups = dir.backups();
+    back_up_daily(&dir.database(), &backups, 0).expect("a daily snapshot");
+    let snapshot = backups.join("doppio-1970-01-01.db");
+    let files = backups.join("files");
+    assert_eq!(
+        verify_backup(&snapshot, &files).expect("the original version"),
+        0
+    );
+    assert!(!files.exists());
+    let link = backups.join("link.db");
+    std::os::unix::fs::symlink(&snapshot, &link).expect("create link");
+    assert!(verify_backup(&link, &files).is_err());
+    let copy = Connection::open(&snapshot).expect("inspect the snapshot");
+    let version: i64 = copy
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("read the version");
+    assert_eq!(version, 1);
+    copy.pragma_update(None, "user_version", MIGRATIONS.len() as i64 + 1)
+        .expect("make a future version");
+    drop(copy);
+    let err = verify_backup(&snapshot, &files).expect_err("an invalid backup");
+    assert!(err.message.contains("unsupported snapshot version"));
+}
+
+#[test]
+fn verification_rejects_a_snapshot_with_an_orphaned_highlight() {
+    let dir = with_library();
+    let backups = dir.backups();
+    back_up_daily(&dir.database(), &backups, 0).expect("a daily snapshot");
+    let snapshot = backups.join("doppio-1970-01-01.db");
+    let files = backups.join("files");
+    assert_eq!(
+        verify_backup(&snapshot, &files).expect("a valid snapshot"),
+        0
+    );
+    Connection::open(&snapshot)
+        .expect("open the snapshot")
+        .execute_batch("PRAGMA foreign_keys = OFF; DELETE FROM documents WHERE user_id = 'u'")
+        .expect("leave a highlight without its document");
+    let err = verify_backup(&snapshot, &files).expect_err("an invalid backup");
+    assert!(err.message.contains("broken foreign keys"));
+}
+
+#[test]
 fn a_backup_with_broken_references_cannot_replace_a_usable_copy() {
     let dir = with_library();
     let today = 1_767_225_600_000;

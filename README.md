@@ -140,6 +140,8 @@ Doppio writes a daily `doppio-YYYY-MM-DD.db` snapshot in UTC and retains 14 read
 
 Doppio copies new PDFs and EPUBs into `files/` under the backup directory hourly. On startup and whenever a daily snapshot is due, it checks for missing or truncated copies and replaces them from intact originals. After a daily snapshot, it also checks database integrity and the digest of each required original. It repairs damaged copies from a matching original. Check the server logs for verification failures. Keep a separate off-machine copy of the whole backup directory, including files. An old database snapshot may refer to files that retention has since removed. The image cache can be rebuilt.
 
+To recover a deleted article or note, [extract one article from an earlier snapshot](docs/verify-backup.md#recover-one-article). This saves a private copy of its text, highlights and original file without rolling back the library.
+
 Use [`doppio stage-backup`](docs/verify-backup.md#rehearse-a-restore) to rehearse migrations and prepare a private restore directory. The optional [encrypted export](docs/verify-backup.md#make-an-encrypted-off-machine-copy) sends a checked snapshot and its required originals to a mounted destination using a GnuPG recipient key.
 
 Backups contain private reading data and password hashes. Mailbox app passwords live separately under `mailboxes/` in the data directory. Reconnect a mailbox if its password is missing after a restore. Never copy a live `doppio.db` on its own.

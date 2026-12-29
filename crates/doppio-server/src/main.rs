@@ -13,6 +13,8 @@ fn main() -> ExitCode {
         }
         Some("serve") => run(serve),
         Some("health") => run(health),
+        Some("recover-article") => recover(args, false),
+        Some("list-backup-articles") => recover(args, true),
         Some(command @ ("verify-backup" | "stage-backup")) => {
             let Some(snapshot) = args.next().map(PathBuf::from) else {
                 return usage();
@@ -62,9 +64,53 @@ fn main() -> ExitCode {
     }
 }
 
+fn recover(mut args: impl Iterator<Item = std::ffi::OsString>, list: bool) -> ExitCode {
+    let (Some(snapshot), Some(user)) = (args.next().map(PathBuf::from), args.next()) else {
+        return usage();
+    };
+    let Some(user) = user.to_str() else {
+        return usage();
+    };
+    let result = if list {
+        let (Some(to), None) = (args.next(), args.next()) else {
+            return usage();
+        };
+        doppio_server::store::list_backup_articles(&snapshot, user, to.as_ref())
+    } else {
+        let id = args.next().and_then(|id| id.to_str()?.parse().ok());
+        let (Some(id), Some(to), files, None) = (id, args.next(), args.next(), args.next()) else {
+            return usage();
+        };
+        let files = match files {
+            Some(arg) if arg == "--text-only" => None,
+            Some(dir) => Some(PathBuf::from(dir)),
+            None => Some(snapshot.with_file_name("files")),
+        };
+        doppio_server::store::recover_article(&snapshot, files.as_deref(), user, id, to.as_ref())
+    };
+    match result {
+        Ok(count) => {
+            if list {
+                println!("Listed {count} articles.");
+            } else {
+                println!("Recovered one article with {count} highlights.");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("Article recovery failed. {}", err.message);
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: doppio <serve|health|openapi>\n       doppio verify-backup SNAPSHOT [FILES_DIRECTORY]\n       doppio stage-backup SNAPSHOT NEW_DIRECTORY [FILES_DIRECTORY]"
+        "usage: doppio <serve|health|openapi>
+       doppio verify-backup SNAPSHOT [FILES_DIRECTORY]
+       doppio stage-backup SNAPSHOT NEW_DIRECTORY [FILES_DIRECTORY]
+       doppio list-backup-articles SNAPSHOT USERNAME NEW_DIRECTORY
+       doppio recover-article SNAPSHOT USERNAME DOCUMENT_ID NEW_DIRECTORY [FILES_DIRECTORY|--text-only]"
     );
     ExitCode::from(2)
 }

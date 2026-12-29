@@ -22,6 +22,29 @@ Continue only if the command succeeds. Check the file count against what you exp
 
 Follow [Restore a snapshot](../README.md#restore-a-snapshot). Before discarding the previous data, open a saved article and an uploaded file, check a known note and highlight, and confirm that your devices finish syncing.
 
+## Recover one article
+
+If someone deleted an article or highlight, choose a trusted snapshot from before the deletion. Work in a private directory with enough space for the article and any original file. Each command creates a new directory and refuses to overwrite one. Both read the snapshot without migrating it. Neither connects to a running server.
+
+1. Find the document ID after `#/read/` in a saved reader link, or list the articles for the username in that backup. Replace `alice` with the account owner.
+
+   ```sh
+   snapshot=./backups/doppio-YYYY-MM-DD.db
+   doppio list-backup-articles "$snapshot" alice ./index
+   ```
+
+2. Find the title in `index/articles.json`. Each entry includes the ID and highlight count. Copy the ID into this command.
+
+   ```sh
+   doppio recover-article "$snapshot" alice DOCUMENT_ID ./recovered
+   ```
+
+3. Check `article.txt`, `document.json` and `highlights.json` in the new directory. The text file contains whatever text the server had saved by then. The JSON files include private links, tags, notes and highlight positions. For a PDF or EPUB, the directory also includes the verified original. You can upload that file again or save the original link and copy notes back into Doppio. This command leaves the live library untouched.
+
+By default the command looks for originals under `files/` beside the snapshot. Pass a different directory as the last argument if needed. If the original is missing or damaged, pass `--text-only` instead to recover the text and JSON files. A missing file for a different article does not block recovery. Run `verify-backup` separately to check every original before a full restore.
+
+Keep both directories private and remove them when you finish.
+
 ## Rehearse a restore
 
 Run `stage-backup` with a trusted snapshot and a **new** directory on private local storage. It refuses an existing directory. Supply a separate directory of originals as a third argument if needed.

@@ -12,7 +12,9 @@ use rusqlite::{Connection, OpenFlags};
 use crate::api::types::Millis;
 use crate::error::{Error, Result};
 
+mod recover;
 mod stage;
+pub use recover::{list_backup_articles, recover_article};
 pub use stage::stage_backup;
 
 /// How many daily copies stay. Those made before an upgrade are never removed.
@@ -138,10 +140,7 @@ fn standalone(snapshot: &Path) -> Result<()> {
     Ok(())
 }
 
-fn check_snapshot(
-    snapshot: &Path,
-    mut original: impl FnMut(&str, u64) -> Result<()>,
-) -> Result<usize> {
+fn checked_database(snapshot: &Path) -> Result<(Connection, usize)> {
     standalone(snapshot)?;
     let absolute =
         std::path::absolute(snapshot).map_err(|err| io_error("locate the snapshot", &err))?;
@@ -168,6 +167,14 @@ fn check_snapshot(
     }
     check_references(&copy)?;
     check_schema(&copy, version as usize)?;
+    Ok((copy, version as usize))
+}
+
+fn check_snapshot(
+    snapshot: &Path,
+    mut original: impl FnMut(&str, u64) -> Result<()>,
+) -> Result<usize> {
+    let (copy, version) = checked_database(snapshot)?;
     if version < 3 {
         return Ok(0);
     }

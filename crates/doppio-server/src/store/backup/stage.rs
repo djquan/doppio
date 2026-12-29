@@ -10,11 +10,23 @@ use crate::store::Store;
 /// Only a new directory can be staged. A failed run never cleans up an existing one.
 pub fn stage_backup(snapshot: &Path, files: &Path, destination: &Path) -> Result<usize> {
     standalone(snapshot)?;
+    in_new_directory(destination, || stage(snapshot, files, destination))
+}
+
+pub(super) fn in_new_directory<T>(
+    destination: &Path,
+    write: impl FnOnce() -> Result<T>,
+) -> Result<T> {
     fs::DirBuilder::new()
         .mode(0o700)
         .create(destination)
         .map_err(|err| io_error("create a new staging directory", &err))?;
-    let result = stage(snapshot, files, destination);
+    let result = write().and_then(|output| {
+        File::open(destination)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|err| io_error("finish the private directory", &err))?;
+        Ok(output)
+    });
     if result.is_err() {
         fs::remove_dir_all(destination)
             .map_err(|err| io_error("remove the incomplete private staging directory", &err))?;
@@ -60,7 +72,6 @@ fn stage(snapshot: &Path, files: &Path, destination: &Path) -> Result<usize> {
     verify_backup(&trial, &originals)?;
     fs::remove_dir_all(&scratch).map_err(|err| io_error("remove the rehearsal", &err))?;
     fs::rename(&staged, destination.join("doppio.db"))
-        .and_then(|()| File::open(destination)?.sync_all())
         .map_err(|err| io_error("finish the staged backup", &err))?;
     Ok(count)
 }

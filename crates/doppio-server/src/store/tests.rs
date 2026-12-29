@@ -392,6 +392,49 @@ fn verification_accepts_early_snapshots_without_migrating_and_rejects_a_future_v
 }
 
 #[test]
+fn article_recovery_reads_every_shipped_schema_without_migrating_the_snapshot() {
+    use uuid::Uuid;
+
+    let id = Uuid::now_v7();
+    let library = LIBRARY
+        .replace("'u'", &format!("'{}'", Uuid::now_v7()))
+        .replace("'d'", &format!("'{id}'"))
+        .replace("'h'", &format!("'{}'", Uuid::now_v7()));
+    for version in 1..=MIGRATIONS.len() {
+        let dir = Dir::new();
+        let store = dir
+            .open_at(&MIGRATIONS[..version])
+            .expect("a shipped version");
+        lock(&store.inner.writer)
+            .execute_batch(&library)
+            .expect("an article with a note");
+        drop(store);
+        let backups = dir.backups();
+        back_up_daily(&dir.database(), &backups, 0).expect("a daily snapshot");
+        let snapshot = backups.join("doppio-1970-01-01.db");
+        let before = std::fs::read(&snapshot).expect("read a snapshot");
+        let to = dir.0.join("recovered");
+        assert_eq!(
+            recover_article(&snapshot, Some(&backups.join("files")), "dan", id, &to)
+                .expect("recover a note"),
+            1
+        );
+        let json = std::fs::read(to.join("highlights.json")).expect("recovered notes");
+        let marks: Vec<crate::api::types::Highlight> =
+            serde_json::from_slice(&json).expect("highlight records");
+        assert_eq!(marks[0].note, "a note");
+        assert_eq!(marks[0].reviewed_at, None);
+        assert_eq!(
+            std::fs::read_to_string(to.join("article.txt")).expect("text only"),
+            "portafilter"
+        );
+        assert_eq!(std::fs::read_dir(&to).expect("no extra files").count(), 3);
+        assert!(std::fs::read(&snapshot).expect("unchanged source") == before);
+        assert_eq!(dir.backup_files(), [snapshot]);
+    }
+}
+
+#[test]
 fn a_restore_rehearsal_migrates_a_disposable_copy_of_each_shipped_schema() {
     for version in 1..=MIGRATIONS.len() {
         let dir = Dir::new();

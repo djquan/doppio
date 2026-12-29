@@ -1219,6 +1219,130 @@ async fn verification_rejects_a_truncated_database_and_an_incomplete_set_of_file
     assert!(!absent.exists());
 }
 
+fn recover(snapshot: &Path, user: &str, id: Uuid, to: &Path) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_doppio"))
+        .arg("recover-article")
+        .arg(snapshot)
+        .arg(user)
+        .arg(id.to_string())
+        .arg(to)
+        .output()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn recovering_one_article_keeps_its_notes_and_leaves_the_other_accounts_files_alone() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    let mut server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let bob = server.member(&alice, "bob").await;
+    let paper = pdf("Keep this line.", "");
+    let id = id_of(&send(&alice, "notes.pdf", &paper).await.json);
+    let other = id_of(&send(&bob, "other.pdf", &paper).await.json);
+    let unrelated = epub("Private", &["<p>This stays with Bob.</p>"], &[]);
+    send(&bob, "another.epub", &unrelated).await;
+    server.settle().await;
+    let mut marks = vec![];
+    for (account, doc, note) in [
+        (&alice, id, "private note"),
+        (&alice, id, "second"),
+        (&bob, other, "Bob only"),
+    ] {
+        let mark = account.put(&format!("/highlights/{}", Uuid::now_v7()), &json!({
+            "document_id": doc, "quote": "Keep this", "at": 10, "note": note, "tags": ["travel"]
+        })).await;
+        assert_eq!(mark.status, StatusCode::CREATED, "{}", mark.json);
+        if doc == id {
+            marks.push(mark.json);
+        }
+    }
+    let db = server.stop().await;
+    let backups = server.dir.join("backups");
+    store::back_up_daily(&db, &backups, 0).unwrap();
+    let snapshot = backups.join("doppio-1970-01-01.db");
+    let before = fs::read(&snapshot).unwrap();
+    let to = server.dir.join("recovered");
+    let index = server.dir.join("index");
+    let listed = std::process::Command::new(env!("CARGO_BIN_EXE_doppio"))
+        .arg("list-backup-articles")
+        .arg(&snapshot)
+        .arg("alice")
+        .arg(&index)
+        .output()
+        .unwrap();
+    assert!(listed.status.success(), "{listed:?}");
+    let rows: Vec<Value> =
+        serde_json::from_slice(&fs::read(index.join("articles.json")).unwrap()).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], id.to_string());
+    assert!(rows[0]["title"].is_string());
+    assert_eq!(rows[0]["highlights"], 2);
+    assert_eq!(rows[0].as_object().unwrap().len(), 3);
+    for wrong in ["bob", "absent"] {
+        let result = recover(&snapshot, wrong, id, &to);
+        assert!(!result.status.success());
+        assert!(!to.exists());
+    }
+    for path in stored(&backups.join("files")) {
+        if fs::read(&path).unwrap() == unrelated {
+            fs::remove_file(path).unwrap();
+        }
+    }
+    let result = recover(&snapshot, "alice", id, &to);
+    assert!(result.status.success(), "{result:?}");
+    assert!(
+        !String::from_utf8(result.stdout)
+            .unwrap()
+            .contains("private note")
+    );
+    assert_eq!(fs::read_dir(&to).unwrap().count(), 4);
+    assert_eq!(fs::read(to.join("original.pdf")).unwrap(), paper);
+    assert!(
+        fs::read_to_string(to.join("article.txt"))
+            .unwrap()
+            .contains("Keep this")
+    );
+    let read_json =
+        |file| serde_json::from_slice::<Value>(&fs::read(to.join(file)).unwrap()).unwrap();
+    assert_eq!(read_json("document.json")["id"], id.to_string());
+    let highlights = read_json("highlights.json");
+    assert_eq!(highlights.as_array().unwrap().len(), 2);
+    for mark in marks {
+        assert!(highlights.as_array().unwrap().contains(&mark));
+    }
+    for file in fs::read_dir(&to).unwrap() {
+        assert_eq!(
+            file.unwrap().metadata().unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    assert_eq!(to.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+    assert!(!recover(&snapshot, "alice", id, &to).status.success());
+    assert_eq!(read_json("highlights.json"), highlights);
+    assert!(fs::read(&snapshot).unwrap() == before);
+    let original = stored(&backups.join("files")).pop().unwrap();
+    fs::write(original, vec![0; paper.len()]).unwrap();
+    let broken = server.dir.join("broken");
+    assert!(!recover(&snapshot, "alice", id, &broken).status.success());
+    assert!(!broken.exists());
+    let text = std::process::Command::new(env!("CARGO_BIN_EXE_doppio"))
+        .arg("recover-article")
+        .arg(&snapshot)
+        .arg("alice")
+        .arg(id.to_string())
+        .arg(&broken)
+        .arg("--text-only")
+        .output()
+        .unwrap();
+    assert!(text.status.success(), "{text:?}");
+    assert_eq!(fs::read_dir(&broken).unwrap().count(), 3);
+    assert_eq!(
+        fs::read(broken.join("highlights.json")).unwrap(),
+        fs::read(to.join("highlights.json")).unwrap()
+    );
+}
+
 fn stage(snapshot: &Path, to: &Path) -> std::process::Output {
     std::process::Command::new(env!("CARGO_BIN_EXE_doppio"))
         .arg("stage-backup")

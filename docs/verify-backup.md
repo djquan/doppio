@@ -79,17 +79,15 @@ Schedule the command after the daily snapshot finishes. Alert on a nonzero exit 
 
 ### Test an encrypted archive on the recovery machine
 
-Use only trusted archives. Encryption protects confidentiality. Anyone with the public key can produce a new archive, so verify its provenance independently before extracting it. Decrypt into a fresh private directory and check the exit status before extraction.
+Use only trusted archives. Anyone with the public key can produce a new archive, so verify its provenance independently before extracting it. Run the [rehearsal script](../scripts/rehearse-encrypted-backup.sh) as an unprivileged user with access to the recovery key. For an unattended check, make sure the agent can use that key. Never put a passphrase in the command or the schedule.
 
 ```bash
-set -euo pipefail
-umask 077
-work=$(mktemp -d)
-mkdir "$work/source"
-gpg --output "$work/backup.tar" --decrypt /mnt/remote-backups/doppio-YYYY-MM-DD.tar.gpg
-tar -xf "$work/backup.tar" -C "$work/source" --no-same-owner --no-same-permissions
-doppio stage-backup "$work/source/doppio.db" "$work/checked"
-printf 'Checked restore in %s\n' "$work/checked"
+DOPPIO_BIN=/usr/local/bin/doppio TMPDIR=/var/lib/doppio-staging \
+  scripts/rehearse-encrypted-backup.sh /mnt/remote-backups/doppio-YYYY-MM-DD.tar.gpg
 ```
 
-The archive excludes mailbox passwords, configuration, cached images, expired files and other snapshots. Keep separate recovery instructions for those credentials. Periodically test a full restore in isolation. Remove the private working directory after the exercise.
+The script waits for decryption to succeed before extracting files and running `stage-backup`. Use a private local `TMPDIR` with space for the decrypted tar, extracted files and rehearsal. Temporary files are removed on exit. A power loss can leave plaintext there. Schedule periodic checks and alert on a nonzero exit.
+
+To keep a verified copy for recovery, supply a **new private directory** as the second argument. It will contain `doppio.db` and `files/`. The script never switches the live server to that copy. Remove the private copy when finished.
+
+The archive excludes mailbox passwords, configuration, cached images, expired files and other snapshots. Keep separate recovery instructions for those credentials.

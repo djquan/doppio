@@ -146,7 +146,7 @@ Doppio copies new PDFs and EPUBs into `files/` under the backup directory hourly
 
 To recover a deleted article or note, [extract one article from an earlier snapshot](docs/verify-backup.md#recover-one-article). This saves a private copy of its text, highlights and original file without rolling back the library.
 
-Use [`doppio stage-backup`](docs/verify-backup.md#rehearse-a-restore) to rehearse migrations and prepare a private restore directory. The optional [encrypted export](docs/verify-backup.md#make-an-encrypted-off-machine-copy) sends a checked snapshot and its required originals to a mounted destination using a GnuPG recipient key.
+Use [`doppio stage-backup`](docs/verify-backup.md#rehearse-a-restore) to rehearse migrations and prepare a private restore directory. The optional [encrypted export](docs/verify-backup.md#make-an-encrypted-off-machine-copy) sends a checked snapshot and its required originals to a mounted destination using a GnuPG recipient key. [Test the archive on the recovery machine](docs/verify-backup.md#test-an-encrypted-archive-on-the-recovery-machine) before relying on it.
 
 Backups contain private reading data and password hashes. Mailbox app passwords live separately under `mailboxes/` in the data directory. Reconnect a mailbox if its password is missing after a restore. Never copy a live `doppio.db` on its own.
 

@@ -11,7 +11,7 @@
     "test": "vitest run",
     "build": "vite build && vite build --config vite.extension.config.ts && node scripts/size-budget.mjs",
     "e2e": "playwright test",
-    "e2e:ci": "playwright test journeys.spec.ts offline-start.spec.ts bootstrap.spec.ts marks.spec.ts recovery.spec.ts session-expiry.spec.ts",
+    "e2e:ci": "playwright test journeys.spec.ts offline-start.spec.ts bootstrap.spec.ts marks.spec.ts recovery.spec.ts highlight-recovery.spec.ts update.spec.ts session-expiry.spec.ts",
     "bench:reader": "node scripts/bench-reader.ts",
     "screenshots": "playwright test --config playwright.screenshots.config.ts"
   },

@@ -90,10 +90,11 @@ fn recover(mut args: impl Iterator<Item = std::ffi::OsString>, list: bool) -> Ex
     };
     match result {
         Ok(count) => {
+            let plural = if count == 1 { "" } else { "s" };
             if list {
-                println!("Listed {count} articles.");
+                println!("Listed {count} article{plural}.");
             } else {
-                println!("Recovered one article with {count} highlights.");
+                println!("Recovered one article with {count} highlight{plural}.");
             }
             ExitCode::SUCCESS
         }

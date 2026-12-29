@@ -278,6 +278,14 @@ test('a failed or a moved connection leaves permission for the right Doppio', as
   expect(await forgottenBy(line.url, dan.token, 'Connected as dan')).toEqual([`${doppio.url}/*`]);
 });
 
+test('connecting checks the token access without sending a write', async ({ ext, doppio, line, dan }) => {
+  const { secret } = await authed(doppio.url, dan).post('/tokens', { name: 'reader', read_only: true });
+  const options = await connect(ext, line.url, secret);
+  await expect(options.getByRole('alert')).toContainText('This token is read-only.');
+  await connected(ext, line.url, dan);
+  expect(line.sent.map((r) => [r.method, r.path])).toEqual([['GET', '/api/v1/me'], ['GET', '/api/v1/me']]);
+});
+
 test('a read-only token is refused when connecting, and one that got in says what to do', async ({ ext, doppio, site, dan }) => {
   const api = authed(doppio.url, dan);
   const { secret } = await api.post('/tokens', { name: 'assistant', read_only: true });

@@ -71,7 +71,7 @@ When the extension is updated, the script from before can no longer reach Doppio
 
 The bar comes up only for a selection that the person made, with the pointer or the keyboard. A page can select text too, and would otherwise bring the bar under the pointer.
 
-The extension finds out whether its token is read-only by asking to delete a token with a new id. Doppio refuses that with a 403 for a read-only token, and answers 404 to any other.
+For bearer requests, `GET /api/v1/me` reports whether that token is read-only in `token_read_only`. Cookie sessions omit the field. The extension uses this answer when connecting. With older servers that omit it, the extension asks to delete a token with a fresh ID. A read-only token gets a 403 and a full-access token gets a 404.
 
 ## Data rules
 

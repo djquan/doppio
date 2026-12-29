@@ -57,7 +57,11 @@ const forget = (server: string) => chrome.permissions.remove({ origins: [`${serv
 export async function check(to: Pick<Connection, 'server' | 'token'>): Promise<Result<User>> {
   const who = await settle<User>(apiOf(to).GET('/api/v1/me'), USER);
   if (!who.ok) return who;
-  // Doppio does not say what a token may do. It refuses every write of a read-only one, and to any other it says that there is no token with this id.
+  if (who.data.token_read_only === true) {
+    return { ok: false, failure: { status: 403, code: 'forbidden', message: 'This token can only read.' } };
+  }
+  if (who.data.token_read_only === false) return who;
+  // Older servers only report read-only access on a write. A fresh ID names no existing token.
   const write = await settle<undefined>(apiOf(to).DELETE('/api/v1/tokens/{id}', { params: { path: { id: uuidv7() } } }), 'nothing');
   return write.ok || isNotFound(write.failure) ? who : write;
 }

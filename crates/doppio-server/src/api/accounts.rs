@@ -14,8 +14,9 @@ use super::extract::ApiJson;
 use super::types::*;
 use crate::app::AppState;
 use crate::auth::{
-    AdminAuth, Auth, INVITE_LIFETIME_MS, SESSION_LIFETIME_MS, check_password, check_username,
-    hash_secret, is_https, random_secret, refuse_cross_site, session_cookie, session_cookie_header,
+    AdminAuth, Auth, Credential, INVITE_LIFETIME_MS, SESSION_LIFETIME_MS, check_password,
+    check_username, hash_secret, is_https, random_secret, refuse_cross_site, session_cookie,
+    session_cookie_header,
 };
 use crate::error::{Error, Result};
 use crate::now_ms;
@@ -104,6 +105,7 @@ async fn setup(
         id: user_id,
         username,
         is_admin: true,
+        token_read_only: None,
     };
     Ok((StatusCode::CREATED, cookie, Json(user)))
 }
@@ -185,7 +187,11 @@ async fn logout(State(app): State<AppState>, headers: HeaderMap) -> Result<impl 
     responses((status = 200, body = User), E401, E500)
 )]
 async fn get_me(auth: Auth) -> Result<Json<User>> {
-    Ok(Json(auth.user.to_api()))
+    let mut user = auth.user.to_api();
+    if let Credential::Token { read_only } = auth.credential {
+        user.token_read_only = Some(read_only);
+    }
+    Ok(Json(user))
 }
 
 /// Changes the password and ends every other session. API tokens stay.
@@ -212,7 +218,11 @@ async fn change_password(
     }
     app.login_by_user.forgive(&key);
     let hash = app.hasher.hash(request.new_password).await?;
-    let (user_id, keep) = (auth.user.id, auth.session);
+    let user_id = auth.user.id;
+    let keep = match auth.credential {
+        Credential::Session(hash) => Some(hash),
+        Credential::Token { .. } => None,
+    };
     app.store
         .write(move |tx| {
             store::set_password(tx, user_id, &hash)?;
@@ -285,6 +295,7 @@ async fn accept_invite(
         id: user_id,
         username,
         is_admin: false,
+        token_read_only: None,
     };
     Ok((StatusCode::CREATED, cookie, Json(user)))
 }

@@ -503,6 +503,25 @@ fn authenticated_operations() -> Vec<(Method, String)> {
 }
 
 #[tokio::test]
+async fn me_reports_only_the_access_of_the_token_used_for_this_request() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let bob = server.member(&alice, "bob").await;
+    let made = bob
+        .post("/tokens", &json!({"name": "reader", "read_only": true}))
+        .await;
+    let reader = made.json["secret"].as_str().unwrap();
+    let cookie = alice.browser(Method::GET, "/me");
+    let who = alice.send(cookie.bearer_auth(reader)).await;
+    assert_eq!(who.json["username"], "bob");
+    assert_eq!(who.json["token_read_only"], true);
+    assert_eq!(bob.get("/me").await.json["token_read_only"], false);
+    let session = alice.send(alice.browser(Method::GET, "/me")).await;
+    assert_eq!(session.json["username"], "alice");
+    assert!(session.json.get("token_read_only").is_none());
+}
+
+#[tokio::test]
 async fn a_read_only_token_reads_and_is_refused_every_write() {
     let server = TestServer::start().await;
     let alice = server.admin("alice").await;

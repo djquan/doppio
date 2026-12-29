@@ -1104,6 +1104,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             is_admin: boolean;
+            /** @description Whether the bearer token used for GET /me is read-only. Absent for cookie sessions. */
+            token_read_only?: boolean | null;
             username: string;
         };
     };

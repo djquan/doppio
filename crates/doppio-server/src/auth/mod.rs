@@ -100,8 +100,12 @@ impl FromRequestParts<AppState> for TokenAuth {
 /// A request that carries credentials, resolved to a user who may do what its method says.
 pub struct Auth {
     pub user: UserRow,
-    /// The session this request came in on, if it used a cookie.
-    pub session: Option<TokenHash>,
+    pub credential: Credential,
+}
+
+pub enum Credential {
+    Session(TokenHash),
+    Token { read_only: bool },
 }
 
 impl FromRequestParts<AppState> for Auth {
@@ -115,7 +119,9 @@ impl FromRequestParts<AppState> for Auth {
             }
             return Ok(Self {
                 user: token.user,
-                session: None,
+                credential: Credential::Token {
+                    read_only: token.read_only,
+                },
             });
         }
 
@@ -143,7 +149,7 @@ impl FromRequestParts<AppState> for Auth {
         }
         Ok(Self {
             user: principal.user,
-            session: Some(hash),
+            credential: Credential::Session(hash),
         })
     }
 }

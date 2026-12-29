@@ -1643,6 +1643,13 @@
           "is_admin": {
             "type": "boolean"
           },
+          "token_read_only": {
+            "description": "Whether the bearer token used for GET /me is read-only. Absent for cookie sessions.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "username": {
             "type": "string"
           }

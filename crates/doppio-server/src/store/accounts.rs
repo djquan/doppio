@@ -21,6 +21,7 @@ impl UserRow {
             id: self.id,
             username: self.username.clone(),
             is_admin: self.is_admin,
+            token_read_only: None,
         }
     }
 }

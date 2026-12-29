@@ -53,6 +53,9 @@ pub struct User {
     pub id: Uuid,
     pub username: String,
     pub is_admin: bool,
+    /// Whether the bearer token used for GET /me is read-only. Absent for cookie sessions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_read_only: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]

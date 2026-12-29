@@ -37,6 +37,8 @@ export function serverFrom(typed: string): string | null {
   const text = typed.trim();
   try {
     const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
+    // Pasting an email address must not turn its domain into the destination for a token.
+    if (url.username || url.password) return null;
     // Chrome takes a host with spaces in it and only escapes them.
     return /^https?:$/.test(url.protocol) && /^[a-z0-9.:[\]_-]+$/.test(url.hostname) ? url.origin : null;
   } catch {

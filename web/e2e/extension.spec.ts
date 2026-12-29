@@ -240,7 +240,7 @@ test('it does not connect with a wrong token or address, and can be disconnected
   await expect(page.getByRole('alert')).toContainText('No Doppio answers');
   await page.close();
   page = await connect(ext, 'not an address', dan.token);
-  await expect(page.getByRole('alert')).toContainText('not a web address');
+  await expect(page.getByRole('alert')).toContainText('Enter a server address without a username or password');
   await page.close();
 
   page = await connect(ext, `${doppio.url}/#/inbox`, dan.token);
@@ -251,6 +251,25 @@ test('it does not connect with a wrong token or address, and can be disconnected
   await expect(page.getByLabel('Address of your Doppio')).toBeFocused();
   await page.reload();
   await expect(page.getByLabel('API token')).toBeVisible();
+});
+
+test('a server address containing a username never receives the token', async ({ ext, line, dan }) => {
+  const url = new URL(line.url);
+  url.username = 'reader';
+  const options = await connect(ext, url.href, dan.token);
+  const alert = options.getByRole('alert');
+  await expect.poll(async () => line.sent.length > 0 || await alert.isVisible()).toBe(true);
+  expect(line.sent).toEqual([]);
+  await expect(alert).toContainText('Enter a server address without a username or password');
+});
+
+test('connection settings stay with the request until the server answers', async ({ ext, line, dan }) => {
+  line.lag = 1500;
+  const options = await connect(ext, line.url, dan.token);
+  await expect.poll(() => line.sent.length).toBeGreaterThan(0);
+  await expect(options.getByLabel('Address of your Doppio')).toBeDisabled();
+  await expect(options.getByLabel('API token')).toBeDisabled();
+  await expect(options.getByRole('heading', { name: 'Connected as dan' })).toBeVisible();
 });
 
 test('a failed or a moved connection leaves permission for the right Doppio', async ({ ext, doppio, line, dan }) => {

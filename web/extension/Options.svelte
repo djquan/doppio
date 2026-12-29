@@ -31,21 +31,29 @@
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
+    if (busy) return;
     problem = '';
-    if (!server) return void (problem = 'This is not a web address. It looks like https://doppio.example.net.');
-    if (!(await mayReach(server))) return void (problem = 'Without that permission the extension cannot send pages to Doppio.');
+    const destination = server;
+    const secret = token.trim();
+    if (!destination) return void (problem = 'Enter a server address without a username or password, such as https://doppio.example.net.');
     busy = true;
-    const who = await connect(server, token.trim());
-    busy = false;
-    if (who.ok) {
-      to = await connection();
-      token = '';
-      await tick();
-      heading?.focus();
-    } else if (who.failure.status === 401) problem = 'Doppio does not know this token. Copy it again, or create a new one.';
-    else if (who.failure.status === 403) problem = READ_ONLY;
-    else if (who.failure.status === 'network') problem = `No Doppio answers at ${server}. Check the address, and that this computer can open it.`;
-    else problem = who.failure.message;
+    try {
+      if (!(await mayReach(destination))) return void (problem = 'Without that permission the extension cannot send pages to Doppio.');
+      const who = await connect(destination, secret);
+      if (who.ok) {
+        to = await connection();
+        token = '';
+        await tick();
+        heading?.focus();
+      } else if (who.failure.status === 401) problem = 'Doppio does not know this token. Copy it again, or create a new one.';
+      else if (who.failure.status === 403) problem = READ_ONLY;
+      else if (who.failure.status === 'network') problem = `No Doppio answers at ${destination}. Check the address, and that this computer can open it.`;
+      else problem = who.failure.message;
+    } catch {
+      problem = 'Chrome could not finish connecting. Check the extension permissions and try again.';
+    } finally {
+      busy = false;
+    }
   }
 
   async function leave() {
@@ -73,9 +81,9 @@
     <Kindle {to} />
   {:else if ready}
     <form onsubmit={submit}>
-      <label class="field"><span>Address of your Doppio</span><input class="input" bind:this={first} bind:value={address} required placeholder="https://doppio.example.net" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" /></label>
+      <label class="field"><span>Address of your Doppio</span><input class="input" bind:this={first} bind:value={address} disabled={busy} required placeholder="https://doppio.example.net" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" /></label>
       {#if server && isOpen(server)}<p class="hint">This address has no https. Others on the network could read the token and the pages you save.</p>{/if}
-      <label class="field"><span>API token</span><input class="input" type="password" bind:value={token} required autocomplete="off" /></label>
+      <label class="field"><span>API token</span><input class="input" type="password" bind:value={token} disabled={busy} required autocomplete="off" /></label>
       <p class="hint">Create one in Doppio under {#if server}<a href="{server}/#/settings/account" target="_blank" rel="noopener">Settings, Account</a>{:else}Settings, Account{/if}, with Read only left off. It is shown only once.</p>
       {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
       <p><button type="submit" class="btn primary" disabled={busy}>Connect</button></p>

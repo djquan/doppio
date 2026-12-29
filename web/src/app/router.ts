@@ -110,6 +110,8 @@ let again = false;
 export const canGoBack = () => depth > 0;
 export const listHere = () => entry()?.list;
 export function setListHere(list: string): void {
+  // During Back or Forward the old list can finish loading before hashchange reaches the router.
+  if (location.hash !== hrefFor(route.get())) return;
   if (listHere() !== list) history.replaceState({ ...entry(), depth, list } satisfies Entry, '');
 }
 export const cameFrom = () => entry()?.from;

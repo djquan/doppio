@@ -1,6 +1,40 @@
 import { uuidv7 } from '../src/lib/uuid.ts';
 import { authed, setupAdmin } from './support/api.ts';
-import { expect, signInThroughTheUi, test } from './support/test.ts';
+import { expect, signInThroughTheUi, signOutThroughTheUi, test } from './support/test.ts';
+
+test('a new sign-in never shows search results saved by the previous session', async ({ page, doppio }) => {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, user);
+  const id = uuidv7();
+  await api.put(`/documents/${id}`, {
+    url: 'https://example.org/journal', title: 'Marsh journal', html: '<article><p>Marsh journal.</p></article>', at: 1,
+  });
+  await signInThroughTheUi(page, doppio, user.username);
+  const search = `${doppio.url}/#/search?q=marsh`;
+  await page.goto(search);
+  await expect(page.locator('.hits a')).toContainText('Marsh journal');
+  await signOutThroughTheUi(page, doppio.url);
+  await api.del(`/documents/${id}`);
+  await page.getByLabel('Username').fill(user.username);
+  await page.getByLabel('Password').fill(user.password);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+
+  // Even a single paint of a deleted hit before the empty answer arrives is stale.
+  const appeared = await page.evaluate(() => new Promise<boolean>((resolve) => {
+    const observer = new MutationObserver(() => {
+      const hit = document.querySelector('.hits a');
+      if (hit || document.querySelector('.empty')?.textContent?.includes('Nothing matches')) {
+        observer.disconnect();
+        resolve(Boolean(hit));
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    location.hash = '#/search?q=marsh';
+  }));
+  expect(appeared).toBe(false);
+  await expect(page.getByText('Nothing matches marsh.')).toBeVisible();
+});
 
 test('a pasted passage uses the same word limits offline and leaves search usable', async ({ page, doppio }) => {
   const user = await setupAdmin(doppio.url, doppio.setupToken);

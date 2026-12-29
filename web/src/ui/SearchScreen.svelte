@@ -1,10 +1,11 @@
 <script lang="ts" module>
   import type { SearchHit, SearchScope } from '../api/types.ts';
+  import type { Replica } from '../replica/replica.ts';
 
   type Source = 'online' | 'waiting' | 'offline' | 'unsupported';
 
-  /** Back from an article, the results are on screen at once. */
-  let last: { user: string; q: string; scope?: SearchScope; hits: SearchHit[]; mode: Source } | null = null;
+  /** Show results immediately on Back, but never reuse them after signing out. */
+  const recent = new WeakMap<Replica, { q: string; scope?: SearchScope; hits: SearchHit[]; mode: Source }>();
 
   /** Milliseconds the server has before this device's own results are shown. */
   const PATIENCE = 1000;
@@ -29,8 +30,10 @@
 
   // svelte-ignore state_referenced_locally
   let text = $state(q);
+  const replica = app.replica!;
+  const last = recent.get(replica);
   // svelte-ignore state_referenced_locally
-  const known = last?.q === q && last.scope === scope && last.user === app.user?.id ? last : null;
+  const known = last?.q === q && last.scope === scope ? last : null;
   let hits = $state.raw<SearchHit[]>(known?.hits ?? []);
   let mode = $state<'idle' | Source>(known?.mode ?? 'idle');
   let searching = $state(false);
@@ -86,9 +89,8 @@
       if (focused) void tick().then(() => {
         if (document.activeElement === document.body) document.querySelector<HTMLElement>(`.hits a[href="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
       });
-      last = { user: app.user!.id, q: query, scope: filter, hits, mode };
+      recent.set(replica, { q: query, scope: filter, hits, mode });
     };
-    const replica = app.replica!;
     const current = () => mine === turn && searching && replica.open;
     let stored: Promise<SearchHit[]> | undefined;
     const showStored = async (from: Exclude<Source, 'online'>) => {
@@ -98,11 +100,11 @@
     };
     searching = true;
     const slow = setTimeout(() => {
-      if (mine === turn) void showStored('waiting');
+      if (current()) void showStored('waiting');
     }, PATIENCE);
     const res = await settle<{ hits: SearchHit[] }>(app.engine!.api.GET('/api/v1/search', { params: { query: { q: query, scope: filter, limit: 30 } } }));
     clearTimeout(slow);
-    if (mine !== turn) return;
+    if (!current()) return;
     if (!res.ok) await showStored('offline');
     else if (filter && res.data.hits.some((h) => h.type !== (filter === 'articles' ? 'document' : 'highlight'))) {
       // Older servers ignore scope. Filtering a combined page would hide matches below the limit.

@@ -3,7 +3,7 @@ import { createApi } from '../api/client.ts';
 import { deleteReplica, imagesInUse, type ContentRow, type Db } from '../replica/db.ts';
 import { closeReplica, openUserReplica } from '../replica/replica.ts';
 import { ensureContent, ensurePages, imagesIn, planContent, syncContent } from './content.ts';
-import { sweepMissing } from './writes.ts';
+import { applyServer, sweepMissing } from './writes.ts';
 import { createMutations } from './mutations.ts';
 import { makeDoc } from '../testing/factories.ts';
 import { serve } from '../testing/http-server.ts';
@@ -51,7 +51,7 @@ describe('the bodies on this device', () => {
   it('never displays or stores text or PDF pages that belong to a different document', async () => {
     const r = await openUserReplica(crypto.randomUUID());
     const pdf = doc({ kind: 'pdf' });
-    await r.db.put('documents', pdf);
+    await applyServer(r, [{ type: 'document', document: pdf }]);
     const server = await serve((_, res) => {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ document_id: 'other', content_id: pdf.content_id, html: 'other text', pages: [] }));
@@ -74,13 +74,13 @@ describe('the bodies on this device', () => {
   it.each(['deleted', 'updated', 'opened'] as const)('a late download respects a PDF that was %s while it waited', async (action) => {
     const r = await openUserReplica(crypto.randomUUID());
     const pdf = doc({ kind: 'pdf', content_id: 1 });
-    await r.db.put('documents', pdf);
+    await applyServer(r, [{ type: 'document', document: pdf }]);
     const current = action === 'updated' ? 2 : 1;
     const pages = [{ width: 10, height: 20, image_url: '/page', lines: [] }];
     const server = await serve(async (_, res) => {
-      if (action === 'deleted') await r.db.delete('documents', pdf.id);
+      if (action === 'deleted') await applyServer(r, [{ type: 'document_deleted', id: pdf.id }]);
       else {
-        await r.db.put('documents', { ...pdf, content_id: current });
+        await applyServer(r, [{ type: 'document', document: { ...pdf, content_id: current } }]);
         await cache(r.db, { document_id: pdf.id, content_id: current, html: 'pdf', pages }, 42);
       }
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -112,7 +112,7 @@ describe('the bodies on this device', () => {
       res.end(JSON.stringify({ document_id: id, content_id: 1, html: `<p>${id}</p>` }));
     });
     const r = await openUserReplica(crypto.randomUUID());
-    for (const d of docs) await r.db.put('documents', d);
+    await applyServer(r, docs.map((document) => ({ type: 'document', document })));
     const api = createApi(fetch, server.url);
     const stored = async () => {
       const ids = await r.db.getAllKeys('content');
@@ -188,7 +188,7 @@ describe('the bodies on this device', () => {
     const { read } = await countIdb(() => d.open(opened));
     expect(read.content ?? 0).toBe(0);
     expect((await d.r.db.get('content', opened.id))?.html).toBe('<p>opened</p>');
-    for (const id of ['new1', 'new2']) await d.r.db.put('documents', doc({ id, sort_at: 10 }));
+    await applyServer(d.r, ['new1', 'new2'].map((id) => ({ type: 'document', document: doc({ id, sort_at: 10 }) })));
     await d.sync(2);
     expect(await d.stored()).toEqual(['new1', 'new2', 'opened']);
     await d.close();
@@ -225,7 +225,7 @@ describe('the bodies on this device', () => {
     const marked = doc({ id: 'marked' });
     const d = await device([opened, marked, doc({ id: 'old' })]);
     await d.sync(3);
-    await d.r.db.put('documents', doc({ id: 'new' }));
+    await applyServer(d.r, [{ type: 'document', document: doc({ id: 'new' }) }]);
     const server = await serve(async (_, res) => {
       await d.open(opened);
       await createMutations(d.r, () => {}).createHighlight({ documentId: marked.id, quote: 'marked', anchor: null, color: 'yellow' });

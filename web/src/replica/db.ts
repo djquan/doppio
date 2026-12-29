@@ -2,6 +2,7 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { Document, FilePage, Highlight, Subscription } from '../api/types.ts';
 import type { Op } from '../sync/ops.ts';
 import { countDocument, emptyCounts, type Counts } from './counts.ts';
+import { lookupFor, type Lookup } from './lookup.ts';
 
 export interface OutboxEntry {
   seq?: number;
@@ -54,6 +55,11 @@ interface Schema extends DBSchema {
     indexes: { 'by-document': string; 'by-time': number };
   };
   counts: { key: 'unseen'; value: Counts };
+  lookup: {
+    key: string;
+    value: Lookup;
+    indexes: { 'by-page': string; 'by-download': [number, number] };
+  };
   subscriptions: { key: string; value: Subscription };
   contentInfo: { key: string; value: ContentInfo };
   content: { key: string; value: ContentRow };
@@ -78,17 +84,17 @@ const SLOW_MS = 8000;
  * that the last version ignored, or queues a new kind of request. Upgrading reads the whole library
  * again. An app that is older than the copy then leaves it alone.
  */
-export const VERSION = 8;
+export const VERSION = 9;
 
 async function eachDocument(
   read: (after: IDBKeyRange | undefined, limit: number) => Promise<Document[]>,
-  visit: (doc: Document) => void,
+  visit: (doc: Document) => void | Promise<unknown>,
   progress?: () => void,
 ) {
   let after: IDBKeyRange | undefined;
   for (;;) {
     const batch = await read(after, 512);
-    for (const doc of batch) visit(doc);
+    await Promise.all(batch.map(visit));
     if (batch.length < 512) return;
     progress?.();
     after = IDBKeyRange.lowerBound(batch[batch.length - 1]!.id, true);
@@ -140,12 +146,20 @@ function open(userId: string, onTrouble: (t: Trouble) => void, version: number, 
           db.createObjectStore('outbox', { keyPath: 'seq', autoIncrement: true });
           db.createObjectStore('meta');
         }
-        if (!db.objectStoreNames.contains('counts')) {
-          const store = db.createObjectStore('counts');
+        const countsStore = db.objectStoreNames.contains('counts') ? undefined : db.createObjectStore('counts');
+        const lookup = db.objectStoreNames.contains('lookup') ? undefined : db.createObjectStore('lookup');
+        if (lookup) {
+          lookup.createIndex('by-page', 'page');
+          lookup.createIndex('by-download', 'download');
+        }
+        if (countsStore || lookup) {
           const docs = tx.objectStore('documents');
           const counts = emptyCounts();
-          await eachDocument((after, limit) => docs.getAll(after, limit), (doc) => countDocument(counts, doc, 1), progress);
-          await store.put(counts, 'unseen');
+          await eachDocument((after, limit) => docs.getAll(after, limit), (doc) => {
+            if (countsStore) countDocument(counts, doc, 1);
+            return lookup?.put(lookupFor(doc), doc.id);
+          }, progress);
+          await countsStore?.put(counts, 'unseen');
         }
         if (!db.objectStoreNames.contains('content')) db.createObjectStore('content', { keyPath: 'document_id' });
         if (!db.objectStoreNames.contains('contentInfo')) {

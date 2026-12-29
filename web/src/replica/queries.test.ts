@@ -51,7 +51,10 @@ it('finds older unread items beyond a long run of seen feed items without any du
   const oldest = makeDoc({ location: 'feed', sort_at: 0 });
   const seen = Array.from({ length: 2100 }, (_, i) => makeDoc({ location: 'feed', sort_at: i + 1, seen: true }));
   await applyServer(replica, [newest, oldest, ...seen].map((document) => ({ type: 'document', document })));
-  expect(await wantedOffline(db, 2)).toEqual([newest, oldest]);
+  const { read } = await countIdb(async () => {
+    expect(await wantedOffline(db, 2)).toEqual([newest, oldest]);
+  });
+  expect(read.documents).toBe(2);
 }, 15_000);
 
 it('returns a full page of common matches without copying hundreds of other articles', async () => {
@@ -101,7 +104,7 @@ it('upgrades unseen counts across batches without changing pending edits or coun
     makeDoc({ id: '1', location: 'inbox', seen: false }),
     makeDoc({ id: '2', location: 'inbox', seen: true }),
     makeDoc({ id: '3', location: 'inbox', seen: false, kind: 'book', content_state: 'none' }),
-    makeDoc({ id: 'a', location: 'later', seen: false, kind: 'book' }),
+    makeDoc({ id: 'a', location: 'later', seen: false, kind: 'book', url: 'https://example.test/?utm_source=source' }),
     makeDoc({ id: '4', location: 'later', seen: false }),
     makeDoc({ id: '5', location: 'archive', seen: false }),
     makeDoc({ id: '6', location: 'feed', seen: false, subscription_id: 's' }),
@@ -116,6 +119,8 @@ it('upgrades unseen counts across batches without changing pending edits or coun
   old.close();
   const upgraded = await openReplica(user);
   expect(await unseenCounts(upgraded)).toEqual({ inbox: 1101, later: 2, feed: 4, bySubscription: { s: 2, t: 1 } });
+  expect(await upgraded.getKeyFromIndex('lookup', 'by-page', 'https://example.test/')).toBe('a');
+  expect((await wantedOffline(upgraded, 3)).map((doc) => doc.id)).toEqual(['4', 'a', 'x1099']);
   expect(await upgraded.get('meta', 'cursor')).toBe(0);
   expect(await upgraded.getAll('outbox')).toEqual([{ ...pending, seq: 1 }]);
   upgraded.close();

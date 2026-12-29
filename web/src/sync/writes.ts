@@ -1,15 +1,17 @@
 import type { Change, Document, Highlight, Subscription } from '../api/types.ts';
 import { fromKindle } from '../lib/highlight.ts';
 import { mergeNote } from '../lib/notes.ts';
+import { pageKey } from '../lib/page-key.ts';
 import { same } from '../lib/same.ts';
 import { countDocument, emptyCounts } from '../replica/counts.ts';
 import { currentId, RECENT_DOCUMENTS, REFETCH, replacedBy, type Db, type OutboxEntry, type RecentDocuments } from '../replica/db.ts';
 import type { Scope } from '../replica/events.ts';
+import { lookupChanged, lookupFor } from '../replica/lookup.ts';
 import type { Replica } from '../replica/replica.ts';
 import { effectOf, isProgressOnly, reapply, rewriteOp, touchesOf, type Op } from './ops.ts';
 import { applyChange, cloneRows, keyOf, type Key, type Rows } from './rows.ts';
 
-const STORES = ['documents', 'highlights', 'subscriptions', 'content', 'contentInfo', 'outbox', 'meta', 'counts'] as const;
+const STORES = ['documents', 'highlights', 'subscriptions', 'content', 'contentInfo', 'outbox', 'meta', 'counts', 'lookup'] as const;
 
 const beginTx = (db: Db) => db.transaction([...STORES], 'readwrite');
 export type Tx = ReturnType<typeof beginTx>;
@@ -36,7 +38,7 @@ async function inTx<T>(db: Db, work: (tx: Tx) => Promise<T>): Promise<T> {
 }
 
 /** Asks for all rows at once: a first download has thousands, and waiting for each takes most of its time. */
-async function loadRows(tx: Tx, keys: Iterable<Key>): Promise<Rows> {
+async function loadRows(tx: Tx, keys: Iterable<Key>, withHighlights: string[] = []): Promise<Rows> {
   const ids: Record<Key['kind'], Set<string>> = { document: new Set(), highlight: new Set(), subscription: new Set() };
   for (const k of keys) ids[k.kind].add(k.id);
   const documents = tx.objectStore('documents');
@@ -44,7 +46,7 @@ async function loadRows(tx: Tx, keys: Iterable<Key>): Promise<Rows> {
   const subscriptions = tx.objectStore('subscriptions');
   const [ds, of, hs, ss] = await Promise.all([
     Promise.all([...ids.document].map((id) => documents.get(id))),
-    Promise.all([...ids.document].map((id) => highlights.index('by-document').getAll(id))),
+    Promise.all(withHighlights.map((id) => highlights.index('by-document').getAll(id))),
     Promise.all([...ids.highlight].map((id) => highlights.get(id))),
     Promise.all([...ids.subscription].map((id) => subscriptions.get(id))),
   ]);
@@ -92,8 +94,17 @@ async function persist(tx: Tx, before: Rows, after: Rows): Promise<Set<Scope>> {
     const changed = [...a].filter(([id, row]) => !same(b.get(id), row));
     const gone = [...b.keys()].filter((id) => !a.has(id));
     if (changed.length || gone.length) scopes.add(scope);
-    if (store === 'documents') await recordDocuments(tx, [...gone, ...changed.map(([id]) => id)]);
-    await Promise.all([...changed.map(([, row]) => os.put(row)), ...gone.map((id) => os.delete(id))]);
+    const writes = [...changed.map(([, row]) => os.put(row)), ...gone.map((id) => os.delete(id))];
+    if (store === 'documents') {
+      const lookup = tx.objectStore('lookup');
+      writes.push(recordDocuments(tx, [...gone, ...changed.map(([id]) => id)]));
+      for (const [id] of changed) {
+        const doc = after.documents.get(id)!;
+        if (lookupChanged(before.documents.get(id), doc)) writes.push(lookup.put(lookupFor(doc), id));
+      }
+      for (const id of gone) writes.push(lookup.delete(id));
+    }
+    await Promise.all(writes);
   };
   await sync('documents', before.documents, after.documents, 'documents');
   if (scopes.has('documents')) await updateCounts(tx, scopes, before.documents.values(), after.documents.values());
@@ -129,7 +140,7 @@ async function aimed(tx: Tx, op: Op): Promise<Op> {
 async function queue(tx: Tx, asked: Op[]): Promise<Set<Scope>> {
   const ops: Op[] = [];
   for (const op of asked) ops.push(await aimed(tx, op));
-  const before = await loadRows(tx, ops.flatMap(touchesOf));
+  const before = await loadRows(tx, ops.flatMap(touchesOf), deletedDocuments(ops));
   const after = cloneRows(before);
   const outbox = tx.objectStore('outbox');
   for (const op of ops) {
@@ -153,6 +164,21 @@ async function queue(tx: Tx, asked: Op[]): Promise<Set<Scope>> {
 export async function enqueue(r: Replica, asked: Op[]): Promise<void> {
   if (asked.length === 0) return;
   const scopes = await inTx(r.db, (tx) => queue(tx, asked));
+  r.bus.emit([...scopes]);
+}
+
+const deletedDocuments = (ops: Op[]) => ops.flatMap((op) => op.type === 'deleteDocument' ? [op.id] : []);
+
+/** Decide the move in the save transaction. The server leaves an existing page where it is. */
+export async function enqueueSave(r: Replica, save: Extract<Op, { type: 'saveDocument' }>): Promise<void> {
+  const scopes = await inTx(r.db, async (tx) => {
+    const { url, at, location } = save.body;
+    const key = await tx.objectStore('lookup').index('by-page').getKey(pageKey(url));
+    const had = key === undefined ? undefined : await tx.objectStore('documents').get(key);
+    const ops: Op[] = [save];
+    if (had && had.location !== location) ops.push({ type: 'patchDocument', id: save.id, body: { location, at } });
+    return queue(tx, ops);
+  });
   r.bus.emit([...scopes]);
 }
 
@@ -336,7 +362,8 @@ function waitingOn(changes: Change[], pending: Op[]): { ops: Op[]; keys: Key[] }
 async function takeRows(tx: Tx, changes: Change[], recovery?: Recovery): Promise<Set<Scope>> {
   await keepTyped(tx, changes);
   const { ops, keys } = waitingOn(changes, (await pendingOps(tx)).map((e) => e.op));
-  const before = await loadRows(tx, keys);
+  const removed = changes.flatMap((c) => c.type === 'document_deleted' ? [c.id] : []);
+  const before = await loadRows(tx, keys, [...removed, ...deletedDocuments(ops)]);
   const offers = recovery ? recover(changes, before, ops, recovery) : [];
   for (const entry of offers) {
     await tx.objectStore('outbox').add(entry);
@@ -442,7 +469,7 @@ export async function adoptExisting(r: Replica, finished: OutboxEntry | null, te
       pending.push(op);
     }
     const { ops, keys } = waitingOn([existing], pending);
-    const before = await loadRows(tx, [{ kind: real.kind, id: tempId }, ...keys]);
+    const before = await loadRows(tx, [{ kind: real.kind, id: tempId }, ...keys], [tempId, ...deletedDocuments(ops)]);
     const after = cloneRows(before);
     for (const [id, h] of after.highlights) if (h.document_id === tempId) after.highlights.set(id, { ...h, document_id: real.id });
     after.documents.delete(tempId);
@@ -494,7 +521,8 @@ export async function sweepMissing(
       await updateCounts(tx, scopes, removed.filter((doc) => doc !== undefined), []);
       const content = tx.objectStore('content');
       const info = tx.objectStore('contentInfo');
-      await Promise.all(batch.flatMap((id) => [docs.delete(id), content.delete(id), info.delete(id)]));
+      const lookup = tx.objectStore('lookup');
+      await Promise.all(batch.flatMap((id) => [docs.delete(id), content.delete(id), info.delete(id), lookup.delete(id)]));
       scopes.add('documents');
       scopes.add('content');
     }

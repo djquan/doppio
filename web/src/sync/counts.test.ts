@@ -46,12 +46,15 @@ it('drops the temporary count on duplicate saves and the obsolete one after a re
   expect(await inbox(r, 'inbox')).toEqual([duplicate]);
   expect(await later(r, 'later')).toEqual([doc]);
   await adoptExisting(r, null, duplicate.id, { type: 'document', document: doc });
+  expect(await wantedOffline(r.db, 10)).toEqual([doc]);
+  expect(await r.db.getAllKeys('lookup')).toEqual([doc.id]);
   expect(await unseenCounts(r.db)).toMatchObject({ inbox: 0, later: 1 });
   expect(await inbox(r, 'inbox')).toEqual([]);
   expect(await later(r, 'later')).toEqual([doc]);
   await sweepMissing(r, { documents: new Set(), subscriptions: new Set(), highlights: new Set() }, 123);
   expect(await unseenCounts(r.db)).toEqual({ inbox: 0, later: 0, feed: 0, bySubscription: {} });
   expect(await r.db.count('documents')).toBe(0);
+  expect(await r.db.count('lookup')).toBe(0);
   expect(await later(r, 'later')).toEqual([]);
 });
 
@@ -65,7 +68,23 @@ it('stops planning downloads at the last unread feed article, even after local e
   });
   expect((await plan([newest])).read.documents).toBe(1);
   await m.setSeen([newest.id], true);
-  expect((await plan([])).read.documents).toBe(0);
+  expect((await plan([])).read.documents ?? 0).toBe(0);
   await m.setSeen([feed[0]!.id], false);
   expect((await wantedOffline(r.db, 200)).map((d) => d.id)).toEqual([feed[0]!.id]);
+});
+
+it('checks only the page being saved and moves a match with different tracking parameters', async () => {
+  const address = 'https://example.com/news?issue=1';
+  const docs = Array.from({ length: 200 }, (_, i) => makeDoc({ url: address + '#/route/' + i }));
+  docs.push(makeDoc({ url: address + '&utm_source=other#top', location: 'archive' }));
+  await applyServer(r, docs.map((document) => ({ type: 'document', document })));
+  const m = createMutations(r, () => {});
+  const { read } = await countIdb(async () => {
+    const id = await m.saveUrl(address + '&fbclid=token#chapter', { location: 'later' });
+    expect((await r.db.getAll('outbox')).map((e) => e.op)).toMatchObject([
+      { type: 'saveDocument', id },
+      { type: 'patchDocument', id, body: { location: 'later' } },
+    ]);
+  });
+  expect(read.documents).toBe(1);
 });

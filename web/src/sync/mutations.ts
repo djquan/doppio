@@ -1,11 +1,10 @@
 import type { HighlightColor, Anchor, Location } from '../api/types.ts';
 import { badTags, clip, MAX, tooLong } from '../lib/limits.ts';
-import { pageKey } from '../lib/page-key.ts';
 import { tagPatch, type TagChange } from '../lib/tags.ts';
 import { uuidv7 } from '../lib/uuid.ts';
 import type { Replica } from '../replica/replica.ts';
 import type { Op } from './ops.ts';
-import { enqueue, enqueueNote, reviewPatch } from './writes.ts';
+import { enqueue, enqueueNote, enqueueSave, reviewPatch } from './writes.ts';
 
 const SEEN_CHUNK = 1000;
 
@@ -64,12 +63,8 @@ export function createMutations(r: Replica, afterWrite: () => void, now: () => n
       const at = now();
       const title = opts.title && clip(opts.title, MAX.saveTitle);
       const location = opts.location ?? 'inbox';
-      const ops: Op[] = [{ type: 'saveDocument', id, body: { url, at, title, html: opts.html, location } }];
-      // The server leaves a page it already has where it is, so ask for the move as well.
-      const page = pageKey(url);
-      const had = (await r.db.getAll('documents')).find((d) => d.url && pageKey(d.url) === page);
-      if (had && had.location !== location) ops.push({ type: 'patchDocument', id, body: { location, at } });
-      await run(ops);
+      await enqueueSave(r, { type: 'saveDocument', id, body: { url, at, title, html: opts.html, location } });
+      afterWrite();
       return id;
     },
     moveDocument: (id, location) =>

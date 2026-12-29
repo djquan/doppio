@@ -38,34 +38,24 @@ export function locationReader() {
 
 /** Use one snapshot so an article moving between lists cannot occupy two places in the budget. */
 export async function wantedOffline(db: Db, budget: number): Promise<Document[]> {
-  const tx = db.transaction(['documents', 'counts']);
-  const index = tx.objectStore('documents').index('by-location');
-  const first = async (location: Location, limit: number): Promise<Document[]> => {
-    const range = locationRange(location);
-    const readable = (d: Document) => d.content_state !== 'none' && (location !== 'feed' || !d.seen);
-    const found: Document[] = [];
-    let scanned = 0;
-    for (let at = await index.openCursor(range, 'prev'); at; at = await at.continue()) {
-      if (readable(at.value)) found.push(at.value);
-      if (found.length >= limit) break;
-      // For a long run of seen items, one bulk read costs less than thousands of cursor round trips.
-      if (++scanned >= 2048) return (await index.getAll(range)).reverse().filter(readable).slice(0, limit);
+  const limit = Math.floor(budget);
+  if (!(limit > 0)) return [];
+  const tx = db.transaction(['documents', 'lookup']);
+  const docs = tx.objectStore('documents');
+  const index = tx.objectStore('lookup').index('by-download');
+  // A small library fits in one request. For a longer list walk back from the newest Later item.
+  const batch = Math.max(512, limit);
+  let ids = await index.getAllKeys(null, batch + 1);
+  if (ids.length <= batch) {
+    ids = ids.reverse().slice(0, limit);
+  } else {
+    ids = [];
+    for (let at = await index.openKeyCursor(null, 'prev'); at; at = await at.continue()) {
+      ids.push(at.primaryKey);
+      if (ids.length === limit) break;
     }
-    return found;
-  };
-  let wanted: Document[] = [];
-  for (const location of ['later', 'inbox', 'feed'] as const) {
-    let remaining = Math.floor(budget) - wanted.length;
-    if (remaining <= 0) break;
-    if (location === 'feed') {
-      // The same snapshot tells us when there are no more unseen articles to find.
-      const counts = await tx.objectStore('counts').get('unseen');
-      if (counts) remaining = Math.min(remaining, counts.feed);
-      if (remaining <= 0) break;
-    }
-    wanted = wanted.concat(await first(location, remaining));
   }
-  return wanted;
+  return (await Promise.all(ids.map((id) => docs.get(id)))).filter((doc) => doc !== undefined);
 }
 
 const readArticles = (db: Db, ...also: 'highlights'[]) => db.transaction(['documents', 'meta', ...also]);

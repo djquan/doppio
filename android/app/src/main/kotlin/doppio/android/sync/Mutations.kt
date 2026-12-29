@@ -10,6 +10,7 @@ import doppio.android.api.PatchHighlight
 import doppio.android.api.PatchSubscription
 import doppio.android.api.SaveDocument
 import doppio.android.api.Subscribe
+import doppio.android.api.TagEdit
 import doppio.android.store.Library
 import doppio.android.text.Limit
 import doppio.android.text.badTags
@@ -17,6 +18,8 @@ import doppio.android.text.clip
 import doppio.android.text.pageKey
 import doppio.android.text.tooLong
 import doppio.android.text.uuidv7
+
+data class TagChange(val before: List<String>, val tags: List<String>)
 
 /** The change was not made. The message is for the person. */
 open class Refused(override val message: String) : Exception(message)
@@ -68,9 +71,9 @@ class Mutations(private val db: Library, private val writes: Writes, private val
 
     suspend fun setProgress(id: String, progress: Double) = run(Op.PatchDoc(id, PatchDocument(now(), progress = progress)))
 
-    suspend fun setDocumentTags(id: String, tags: List<String>) {
-        accept(badTags(tags))
-        run(Op.PatchDoc(id, PatchDocument(now(), tags = tags)))
+    suspend fun setDocumentTags(id: String, change: TagChange) {
+        accept(badTags(change.tags))
+        run(Op.PatchDoc(id, PatchDocument(now(), tags = change.tags, tagEdit = TagEdit(uuidv7(), change.before))))
     }
 
     suspend fun deleteDocument(id: String) = run(Op.DeleteDoc(id))
@@ -83,9 +86,10 @@ class Mutations(private val db: Library, private val writes: Writes, private val
         return id
     }
 
-    suspend fun editHighlight(id: String, color: Ink? = null, tags: List<String>? = null) {
-        accept(badTags(tags.orEmpty()))
-        run(Op.PatchMark(id, PatchHighlight(now(), color = color, tags = tags)))
+    suspend fun editHighlight(id: String, color: Ink? = null, tags: TagChange? = null) {
+        accept(badTags(tags?.tags.orEmpty()))
+        val edit = tags?.let { TagEdit(uuidv7(), it.before) }
+        run(Op.PatchMark(id, PatchHighlight(now(), color = color, tags = tags?.tags, tagEdit = edit)))
     }
 
     /**

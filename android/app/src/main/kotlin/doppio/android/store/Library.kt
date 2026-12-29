@@ -258,6 +258,13 @@ private val SUBSCRIPTION_KINDS = object : Migration(2, 3) {
     }
 }
 
+/** New tag patches carry the list that the person edited. Keep older outbox rows intact. */
+private val TAG_EDITS = object : Migration(3, 4) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        connection.readAgain()
+    }
+}
+
 private fun SQLiteConnection.readAgain() = execSQL("UPDATE meta SET value = '0' WHERE name = '${Library.CURSOR}'")
 
 /**
@@ -269,7 +276,7 @@ private fun SQLiteConnection.readAgain() = execSQL("UPDATE meta SET value = '0' 
  */
 @Database(
     entities = [Document::class, Highlight::class, Subscription::class, Content::class, OutboxEntry::class, Meta::class],
-    version = 3,
+    version = 4,
 )
 @ColumnTypeConverters(Converters::class)
 abstract class Library : RoomDatabase() {
@@ -294,7 +301,7 @@ abstract class Library : RoomDatabase() {
         fun open(context: Context, userId: String): Library =
             Room.databaseBuilder<Library>(context, context.getDatabasePath(nameFor(userId)).path)
                 .setDriver(AndroidSQLiteDriver())
-                .addMigrations(REVIEWS, SUBSCRIPTION_KINDS)
+                .addMigrations(REVIEWS, SUBSCRIPTION_KINDS, TAG_EDITS)
                 .setQueryCoroutineContext(Dispatchers.IO)
                 .build()
 

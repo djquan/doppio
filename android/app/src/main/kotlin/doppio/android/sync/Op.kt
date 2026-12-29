@@ -19,6 +19,7 @@ import doppio.android.api.Req
 import doppio.android.api.ReturnBook
 import doppio.android.api.SaveDocument
 import doppio.android.api.Subscribe
+import doppio.android.api.TagEdit
 import doppio.android.api.Subscription
 import doppio.android.api.SubscriptionKind
 import doppio.android.api.WireJson
@@ -87,7 +88,7 @@ sealed interface Op {
                     location = body.location ?: d.location,
                     seen = body.seen ?: d.seen,
                     progress = body.progress ?: d.progress,
-                    tags = body.tags ?: d.tags,
+                    tags = applyTags(d.tags, body.tags, body.tagEdit),
                 )
             }
         }
@@ -162,7 +163,7 @@ sealed interface Op {
                         else -> mergeNote(h.note, body.noteWas, body.note)
                     },
                     color = body.color ?: h.color,
-                    tags = body.tags ?: h.tags,
+                    tags = applyTags(h.tags, body.tags, body.tagEdit),
                     reviewedAt = if (body.reviewedAt == null) h.reviewedAt else maxOf(h.reviewedAt ?: 0, body.reviewedAt),
                 )
             }
@@ -278,4 +279,12 @@ fun reapply(rows: Rows, pending: List<Op>, fromServer: Collection<String> = empt
         if (op is Op.PutMark && op.id !in rows.highlights) bare += op.id
         op.effect(rows)
     }
+}
+
+/** An older outbox entry has no starting list and still replaces the tags. */
+internal fun applyTags(current: List<String>, tags: List<String>?, edit: TagEdit?): List<String> {
+    if (tags == null) return current
+    if (edit == null) return tags
+    val kept = current.filter { it !in edit.before || it in tags }
+    return kept + tags.filter { it !in edit.before && it !in current }
 }

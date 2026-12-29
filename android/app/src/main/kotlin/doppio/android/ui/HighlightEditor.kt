@@ -35,6 +35,7 @@ import doppio.android.api.Highlight
 import doppio.android.api.Ink
 import doppio.android.session.Draft
 import doppio.android.session.Session
+import doppio.android.sync.TagChange
 import doppio.android.text.Limit
 import doppio.android.text.asText
 import doppio.android.text.tooLong
@@ -120,7 +121,7 @@ private fun Editor(session: Session, app: AppState, highlight: Highlight, focusN
             )
             (tooLong(Limit.NOTE, note.text) ?: problem)?.let { Problem(it) }
             TagEditor(session, highlight.tags, tagsIn(lists)) { tags ->
-                if (session.db.highlights().get(id) == null) null else session.triage.change { editHighlight(id, tags = tags) }
+                if (session.db.highlights().get(id) == null) null else session.triage.change { editHighlight(id, tags = TagChange(highlight.tags, tags)) }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClose) { Text("Done") }

@@ -71,6 +71,7 @@ import doppio.android.session.Session
 import doppio.android.session.TextSize
 import doppio.android.session.Theme
 import doppio.android.store.currentId
+import doppio.android.sync.TagChange
 import doppio.android.text.Limit
 import doppio.android.text.PageAddress
 import doppio.android.text.address
@@ -249,7 +250,7 @@ private fun DocumentTags(app: AppState, id: String) {
     val lists by remember { session.db.documents().tagLists() }.collectAsStateWithLifecycle(emptyList())
     val here = doc ?: return
     SheetForm(if (here.fromKindle) "Book tags" else "Article tags") {
-        TagEditor(session, here.tags, tagsIn(lists)) { tags -> session.triage.change { setDocumentTags(id, tags) } }
+        TagEditor(session, here.tags, tagsIn(lists)) { tags -> session.triage.change { setDocumentTags(id, TagChange(here.tags, tags)) } }
     }
 }
 

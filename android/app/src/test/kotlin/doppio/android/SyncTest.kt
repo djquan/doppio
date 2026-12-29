@@ -12,6 +12,7 @@ import doppio.android.api.PatchSubscription
 import doppio.android.api.SaveDocument
 import doppio.android.api.Subscribe
 import doppio.android.api.SyncPage
+import doppio.android.api.TagEdit
 import doppio.android.api.WireJson
 import doppio.android.store.OfflineArticle
 import doppio.android.store.imagesIn
@@ -111,6 +112,22 @@ class OpTest {
             """{"type":"patchHighlight","id":"h","body":{"at":1,"note":"n","note_was":""}}""",
             WireJson.encodeToString(Op.serializer(), Op.PatchMark("h", PatchHighlight(1, note = "n", noteWas = ""))),
         )
+    }
+
+    @Test fun `applying a pending tag edit over another device keeps unrelated changes`() {
+        val rows = rows()
+        val edit = TagEdit("edit", listOf("removed", "old"))
+        val tags = listOf("removed", "train")
+        val doc = Op.PatchDoc("d", PatchDocument(1, tags = tags, tagEdit = edit))
+        val mark = Op.PatchMark("h", PatchHighlight(1, tags = tags, tagEdit = edit))
+        Op.PatchDoc("d", PatchDocument(2, tags = listOf("old", "desk"))).effect(rows)
+        Op.PatchMark("h", PatchHighlight(2, tags = listOf("old", "desk"))).effect(rows)
+        repeat(2) {
+            doc.effect(rows)
+            mark.effect(rows)
+            assertEquals(listOf("desk", "train"), rows.documents.getValue("d").tags)
+            assertEquals(listOf("desk", "train"), rows.highlights.getValue("h").tags)
+        }
     }
 
     @Test fun `a review only moves forward and changes nothing else`() {

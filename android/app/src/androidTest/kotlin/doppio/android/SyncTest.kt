@@ -32,6 +32,7 @@ import doppio.android.sync.Mutations
 import doppio.android.sync.Op
 import doppio.android.sync.Phase
 import doppio.android.sync.Refused
+import doppio.android.sync.TagChange
 import doppio.android.sync.Writes
 import doppio.android.text.address
 import doppio.android.text.byPlace
@@ -129,6 +130,31 @@ class SyncTest {
         assertEquals(Location.INBOX, me.api.document(id).data.location)
         app.sync()
         assertEquals(Location.ARCHIVE, me.api.document(id).data.location)
+        assertSynced()
+    }
+
+    @Test fun offlineTagsMergeWithAnotherDevicesEditsAfterReopeningTheLibrary() = test {
+        val id = me.save("/long").id
+        app.sync()
+        val mark = app.mutations.mark(id)
+        app.sync()
+        server.way(Way.REFUSE)
+        app.mutations.setDocumentTags(id, TagChange(emptyList(), listOf("train")))
+        app.mutations.editHighlight(mark, tags = TagChange(emptyList(), listOf("morning")))
+        app.sync()
+        assertEquals(listOf("train"), documentHere(id)!!.tags)
+        assertEquals(listOf("morning"), highlightHere(mark)!!.tags)
+        val pending = app.queued()
+        assertEquals(2, pending.size)
+        app.close()
+        server.way(Way.OPEN)
+        elsewhere(Op.PatchDoc(id, PatchDocument(soon(), tags = listOf("desk"))))
+        elsewhere(Op.PatchMark(mark, PatchHighlight(soon(), tags = listOf("desk"))))
+        app = me.session()
+        assertEquals(pending, app.queued())
+        app.sync()
+        assertEquals(listOf("desk", "train"), documentHere(id)!!.tags)
+        assertEquals(listOf("desk", "morning"), highlightHere(mark)!!.tags)
         assertSynced()
     }
 
@@ -424,7 +450,7 @@ class SyncTest {
         server.giveBooks()
         app.sync()
         val (book, marks) = gears()
-        app.mutations.setDocumentTags(book.id, listOf("machines"))
+        app.mutations.setDocumentTags(book.id, TagChange(emptyList(), listOf("machines")))
         app.mutations.editNote(marks[0].id, "", "a rule for scripts too")
         app.sync()
         server.restore()
@@ -451,9 +477,9 @@ class SyncTest {
         server.giveBooks()
         app.sync()
         val (book, marks) = gears()
-        app.mutations.setDocumentTags(book.id, listOf("machines"))
+        app.mutations.setDocumentTags(book.id, TagChange(emptyList(), listOf("machines")))
         app.mutations.editNote(marks[0].id, "", "a rule for scripts too")
-        app.mutations.editHighlight(marks[1].id, color = Ink.PINK, tags = listOf("oil"))
+        app.mutations.editHighlight(marks[1].id, color = Ink.PINK, tags = TagChange(emptyList(), listOf("oil")))
         app.sync()
         server.restore()
         server.giveBooks()
@@ -609,7 +635,7 @@ class SyncTest {
         server.way(Way.REFUSE)
         app.mutations.editNote(noted, "", "typed before the update")
         app.close()
-        asInVersion1(server.context.getDatabasePath("doppio-${me.user.id}.db"))
+        asInVersion(server.context.getDatabasePath("doppio-${me.user.id}.db"))
 
         server.way(Way.OPEN)
         app = me.session()
@@ -633,7 +659,7 @@ class SyncTest {
         assertEquals(setOf(SubscriptionKind.FEED, SubscriptionKind.NEWSLETTER), before.values.map { it.kind }.toSet())
         app.close()
         val file = server.context.getDatabasePath("doppio-${me.user.id}.db")
-        asInVersion1(file)
+        asInVersion(file)
         SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
             db.execSQL("ALTER TABLE subscriptions DROP COLUMN kind")
         }
@@ -647,10 +673,34 @@ class SyncTest {
         assertSynced()
     }
 
-    /** Puts the library in the tables of version 1, as its schema file has them, and leaves out what they have no room for. */
-    private fun asInVersion1(file: File) {
+    @Test fun anUpgradePreservesOldTagRequestsAndStartsReadingAtZero() = test {
+        val id = me.save("/long").id
+        app.sync()
+        val mark = app.mutations.mark(id)
+        app.sync()
+        server.way(Way.REFUSE)
+        val queued = listOf(
+            Op.PatchDoc(id, PatchDocument(soon(), tags = listOf("journey"))),
+            Op.PatchMark(mark, PatchHighlight(soon(), tags = listOf("morning"))),
+        )
+        Writes(app.db).enqueue(queued, soon())
+        app.close()
+        asInVersion(server.context.getDatabasePath("doppio-${me.user.id}.db"), 3)
+        server.way(Way.OPEN)
+        app = me.session()
+        assertEquals("0", app.db.meta().get(Library.CURSOR))
+        assertEquals(queued, app.queued())
+        app.sync()
+        val (docs, marks) = me.library()
+        assertEquals(listOf("journey"), docs.getValue(id).tags)
+        assertEquals(listOf("morning"), marks.getValue(mark).tags)
+        assertSynced()
+    }
+
+    /** Puts the library in the tables of an earlier version, as its schema file has them, and leaves out what they have no room for. */
+    private fun asInVersion(file: File, version: Int = 1) {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
-        val schema = assets.open("doppio.android.store.Library/1.json").use { Json.parseToJsonElement(it.reader().readText()) }.jsonObject["database"]!!.jsonObject
+        val schema = assets.open("doppio.android.store.Library/$version.json").use { Json.parseToJsonElement(it.reader().readText()) }.jsonObject["database"]!!.jsonObject
         fun JsonObject.text(name: String) = getValue(name).jsonPrimitive.content
         SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
             for (table in schema["entities"]!!.jsonArray.map { it.jsonObject }) {
@@ -663,7 +713,7 @@ class SyncTest {
                 for (index in table["indices"]?.jsonArray.orEmpty()) db.execSQL(index.jsonObject.text("createSql").replace("\${TABLE_NAME}", name))
             }
             for (query in schema["setupQueries"]!!.jsonArray) db.execSQL(query.jsonPrimitive.content)
-            db.version = 1
+            db.version = version
         }
     }
 
@@ -699,8 +749,8 @@ class SyncTest {
             val message = try { app.mutations.write(); null } catch (e: Refused) { e.message }
             assertTrue("$message", message.orEmpty().contains(what))
         }
-        refused("at most 64") { setDocumentTags(id, listOf(long)) }
-        refused("at most 64") { editHighlight(mark, tags = listOf(long)) }
+        refused("at most 64") { setDocumentTags(id, TagChange(emptyList(), listOf(long))) }
+        refused("at most 64") { editHighlight(mark, tags = TagChange(emptyList(), listOf(long))) }
         refused("A feed name can have at most 200") { editSubscription("s", title = long) }
         refused("A folder name can have at most 200") { editSubscription("s", folder = long) }
         refused("A highlight can have at most 20,000") { createHighlight(id, "x".repeat(20_001), null, Ink.BLUE) }

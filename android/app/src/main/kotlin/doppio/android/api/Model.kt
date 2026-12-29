@@ -233,12 +233,16 @@ data class SaveDocument(
 data class ReturnBook(val title: String, val at: Long, val author: String? = null, val tags: List<String>? = null)
 
 @Serializable
+data class TagEdit(val id: String, val before: List<String>)
+
+@Serializable
 data class PatchDocument(
     val at: Long,
     val location: Location? = null,
     val seen: Boolean? = null,
     val progress: Double? = null,
     val tags: List<String>? = null,
+    val tagEdit: TagEdit? = null,
 )
 
 @Serializable
@@ -263,6 +267,7 @@ data class PatchHighlight(
     val noteWas: String? = null,
     val tags: List<String>? = null,
     val reviewedAt: Long? = null,
+    val tagEdit: TagEdit? = null,
 )
 
 @Serializable

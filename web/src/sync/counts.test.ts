@@ -12,6 +12,18 @@ beforeEach(async () => {
 });
 afterEach(() => closeReplica(r));
 
+it('keeps a note edit as a patch when a deletion matches the ID of a different kind of row', async () => {
+  const doc = makeDoc({ id: 'article' });
+  const mark = makeHighlight({ id: 'highlight', document_id: doc.id, note: 'old' });
+  await applyServer(r, [{ type: 'document', document: doc }, { type: 'highlight', highlight: mark }]);
+  await createMutations(r, () => {}).editNote(mark.id, 'old', 'new');
+  const before = await r.db.getAll('outbox');
+  expect(before.map((e) => e.op)).toMatchObject([{ type: 'patchHighlight', id: mark.id }]);
+  await applyServer(r, [{ type: 'highlight_deleted', id: doc.id }, { type: 'document_deleted', id: mark.id }]);
+  expect(await r.db.getAll('outbox')).toEqual(before);
+  expect((await r.db.get('highlights', mark.id))?.note).toBe('new');
+});
+
 it('inserts a new page in an empty key range without reading each missing row', async () => {
   const docs = Array.from({ length: 500 }, (_, i) => makeDoc({ id: String(1500 - i), location: 'inbox' }));
   const page = docs.map((document) => ({ type: 'document' as const, document }));

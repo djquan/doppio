@@ -264,13 +264,17 @@ class Writes(private val db: Library) {
      * be created does so anyway.
      */
     private suspend fun keepTyped(changes: List<Change>) {
-        val gone = changes.filter { it is Change.MarkGone || it is Change.DocGone }.map { it.key.id }.toSet()
-        if (gone.isEmpty()) return
+        val documents = changes.mapNotNull { (it as? Change.DocGone)?.id }.toSet()
+        val highlights = changes.mapNotNull { (it as? Change.MarkGone)?.id }.toSet()
+        if (documents.isEmpty() && highlights.isEmpty()) return
         val waiting = db.outbox().all()
-        val edited = waiting.mapNotNull { (it.op as? Op.PatchMark)?.id }.toSet() - createdBy(waiting)
-        for (highlight in db.highlights().get(edited)) {
-            val lost = highlight.id in gone || highlight.documentId in gone
-            if (lost && typedOn(highlight, waiting)) createAgain(highlight, waiting, System.currentTimeMillis())
+        val edited = waiting.mapNotNull { (it.op as? Op.PatchMark)?.takeIf { patch -> patch.body.note != null }?.id }.toSet() - createdBy(waiting)
+        val possible = if (documents.isEmpty()) edited.intersect(highlights) else edited
+        for (ids in possible.chunked(CHUNK)) {
+            for (highlight in db.highlights().get(ids)) {
+                val lost = highlight.id in highlights || highlight.documentId in documents
+                if (lost && highlight.note.isNotEmpty()) createAgain(highlight, waiting, System.currentTimeMillis())
+            }
         }
     }
 

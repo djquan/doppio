@@ -390,16 +390,15 @@ export interface ApplyOptions {
  * A note typed here outlives the deletion of its highlight elsewhere. A highlight that is still to
  * be created does so anyway.
  */
-async function keepTyped(tx: Tx, changes: Change[]): Promise<void> {
-  const gone = new Set(changes.flatMap((c) => (c.type === 'highlight_deleted' || c.type === 'document_deleted' ? [c.id] : [])));
-  if (!gone.size) return;
+async function keepTyped(tx: Tx, documents: Set<string>, highlights: Set<string>): Promise<void> {
+  if (!documents.size && !highlights.size) return;
   const waiting = await pendingOps(tx);
   const created = createdBy(waiting);
-  const edited = new Set(waiting.flatMap((e) => (e.op.type === 'patchHighlight' ? [e.op.id] : [])));
+  const edited = new Set(waiting.flatMap(({ op }) => (op.type === 'patchHighlight' && op.body.note != null ? [op.id] : [])));
   for (const id of edited) {
+    if (created.has(id) || (!documents.size && !highlights.has(id))) continue;
     const h = await tx.objectStore('highlights').get(id);
-    if (!h || created.has(id) || !typedOn(h, waiting)) continue;
-    if (gone.has(id) || gone.has(h.document_id)) await createAgain(tx, h, waiting);
+    if (h?.note && (highlights.has(id) || documents.has(h.document_id))) await createAgain(tx, h, waiting);
   }
 }
 
@@ -426,9 +425,10 @@ function waitingOn(changes: Change[], pending: Op[]): { ops: Op[]; keys: Key[] }
 
 /** Replace rows by the server's, then put the requests that wait on them back on top. */
 async function takeRows(tx: Tx, changes: Change[], recovery?: Recovery): Promise<Set<Scope>> {
-  await keepTyped(tx, changes);
-  const { ops, keys } = waitingOn(changes, (await pendingOps(tx)).map((e) => e.op));
   const removed = changes.flatMap((c) => c.type === 'document_deleted' ? [c.id] : []);
+  const deletedMarks = changes.flatMap((c) => c.type === 'highlight_deleted' ? [c.id] : []);
+  await keepTyped(tx, new Set(removed), new Set(deletedMarks));
+  const { ops, keys } = waitingOn(changes, (await pendingOps(tx)).map((e) => e.op));
   const before = await loadRows(tx, keys, [...removed, ...deletedDocuments(ops)]);
   const offers = recovery ? recover(changes, before, ops, recovery) : [];
   for (const entry of offers) {

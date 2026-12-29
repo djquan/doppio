@@ -806,6 +806,24 @@ class SyncTest {
         assertSynced()
     }
 
+    @Test fun deletingAnUnrelatedHighlightWithTheArticleIdLeavesTheQueuedNoteEditAlone() = test {
+        val article = me.save("/long").id
+        val other = me.save("/long/300").id
+        val mark = uuidv7()
+        elsewhere(Op.PutMark(mark, CreateHighlight(article, "q", soon())))
+        elsewhere(Op.PutMark(article, CreateHighlight(other, "q", soon())))
+        app.sync()
+        elsewhere(Op.DeleteMark(article))
+        app.mutations.editNote(mark, "", "typed offline")
+        val pending = app.queued()
+        assertTrue(pending.single() is Op.PatchMark)
+        Writes(app.db).applyServer(listOf(Change.MarkGone(article)))
+        assertEquals(pending, app.queued())
+        app.sync()
+        assertEquals("typed offline", me.library().second.getValue(mark).note)
+        assertSynced()
+    }
+
     @Test fun offlineSearchReachesTheLastBatchAndLooksUpTitlesOutsideIt() = test {
         val id = me.save("/long").id
         app.sync()

@@ -6,6 +6,8 @@ Doppio runs on Android 15 and later, including foldables. It uses the [same API]
 
 After the first sync, you can read downloaded articles, search the local library, edit highlights, and do the daily review offline. The app queues changes and sends them when the server is reachable. It prioritizes Later, then Inbox, then the newest unseen feed items. Adjust the number of articles kept on the device in the reading settings. The app also keeps articles you opened in the past day and articles with pending highlight changes.
 
+In **Search**, choose **Articles** or **Highlights** to search only those items. **All** searches both. Without a connection, the app reads short batches from this device and stops after 40 matches. Highlight searches include notes and tags, and article searches use titles, excerpts, tags, author and site names.
+
 In a downloaded article, open **More actions > Find in article** to look for words in the text. The arrows move between matches. On a keyboard, press **F** to open Find, **Enter** or **Shift+Enter** to move between matches, and **Escape** to close it. The search stays on the device. It needs a WebView that supports CSS highlights.
 
 Use the web app to upload PDFs and EPUBs, view original PDF pages, or connect a newsletter mailbox. Connect Kindle in the [Chrome extension](../README.md#kindle-highlights). The Android app shows extracted text, newsletter articles, and the highlights and notes from Kindle books.

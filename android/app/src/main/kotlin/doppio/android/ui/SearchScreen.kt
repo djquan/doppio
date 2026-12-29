@@ -28,6 +28,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -41,40 +42,60 @@ import doppio.android.api.Reply
 import doppio.android.api.SearchHit
 import doppio.android.api.SearchResults
 import doppio.android.session.Session
+import doppio.android.store.SearchScope
+import doppio.android.store.searchLocal
 import doppio.android.sync.Phase
 import doppio.android.text.age
 import doppio.android.text.origin
-import doppio.android.text.scanLocal
 import java.net.URLEncoder
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.launch
 
-/** `offline` says that only what is on this device was looked at. */
-data class Results(val query: String, val hits: List<SearchHit>, val offline: Boolean = false, /** The server has yet to answer. */ val searching: Boolean = false) {
-    val complete get() = !offline && !searching
+enum class SearchSource { SERVER, WAITING, OFFLINE, UNSUPPORTED }
+
+data class SearchRequest(val query: String, val scope: SearchScope)
+
+data class Results(val request: SearchRequest, val hits: List<SearchHit>, val source: SearchSource)
+
+private suspend fun Session.searchServer(request: SearchRequest): List<SearchHit>? {
+    val scope = when (request.scope) {
+        SearchScope.ALL -> ""
+        SearchScope.ARTICLES -> "&scope=articles"
+        SearchScope.HIGHLIGHTS -> "&scope=highlights"
+    }
+    val path = "/search?q=${URLEncoder.encode(request.query, "UTF-8")}&limit=30$scope"
+    return (api.get(path, SearchResults.serializer()) as? Reply.Ok)?.data?.hits
 }
 
-private suspend fun Session.searchServer(query: String): Results? {
-    val path = "/search?q=${URLEncoder.encode(query, "UTF-8")}&limit=30"
-    return (api.get(path, SearchResults.serializer()) as? Reply.Ok)?.let { Results(query, it.data.hits) }
+/** Older servers ignore scope. Filtering their first page could hide all matches of the requested kind. */
+private fun SearchScope.accepts(hits: List<SearchHit>) = when (this) {
+    SearchScope.ALL -> true
+    SearchScope.ARTICLES -> hits.all { it is SearchHit.Doc }
+    SearchScope.HIGHLIGHTS -> hits.all { it is SearchHit.Mark }
 }
 
-private suspend fun Session.searchHere(query: String): List<SearchHit> =
-    withContext(Dispatchers.Default) { scanLocal(db.documents().all(), db.highlights().all(), query) }
-
-/** The server knows whole articles. If it takes its time, what this device finds comes first. */
-fun Session.search(query: String): Flow<Results> = channelFlow {
-    val answer = async { if (engine.phase == Phase.OFFLINE) null else searchServer(query) }
-    val quick = withTimeoutOrNull(500) { answer.await() }
-    if (quick != null) return@channelFlow send(quick)
-    val here = searchHere(query)
-    if (!answer.isCompleted) send(Results(query, here, searching = true))
-    send(answer.await() ?: Results(query, here, offline = true))
+/** Stop the local scan as soon as a complete answer arrives. Reuse it if the connection fails. */
+private fun Session.search(request: SearchRequest): Flow<Results> = channelFlow {
+    val local = async(start = CoroutineStart.LAZY) { db.searchLocal(request.query, request.scope) }
+    val waiting = launch {
+        delay(500)
+        send(Results(request, local.await(), SearchSource.WAITING))
+    }
+    val hits = if (engine.phase == Phase.OFFLINE) null else searchServer(request)
+    waiting.cancelAndJoin()
+    when {
+        hits == null -> send(Results(request, local.await(), SearchSource.OFFLINE))
+        !request.scope.accepts(hits) -> send(Results(request, local.await(), SearchSource.UNSUPPORTED))
+        else -> {
+            local.cancel()
+            send(Results(request, hits, SearchSource.SERVER))
+        }
+    }
 }
 
 private val SearchHit.document get() = when (this) {
@@ -85,19 +106,21 @@ private val SearchHit.document get() = when (this) {
 @Composable
 fun SearchScreen(app: AppState) {
     var text by rememberSaveable { mutableStateOf("") }
-    val results = app.results?.takeIf { text.isNotBlank() }
+    var scope by rememberSaveable { mutableStateOf(SearchScope.ALL) }
+    val request = SearchRequest(text, scope)
+    val results = app.results?.takeIf { it.request == request }
     // The server may not know of a deletion yet. A highlight from elsewhere can bring an article back.
     val back by remember(app.deleted) { app.session.db.documents().watch(app.deleted) }.collectAsStateWithLifecycle(emptyList())
     val hits = results?.hits.orEmpty().filter { hit -> hit.document !in app.deleted || back.any { it.id == hit.document } }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { if (text.isEmpty() && app.navigator.open == null) focus.requestFocus() }
-    LaunchedEffect(text) {
-        if (text.isBlank()) return@LaunchedEffect
-        if (app.results?.query != text) delay(200)
-        app.session.search(text).collect {
-            // Coming back to what the server found, less than that is no news.
-            if (it.complete || app.results?.query != text || app.results?.complete != true) app.results = it
+    LaunchedEffect(request) {
+        if (request.query.isBlank()) return@LaunchedEffect
+        if (app.results?.request != request) delay(200)
+        app.session.search(request).collect {
+            val known = app.results
+            if (it.source == SearchSource.SERVER || known?.request != request || known.source != SearchSource.SERVER) app.results = it
         }
     }
     Column(Modifier.fillMaxSize().imePadding()) {
@@ -109,16 +132,22 @@ fun SearchScreen(app: AppState) {
             trailingIcon = if (text.isEmpty()) null else { { GlyphButton(Glyph.CLOSE, "Clear", { text = "" }, size = 18.dp) } },
             keyboardOptions = exactText().copy(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
         )
-        if (results?.offline == true) {
-            Quiet(
-                "You are offline, so this only looks at titles, excerpts and highlights stored on this device.",
-                Modifier.padding(horizontal = 18.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
-            )
+        Choices(
+            SearchScope.entries, scope, { it.name.lowercase().replaceFirstChar(Char::uppercase) },
+            Modifier.padding(horizontal = 18.dp).semantics { contentDescription = "Search in" },
+        ) { scope = it }
+        val notice = when (results?.source) {
+            SearchSource.OFFLINE -> "You are offline, so this only looks at titles, excerpts and highlights stored on this device."
+            SearchSource.UNSUPPORTED -> "This server doesn’t support filtered search yet. Showing matches stored on this device."
+            else -> null
+        }
+        if (notice != null) {
+            Quiet(notice, Modifier.padding(horizontal = 18.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
         }
         when {
             text.isBlank() -> Empty("Type a few words. Every word has to match, and the last one can be the start of a word.")
             results == null -> {}
-            hits.isEmpty() -> if (results.searching) Empty("Searching.") else if (results.query == text) Empty("Nothing matches $text. Try fewer words, or the start of a word.")
+            hits.isEmpty() -> if (results.source == SearchSource.WAITING) Empty("Searching.") else Empty("Nothing matches $text. Try fewer words, or the start of a word.")
             else -> LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp)) {
                 items(hits) { Hit(app, it) }
                 item { BottomRoom() }

@@ -107,7 +107,7 @@ fun ArticlesScreen(app: AppState, place: Articles) {
         if (feed?.problem != null) Problem("This feed has a problem: ${feed.problem}", Modifier.padding(horizontal = 18.dp, vertical = 6.dp))
 
         when {
-            shown == null || (shown.rows.isEmpty() && !status.ready) -> if (!status.ready) Empty("Loading your library.")
+            shown == null -> if (!status.ready) Empty("Loading your library.")
             shown.rows.isEmpty() && shown.incoming.isNotEmpty() -> {}
             else -> Refreshable({ session.engine.cycle(force = true).join(); restart() }) {
                 if (shown.rows.isEmpty()) {

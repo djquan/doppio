@@ -182,7 +182,8 @@ class AppTest {
             val now = Rect(node.positionOnScreen, node.boundsInWindow.size)
             (now == at).also { at = now }
         }
-        device.click(at!!.center.x.toInt(), at!!.center.y.toInt())
+        val center = checkNotNull(at).center
+        device.click(center.x.toInt(), center.y.toInt())
     }
 
     private fun type(field: String, text: String) {
@@ -1170,6 +1171,35 @@ class AppTest {
         server.way(Way.OPEN)
         runBlocking { session.sync() }
         onServer("the deletion arrived") { (documents) -> documents.values.none { it.title == COFFEE } }
+    }
+
+    @Test fun searchFiltersApplyToServerResultsAndOfflineNotes() {
+        size("360x800", 1.25f)
+        start()
+        runBlocking {
+            val article = session.db.documents().all().single { it.title == COFFEE }
+            session.mutations.createHighlight(article.id, "The portafilter holds", null, Ink.BLUE, "Basket size")
+            session.sync()
+        }
+        go("Search")
+        fun choose(scope: String) = compose.onNode(hasText(scope) and hasAnyAncestor(hasContentDescription("Search in"))).touch()
+        choose("Articles")
+        type("Articles and highlights", "portafilter")
+        see(COFFEE)
+        assertTrue(!shows("Highlight"))
+        choose("Highlights")
+        see("Highlight")
+        see("The portafilter holds")
+        server.way(Way.REFUSE)
+        type("portafilter", "basket size")
+        see("You are offline, so this only looks at titles, excerpts and highlights stored on this device.")
+        see("Basket size")
+        see(COFFEE)
+        choose("Articles")
+        see("Nothing matches basket size. Try fewer words, or the start of a word.")
+        choose("All")
+        see("Basket size").touch()
+        reading(COFFEE)
     }
 
     @Test fun searchesOnTheServerAndOnTheDevice() {

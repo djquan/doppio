@@ -91,6 +91,9 @@ interface Documents {
     @Query("SELECT * FROM documents")
     suspend fun all(): List<Document>
 
+    @Query("SELECT * FROM documents WHERE id > :after ORDER BY id LIMIT :limit")
+    suspend fun pageAfter(after: String, limit: Int): List<Document>
+
     @Query(
         """SELECT id, contentId FROM documents
            WHERE location = :location AND contentState != 'NONE' AND (location != 'FEED' OR NOT seen)
@@ -144,6 +147,9 @@ interface Highlights {
 
     @Query("SELECT * FROM highlights")
     suspend fun all(): List<Highlight>
+
+    @Query("SELECT * FROM highlights WHERE id > :after ORDER BY id LIMIT :limit")
+    suspend fun pageAfter(after: String, limit: Int): List<Highlight>
 
     @Upsert suspend fun put(rows: Collection<Highlight>)
 

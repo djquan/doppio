@@ -5,7 +5,10 @@ import doppio.android.store.currentId
 import doppio.android.text.byFolder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 
 data class Rows(
     val rows: List<Document>,
@@ -24,7 +27,13 @@ fun Queue.rowsFrom(members: List<Document>, state: QueueState, within: (Document
 }
 
 /** Fills the queue when it has nothing to show yet. */
-fun Session.rowsOf(queue: Queue): Flow<Rows> {
+fun Session.rowsOf(queue: Queue): Flow<Rows> = flow {
+    // A local save can arrive before the first download. It must not set the order by itself.
+    status.first { it.ready }
+    emitAll(orderedRows(queue))
+}
+
+private fun Session.orderedRows(queue: Queue): Flow<Rows> {
     val spec = queue.spec
     return combine(documentsAt(spec.location).filterNotNull(), feeds.filterNotNull(), queue.state) { members, feeds, state ->
         val inside = when {

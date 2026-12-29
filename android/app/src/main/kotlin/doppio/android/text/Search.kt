@@ -5,7 +5,10 @@ import doppio.android.api.Highlight
 import doppio.android.api.SearchHit
 import doppio.android.api.SnippetPart
 
-fun terms(query: String): List<String> = query.trim().split(Regex("""\s+""")).filter { it.isNotEmpty() }
+// Limit pasted text before building snippet patterns, as the server does.
+private val term = Regex("""(\S{1,64})\S*""")
+
+fun terms(query: String): List<String> = term.findAll(query).take(12).map { it.groupValues[1] }.toList()
 
 /** A short run of text around the first match, split so matches can be styled. */
 fun snippet(text: String, terms: List<String>, radius: Int = 70): List<SnippetPart> {
@@ -26,16 +29,37 @@ fun snippet(text: String, terms: List<String>, radius: Int = 70): List<SnippetPa
     }
 }
 
-/** The offline fallback: every word must be in a title, excerpt or tag, or in a highlight's quote or note. */
-fun scanLocal(documents: List<Document>, highlights: List<Highlight>, query: String, limit: Int = 40): List<SearchHit> {
-    val terms = terms(query)
-    if (terms.isEmpty()) return emptyList()
-    fun all(text: String) = terms.all { text.contains(it, ignoreCase = true) }
-    val titles = documents.associate { it.id to it.title }
-    val articles = documents.asSequence().filter { d ->
-        all("${d.title} ${d.excerpt} ${d.tags.joinToString(" ")} ${d.siteName.orEmpty()} ${d.author.orEmpty()}")
-    }.map { d -> SearchHit.Doc(d, snippet(if (all(d.title)) d.title else d.excerpt.ifEmpty { d.title }, terms)) }
-    val marks = highlights.asSequence().filter { h -> all("${h.quote} ${h.note} ${h.tags.joinToString(" ")}") }
-        .map { h -> SearchHit.Mark(h, titles[h.documentId].orEmpty(), snippet(if (all(h.quote)) h.quote else h.note, terms)) }
-    return (articles + marks).take(limit).toList()
+/** Collect one page without retaining the rest of the library. */
+class LocalSearch(query: String, private val limit: Int = 40) {
+    private val words = terms(query)
+    private val articles = mutableListOf<SearchHit.Doc>()
+    private val highlights = mutableListOf<Highlight>()
+
+    val full get() = words.isEmpty() || articles.size + highlights.size >= limit
+    val titleIds get() = highlights.map { it.documentId }.distinct()
+
+    private fun all(text: String) = words.all { text.contains(it, ignoreCase = true) }
+
+    fun addArticles(rows: List<Document>) {
+        for (d in rows) {
+            if (full) break
+            if (all("${d.title} ${d.excerpt} ${d.tags.joinToString(" ")} ${d.siteName.orEmpty()} ${d.author.orEmpty()}")) {
+                articles += SearchHit.Doc(d, snippet(if (all(d.title)) d.title else d.excerpt.ifEmpty { d.title }, words))
+            }
+        }
+    }
+
+    fun addHighlights(rows: List<Highlight>) {
+        for (h in rows) {
+            if (full) break
+            if (all("${h.quote} ${h.note} ${h.tags.joinToString(" ")}")) highlights += h
+        }
+    }
+
+    fun results(documents: List<Document>): List<SearchHit> {
+        val titles = documents.associate { it.id to it.title }
+        return articles + highlights.map { h ->
+            SearchHit.Mark(h, titles[h.documentId].orEmpty(), snippet(if (all(h.quote)) h.quote else h.note, words))
+        }
+    }
 }

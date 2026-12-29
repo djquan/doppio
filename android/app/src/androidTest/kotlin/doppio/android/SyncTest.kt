@@ -11,15 +11,21 @@ import doppio.android.api.Ink
 import doppio.android.api.Location
 import doppio.android.api.PatchDocument
 import doppio.android.api.PatchHighlight
+import doppio.android.api.SearchHit
 import doppio.android.api.Subscribe
 import doppio.android.api.SubscriptionKind
+import doppio.android.session.ListSpec
 import doppio.android.session.Prefs
+import doppio.android.session.Queue
 import doppio.android.session.Session
+import doppio.android.session.rowsOf
 import doppio.android.store.Library
 import doppio.android.store.Meta
 import doppio.android.store.OfflineArticle
+import doppio.android.store.SearchScope
 import doppio.android.store.SeenCount
 import doppio.android.store.currentId
+import doppio.android.store.searchLocal
 import doppio.android.store.wantedOffline
 import doppio.android.sync.Body
 import doppio.android.sync.Mutations
@@ -38,6 +44,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -85,6 +93,28 @@ class SyncTest {
         eventually("ready") { app.status.value.ready }
         assertEquals(3, app.library().first.size)
         assertSynced()
+    }
+
+    @Test fun theInitialInboxIncludesEarlierSavesAndLaterArrivalsWait() = test {
+        val existing = me.save("/p/1")
+        server.way(Way.REFUSE)
+        val local = app.mutations.saveUrl("${server.site.url}/long")
+        val queue = Queue(ListSpec(Location.INBOX))
+        assertFalse(app.status.value.ready)
+        assertNull(withTimeoutOrNull(1_000) { app.rowsOf(queue).first { it.rows.isNotEmpty() } })
+        assertNull(queue.state.value.order)
+
+        server.way(Way.OPEN)
+        app.sync()
+        val first = withTimeout(10_000) { app.rowsOf(queue).first { it.rows.isNotEmpty() } }
+        assertEquals(setOf(existing.id, local), first.rows.map { it.id }.toSet())
+        assertTrue(first.incoming.isEmpty())
+
+        val next = me.save("/p/2")
+        app.sync()
+        val later = withTimeout(10_000) { app.rowsOf(queue).first { it.incoming.isNotEmpty() } }
+        assertEquals(first.rows.map { it.id }, later.rows.map { it.id })
+        assertEquals(listOf(next.id), later.incoming)
     }
 
     @Test fun showsAMoveAtOnceAndSendsItLater() = test {
@@ -687,6 +717,24 @@ class SyncTest {
         app.sync()
         assertTrue(me.library().first.values.all { it.seen })
         assertSynced()
+    }
+
+    @Test fun offlineSearchReachesTheLastBatchAndLooksUpTitlesOutsideIt() = test {
+        val id = me.save("/long").id
+        app.sync()
+        server.way(Way.REFUSE)
+        val first = documentHere(id)!!
+        val mark = highlightHere(app.mutations.mark(id))!!
+        val ids = List(520) { uuidv7() }.sorted()
+        app.db.documents().put(ids.map { first.copy(id = it, title = if (it == ids.last()) "Last lighthouse" else "Sea") })
+        app.db.highlights().put(ids.map { mark.copy(id = it, note = if (it == ids.last()) "Lighthouse at dusk" else "Bay") })
+
+        val articles = app.db.searchLocal("lighthouse", SearchScope.ARTICLES)
+        assertEquals(ids.last(), (articles.single() as SearchHit.Doc).document.id)
+        val notes = app.db.searchLocal("lighthouse", SearchScope.HIGHLIGHTS)
+        assertEquals(first.title, (notes.single() as SearchHit.Mark).documentTitle)
+        assertEquals(articles + notes, app.db.searchLocal("lighthouse", SearchScope.ALL))
+        assertEquals(40, app.db.searchLocal("Bay", SearchScope.HIGHLIGHTS).size)
     }
 
     @Test fun offlineSpaceGoesToLaterThenInboxThenUnseenFeedItemsNewestFirst() = test {

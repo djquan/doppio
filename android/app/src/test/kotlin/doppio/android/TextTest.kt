@@ -29,7 +29,7 @@ import doppio.android.text.pageAddress
 import doppio.android.text.pageKey
 import doppio.android.text.plural
 import doppio.android.text.readingTime
-import doppio.android.text.scanLocal
+import doppio.android.text.LocalSearch
 import doppio.android.text.sharedPage
 import doppio.android.text.snippet
 import doppio.android.text.terms
@@ -152,12 +152,32 @@ class TextTest {
     @Test fun `searching here needs every word, in any order, ignoring case`() {
         val documents = listOf(document("1", "Espresso machines compared", "Pressure and boilers"), document("2", "Tea", "Leaves"))
         val highlights = listOf(highlight("h", "2", "A cup of Espresso is small", "note about tea"))
-        assertEquals(listOf("1"), scanLocal(documents, highlights, "COMPARED espresso").map { (it as SearchHit.Doc).document.id })
-        val hits = scanLocal(documents, highlights, "espresso")
+        fun search(query: String) = LocalSearch(query).run {
+            addArticles(documents)
+            addHighlights(highlights)
+            results(documents.filter { it.id in titleIds })
+        }
+        assertEquals(listOf("1"), search("COMPARED espresso").map { (it as SearchHit.Doc).document.id })
+        val hits = search("espresso")
         assertEquals(2, hits.size)
         assertEquals("Tea", (hits[1] as SearchHit.Mark).documentTitle)
-        assertEquals(1, scanLocal(documents, highlights, "about tea").size)
-        assertEquals(emptyList<SearchHit>(), scanLocal(documents, highlights, "  "))
+        assertEquals(1, search("about tea").size)
+        assertEquals(emptyList<SearchHit>(), search("  "))
+    }
+
+    @Test fun `a full page stops collecting rows and needs only matching article titles`() {
+        val search = LocalSearch("tea", limit = 2)
+        search.addArticles(listOf(document("1", "Tea", "")))
+        search.addHighlights(listOf(highlight("a", "2", "Tea", ""), highlight("b", "3", "Tea", "")))
+        search.addArticles(listOf(document("4", "Tea", "")))
+        assertTrue(search.full)
+        assertEquals(listOf("2"), search.titleIds)
+        assertEquals(2, search.results(emptyList()).size)
+    }
+
+    @Test fun `a pasted passage uses twelve words of up to sixty four Unicode characters`() {
+        val letter = "𐐀"
+        assertEquals(listOf(letter.repeat(64)) + List(11) { "milk" }, terms(letter.repeat(10_000) + " milk".repeat(20)))
     }
 
     @Test fun `a snippet marks the match and trims long text`() {

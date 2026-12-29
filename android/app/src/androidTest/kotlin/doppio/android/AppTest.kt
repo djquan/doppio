@@ -78,6 +78,10 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -464,6 +468,60 @@ class AppTest {
         gone("Sign out instead")
         assertTrue("it is another token", session.account.tokenId != own)
         onServer("what was changed meanwhile is there") { (documents) -> documents.values.single { it.title == COFFEE }.location == Location.ARCHIVE }
+    }
+
+    @Test fun savesOnlyTheSelectedHighlightsToAFileOffline() {
+        size("360x800", 1.25f)
+        start()
+        runBlocking { eventually("all highlights arrived") { session.status.value.ready } }
+        server.way(Way.REFUSE)
+        val pending = "A note saved on this device."
+        val expected = runBlocking {
+            val marks = session.db.highlights()
+            val first = marks.all().first { "ideas" in it.tags }
+            session.mutations.editNote(first.id, first.note, pending)
+            marks.all().filter { "ideas" in it.tags }
+        }
+        assertTrue(expected.any { it.note == pending })
+        go("Highlights")
+        tap("ideas")
+        tap("Export highlights")
+        see("${expected.size} highlights tagged ideas")
+        tap("Include original links")
+        see("Some links may give access to private pages.")
+        device.pressBack()
+        gone("Include original links")
+        tap("Export highlights")
+        see("Include original links")
+        assertTrue(!shows("Some links may give access to private pages."))
+        tap("JSON")
+        val file = "doppio-test-${System.currentTimeMillis()}.json"
+        val path = "/sdcard/Download/$file"
+        try {
+            val field = By.clazz("android.widget.EditText")
+            until("the system file picker opens") { !isOnTop() && device.hasObject(field) }
+            // ActivityScenario.recreate() tries to resume Doppio in front of the picker.
+            lateinit var old: MainActivity
+            scenario!!.onActivity { old = it; it.recreate() }
+            size("412x915", 1.25f)
+            until("the picker stays open across activity recreation") { old.isDestroyed && !isOnTop() && device.hasObject(field) }
+            device.waitForIdle()
+            device.findObject(field).text = file
+            val save = By.text(java.util.regex.Pattern.compile("Save", java.util.regex.Pattern.CASE_INSENSITIVE))
+            until("the system offers to save") { device.hasObject(save) }
+            device.findObject(save).click()
+            until("Doppio is back after the picker closes") { isOnTop() }
+            compose.waitForIdle()
+            see("Exported your highlights.")
+            val text = device.executeShellCommand("cat $path")
+            val groups = Json.parseToJsonElement(text).jsonArray
+            assertTrue(groups.all { "url" !in it.jsonObject })
+            val marks = groups.flatMap { it.jsonObject.getValue("highlights").jsonArray }
+            assertEquals(expected.map { it.quote }.sorted(), marks.map { it.jsonObject.getValue("quote").jsonPrimitive.content }.sorted())
+            assertEquals(expected.map { it.note }.sorted(), marks.map { it.jsonObject.getValue("note").jsonPrimitive.content }.sorted())
+        } finally {
+            device.executeShellCommand("rm -f $path")
+        }
     }
 
     @Test fun importsFeedsFromAFile() {

@@ -31,6 +31,7 @@ enum class Glyph(private val path: String) {
     CHECKS("m2.5 12.5 4.5 4.5 8.5-9.5M12 17l9.5-9.5"),
     NEXT("m9.5 5 7 7-7 7"),
     NOTE("M5 4.5h14v11H12l-4 4v-4H5ZM8.5 9h7M8.5 12h4"),
+    DOWNLOAD("M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"),
     COPY("M8.5 8.5h11v11h-11ZM15.5 8.5v-4h-11v11h4"),
     TRASH("M5 7h14M9.5 7V4.5h5V7M7 7l.8 12.5h8.4L17 7M10.5 10.5v6M13.5 10.5v6"),
     UP("m6 14.5 6-6 6 6"),

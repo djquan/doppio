@@ -13,6 +13,7 @@ import doppio.android.store.Images
 import doppio.android.store.Library
 import doppio.android.store.SeenCount
 import doppio.android.store.Texts
+import doppio.android.text.HighlightExport
 import doppio.android.sync.Engine
 import doppio.android.sync.Mutations
 import doppio.android.sync.Notice
@@ -29,6 +30,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
@@ -50,6 +53,8 @@ class Session(context: Context, signedIn: Account, secret: String, prefs: Prefs)
     val api = Api(account.server.toHttpUrl(), { Credentials.Token(token) })
     val db = Library.open(context, account.user.id)
     val messages = Messages()
+    /** Keep the chosen rows across activity recreation, never across accounts or a process restart. */
+    internal var pendingExport: HighlightExport? = null
     val drafts = Drafts(context, account.user.id)
 
     val pictures = picturesFor(context, account.user.id)
@@ -76,6 +81,11 @@ class Session(context: Context, signedIn: Account, secret: String, prefs: Prefs)
         closed.update { if (name in it) it - name else it + name }
         lists.edit { putStringSet(CLOSED, closed.value) }
     }
+
+    // The list, review and export sheet can overlap. Release the full collection once all three close.
+    val highlightsAndArticles = db.highlights().newestFirst().map { all ->
+        all to all.map { it.documentId }.distinct().chunked(500).flatMap { db.documents().get(it) }.associateBy { it.id }
+    }.shareIn(scope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), replay = 1)
 
     private val documents = Location.entries.associateWith { keep(db.documents().at(it)) }
     val feeds: StateFlow<List<Subscription>?> = keep(db.subscriptions().watch())
@@ -111,6 +121,7 @@ class Session(context: Context, signedIn: Account, secret: String, prefs: Prefs)
     }
 
     suspend fun close() {
+        pendingExport = null
         scope.coroutineContext.job.cancelAndJoin()
         db.close()
     }

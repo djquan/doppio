@@ -94,7 +94,7 @@ fun startOfToday(): Long {
 @Composable
 fun ReviewScreen(app: AppState) {
     val session = app.session
-    val found by remember { session.db.highlightsAndArticles() }.collectAsStateWithLifecycle(null)
+    val found by session.highlightsAndArticles.collectAsStateWithLifecycle(null)
     val day = startOfToday()
     // A person who asked for more today gets the usual number again tomorrow.
     var askedOn by rememberSaveable { mutableLongStateOf(0) }

@@ -41,7 +41,8 @@ import doppio.android.api.Document
 import doppio.android.api.Highlight
 import doppio.android.api.Location
 import doppio.android.session.ListSpec
-import doppio.android.store.Library
+import doppio.android.session.Session
+import doppio.android.text.HighlightGroup
 import doppio.android.text.age
 import doppio.android.text.byPlace
 import doppio.android.text.fromKindle
@@ -55,31 +56,25 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-private class Group(val document: Document?, val id: String, val highlights: List<Highlight>)
-
-private class Collected(val all: List<Highlight>, val count: Int, val tags: List<String>, val groups: List<Group>)
-
-/** All highlights, the newest first, and their articles by id. */
-fun Library.highlightsAndArticles(): Flow<Pair<List<Highlight>, Map<String, Document>>> = highlights().newestFirst().map { all ->
-    all to all.map { it.documentId }.distinct().chunked(500).flatMap { documents().get(it) }.associateBy { it.id }
-}
+internal class Collected(val all: List<Highlight>, val count: Int, val tags: List<String>, val groups: List<HighlightGroup>)
 
 /** By article, the one that was highlighted last first, and in each in the order of the text. */
 private fun collect(all: List<Highlight>, documents: Map<String, Document>, tag: String?): Collected {
     val shown = if (tag == null) all else all.filter { tag in it.tags }
     // The newest highlight comes first, so its article does too.
     val groups = shown.groupBy { it.documentId }.map { (id, marks) ->
-        Group(documents[id], id, marks.sortedWith(byPlace))
+        HighlightGroup(documents[id], id, marks.sortedWith(byPlace))
     }
     return Collected(all, shown.size, all.flatMap { it.tags }.distinct().sorted(), groups)
 }
 
+internal fun Session.collection(tag: String?): Flow<Collected> =
+    highlightsAndArticles.map { (all, documents) -> collect(all, documents, tag) }.flowOn(Dispatchers.Default)
+
 @Composable
 fun HighlightsScreen(app: AppState, place: Highlights) {
-    val db = app.session.db
-    val found by remember(place.tag) {
-        db.highlightsAndArticles().map { (all, documents) -> collect(all, documents, place.tag) }.flowOn(Dispatchers.Default)
-    }.collectAsStateWithLifecycle(null)
+    val status by app.session.status.collectAsStateWithLifecycle()
+    val found by remember(app.session, place.tag) { app.session.collection(place.tag) }.collectAsStateWithLifecycle(null)
     val here = found ?: return
     val day = startOfToday()
     val review = remember(here.all, day) { reviewOf(here.all, day) }
@@ -92,11 +87,18 @@ fun HighlightsScreen(app: AppState, place: Highlights) {
             if (due > 0) Button(open, Modifier.padding(end = 12.dp)) { Text("Review $due today") }
             else if (review.done > 0) TextButton(open) { Text("Reviewed today") }
         }
+        val canExport = status.ready && here.count > 0
+        val export = { app.sheet = Sheet.ExportHighlights(place.tag) }
         if (here.tags.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), Arrangement.spacedBy(8.dp)) {
-                FilterChip(place.tag == null, { show(null) }, { Text("All") })
-                for (tag in here.tags) FilterChip(tag == place.tag, { show(tag) }, { Text(tag) })
+            Row(Modifier.fillMaxWidth().padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), Arrangement.spacedBy(8.dp)) {
+                    FilterChip(place.tag == null, { show(null) }, { Text("All") })
+                    for (tag in here.tags) FilterChip(tag == place.tag, { show(tag) }, { Text(tag) })
+                }
+                if (canExport) GlyphButton(Glyph.DOWNLOAD, "Export highlights", export)
             }
+        } else if (canExport) {
+            TextButton(export, Modifier.padding(horizontal = 10.dp)) { Text("Export highlights") }
         }
         when {
             here.count > 0 -> LazyColumn(Modifier.fillMaxSize()) {
@@ -117,7 +119,7 @@ fun HighlightsScreen(app: AppState, place: Highlights) {
 }
 
 @Composable
-private fun GroupHead(app: AppState, group: Group, onOpen: () -> Unit) {
+private fun GroupHead(app: AppState, group: HighlightGroup, onOpen: () -> Unit) {
     val book = group.document?.takeIf { it.fromKindle }
     Row(
         Modifier.fillMaxWidth().clickable(onClickLabel = if (book == null) "Open the article" else "Open the book", onClick = onOpen)

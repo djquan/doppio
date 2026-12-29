@@ -99,6 +99,7 @@ sealed interface Sheet {
     @Serializable data class DeleteDocument(val id: String) : Sheet
     @Serializable data class DocumentTags(val id: String) : Sheet
     @Serializable data class Marks(val document: String, val unplaced: Set<String>) : Sheet
+    @Serializable data class ExportHighlights(val tag: String?) : Sheet
     @Serializable data object Appearance : Sheet
     @Serializable data object SignOut : Sheet
 }
@@ -123,6 +124,7 @@ fun Sheets(app: AppState) {
             is Sheet.DeleteDocument -> DeleteForm(app, open.id, close)
             is Sheet.DocumentTags -> DocumentTags(app, open.id)
             is Sheet.Marks -> Marks(app, open.document, open.unplaced, onGo = close)
+            is Sheet.ExportHighlights -> ExportForm(app.session, open.tag, close)
             Sheet.Appearance -> Appearance(app)
             Sheet.SignOut -> SignOutForm(app, close)
         }
@@ -134,7 +136,7 @@ fun SheetColumn(modifier: Modifier = Modifier, content: @Composable ColumnScope.
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp), content = content)
 
 @Composable
-private fun SheetForm(title: String, content: @Composable ColumnScope.() -> Unit) =
+internal fun SheetForm(title: String, content: @Composable ColumnScope.() -> Unit) =
     SheetColumn {
         Column(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(12.dp)) {
             SheetTitle(title)

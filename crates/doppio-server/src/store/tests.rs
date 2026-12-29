@@ -391,6 +391,53 @@ fn verification_accepts_early_snapshots_without_migrating_and_rejects_a_future_v
 }
 
 #[test]
+fn verification_accepts_each_shipped_schema_without_changing_the_snapshot() {
+    for version in 1..=MIGRATIONS.len() {
+        let dir = Dir::new();
+        drop(
+            dir.open_at(&MIGRATIONS[..version])
+                .expect("a shipped version"),
+        );
+        let backups = dir.backups();
+        back_up_daily(&dir.database(), &backups, 0).expect("a daily snapshot");
+        let snapshot = backups.join("doppio-1970-01-01.db");
+        let before = std::fs::read(&snapshot).expect("read the snapshot");
+        assert_eq!(
+            verify_backup(&snapshot, &backups.join("files")).expect("a valid backup"),
+            0
+        );
+        assert!(std::fs::read(&snapshot).expect("reread the snapshot") == before);
+        assert_eq!(dir.backup_files(), [snapshot]);
+    }
+}
+
+#[test]
+fn verification_rejects_the_wrong_schema_even_when_sqlite_reports_no_damage() {
+    for change in [
+        "DROP TABLE sessions",
+        "ALTER TABLE api_tokens DROP COLUMN read_only",
+        "DROP TRIGGER contents_immutable",
+        "DROP INDEX documents_by_content",
+        "PRAGMA user_version = 1",
+    ] {
+        let dir = with_library();
+        let backups = dir.backups();
+        back_up_daily(&dir.database(), &backups, 0).expect("a daily snapshot");
+        let snapshot = backups.join("doppio-1970-01-01.db");
+        let conn = Connection::open(&snapshot).expect("open the snapshot");
+        conn.execute_batch(change)
+            .expect("change the schema or version");
+        let verdict: String = conn
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .expect("run the SQLite integrity check");
+        assert_eq!(verdict, "ok");
+        drop(conn);
+        let err = verify_backup(&snapshot, &backups.join("files")).expect_err(change);
+        assert!(err.message.contains("schema"), "{change}: {err}");
+    }
+}
+
+#[test]
 fn verification_rejects_a_snapshot_with_an_orphaned_highlight() {
     let dir = with_library();
     let backups = dir.backups();

@@ -1,6 +1,6 @@
 //! Copies of the database, whole and consistent, made while it is in use.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -54,6 +54,53 @@ fn check_tables(copy: &Connection) -> Result<()> {
     Ok(())
 }
 
+// SQLite can report a clean database even when an entire table or trigger has disappeared.
+// Build the expected layout separately so an old backup stays at its original version.
+fn check_schema(copy: &Connection, version: usize) -> Result<()> {
+    let reference = Connection::open_in_memory()?;
+    reference.execute_batch("PRAGMA foreign_keys = OFF")?;
+    for sql in &super::MIGRATIONS[..version] {
+        reference.execute_batch(sql)?;
+    }
+    let required = schema_entries(&reference)?;
+    let found = schema_entries(copy)?;
+    if let Some((kind, table, name, _)) = required.difference(&found).next() {
+        return Err(Error::internal(format!(
+            "the snapshot schema is missing or has an incompatible {kind} {table}.{name}"
+        )));
+    }
+    // A version number that went backwards could otherwise skip checking originals.
+    if version < super::MIGRATIONS.len() {
+        for sql in &super::MIGRATIONS[version..] {
+            reference.execute_batch(sql)?;
+        }
+        if schema_entries(&reference)?
+            .difference(&required)
+            .any(|entry| found.contains(entry))
+        {
+            return Err(Error::internal(
+                "the snapshot schema contains changes from a newer version",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn schema_entries(db: &Connection) -> Result<BTreeSet<(String, String, String, String)>> {
+    let mut entries = db.prepare(
+        "SELECT 'column', t.name, c.name, c.type
+         FROM pragma_table_list AS t JOIN pragma_table_xinfo(t.name, 'main') AS c
+         WHERE t.schema = 'main' AND t.type IN ('table', 'virtual') AND t.name NOT GLOB 'sqlite_*'
+         UNION ALL
+         SELECT type, tbl_name, name, '' FROM sqlite_schema
+         WHERE type IN ('index', 'trigger') AND sql IS NOT NULL",
+    )?;
+    let rows = entries.query_map([], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Check a standalone snapshot without migrating it or creating SQLite side files.
 pub fn verify_backup(snapshot: &Path, files: &Path) -> Result<usize> {
     if !snapshot.symlink_metadata().is_ok_and(|m| m.is_file()) {
@@ -93,6 +140,7 @@ pub fn verify_backup(snapshot: &Path, files: &Path) -> Result<usize> {
         return Err(Error::internal("SQLite found damage in the snapshot"));
     }
     check_references(&copy)?;
+    check_schema(&copy, version as usize)?;
     if version < 3 {
         return Ok(0);
     }

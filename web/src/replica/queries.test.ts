@@ -5,7 +5,7 @@ import { countIdb } from '../testing/idb-count.ts';
 import { makeDoc, makeHighlight } from '../testing/factories.ts';
 import { dbNameFor, openReplica, replacedBy, type Db } from './db.ts';
 import { closeReplica, openUserReplica, type Replica } from './replica.ts';
-import { batches, findDocuments, highlightsAndArticles, listByLocation, searchLocal, unseenCounts, wantedOffline } from './queries.ts';
+import { batches, findDocuments, highlightsAndArticles, locationReader, searchLocal, unseenCounts, wantedOffline } from './queries.ts';
 
 let db: Db;
 let replica: Replica;
@@ -25,8 +25,9 @@ it('lists one place, newest first, and by id where the times are equal', async (
     makeDoc({ id: 'f', location: 'inbox', sort_at: -1 }),
   ];
   for (const d of docs) await db.put('documents', d);
-  expect((await listByLocation(db, 'inbox')).map((d) => d.id)).toEqual(['c', 'b', 'a', 'e', 'f']);
-  expect(await listByLocation(db, 'archive')).toEqual([]);
+  const list = locationReader();
+  expect((await list(replica, 'inbox')).map((d) => d.id)).toEqual(['c', 'b', 'a', 'e', 'f']);
+  expect(await list(replica, 'archive')).toEqual([]);
 });
 
 it('fills the offline budget with Later, then Inbox, then unseen feed items, newest first', async () => {
@@ -173,4 +174,54 @@ it('finds highlights beyond a full page of offline articles and looks up their t
   expect(await searchLocal(db, 'sails', 'articles', () => true)).toEqual([]);
   expect(await searchLocal(db, 'sails', undefined, () => true)).toMatchObject([{ document_title: doc.title }]);
   expect(await searchLocal(db, 'wind', 'highlights', () => false)).toEqual([]);
+});
+
+it('rereads only changed articles when another tab updates a long feed', async () => {
+  const docs = Array.from({ length: 1000 }, (_, n) => makeDoc({ id: String(n), location: 'feed', sort_at: n }));
+  await applyServer(replica, docs.map((document) => ({ type: 'document', document })));
+  const readFeed = locationReader();
+  const list = () => readFeed(replica, 'feed');
+  expect(await list()).toHaveLength(1000);
+  const other = await openUserReplica(replica.userId);
+  try {
+    const moved = { ...docs[1]!, sort_at: 3000, progress: 0.2 };
+    await applyServer(other, [
+      { type: 'document', document: moved },
+      { type: 'document_deleted', id: '2' },
+    ]);
+    const revised = { ...moved, progress: 0.8 };
+    const added = makeDoc({ id: 'a', location: 'feed', sort_at: 3000 });
+    await applyServer(other, [{ type: 'document', document: revised }, { type: 'document', document: added }]);
+    const { read } = await countIdb(async () => {
+      const fresh = await list();
+      expect(fresh).toHaveLength(1000);
+      expect(fresh.slice(0, 3)).toEqual([added, revised, docs[999]]);
+      expect(fresh.some((d) => d.id === '2')).toBe(false);
+    });
+    expect(read.documents).toBe(2);
+  } finally {
+    closeReplica(other);
+  }
+});
+
+it('falls back to a fresh list for a large change or a different library', async () => {
+  const list = locationReader();
+  const old = makeDoc({ id: 'same', title: 'Mine' });
+  await applyServer(replica, [{ type: 'document', document: old }]);
+  expect(await list(replica, 'inbox')).toEqual([old]);
+  const added = Array.from({ length: 200 }, (_, i) => makeDoc({ id: 'b' + i, sort_at: i }));
+  await applyServer(replica, [
+    { type: 'document_deleted', id: old.id },
+    ...added.map((document) => ({ type: 'document' as const, document })),
+  ]);
+  expect(await list(replica, 'inbox')).toEqual([...added].reverse());
+  const other = await openUserReplica(crypto.randomUUID());
+  try {
+    const theirs = makeDoc({ id: 'same', title: 'A different reader' });
+    await applyServer(other, [{ type: 'document', document: theirs }]);
+    expect(await list(other, 'inbox')).toEqual([theirs]);
+    expect(await list(replica, 'inbox')).toEqual([...added].reverse());
+  } finally {
+    closeReplica(other);
+  }
 });

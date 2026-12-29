@@ -78,7 +78,7 @@ const SLOW_MS = 8000;
  * that the last version ignored, or queues a new kind of request. Upgrading reads the whole library
  * again. An app that is older than the copy then leaves it alone.
  */
-export const VERSION = 6;
+export const VERSION = 7;
 
 async function eachDocument(
   read: (after: IDBKeyRange | undefined, limit: number) => Promise<Document[]>,
@@ -236,6 +236,14 @@ export async function deleteReplica(userId: string): Promise<void> {
 
 export async function getMeta<T>(db: Db, key: string): Promise<T | undefined> {
   return (await db.get('meta', key)) as T | undefined;
+}
+
+export const RECENT_DOCUMENTS = 'recent-documents';
+
+/** A local count of changed rows including deletions, independent of the server cursor. */
+export interface RecentDocuments {
+  total: number;
+  ids: string[];
 }
 
 /** Rows whose request was dropped or may have lost, to be read again. */

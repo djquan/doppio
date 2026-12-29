@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { unseenCounts, wantedOffline } from '../replica/queries.ts';
+import { locationReader, unseenCounts, wantedOffline } from '../replica/queries.ts';
 import { closeReplica, openUserReplica, type Replica } from '../replica/replica.ts';
 import { countIdb } from '../testing/idb-count.ts';
 import { makeDoc } from '../testing/factories.ts';
@@ -41,11 +41,18 @@ it('drops the temporary count on duplicate saves and the obsolete one after a re
   const doc = makeDoc({ location: 'later' });
   const duplicate = makeDoc({ location: 'inbox' });
   await applyServer(r, [doc, duplicate].map((document) => ({ type: 'document', document })));
+  const inbox = locationReader();
+  const later = locationReader();
+  expect(await inbox(r, 'inbox')).toEqual([duplicate]);
+  expect(await later(r, 'later')).toEqual([doc]);
   await adoptExisting(r, null, duplicate.id, { type: 'document', document: doc });
   expect(await unseenCounts(r.db)).toMatchObject({ inbox: 0, later: 1 });
+  expect(await inbox(r, 'inbox')).toEqual([]);
+  expect(await later(r, 'later')).toEqual([doc]);
   await sweepMissing(r, { documents: new Set(), subscriptions: new Set(), highlights: new Set() }, 123);
   expect(await unseenCounts(r.db)).toEqual({ inbox: 0, later: 0, feed: 0, bySubscription: {} });
   expect(await r.db.count('documents')).toBe(0);
+  expect(await later(r, 'later')).toEqual([]);
 });
 
 it('stops planning downloads at the last unread feed article, even after local edits', async () => {

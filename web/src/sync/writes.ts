@@ -3,7 +3,7 @@ import { fromKindle } from '../lib/highlight.ts';
 import { mergeNote } from '../lib/notes.ts';
 import { same } from '../lib/same.ts';
 import { countDocument, emptyCounts } from '../replica/counts.ts';
-import { currentId, REFETCH, replacedBy, type Db, type OutboxEntry } from '../replica/db.ts';
+import { currentId, RECENT_DOCUMENTS, REFETCH, replacedBy, type Db, type OutboxEntry, type RecentDocuments } from '../replica/db.ts';
 import type { Scope } from '../replica/events.ts';
 import type { Replica } from '../replica/replica.ts';
 import { effectOf, isProgressOnly, reapply, rewriteOp, touchesOf, type Op } from './ops.ts';
@@ -64,6 +64,18 @@ async function updateCounts(tx: Tx, scopes: Set<Scope>, before: Iterable<Documen
   }
 }
 
+/** A tab can miss notifications. Keep enough IDs for small updates, then fall back to a full list. */
+async function recordDocuments(tx: Tx, ids: string[]) {
+  if (!ids.length) return;
+  const meta = tx.objectStore('meta');
+  const previous = (await meta.get(RECENT_DOCUMENTS)) as RecentDocuments | undefined;
+  const recent: RecentDocuments = {
+    total: (previous?.total ?? 0) + ids.length,
+    ids: [...(previous?.ids ?? []), ...ids].slice(-128),
+  };
+  await meta.put(recent, RECENT_DOCUMENTS);
+}
+
 /** Write what differs between two working sets. A document that vanished takes its highlights and body along. */
 async function persist(tx: Tx, before: Rows, after: Rows): Promise<Set<Scope>> {
   const scopes = new Set<Scope>();
@@ -80,6 +92,7 @@ async function persist(tx: Tx, before: Rows, after: Rows): Promise<Set<Scope>> {
     const changed = [...a].filter(([id, row]) => !same(b.get(id), row));
     const gone = [...b.keys()].filter((id) => !a.has(id));
     if (changed.length || gone.length) scopes.add(scope);
+    if (store === 'documents') await recordDocuments(tx, [...gone, ...changed.map(([id]) => id)]);
     await Promise.all([...changed.map(([, row]) => os.put(row)), ...gone.map((id) => os.delete(id))]);
   };
   await sync('documents', before.documents, after.documents, 'documents');
@@ -474,6 +487,7 @@ export async function sweepMissing(
     const scopes = new Set<Scope>(missing.length ? ['outbox'] : []);
     const docs = tx.objectStore('documents');
     const gone = (await docs.getAllKeys()).filter((id) => !keep.documents.has(id));
+    await recordDocuments(tx, gone);
     for (let i = 0; i < gone.length; i += 512) {
       const batch = gone.slice(i, i + 512);
       const removed = await Promise.all(batch.map((id) => docs.get(id)));

@@ -2,13 +2,38 @@ import type { Document, Highlight, Location, SearchHit, SearchScope, Subscriptio
 import { fromKindle } from '../lib/highlight.ts';
 import { scanLocal } from '../lib/search.ts';
 import { emptyCounts, type Counts } from './counts.ts';
-import { currentId, type Db } from './db.ts';
+import { currentId, RECENT_DOCUMENTS, type Db, type RecentDocuments } from './db.ts';
+import type { Replica } from './replica.ts';
 
 const locationRange = (location: Location) => IDBKeyRange.bound([location, -Infinity], [location, Infinity]);
 
-/** What there is to read at a place. A book from Kindle has no text, and is among the highlights. */
-export async function listByLocation(db: Db, location: Location): Promise<Document[]> {
-  return (await db.getAllFromIndex('documents', 'by-location', locationRange(location))).reverse().filter((d) => !fromKindle(d));
+const newestFirst = (a: Document, b: Document) => b.sort_at - a.sort_at || indexedDB.cmp(b.id, a.id);
+
+/** One open list. Read the changed IDs and the rows in the same snapshot, even across tabs. */
+export function locationReader() {
+  let last: { owner: Replica['bus']; location: Location; total: number; rows: Document[] } | undefined;
+  return async (r: Replica, location: Location): Promise<Document[]> => {
+    const tx = r.db.transaction(['documents', 'meta']);
+    const docs = tx.objectStore('documents');
+    const recent = (await tx.objectStore('meta').get(RECENT_DOCUMENTS)) as RecentDocuments | undefined;
+    const previous = last?.owner === r.bus && last.location === location ? last : undefined;
+    const total = recent?.total ?? 0;
+    const count = total - (previous?.total ?? 0);
+    let rows: Document[];
+    if (previous && recent && count >= 0 && count <= recent.ids.length) {
+      if (!count) return previous.rows;
+      const ids = new Set(recent.ids.slice(-count));
+      const changed = await Promise.all([...ids].map((id) => docs.get(id)));
+      rows = previous.rows.filter((d) => !ids.has(d.id));
+      for (const doc of changed) if (doc?.location === location && !fromKindle(doc)) rows.push(doc);
+      rows.sort(newestFirst);
+    } else {
+      const all = await docs.index('by-location').getAll(locationRange(location));
+      rows = all.reverse().filter((d) => !fromKindle(d));
+    }
+    last = { owner: r.bus, location, total, rows };
+    return rows;
+  };
 }
 
 /** Use one snapshot so an article moving between lists cannot occupy two places in the budget. */

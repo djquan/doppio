@@ -15,6 +15,11 @@ declare global {
 async function noteReads(page: Page) {
   await page.addInitScript(() => {
     window.reads = [];
+    const all = IDBIndex.prototype.getAll;
+    IDBIndex.prototype.getAll = function (...args) {
+      window.reads.push('index ' + this.name);
+      return all.apply(this, args);
+    };
     for (const how of ['get', 'getAll'] as const) {
       const real = IDBObjectStore.prototype[how] as (...args: unknown[]) => IDBRequest;
       IDBObjectStore.prototype[how] = function (this: IDBObjectStore, ...args: unknown[]) {
@@ -175,4 +180,28 @@ test('unseen totals follow edits in another tab without rereading the library', 
   await expect(unseen(2)).toBeVisible();
   expect(await reads(page)).toContain('get counts unseen');
   expect((await reads(page)).some((r) => r.startsWith('getAll documents'))).toBe(false);
+});
+
+test('an open list follows reading progress and moves without loading the folder again', async ({ page, doppio }) => {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, user);
+  const id = uuidv7();
+  for (const key of [id, uuidv7()]) {
+    await api.put('/documents/' + key, { url: 'https://example.org/' + key, at: 1, html: '<p>A walk in the woods.</p>' });
+  }
+  await noteReads(page);
+  await signInThroughTheUi(page, doppio, user.username);
+  const row = page.locator('.row[data-id="' + id + '"]');
+  await expect(row).toBeVisible();
+  await quiet(page);
+  expect(await reads(page)).toContain('index by-location');
+  await page.evaluate(() => (window.reads = []));
+  await api.patch('/documents/' + id, { progress: 0.35, at: Date.now() });
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(row.locator('.progress i')).toHaveAttribute('style', /width: 35%/);
+  await api.patch('/documents/' + id, { location: 'archive', at: Date.now() });
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(row).toHaveCount(0);
+  await expect(page.locator('.row[data-id]')).toHaveCount(1);
+  expect(await reads(page)).not.toContain('index by-location');
 });

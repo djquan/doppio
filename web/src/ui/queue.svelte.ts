@@ -2,7 +2,7 @@ import type { Document, Location } from '../api/types.ts';
 import { live } from '../app/live.svelte.ts';
 import { go, listHere, route, setListHere } from '../app/router.ts';
 import { app } from '../app/session.svelte.ts';
-import { findDocuments, listByLocation } from '../replica/queries.ts';
+import { findDocuments, locationReader } from '../replica/queries.ts';
 import type { Db } from '../replica/db.ts';
 
 const PAGE = 60;
@@ -189,11 +189,12 @@ export interface QueueRows {
 export function queueRows(queue: () => Queue, within: () => ((d: Document) => boolean) | null): QueueRows {
   // Read anew once the first download is complete, so the list does not start with part of it.
   const source = $derived(app.status.ready ? queue() : null);
+  const membersAt = locationReader();
   const found = live(
     () => source,
     async (r, q) => {
       if (!q) return { members: [], byId: new Map<string, Document>() };
-      const members = await listByLocation(r.db, q.place);
+      const members = await membersAt(r, q.place);
       const byId = new Map(members.map((d) => [d.id, d]));
       const away = (q.order ?? []).filter((id) => !byId.has(id));
       const docs = await findDocuments(r.db, away);

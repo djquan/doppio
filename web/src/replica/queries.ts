@@ -94,13 +94,15 @@ export async function searchLocal(db: Db, query: string, scope: SearchScope | un
 
 /** Short reads give the article and local edits a turn while scanning a large library. */
 export async function* batches<S extends 'documents' | 'highlights'>(db: Db, store: S, current: () => boolean) {
-  const size = 512;
+  // Common terms can fill all 40 results on the first read.
+  let size = 64;
   let after: IDBKeyRange | undefined;
   while (current()) {
     const rows = await db.getAll(store, after, size);
     if (!rows.length || !current()) return;
     yield rows;
     if (rows.length < size) return;
+    size = 512;
     after = IDBKeyRange.lowerBound(rows[rows.length - 1]!.id, true);
   }
 }

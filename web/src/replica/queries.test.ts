@@ -1,6 +1,7 @@
 import { openDB } from 'idb';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { applyServer } from '../sync/writes.ts';
+import { countIdb } from '../testing/idb-count.ts';
 import { makeDoc, makeHighlight } from '../testing/factories.ts';
 import { dbNameFor, openReplica, replacedBy, type Db } from './db.ts';
 import { closeReplica, openUserReplica, type Replica } from './replica.ts';
@@ -51,6 +52,17 @@ it('finds older unread items beyond a long run of seen feed items without any du
   await applyServer(replica, [newest, oldest, ...seen].map((document) => ({ type: 'document', document })));
   expect(await wantedOffline(db, 2)).toEqual([newest, oldest]);
 }, 15_000);
+
+it('returns a full page of common matches without copying hundreds of other articles', async () => {
+  const tx = db.transaction('documents', 'readwrite');
+  for (let i = 0; i < 600; i++) void tx.store.put(makeDoc({ title: 'Island ' + i }));
+  await tx.done;
+  const { read } = await countIdb(async () => {
+    expect(await searchLocal(db, 'island', undefined, () => true)).toHaveLength(40);
+  });
+  expect(read.documents).toBeLessThanOrEqual(128);
+  expect(read.highlights ?? 0).toBe(0);
+});
 
 it('reads each document once across batches and stops after a search is abandoned', async () => {
   const tx = db.transaction('documents', 'readwrite');

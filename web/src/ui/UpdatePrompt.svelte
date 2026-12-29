@@ -1,24 +1,59 @@
 <script lang="ts">
-  import { registerSW } from 'virtual:pwa-register';
+  import { onMount } from 'svelte';
 
   const HOUR = 3_600_000;
-
   let needRefresh = $state(false);
-  const update = registerSW({
-    immediate: true,
-    onNeedRefresh: () => (needRefresh = true),
-    // The browser looks for a new version only when a page loads, and an installed app can stay
-    // open for weeks.
-    onRegisteredSW: (_url, registration) => {
-      setInterval(() => void registration?.update().catch(() => {}), HOUR);
-    },
+  let registration: ServiceWorkerRegistration | undefined;
+  let reloading = false;
+
+  onMount(() => {
+    if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
+    const workers = navigator.serviceWorker;
+    const events = new AbortController();
+    const { signal } = events;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let controller = workers.controller;
+    workers.addEventListener('controllerchange', () => {
+      // Another tab can activate an update while this one has an unfinished edit.
+      if (reloading) location.reload();
+      else if (controller) needRefresh = true;
+      controller = workers.controller;
+    }, { signal });
+
+    void workers.register('/sw.js').then((reg) => {
+      if (signal.aborted) return;
+      registration = reg;
+      // Later dismisses just this version. A new worker can replace it while it waits.
+      const watch = () => {
+        const worker = reg.installing;
+        worker?.addEventListener('statechange', () => {
+          if (worker.state === 'installed' && reg.active && reg.waiting === worker) needRefresh = true;
+        }, { signal });
+      };
+      reg.addEventListener('updatefound', watch, { signal });
+      watch();
+      if (reg.active && reg.waiting) needRefresh = true;
+      // An installed reader can stay open for weeks without a navigation.
+      timer = setInterval(() => void reg.update().catch(() => {}), HOUR);
+    }).catch(() => {});
+    return () => {
+      events.abort();
+      clearInterval(timer);
+    };
   });
+
+  function reload() {
+    const waiting = registration?.waiting;
+    if (!waiting) return location.reload();
+    reloading = true;
+    waiting.postMessage({ type: 'SKIP_WAITING' });
+  }
 </script>
 
 {#if needRefresh}
   <div class="update" role="status">
     <span>A new version of Doppio is ready.</span>
-    <button type="button" class="btn small primary" onclick={() => update(true)}>Reload</button>
+    <button type="button" class="btn small primary" onclick={reload}>Reload</button>
     <button type="button" class="btn small quiet" onclick={() => (needRefresh = false)}>Later</button>
   </div>
 {/if}

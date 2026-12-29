@@ -2,12 +2,12 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { VERSION } from '../src/replica/db.ts';
-import { startDoppio } from './support/server.ts';
+import { startDoppio, type RunningServer } from './support/server.ts';
 import type { Page } from '@playwright/test';
-import { expect, installApp, replicaNames, setupThroughTheUi, test } from './support/test.ts';
+import { expect, installApp, replicaNames, setupThroughTheUi, test as base } from './support/test.ts';
 
 /** Put a build in place of the running one that differs in its page, as a release does. */
-function release(webDir: string, title: string) {
+function publish(webDir: string, title: string) {
   const edit = (file: string, from: RegExp, to: string) => {
     const path = join(webDir, file);
     const text = readFileSync(path, 'utf8');
@@ -18,57 +18,57 @@ function release(webDir: string, title: string) {
   edit('sw.js', /(url:"index\.html",revision:")[^"]*/, `$1${title}`);
 }
 
-test('an installed app offers an update, and takes it without losing a change that waits', async ({ page, context }) => {
-  const webDir = mkdtempSync(join(tmpdir(), 'doppio-web-'));
-  cpSync(resolve(import.meta.dirname, '../dist'), webDir, { recursive: true });
-  const server = await startDoppio({ webDir });
-  try {
-    await setupThroughTheUi(page, server);
-    await installApp(page);
-    const prompt = page.getByText('A new version of Doppio is ready.');
-
-    await context.route('**/api/v1/documents/*', (route) => route.abort());
-    await page.getByRole('button', { name: 'Save a link' }).first().click();
-    await page.getByPlaceholder('https://').fill('https://example.org/saved-before-the-update');
-    await page.getByRole('button', { name: 'Save to inbox' }).click();
-    await expect(page.getByText('example.org').first()).toBeVisible();
-
-    release(webDir, 'doppio-next');
-    await page.reload();
-    await expect(prompt).toBeVisible();
-    expect(await page.title(), 'the old version runs until the person agrees').not.toBe('doppio-next');
-
-    await page.getByRole('button', { name: 'Reload' }).click();
-    await expect.poll(() => page.title()).toBe('doppio-next');
-    await expect(prompt).toHaveCount(0);
-    await expect(page.getByText('example.org').first()).toBeVisible();
-
-    await context.unroute('**/api/v1/documents/*');
-    await page.evaluate(() => dispatchEvent(new Event('online')));
-    await expect
-      .poll(async () => (await (await page.request.get(`${server.url}/api/v1/documents`)).json()).documents.length)
-      .toBe(1);
-  } finally {
-    await server.stop();
-    rmSync(webDir, { recursive: true, force: true });
-  }
+const test = base.extend<{ server: RunningServer & { release(title: string): void } }>({
+  server: async ({}, use) => {
+    const webDir = mkdtempSync(join(tmpdir(), 'doppio-web-'));
+    cpSync(resolve(import.meta.dirname, '../dist'), webDir, { recursive: true });
+    const server = await startDoppio({ webDir });
+    try {
+      await use({ ...server, release: (title) => publish(webDir, title) });
+    } finally {
+      await server.stop();
+      rmSync(webDir, { recursive: true, force: true });
+    }
+  },
 });
 
-test('an app that stays open looks for an update by itself', async ({ page }) => {
-  const webDir = mkdtempSync(join(tmpdir(), 'doppio-web-'));
-  cpSync(resolve(import.meta.dirname, '../dist'), webDir, { recursive: true });
-  const server = await startDoppio({ webDir });
-  try {
-    await page.clock.install();
-    await setupThroughTheUi(page, server);
-    await page.evaluate(() => navigator.serviceWorker.ready);
-    release(webDir, 'doppio-next');
-    await page.clock.runFor('01:00:05');
-    await expect(page.getByText('A new version of Doppio is ready.')).toBeVisible();
-  } finally {
-    await server.stop();
-    rmSync(webDir, { recursive: true, force: true });
-  }
+test('an installed app offers an update, and takes it without losing a change that waits', async ({ page, context, server }) => {
+  await setupThroughTheUi(page, server);
+  await installApp(page);
+  const prompt = page.getByText('A new version of Doppio is ready.');
+
+  await context.route('**/api/v1/documents/*', (route) => route.abort());
+  await page.getByRole('button', { name: 'Save a link' }).first().click();
+  await page.getByPlaceholder('https://').fill('https://example.org/saved-before-the-update');
+  await page.getByRole('button', { name: 'Save to inbox' }).click();
+  await expect(page.getByText('example.org').first()).toBeVisible();
+
+  server.release('doppio-next');
+  await page.reload();
+  await expect(prompt).toBeVisible();
+  expect(await page.title(), 'the old version runs until the person agrees').not.toBe('doppio-next');
+
+  await page.getByRole('button', { name: 'Reload' }).click();
+  await expect.poll(() => page.title()).toBe('doppio-next');
+  await expect(prompt).toHaveCount(0);
+  await expect(page.getByText('example.org').first()).toBeVisible();
+
+  await context.unroute('**/api/v1/documents/*');
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect
+    .poll(async () => (await (await page.request.get(`${server.url}/api/v1/documents`)).json()).documents.length)
+    .toBe(1);
+});
+
+test('an app that stays open looks for an update by itself', async ({ page, server }) => {
+  await page.clock.install();
+  await setupThroughTheUi(page, server);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  server.release('doppio-next');
+  await page.clock.runFor('01:00:05');
+  await expect(page.getByText('A new version of Doppio is ready.')).toBeVisible();
+  await page.getByRole('button', { name: 'Reload' }).click();
+  await expect.poll(() => page.title()).toBe('doppio-next');
 });
 
 /** The library as a later version leaves it, seen from an address without the app. */
@@ -95,23 +95,15 @@ async function saveWithoutTheServer(page: Page) {
   await expect(page.getByText('example.org').first()).toBeVisible();
 }
 
-test('an app that is older than its library takes the update from the screen that says so', async ({ page }) => {
-  const webDir = mkdtempSync(join(tmpdir(), 'doppio-web-'));
-  cpSync(resolve(import.meta.dirname, '../dist'), webDir, { recursive: true });
-  const server = await startDoppio({ webDir });
-  try {
-    await setupThroughTheUi(page, server);
-    await installApp(page);
-    await openWithLaterVersion(page, server.url);
-    await expect(page.getByRole('heading', { name: 'This page is older than your library' })).toBeVisible();
-    release(webDir, 'doppio-next');
-    await page.getByRole('button', { name: 'Try again' }).click();
-    await page.getByRole('button', { name: 'Reload' }).click();
-    await expect.poll(() => page.title()).toBe('doppio-next');
-  } finally {
-    await server.stop();
-    rmSync(webDir, { recursive: true, force: true });
-  }
+test('an app that is older than its library takes the update from the screen that says so', async ({ page, server }) => {
+  await setupThroughTheUi(page, server);
+  await installApp(page);
+  await openWithLaterVersion(page, server.url);
+  await expect(page.getByRole('heading', { name: 'This page is older than your library' })).toBeVisible();
+  server.release('doppio-next');
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.getByRole('button', { name: 'Reload' }).click();
+  await expect.poll(() => page.title()).toBe('doppio-next');
 });
 
 test('an app that is older than its library can start over, and says what that loses', async ({ page, doppio }) => {
@@ -144,4 +136,40 @@ test('checking for unsent changes after another tab removed the library still le
   expect(await replicaNames(page)).toEqual([]);
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+});
+
+test('deferring two updates still lets a reader take the third', async ({ page, server }) => {
+  await setupThroughTheUi(page, server);
+  await installApp(page);
+  const prompt = page.locator('.update');
+  for (const title of ['one', 'two', 'three']) {
+    server.release(title);
+    await page.evaluate(async () => { await (await navigator.serviceWorker.ready).update(); });
+    await expect(prompt).toBeVisible();
+    if (title !== 'three') {
+      await prompt.getByRole('button', { name: 'Later' }).click();
+      await expect(prompt).toBeHidden();
+    }
+  }
+  await prompt.getByRole('button', { name: 'Reload' }).click();
+  await expect.poll(() => page.title()).toBe('three');
+});
+
+test('accepting an update in one tab leaves an unfinished save in the other', async ({ page, context, server }) => {
+  await setupThroughTheUi(page, server);
+  await installApp(page);
+  const other = await context.newPage();
+  await other.goto(server.url);
+  await other.getByRole('button', { name: 'Save a link' }).first().click();
+  const address = other.getByPlaceholder('https://');
+  await address.fill('https://example.org/unfinished');
+  server.release('doppio-next');
+  await page.evaluate(async () => { await (await navigator.serviceWorker.ready).update(); });
+  await expect(other.locator('.update')).toBeAttached();
+  await page.locator('.update').getByRole('button', { name: 'Reload' }).click();
+  await expect.poll(() => page.title()).toBe('doppio-next');
+  await expect(address).toHaveValue('https://example.org/unfinished');
+  await address.press('Escape');
+  await other.locator('.update').getByRole('button', { name: 'Reload' }).click();
+  await expect.poll(() => other.title()).toBe('doppio-next');
 });

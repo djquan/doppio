@@ -869,10 +869,13 @@ describe('a create that finds the row already there', () => {
     };
     const seen: Scope[] = [];
     c.r.bus.listen((s) => void seen.push(...s));
-    await c.r.db.put('content', { document_id: tempId, content_id: 0, html: '', images: [], opened_at: 0 });
+    await c.r.db.put('content', { document_id: tempId, content_id: 0, html: '' });
+    await c.r.db.put('contentInfo', { document_id: tempId, content_id: 0, images: [], page_images: [], opened_at: 0 });
     await c.engine.cycle({ force: true });
     expect(whileSending).toMatchObject({ location: 'later', tags: ['x'] });
     expect(seen).toContain('content');
+    expect(await c.r.db.get('content', tempId)).toBeUndefined();
+    expect(await c.r.db.get('contentInfo', tempId)).toBeUndefined();
   });
 
   it('sends an edit made on the temporary id after it was replaced to the real document', async () => {

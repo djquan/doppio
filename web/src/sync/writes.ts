@@ -9,7 +9,7 @@ import type { Replica } from '../replica/replica.ts';
 import { effectOf, isProgressOnly, reapply, rewriteOp, touchesOf, type Op } from './ops.ts';
 import { applyChange, cloneRows, keyOf, type Key, type Rows } from './rows.ts';
 
-const STORES = ['documents', 'highlights', 'subscriptions', 'content', 'outbox', 'meta', 'counts'] as const;
+const STORES = ['documents', 'highlights', 'subscriptions', 'content', 'contentInfo', 'outbox', 'meta', 'counts'] as const;
 
 const beginTx = (db: Db) => db.transaction([...STORES], 'readwrite');
 export type Tx = ReturnType<typeof beginTx>;
@@ -88,7 +88,7 @@ async function persist(tx: Tx, before: Rows, after: Rows): Promise<Set<Scope>> {
   await sync('subscriptions', before.subscriptions, after.subscriptions, 'subscriptions');
   for (const id of before.documents.keys()) {
     if (after.documents.has(id)) continue;
-    await tx.objectStore('content').delete(id);
+    await Promise.all([tx.objectStore('content').delete(id), tx.objectStore('contentInfo').delete(id)]);
     scopes.add('content');
     const orphans = await tx.objectStore('highlights').index('by-document').getAllKeys(id);
     for (const hid of orphans) await tx.objectStore('highlights').delete(hid);
@@ -479,7 +479,8 @@ export async function sweepMissing(
       const removed = await Promise.all(batch.map((id) => docs.get(id)));
       await updateCounts(tx, scopes, removed.filter((doc) => doc !== undefined), []);
       const content = tx.objectStore('content');
-      await Promise.all(batch.flatMap((id) => [docs.delete(id), content.delete(id)]));
+      const info = tx.objectStore('contentInfo');
+      await Promise.all(batch.flatMap((id) => [docs.delete(id), content.delete(id), info.delete(id)]));
       scopes.add('documents');
       scopes.add('content');
     }

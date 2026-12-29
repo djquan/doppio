@@ -1,14 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import { createApi } from '../api/client.ts';
-import { deleteReplica } from '../replica/db.ts';
+import { deleteReplica, imagesInUse, type ContentRow, type Db } from '../replica/db.ts';
 import { closeReplica, openUserReplica } from '../replica/replica.ts';
 import { ensureContent, ensurePages, imagesIn, planContent, syncContent } from './content.ts';
+import { sweepMissing } from './writes.ts';
 import { createMutations } from './mutations.ts';
 import { makeDoc } from '../testing/factories.ts';
 import { serve } from '../testing/http-server.ts';
 import { countIdb } from '../testing/idb-count.ts';
 
 const doc = makeDoc;
+
+async function cache(db: Db, row: ContentRow, opened_at: number) {
+  const tx = db.transaction(['content', 'contentInfo'], 'readwrite');
+  await tx.objectStore('content').put(row);
+  await tx.objectStore('contentInfo').put({
+    document_id: row.document_id,
+    content_id: row.content_id,
+    opened_at,
+    images: [],
+    page_images: row.pages?.map((p) => p.image_url) ?? [],
+  });
+  await tx.done;
+}
 
 describe('planContent', () => {
   const wanted = Array.from({ length: 3 }, (_, i) => doc({ id: `w${i}`, content_id: 1 }));
@@ -46,8 +60,8 @@ describe('the bodies on this device', () => {
       const api = createApi(fetch, server.url);
       expect(await ensureContent(r, api, pdf)).toBe('offline');
       expect(await r.db.get('content', pdf.id)).toBeUndefined();
-      const body = { document_id: pdf.id, content_id: pdf.content_id, html: 'my text', images: [], opened_at: 42 };
-      await r.db.put('content', body);
+      const body = { document_id: pdf.id, content_id: pdf.content_id, html: 'my text' };
+      await cache(r.db, body, 42);
       expect(await ensurePages(r, api, body)).toBe('offline');
       expect(await r.db.get('content', pdf.id)).toEqual(body);
     } finally {
@@ -67,7 +81,7 @@ describe('the bodies on this device', () => {
       if (action === 'deleted') await r.db.delete('documents', pdf.id);
       else {
         await r.db.put('documents', { ...pdf, content_id: current });
-        await r.db.put('content', { document_id: pdf.id, content_id: current, html: 'pdf', pages, images: [], opened_at: 42 });
+        await cache(r.db, { document_id: pdf.id, content_id: current, html: 'pdf', pages }, 42);
       }
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ document_id: pdf.id, content_id: 1, html: 'pdf' }));
@@ -75,8 +89,12 @@ describe('the bodies on this device', () => {
     try {
       await syncContent(r, createApi(fetch, server.url), { budget: 1 });
       const stored = await r.db.get('content', pdf.id);
-      if (action === 'deleted') expect(stored).toBeUndefined();
-      else expect(stored).toMatchObject({ content_id: current, pages, opened_at: 42 });
+      const info = await r.db.get('contentInfo', pdf.id);
+      if (action === 'deleted') expect([stored, info]).toEqual([undefined, undefined]);
+      else {
+        expect(stored).toMatchObject({ content_id: current, pages });
+        expect(info).toMatchObject({ content_id: current, page_images: ['/page'], opened_at: 42 });
+      }
     } finally {
       server.close();
       closeReplica(r);
@@ -96,7 +114,11 @@ describe('the bodies on this device', () => {
     const r = await openUserReplica(crypto.randomUUID());
     for (const d of docs) await r.db.put('documents', d);
     const api = createApi(fetch, server.url);
-    const stored = async () => (await r.db.getAllKeys('content')).sort();
+    const stored = async () => {
+      const ids = await r.db.getAllKeys('content');
+      expect(await r.db.getAllKeys('contentInfo')).toEqual(ids);
+      return ids;
+    };
     return {
       r,
       asked,
@@ -111,6 +133,30 @@ describe('the bodies on this device', () => {
     };
   }
 
+  it('keeps PDF page images until the restored library drops their document', async () => {
+    const pdf = doc({ kind: 'pdf' });
+    const d = await device([pdf]);
+    const pages = [{ width: 10, height: 20, image_url: '/saved-page', lines: [] }];
+    const server = await serve((_, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ document_id: pdf.id, content_id: pdf.content_id, pages }));
+    });
+    try {
+      await d.open(pdf);
+      const body = await d.r.db.get('content', pdf.id);
+      const before = await d.r.db.get('contentInfo', pdf.id);
+      expect(await ensurePages(d.r, createApi(fetch, server.url), body!)).toEqual(pages);
+      expect(await d.r.db.get('contentInfo', pdf.id)).toEqual({ ...before, page_images: ['/saved-page'] });
+      expect((await imagesInUse()).has('/saved-page')).toBe(true);
+      await sweepMissing(d.r, { documents: new Set(), highlights: new Set(), subscriptions: new Set() }, 1);
+      expect(await d.stored()).toEqual([]);
+      expect((await imagesInUse()).has('/saved-page')).toBe(false);
+    } finally {
+      server.close();
+      await d.close();
+    }
+  });
+
   it('stops reading at the offline budget and breaks ties in the same order as the list', async () => {
     const docs = Array.from({ length: 100 }, (_, i) => doc({ id: String(i), location: 'later', sort_at: 42 }));
     const d = await device([...docs, doc({ location: 'inbox' }), doc({ location: 'archive' })]);
@@ -123,13 +169,14 @@ describe('the bodies on this device', () => {
     }
   });
 
-  it('are read once in a sync that has nothing to download', async () => {
+  it('does not read article text or PDF pages when everything is already here', async () => {
     const docs = Array.from({ length: 30 }, (_, i) => doc({ id: `b${i}` }));
     const d = await device(docs);
     await d.sync(100);
     expect(d.asked.length).toBe(30);
     const { read } = await countIdb(() => d.sync(100));
-    expect(read.content).toBe(30);
+    expect(read.contentInfo).toBe(30);
+    expect(read.content ?? 0).toBe(0);
     expect(d.asked.length).toBe(30);
     await d.close();
   });
@@ -138,7 +185,9 @@ describe('the bodies on this device', () => {
     const [old, opened] = [doc({ id: 'old', sort_at: 1 }), doc({ id: 'opened', sort_at: 2 })];
     const d = await device([old, opened]);
     await d.sync(2);
-    expect(await d.open(opened)).toMatchObject({ html: '<p>opened</p>' });
+    const { read } = await countIdb(() => d.open(opened));
+    expect(read.content ?? 0).toBe(0);
+    expect((await d.r.db.get('content', opened.id))?.html).toBe('<p>opened</p>');
     for (const id of ['new1', 'new2']) await d.r.db.put('documents', doc({ id, sort_at: 10 }));
     await d.sync(2);
     expect(await d.stored()).toEqual(['new1', 'new2', 'opened']);
@@ -159,8 +208,8 @@ describe('the bodies on this device', () => {
     const d = await device([archived]);
     const server = await serve((_, res) => res.destroy());
     try {
-      const old = { document_id: archived.id, content_id: 1, html: '<p>Older text</p>', images: [], opened_at: 0 };
-      await d.r.db.put('content', old);
+      const old = { document_id: archived.id, content_id: 1, html: '<p>Older text</p>' };
+      await cache(d.r.db, old, 0);
       await ensureContent(d.r, createApi(fetch, server.url), archived);
       await d.sync(2);
       expect(await d.stored()).toEqual([archived.id]);

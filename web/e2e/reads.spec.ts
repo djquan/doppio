@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { uuidv7 } from '../src/lib/uuid.ts';
 import { authed, setupAdmin } from './support/api.ts';
 import type { Fixture } from './support/fixture.ts';
-import { expect, signInThroughTheUi, test } from './support/test.ts';
+import { bodiesStored, expect, signInThroughTheUi, test } from './support/test.ts';
 
 declare global {
   interface Window {
@@ -61,9 +61,9 @@ test('the text of an article is not read again when another one is stored', asyn
   contents.set(id, { content_id: 1, html: '<p>Just in.</p>' });
   sim.documents.set(id, { value: { ...sim.documents.get(ids.margins)!.value, id, url: 'https://example.org/new', title: 'Just in' }, rev: ++sim.rev, clocks: {} });
   await page.evaluate(() => dispatchEvent(new Event('online')));
-  await expect.poll(() => reads(page)).toContain(`get content ${id}`);
+  await expect.poll(() => bodiesStored(page, id)).toBe(1);
   await quiet(page);
-  expect(await reads(page)).not.toContain(`get content ${ids.margins}`);
+  expect((await reads(page)).filter((r) => /^get(All)? content( |$)/.test(r))).toEqual([]);
 });
 
 test('opening a note waits to read other highlights until the tag field is used', async ({ page, doppio }) => {

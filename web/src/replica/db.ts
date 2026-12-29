@@ -19,11 +19,27 @@ export interface ContentRow {
   document_id: string;
   content_id: number;
   html: string;
-  /** Image URLs inside the body, so eviction can drop them from the cache too. */
-  images: string[];
   /** The pages of a PDF, once a person looked at them. */
   pages?: FilePage[];
+}
+
+/** Enough to manage offline copies without loading their text or PDF pages. */
+export interface ContentInfo {
+  document_id: string;
+  content_id: number;
   opened_at: number;
+  images: string[];
+  page_images: string[];
+}
+
+function legacyInfo(row: ContentRow & Partial<ContentInfo>): ContentInfo {
+  return {
+    document_id: row.document_id,
+    content_id: row.content_id,
+    opened_at: row.opened_at ?? 0,
+    images: row.images ?? [],
+    page_images: row.pages?.map((p) => p.image_url) ?? [],
+  };
 }
 
 interface Schema extends DBSchema {
@@ -39,6 +55,7 @@ interface Schema extends DBSchema {
   };
   counts: { key: 'unseen'; value: Counts };
   subscriptions: { key: string; value: Subscription };
+  contentInfo: { key: string; value: ContentInfo };
   content: { key: string; value: ContentRow };
   outbox: { key: number; value: OutboxEntry };
   meta: { key: string; value: unknown };
@@ -61,7 +78,22 @@ const SLOW_MS = 8000;
  * that the last version ignored, or queues a new kind of request. Upgrading reads the whole library
  * again. An app that is older than the copy then leaves it alone.
  */
-export const VERSION = 5;
+export const VERSION = 6;
+
+async function eachDocument(
+  read: (after: IDBKeyRange | undefined, limit: number) => Promise<Document[]>,
+  visit: (doc: Document) => void,
+  progress?: () => void,
+) {
+  let after: IDBKeyRange | undefined;
+  for (;;) {
+    const batch = await read(after, 512);
+    for (const doc of batch) visit(doc);
+    if (batch.length < 512) return;
+    progress?.();
+    after = IDBKeyRange.lowerBound(batch[batch.length - 1]!.id, true);
+  }
+}
 
 /** Every version has to let go when a later one wants to upgrade, or that one never opens. */
 export async function openReplica(userId: string, onTrouble: (t: Trouble) => void = () => {}, version = VERSION): Promise<Db> {
@@ -90,36 +122,46 @@ function open(userId: string, onTrouble: (t: Trouble) => void, version: number, 
     },
     terminated: () => onTrouble('closed'),
     async upgrade(db, _from, _to, tx) {
-      // An older check for unsent changes could leave a version 1 database with no stores.
-      if (db.objectStoreNames.length) {
-        const docs = tx.objectStore('documents') as unknown as IDBObjectStore;
-        if (docs.indexNames.contains('by-subscription')) docs.deleteIndex('by-subscription');
-        await tx.objectStore('meta').put(0, 'cursor');
-      } else {
-        const docs = db.createObjectStore('documents', { keyPath: 'id' });
-        docs.createIndex('by-location', ['location', 'sort_at']);
-        const hls = db.createObjectStore('highlights', { keyPath: 'id' });
-        hls.createIndex('by-document', 'document_id');
-        hls.createIndex('by-time', 'highlighted_at');
-        db.createObjectStore('subscriptions', { keyPath: 'id' });
-        db.createObjectStore('content', { keyPath: 'document_id' });
-        db.createObjectStore('outbox', { keyPath: 'seq', autoIncrement: true });
-        db.createObjectStore('meta');
-      }
-      if (!db.objectStoreNames.contains('counts')) {
-        const store = db.createObjectStore('counts');
-        const docs = tx.objectStore('documents');
-        const counts = emptyCounts();
-        let after: IDBKeyRange | undefined;
-        for (;;) {
-          const batch = await docs.getAll(after, 512);
-          for (const doc of batch) countDocument(counts, doc, 1);
-          if (batch.length < 512) break;
-          // A large upgrade is still moving. Asking the reader to restart would interrupt it.
-          progress();
-          after = IDBKeyRange.lowerBound(batch[batch.length - 1]!.id, true);
+      // idb does not await this callback. A thrown conversion error must also abort the upgrade.
+      tx.done.catch(() => {});
+      try {
+        // An older check for unsent changes could leave a version 1 database with no stores.
+        if (db.objectStoreNames.length) {
+          const docs = tx.objectStore('documents') as unknown as IDBObjectStore;
+          if (docs.indexNames.contains('by-subscription')) docs.deleteIndex('by-subscription');
+          await tx.objectStore('meta').put(0, 'cursor');
+        } else {
+          const docs = db.createObjectStore('documents', { keyPath: 'id' });
+          docs.createIndex('by-location', ['location', 'sort_at']);
+          const hls = db.createObjectStore('highlights', { keyPath: 'id' });
+          hls.createIndex('by-document', 'document_id');
+          hls.createIndex('by-time', 'highlighted_at');
+          db.createObjectStore('subscriptions', { keyPath: 'id' });
+          db.createObjectStore('outbox', { keyPath: 'seq', autoIncrement: true });
+          db.createObjectStore('meta');
         }
-        await store.put(counts, 'unseen');
+        if (!db.objectStoreNames.contains('counts')) {
+          const store = db.createObjectStore('counts');
+          const docs = tx.objectStore('documents');
+          const counts = emptyCounts();
+          await eachDocument((after, limit) => docs.getAll(after, limit), (doc) => countDocument(counts, doc, 1), progress);
+          await store.put(counts, 'unseen');
+        }
+        if (!db.objectStoreNames.contains('content')) db.createObjectStore('content', { keyPath: 'document_id' });
+        if (!db.objectStoreNames.contains('contentInfo')) {
+          const info = db.createObjectStore('contentInfo', { keyPath: 'document_id' });
+          // Read old books one at a time. Leave the originals in place, even with little disk space.
+          for (let at = await tx.objectStore('content').openCursor(); at; at = await at.continue()) {
+            await info.put(legacyInfo(at.value));
+            progress();
+          }
+        }
+      } catch {
+        try {
+          tx.abort();
+        } catch {
+          // A failed IndexedDB request may already have aborted it.
+        }
       }
     },
   });
@@ -151,9 +193,22 @@ export async function imagesInUse(): Promise<Set<string>> {
     const db = await openExisting(name);
     if (!db) continue;
     try {
-      if (!db.objectStoreNames.length) continue;
-      for (const row of await db.getAll('content')) for (const url of [...row.images, ...(row.pages ?? []).map((p) => p.image_url)]) used.add(url);
-      for (const doc of await db.getAll('documents')) if (doc.image_url) used.add(doc.image_url);
+      const collect = (info: ContentInfo) => {
+        for (const url of info.images) used.add(url);
+        for (const url of info.page_images) used.add(url);
+      };
+      if (db.objectStoreNames.contains('contentInfo')) {
+        for (const info of await db.getAll('contentInfo')) collect(info);
+      } else if (db.objectStoreNames.contains('content')) {
+        // Someone else's copy may still be on an older version. Only they can upgrade it.
+        for (let at = await db.transaction('content').store.openCursor(); at; at = await at.continue()) collect(legacyInfo(at.value));
+      }
+      if (db.objectStoreNames.contains('documents')) {
+        const docs = db.transaction('documents').store;
+        await eachDocument((after, limit) => docs.getAll(after, limit), (doc) => {
+          if (doc.image_url) used.add(doc.image_url);
+        });
+      }
     } finally {
       db.close();
     }

@@ -27,7 +27,7 @@ export function live<K, T>(key: () => K, read: (r: Replica, k: K, current: () =>
     let version = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // `meta` needs no scope: a row that got another id is told of as a change to the rows.
-    const from = new Set<Scope | 'meta'>();
+    const from = new Set<Scope | 'meta' | 'contentInfo'>();
     const db = watched(r.db, (store) => from.add(store));
     const run = async () => {
       const mine = version;

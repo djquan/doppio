@@ -1,5 +1,6 @@
 import { openDB } from 'idb';
 import { expect, it } from 'vitest';
+import { countIdb } from '../testing/idb-count.ts';
 import { dbNameFor, deleteReplica, imagesInUse, openReplica, unsentIn, VERSION } from './db.ts';
 
 it('checking for unsent changes leaves a missing library alone', async () => {
@@ -26,4 +27,84 @@ it('checking a newer library counts its changes without upgrading or deleting it
   expect(await db.count('outbox')).toBe(1);
   db.close();
   await deleteReplica(user);
+});
+
+function oldLibrary(user: string, version: number) {
+  return openDB(dbNameFor(user), version, {
+    upgrade(db) {
+      db.createObjectStore('documents', { keyPath: 'id' });
+      db.createObjectStore('content', { keyPath: 'document_id' });
+      db.createObjectStore('outbox', { keyPath: 'seq', autoIncrement: true });
+      db.createObjectStore('meta');
+      if (version === 5) db.createObjectStore('counts');
+    },
+  });
+}
+
+it.each([4, 5])('keeps offline images and unsent edits before and after opening a version %i library', async (version) => {
+  const user = crypto.randomUUID();
+  const old = await oldLibrary(user, version);
+  const pending = { op: { type: 'deleteHighlight', id: 'h' }, rev: 1 };
+  const pdf = {
+    document_id: 'book', content_id: 15, html: 'the old text', images: ['/figure'], opened_at: 168,
+    pages: [{ image_url: '/page', lines: [] }],
+  };
+  await old.add('outbox', pending);
+  await old.put('meta', 77, 'cursor');
+  await old.put('content', pdf);
+  await old.put('content', { document_id: 'article', content_id: 9, html: 'a story', images: ['/figure'], opened_at: 0 });
+  const tx = old.transaction('documents', 'readwrite');
+  for (let i = 0; i < 520; i++) void tx.store.put({ id: String(i).padStart(3, '0'), location: 'archive', image_url: i === 519 ? '/last' : null });
+  await tx.done;
+  old.close();
+
+  const expected = new Set(['/figure', '/page', '/last']);
+  expect(await imagesInUse()).toEqual(expected);
+  expect((await indexedDB.databases()).find((db) => db.name === dbNameFor(user))?.version).toBe(version);
+  const db = await openReplica(user);
+  try {
+    expect(await db.get('meta', 'cursor')).toBe(0);
+    expect(await db.getAll('outbox')).toEqual([{ ...pending, seq: 1 }]);
+    expect(await db.get('content', 'book')).toEqual(pdf);
+    expect(await db.getAll('contentInfo')).toEqual([
+      { document_id: 'article', content_id: 9, images: ['/figure'], opened_at: 0, page_images: [] },
+      { document_id: 'book', content_id: 15, images: ['/figure'], opened_at: 168, page_images: ['/page'] },
+    ]);
+    const { read } = await countIdb(async () => expect(await imagesInUse()).toEqual(expected));
+    expect(read.content ?? 0).toBe(0);
+    expect(read.documents).toBe(520);
+  } finally {
+    db.close();
+    await deleteReplica(user);
+  }
+});
+
+it('rolls back the whole upgrade when an old copy cannot be indexed', async () => {
+  const user = crypto.randomUUID();
+  const name = dbNameFor(user);
+  const old = await oldLibrary(user, 5);
+  await old.put('meta', 77, 'cursor');
+  await old.add('outbox', { op: { type: 'deleteHighlight', id: 'h' }, rev: 1 });
+  await old.put('content', { document_id: 'a', content_id: 1, html: 'keep me', images: [] });
+  await old.put('content', { document_id: 'b', content_id: 2, html: 'damaged', images: [], pages: [null] });
+  old.close();
+
+  const trouble: string[] = [];
+  const result = await openReplica(user, (reason) => trouble.push(reason)).then((db) => {
+    db.close();
+    return 'opened';
+  }, () => 'rejected');
+  const intact = await openDB(name);
+  try {
+    expect(result).toBe('rejected');
+    expect(trouble).toEqual(['failed']);
+    expect(intact.version).toBe(5);
+    expect(intact.objectStoreNames.contains('contentInfo')).toBe(false);
+    expect(await intact.get('meta', 'cursor')).toBe(77);
+    expect(await intact.count('content')).toBe(2);
+    expect(await intact.count('outbox')).toBe(1);
+  } finally {
+    intact.close();
+    await deleteReplica(user);
+  }
 });

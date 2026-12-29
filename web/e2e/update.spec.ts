@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { VERSION } from '../src/replica/db.ts';
@@ -18,19 +18,41 @@ function publish(webDir: string, title: string) {
   edit('sw.js', /(url:"index\.html",revision:")[^"]*/, `$1${title}`);
 }
 
-const test = base.extend<{ server: RunningServer & { release(title: string): void } }>({
+const test = base.extend<{ server: RunningServer & { release(title: string): void; withhold(file: string): () => void } }>({
   server: async ({}, use) => {
     const webDir = mkdtempSync(join(tmpdir(), 'doppio-web-'));
     cpSync(resolve(import.meta.dirname, '../dist'), webDir, { recursive: true });
     const server = await startDoppio({ webDir });
     try {
-      await use({ ...server, release: (title) => publish(webDir, title) });
+      await use({
+        ...server,
+        release: (title) => publish(webDir, title),
+        withhold(file) {
+          const path = join(webDir, file);
+          renameSync(path, path + '.held');
+          return () => renameSync(path + '.held', path);
+        },
+      });
     } finally {
       await server.stop();
       rmSync(webDir, { recursive: true, force: true });
     }
   },
 });
+
+for (const file of ['sw.js', 'icon-maskable-512.png']) {
+  test(`offline reading becomes available after the first install misses ${file}`, async ({ page, context, server }) => {
+    const restore = server.withhold(file);
+    const missed = context.waitForEvent('response', (r) => new URL(r.url()).pathname === '/' + file && r.status() === 404);
+    await setupThroughTheUi(page, server);
+    await missed;
+    restore();
+    await expect.poll(() => page.evaluate(async () => !!(await navigator.serviceWorker.getRegistration())?.active), { timeout: 15_000 }).toBe(true);
+    await context.setOffline(true);
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  });
+}
 
 test('an installed app offers an update, and takes it without losing a change that waits', async ({ page, context, server }) => {
   await setupThroughTheUi(page, server);

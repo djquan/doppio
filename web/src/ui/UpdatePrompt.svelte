@@ -11,7 +11,9 @@
     const workers = navigator.serviceWorker;
     const events = new AbortController();
     const { signal } = events;
-    let timer: ReturnType<typeof setInterval> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let delay = 2000;
+    let checking = false;
     let controller = workers.controller;
     workers.addEventListener('controllerchange', () => {
       // Another tab can activate an update while this one has an unfinished edit.
@@ -20,25 +22,49 @@
       controller = workers.controller;
     }, { signal });
 
-    void workers.register('/sw.js').then((reg) => {
+    // The first install can fail after register resolves, while caching the app.
+    // A discarded registration needs a new register call, even if the tab stays open.
+    async function install() {
+      if (checking || registration?.active) return;
+      checking = true;
+      clearTimeout(timer);
+      try {
+        if (!registration?.installing && !registration?.waiting) watch(await workers.register('/sw.js'));
+      } catch {
+        // Retry on the next check or when the network returns.
+      } finally {
+        checking = false;
+        if (!signal.aborted && !registration?.active) {
+          timer = setTimeout(install, delay);
+          delay = Math.min(delay * 2, HOUR);
+        }
+      }
+    }
+
+    function watch(reg: ServiceWorkerRegistration) {
       if (signal.aborted) return;
+      if (registration === reg) return;
       registration = reg;
       // Later dismisses just this version. A new worker can replace it while it waits.
-      const watch = () => {
+      const found = () => {
         const worker = reg.installing;
         worker?.addEventListener('statechange', () => {
           if (worker.state === 'installed' && reg.active && reg.waiting === worker) needRefresh = true;
         }, { signal });
       };
-      reg.addEventListener('updatefound', watch, { signal });
-      watch();
+      reg.addEventListener('updatefound', found, { signal });
+      found();
       if (reg.active && reg.waiting) needRefresh = true;
-      // An installed reader can stay open for weeks without a navigation.
-      timer = setInterval(() => void reg.update().catch(() => {}), HOUR);
-    }).catch(() => {});
+    }
+    window.addEventListener('online', install, { signal });
+    void install();
+    const hourly = setInterval(() => {
+      if (registration?.active) void registration.update().catch(() => {});
+    }, HOUR);
     return () => {
       events.abort();
-      clearInterval(timer);
+      clearTimeout(timer);
+      clearInterval(hourly);
     };
   });
 

@@ -119,7 +119,9 @@ class AppTest {
     @After fun leave() {
         scenario?.close()
         size("reset")
-        runBlocking { app.accounts.signOut() }
+        // An offline sign-out would leave a revocation queued for a test server about to disappear.
+        server.way(Way.OPEN)
+        assertTrue("the server revoked the test session", runBlocking { app.accounts.signOut() })
     }
 
     /** A window of this many dp, such as `475x751`. */

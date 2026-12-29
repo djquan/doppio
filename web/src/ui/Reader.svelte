@@ -54,7 +54,9 @@
   let { id, highlight: focusHighlight, queue, from, beside }: Props = $props();
 
   const doc = live(() => id, (r, i) => findDocument(r.db, i), undefined as Document | undefined);
-  const pinned = live(() => doc.value?.id, async (r, i) => i ? !!(await r.db.get('pins', i)) : false, false);
+  const savedId = $derived(doc.value?.id);
+  const subscriptionId = $derived(doc.value?.subscription_id);
+  const pinned = live(() => savedId, async (r, i) => i ? !!(await r.db.get('pins', i)) : false, false);
   const hls = live(() => id, (r, i) => highlightsOf(r.db, i), [] as Highlight[]);
   /** The text of a book is long and does not change, so it is read again only once the article has another one. */
   const content: Live<ContentRow | undefined> = live(
@@ -65,7 +67,7 @@
     },
     undefined,
   );
-  const feed = live(() => doc.value?.subscription_id, async (r, s) => (s ? r.db.get('subscriptions', s) : undefined), undefined as Subscription | undefined);
+  const feed = live(() => subscriptionId, async (r, s) => (s ? r.db.get('subscriptions', s) : undefined), undefined as Subscription | undefined);
   let tagging = $state(false);
   const docTags = live(() => tagging, async (r, on) => (on ? allDocumentTags(r.db) : []), [] as string[]);
 

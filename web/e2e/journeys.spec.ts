@@ -187,6 +187,24 @@ test('a lost reply and a second device edit leave each note on screen once', asy
   await expect(note).toHaveValue(expected);
 });
 
+test('the feed link keeps keyboard focus while an open article syncs', async ({ page, doppio }) => {
+  const owner = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, owner);
+  await api.put(`/subscriptions/${uuidv7()}`, { feed_url: `${origin.url}/feed.xml` });
+  await signInThroughTheUi(page, doppio, owner.username);
+  await page.goto(`${doppio.url}/#/feed`);
+  await page.getByRole('link', { name: 'Origin article' }).click();
+  const link = page.locator('.byline').getByRole('link', { name: 'Origin feed' });
+  await link.focus();
+  const { documents } = await api.get('/documents');
+  await api.patch(`/documents/${documents[0].id}`, { tags: ['new tag'], at: Date.now() });
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(page.locator('.byline').getByText('new tag')).toBeVisible();
+  await expect(link).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Origin feed' })).toBeVisible();
+});
+
 test('find a feed from a site address, follow it, and read its item', async ({ page, doppio }) => {
   await setupThroughTheUi(page, doppio);
   await page.goto(`${doppio.url}/#/settings/feeds`);

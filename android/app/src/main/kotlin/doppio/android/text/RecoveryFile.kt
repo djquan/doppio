@@ -81,7 +81,7 @@ private fun extensionFile(data: String): RecoveryFile {
             if (quote.isBlank() || !quote.validText(Limit.QUOTE.max)) throw BadRecoveryFile()
             return@mapNotNull null
         }
-        if (row.size != 3) throw BadRecoveryFile()
+        if (row.size != 3 || quote.isBlank()) throw BadRecoveryFile()
         val note = row["note"]?.takeIf { it.isString }?.content ?: throw BadRecoveryFile()
         val color = Json.decodeFromJsonElement<Ink>(row["color"] ?: throw BadRecoveryFile())
         RecoveredHighlight("", quote, note, color, emptyList())
@@ -94,7 +94,7 @@ private fun String.validText(limit: Int) =
     countChars(this) <= limit && codePoints().noneMatch { it in 0xD800..0xDFFF }
 
 // A note merged across devices can be longer than a single edit.
-private fun RecoveredHighlight.valid() =
-    title.validText(Limit.QUOTE.max) && quote.isNotBlank() && quote.validText(Limit.QUOTE.max) &&
+internal fun RecoveredHighlight.valid() =
+    title.validText(Limit.QUOTE.max) && (quote.isNotBlank() || (quote.isEmpty() && note.isNotBlank())) && quote.validText(Limit.QUOTE.max) &&
         note.validText(10 * Limit.NOTE.max) && tags.size <= MAX_TAGS &&
         tags.all { it.isNotEmpty() && it.trim() == it && it.validText(Limit.TAG.max) } && tags.distinct().size == tags.size

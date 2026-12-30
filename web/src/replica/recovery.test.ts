@@ -24,6 +24,13 @@ it('splits recovery downloads by encoded bytes and entry count without separatin
   expect(recoveryParts([])).toEqual([]);
 });
 
+it('round-trips a local note without a quote but still requires a passage for a Chrome edit', async () => {
+  const note = { ...copy, quote: '' };
+  expect(await read([note])).toEqual({ copies: [note], fromExtension: false });
+  expect(await read([{ ...note, note: '' }])).toHaveProperty('problem');
+  expect(await read([{ quote: '', color: 'pink', note: 'Listen' }])).toHaveProperty('problem');
+});
+
 it('imports Chrome’s pending notes as local passages and never applies deletions', async () => {
   const change = { quote: 'Rain', color: 'pink', note: 'Listen' };
   const removal = { quote: 'No longer saved', remove: true };

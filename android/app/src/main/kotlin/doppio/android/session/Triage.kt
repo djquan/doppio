@@ -4,13 +4,16 @@ import android.database.sqlite.SQLiteFullException
 import android.util.Log
 import doppio.android.api.Document
 import doppio.android.api.Highlight
+import doppio.android.api.Ink
 import doppio.android.api.Location
 import doppio.android.store.Library
 import doppio.android.store.currentId
 import doppio.android.sync.Mutations
+import doppio.android.sync.RecoveredHighlight
 import doppio.android.sync.Refused
 import doppio.android.text.mergeNote
 import doppio.android.text.plural
+import doppio.android.text.valid
 import kotlinx.coroutines.CancellationException
 
 private val SAID = mapOf(
@@ -53,6 +56,14 @@ class Triage(private val db: Library, private val mutations: Mutations, private 
             undo(ids) { undoMove(ids.single(), location, seen) }
         }
         true
+    }
+
+    internal suspend fun recoverDraft(draft: Draft): String? = change {
+        val passage = draft.passage
+        val title = passage?.let { db.documents().get(db.currentId(it.documentId))?.title }.orEmpty()
+        val copy = RecoveredHighlight(title, passage?.quote.orEmpty(), draft.to, passage?.color ?: Ink.YELLOW, passage?.tags.orEmpty())
+        if (!copy.valid()) throw Refused("Copy the note to keep the text.")
+        keepRecovered(listOf(copy))
     }
 
     suspend fun removeHighlight(id: String, message: String, draft: Draft? = null): String? = messages.inTurn {

@@ -84,7 +84,7 @@ internal fun RecoverySettings(session: Session) {
             if (file.fromExtension) Quiet("Pending deletions are skipped. Chrome may still send your changes. Check the article before restoring a copy.")
             for (copy in chosen.take(3)) {
                 Text(copy.title.ifBlank { "Untitled" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(copy.quote, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(copy.quote.ifBlank { copy.note }, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             if (chosen.size > 3) Quiet("And ${chosen.size - 3} more.")
             Button({

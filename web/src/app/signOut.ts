@@ -1,6 +1,7 @@
 import { localWork, type LocalWork } from '../replica/db.ts';
 import type { Replica } from '../replica/replica.ts';
 import { draftsOf } from './drafts.ts';
+import { same } from '../lib/same.ts';
 
 export async function signOutWarning(replica: Replica) {
   return warningFor(replica, await localWork(replica.db));
@@ -27,7 +28,7 @@ export function coversSignOut(warning: SignOutWarning, current: SignOutWarning):
   for (const key of current.recovered) if (!warning.recovered.has(key)) return false;
   for (const [id, draft] of current.drafts) {
     const old = warning.drafts.get(id);
-    if (!old || old.from !== draft.from || old.to !== draft.to) return false;
+    if (!same(old, draft)) return false;
   }
   return true;
 }

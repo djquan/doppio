@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { RecoveredHighlight } from '../lib/highlight.ts';
 import { closeReplica, openUserReplica, type Replica } from '../replica/replica.ts';
-import { holdDraft } from './drafts.ts';
+import { draftOf, draftsOf, holdDraft, releaseDraft } from './drafts.ts';
 import { coversSignOut, signOutWarning } from './signOut.ts';
 
 let replica: Replica;
@@ -56,4 +56,23 @@ it('a draft is covered only in the same session and with the same starting note 
   closeReplica(replica);
   replica = await openUserReplica(replica.userId);
   expect(coversSignOut(warning, await signOutWarning(replica))).toBe(false);
+});
+
+it('a malformed draft cannot hide a good note or silently escape sign-out confirmation', async () => {
+  const user = replica.userId;
+  const key = `doppio.draft.${user}.h`;
+  const good = { id: 'other', from: '', to: 'A real note' };
+  holdDraft(user, good);
+  for (const raw of ['{', '{"id":"other","from":"","to":"wrong highlight"}', 'null', '[]', '{"id":"h","to":3,"from":""}']) {
+    localStorage.setItem(key, raw);
+    const damaged = { id: 'h', damaged: raw };
+    expect(draftOf(user, 'h')).toBeNull();
+    expect(draftsOf(user)).toEqual(expect.arrayContaining([good, damaged]));
+    const warning = await signOutWarning(replica);
+    expect(warning.pending).toBe(2);
+    localStorage.setItem(key, raw + '!');
+    releaseDraft(user, damaged);
+    expect(localStorage.getItem(key)).toBe(raw + '!');
+    expect(coversSignOut(warning, await signOutWarning(replica))).toBe(false);
+  }
 });

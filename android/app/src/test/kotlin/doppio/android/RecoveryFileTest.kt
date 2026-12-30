@@ -15,6 +15,13 @@ class RecoveryFileTest {
     private val copy = RecoveredHighlight("A spring", "Clouds over ☕", "Fog", Ink.PINK, listOf("rain"))
     private fun read(text: String) = text.byteInputStream().readRecoveryFile().copies
 
+    @Test fun aNoteOnlyCopyRoundTripsLocallyButChromeEditsStillNeedAQuote() {
+        val note = copy.copy(quote = "")
+        assertEquals(listOf(note), read(WireJson.encodeToString(listOf(note))))
+        assertThrows(BadRecoveryFile::class.java) { read(WireJson.encodeToString(listOf(note.copy(note = "")))) }
+        assertThrows(BadRecoveryFile::class.java) { read("""[{"quote":"","color":"pink","note":"Fog"}]""") }
+    }
+
     @Test fun everyDownloadPartFitsTheImporterEvenWithMultibyteTextAndEscapes() {
         val large = "🌊\n\"".repeat(60_000)
         for (rows in listOf(List(14) { copy.copy(quote = "$it", note = large) }, List(5_001) { copy.copy(quote = "$it") })) {

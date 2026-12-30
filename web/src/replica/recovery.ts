@@ -1,4 +1,4 @@
-import { COLORS } from '../api/types.ts';
+import { COLORS, type Highlight } from '../api/types.ts';
 import type { RecoveredHighlight } from '../lib/highlight.ts';
 import { MAX, countChars } from '../lib/limits.ts';
 import { RECOVERY_BYTES, RECOVERY_ENTRIES } from '../lib/recoveryParts.ts';
@@ -12,13 +12,23 @@ function valid(row: unknown): row is RecoveredHighlight {
   if (!row || typeof row !== 'object' || Object.keys(row).length !== 5) return false;
   const { title, quote, note, color, tags } = row as Partial<RecoveredHighlight>;
   // Notes merged across devices can be longer than one edit.
-  return text(title, MAX.quote) && text(quote, MAX.quote) && !!quote.trim() && text(note, 10 * MAX.note) &&
+  return text(title, MAX.quote) && text(quote, MAX.quote) && text(note, 10 * MAX.note) &&
+    (!!quote.trim() || (quote === '' && !!note.trim())) &&
     color !== undefined && COLORS.includes(color) && Array.isArray(tags) && tags.length <= MAX.tags &&
     tags.every((tag) => text(tag, MAX.tag) && tag.trim() === tag && !!tag) && new Set(tags).size === tags.length;
 }
 
 function identity({ title, quote, note, color, tags }: RecoveredHighlight): string {
   return JSON.stringify([title, quote, note, color, tags]);
+}
+
+/** Legacy drafts still have their note, even when the passage is no longer available. */
+export async function recoverNote(db: Db, note: string, passage?: Pick<Highlight, 'document_id' | 'quote' | 'color' | 'tags'>): Promise<boolean> {
+  const title = passage ? (await db.get('documents', passage.document_id))?.title ?? '' : '';
+  const copy = { title, quote: passage?.quote ?? '', note, color: passage?.color ?? 'yellow', tags: passage?.tags ?? [] };
+  if (!valid(copy)) return false;
+  await keepRecovered(db, [copy]);
+  return true;
 }
 
 export interface RecoveryFile {
@@ -33,7 +43,7 @@ function extensionCopy(row: unknown): RecoveredHighlight | 'deletion' | undefine
   if (fields === 2 && 'remove' in row && row.remove === true && 'quote' in row && text(row.quote, MAX.quote) && row.quote.trim()) return 'deletion';
   if (fields !== 3 || 'title' in row || 'tags' in row) return;
   const copy = { ...row, title: '', tags: [] };
-  if (valid(copy)) return copy;
+  if (valid(copy) && copy.quote) return copy;
 }
 
 export async function readRecoveryFile(file: Blob): Promise<RecoveryFile | { problem: string }> {

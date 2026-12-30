@@ -26,6 +26,9 @@ test('a recovery file stays local until confirmed and one invalid passage reject
   await expect(download).toHaveCount(0);
   await expect(add).toHaveCount(0);
 
+  await choose([{ ...copy, quote: '', note: 'A note without its passage' }]);
+  await expect(page.getByText('A note without its passage')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel import' }).click();
   await choose([copy]);
   await expect(page.getByText('Rain & fog', { exact: true })).toBeVisible();
   await expect(download).toHaveCount(0);

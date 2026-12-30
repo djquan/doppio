@@ -40,6 +40,7 @@ import doppio.android.text.Limit
 import doppio.android.text.asText
 import doppio.android.text.tooLong
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
 /** What copying a highlight puts on the clipboard. */
@@ -47,7 +48,9 @@ fun Highlight.toCopy(): ClipData = ClipData.newPlainText("Highlight", asText)
 
 @Composable
 fun HighlightEditor(app: AppState, sheet: Sheet.EditHighlight, onClose: () -> Unit) {
-    val found by remember(sheet.id) { app.session.db.highlights().watch(sheet.id) }.collectAsStateWithLifecycle(null)
+    val found by remember(app.session, sheet.id) {
+        app.session.db.highlights().watch(sheet.id).onEach { if (it == null) onClose() }
+    }.collectAsStateWithLifecycle(null)
     found?.let { Editor(app.session, app, it, sheet.note, onClose) }
 }
 
@@ -58,6 +61,8 @@ fun HighlightEditor(app: AppState, sheet: Sheet.EditHighlight, onClose: () -> Un
 private class Note(private val session: Session, highlight: Highlight) {
     private val id = highlight.id
     private val held = session.drafts.of(id)
+    private var pending = held
+    private var latest = highlight
     /** The stored text that this one started from. */
     private var from = held?.from ?: highlight.note
     var text by mutableStateOf(held?.to ?: highlight.note)
@@ -67,11 +72,18 @@ private class Note(private val session: Session, highlight: Highlight) {
 
     fun type(to: String) {
         text = to
-        if (to == from) session.drafts.drop(id) else session.drafts.hold(Draft(id, from, to))
+        if (to == from) {
+            pending?.let(session.drafts::release)
+            pending = null
+        } else {
+            pending = Draft.from(latest, from, to).also(session.drafts::hold)
+        }
     }
 
     /** Another device changed it. It shows as long as nothing was typed here. */
-    fun changed(to: String) {
+    fun changed(mark: Highlight) {
+        latest = mark
+        val to = mark.note
         if (to == held?.to) from = to
         if (text != from) return
         from = to
@@ -79,7 +91,7 @@ private class Note(private val session: Session, highlight: Highlight) {
     }
 
     suspend fun delete(): String? {
-        val draft = if (text == from) null else Draft(id, from, text)
+        val draft = pending?.takeIf { text != from }
         if (draft != null) tooLong(Limit.NOTE, draft.to)?.let { return it }
         deleting = true
         val problem = session.triage.removeHighlight(id, "Highlight deleted.", draft)
@@ -89,7 +101,7 @@ private class Note(private val session: Session, highlight: Highlight) {
 
     fun store() {
         if (deleting || text == from) return
-        val draft = Draft(id, from, text)
+        val draft = pending ?: return
         session.scope.launch {
             val stored = session.drafts.store(draft, session.triage, session.messages)
             if (stored != null && stored != draft.to) session.messages.say("This note was also changed on another device. Both texts are kept.")
@@ -102,7 +114,7 @@ private class Note(private val session: Session, highlight: Highlight) {
 private fun Editor(session: Session, app: AppState, highlight: Highlight, focusNote: Boolean, onClose: () -> Unit) {
     val id = highlight.id
     val note = remember(id) { Note(session, highlight) }
-    LaunchedEffect(highlight.note) { note.changed(highlight.note) }
+    LaunchedEffect(highlight) { note.changed(highlight) }
     DisposableEffect(note) { onDispose { note.store() } }
     val lists by remember { session.db.highlights().tagLists() }.collectAsStateWithLifecycle(emptyList())
     var problem by remember { mutableStateOf<String?>(null) }

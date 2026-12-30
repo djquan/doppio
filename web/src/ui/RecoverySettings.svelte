@@ -80,7 +80,7 @@
         <p>Pending deletions are skipped. Chrome may still send your changes. Check the article before restoring a copy.</p>
       {/if}
       {#each preview.copies.slice(0, 3) as copy}
-        <p class="sample"><strong>{copy.title || 'Untitled'}</strong><br />{copy.quote}</p>
+        <p class="sample"><strong>{copy.title || 'Untitled'}</strong><br />{copy.quote || copy.note}</p>
       {/each}
       {#if preview.copies.length > 3}<p class="hint">And {preview.copies.length - 3} more.</p>{/if}
     </div>

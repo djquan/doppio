@@ -100,6 +100,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -842,6 +843,21 @@ class AppTest {
         }
     }
 
+    @Test fun aRecoveredNoteWithoutAPassageShowsItsTextAndStaysLocal() {
+        val note = RecoveredHighlight("", "", "A note without its passage", Ink.YELLOW, emptyList())
+        withRecoveryDownload(Json.encodeToString(listOf(note))) { name ->
+            chooseDownload("Import recovered highlights", name)
+            see(note.note)
+            tap("Keep on this device")
+            see("Added 1 local copy.")
+            runBlocking {
+                assertTrue(session.queued().isEmpty())
+                val stored = session.db.meta().valuesLike(doppio.android.store.Library.RECOVERED + "%").single()
+                assertEquals(note, Json.decodeFromString<RecoveredHighlight>(stored))
+            }
+        }
+    }
+
     @Test fun aWebRecoveryFileCanBePreviewedAndKeptOfflineWithoutDuplicates() {
         val data = """[{"title":"Morning fog","quote":"Clouds over ☕","color":"green","note":"From the train","tags":["sky"]}]"""
         withRecoveryDownload(data) { name ->
@@ -1245,6 +1261,37 @@ class AppTest {
         tap("Next")
         see(five[1])
         onServer("going back is not looking again") { it.reviewed() == five.take(1) }
+    }
+
+    @Test fun deletingTheOpenPassageElsewhereKeepsItsDraftAndLeavesTheNextReviewUsable() {
+        start()
+        val (documents, highlights) = runBlocking { session.library() }
+        val first = reviewOf(highlights.values.toList(), midnight()).list.first()
+        val text = "Bring a notebook."
+        startReview()
+        tap("Edit highlight")
+        type("Note", text)
+        runBlocking {
+            assertEquals(text, session.drafts.of(first.id)?.to)
+            Op.DeleteMark(first.id).send(session.api).data
+            session.sync()
+        }
+        gone("Done")
+        tap("Copy the note")
+        gone("Copy the note")
+        tap("Next")
+        see("2 of 5")
+        scenario!!.recreate()
+        runBlocking {
+            val copy = session.db.meta().valuesLike(doppio.android.store.Library.RECOVERED + "%").single()
+            assertEquals(
+                RecoveredHighlight(documents.getValue(first.documentId).title, first.quote, text, first.color, first.tags),
+                Json.decodeFromString<RecoveredHighlight>(copy),
+            )
+            assertNull(session.drafts.of(first.id))
+            session.sync()
+        }
+        onServer("the deleted passage stays deleted") { first.id !in it.second }
     }
 
     @Test fun aHighlightIsEditedInTheReviewAndADeletedOneMakesRoomForAnother() {

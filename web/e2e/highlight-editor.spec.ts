@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { uuidv7 } from '../src/lib/uuid.ts';
 import { authed, setupAdmin } from './support/api.ts';
@@ -93,7 +94,7 @@ async function savedPassage(page: Page, doppio: { url: string; setupToken: strin
   await api.put(`/highlights/${id}`, { document_id: doc, quote, at: Date.now() });
   await signInThroughTheUi(page, doppio, user.username);
   await expect(page.getByRole('link', { name: /River walk/ }).first()).toBeVisible();
-  return { api, id };
+  return { api, id, user };
 }
 
 test('leaving a busy offline editor and reloading keeps the unsent note exactly once', async ({ page, context, doppio }) => {
@@ -186,6 +187,53 @@ test('a half typed note survives going back', async ({ page, fx }) => {
   await noteField(page).fill('typed and then left');
   await page.goBack();
   await expect.poll(() => row(fx).value.note).toBe('typed and then left');
+});
+
+test('a damaged draft stays local and another waiting note still syncs', async ({ page, doppio }) => {
+  const { api, id, user } = await savedPassage(page, doppio);
+  await page.evaluate(({ userId, id, other }) => {
+    const prefix = `doppio.draft.${userId}.`;
+    localStorage.setItem(prefix + other, '{"to":"fragment"');
+    localStorage.setItem(prefix + id, JSON.stringify({ id, from: '', to: 'A complete thought' }));
+  }, { userId: user.id, id, other: uuidv7() });
+  await page.reload();
+  await expect(notSaved(page)).toContainText('could not read the draft');
+  await expect.poll(() => heldDrafts(page)).toEqual([]);
+  await expect.poll(async () => (await api.get('/highlights')).highlights.map((h: { note: string }) => h.note)).toEqual(['A complete thought']);
+  await page.goto(doppio.url + '/#/settings/account');
+  const ready = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download recovered highlights' }).click();
+  const result = JSON.parse(await readFile(await (await ready).path(), 'utf8'));
+  expect(result).toEqual([{ title: '', quote: '', note: '{"to":"fragment"', color: 'yellow', tags: [] }]);
+  await page.reload();
+  await expect(page.getByText('You have 1 local copy on this device.')).toBeVisible();
+});
+
+test('a note typed during deletion on another device survives a reload without resurrecting the passage', async ({ page, doppio, context }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const { api, id } = await savedPassage(page, doppio);
+  await api.patch(`/highlights/${id}`, { at: Date.now(), color: 'pink', tags: ['water'] });
+  await installApp(page);
+  await page.getByRole('link', { name: /River walk/ }).first().click();
+  await page.locator(`mark[data-hid="${id}"][data-ink="pink"]`).first().click();
+  await noteField(page).fill('Bring a sketchbook 🖋️');
+  await api.del(`/highlights/${id}`);
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(editor(page)).toHaveCount(0);
+  expect(errors).toEqual([]);
+  await expect(notSaved(page)).toContainText('Recovered highlights');
+  await expect.poll(() => heldDrafts(page)).toEqual([]);
+  await context.setOffline(true);
+  await page.reload();
+  await page.goto(doppio.url + '/#/settings/account');
+  const ready = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download recovered highlights' }).click();
+  const result = JSON.parse(await readFile(await (await ready).path(), 'utf8'));
+  expect(result).toEqual([{ title: 'River walk', quote: 'The river turned east.', note: 'Bring a sketchbook 🖋️', color: 'pink', tags: ['water'] }]);
+  expect(await outboxCount(page)).toBe(0);
+  expect((await api.get('/highlights')).highlights).toEqual([]);
+  expect(errors).toEqual([]);
 });
 
 test('a note typed on a highlight that was deleted elsewhere can still be copied', async ({ page, context, fx }) => {

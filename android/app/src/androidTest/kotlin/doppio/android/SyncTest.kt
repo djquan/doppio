@@ -742,6 +742,48 @@ class SyncTest {
         assertSynced()
     }
 
+    @Test fun aDeletedPassageLeavesOneLocalCopyEvenWhenRecoveryIsRepeated() = test {
+        val article = me.save("/long").id
+        app.sync()
+        val id = app.mutations.mark(article, "old")
+        app.sync()
+        val mark = highlightHere(id)!!
+        val draft = Draft.from(mark, "old", "Remember the stream 🌊")
+        app.drafts.hold(draft)
+        elsewhere(Op.DeleteMark(id))
+        app.sync()
+        val title = documentHere(article)!!.title
+        assertNull(highlightHere(id))
+        repeat(2) { assertNull(app.drafts.store(draft, app.triage, app.messages)) }
+        assertNull(app.drafts.of(id))
+        assertTrue(app.queued().isEmpty())
+        app.close()
+        app = me.session()
+        val stored = app.db.meta().valuesLike(Library.RECOVERED + "%").single()
+        assertEquals(RecoveredHighlight(title, mark.quote, draft.to, mark.color, mark.tags), WireJson.decodeFromString<RecoveredHighlight>(stored))
+        assertSynced()
+        assertTrue(me.library().second.isEmpty())
+    }
+
+    @Test fun anUnreadableDraftStaysLocalAndDoesNotPreventAGoodNoteFromSyncing() = test {
+        val article = me.save("/long").id
+        app.sync()
+        val id = app.mutations.mark(article)
+        app.sync()
+        app.close()
+        val prefs = server.context.getSharedPreferences("drafts-${me.user.id}", android.content.Context.MODE_PRIVATE)
+        val bad = """{"to":"a fragment""""
+        val good = Draft(id, "", "a complete note")
+        prefs.edit().putString(uuidv7(), bad).putString(id, WireJson.encodeToString(good)).apply()
+        app = me.session()
+        eventually("recovered both drafts") { app.drafts.all().isEmpty() && highlightHere(id)?.note == good.to }
+        val stored = app.db.meta().valuesLike(Library.RECOVERED + "%").single()
+        assertEquals(RecoveredHighlight("", "", bad, Ink.YELLOW, emptyList()), WireJson.decodeFromString<RecoveredHighlight>(stored))
+        app.sync()
+        assertSynced()
+        assertEquals(good.to, me.library().second.values.single().note)
+    }
+
     @Test fun copyingAnOlderRejectedNoteLeavesTheNewerDraftAlone() = test {
         val old = Draft(uuidv7(), "original", "a".repeat(Limit.NOTE.max + 1))
         app.drafts.hold(old)

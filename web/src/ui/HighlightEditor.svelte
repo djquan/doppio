@@ -3,7 +3,7 @@
   import { innerHeight, innerWidth } from 'svelte/reactivity/window';
   import type { Highlight, HighlightColor } from '../api/types.ts';
   import { COLORS } from '../api/types.ts';
-  import { draftOf, holdDraft, releaseDraft } from '../app/drafts.ts';
+  import { draftOf, holdDraft, releaseDraft, type Draft } from '../app/drafts.ts';
   import { live } from '../app/live.svelte.ts';
   import { allTags } from '../replica/queries.ts';
   import { rememberInk } from '../app/prefs.ts';
@@ -37,6 +37,12 @@
   /** What was typed here before and could not be stored. */
   const held = draftOf(user, id);
   let ownDraft = held;
+  // When a remote deletion closes the editor its parent has already lost the row.
+  let latest = untrack(() => highlight);
+  const draft = (): Draft => {
+    const { document_id, quote, color, tags } = latest;
+    return { id, from, to: note, passage: { document_id, quote, color, tags: [...tags] } };
+  };
   // svelte-ignore state_referenced_locally
   let note = $state(held?.to ?? highlight.note);
   /** The stored text that `note` started from. */
@@ -59,7 +65,8 @@
   // svelte-ignore state_referenced_locally
   let last = highlight.note;
   $effect(() => {
-    const now = highlight.note;
+    latest = highlight;
+    const now = latest.note;
     if (now === last) return;
     last = now;
     if (untrack(() => note === from)) note = from = now;
@@ -71,7 +78,7 @@
       if (ownDraft) releaseDraft(user, ownDraft);
       ownDraft = null;
     } else {
-      ownDraft = { id, from, to: note };
+      ownDraft = draft();
       holdDraft(user, ownDraft);
     }
   }
@@ -139,7 +146,7 @@
       document.removeEventListener('visibilitychange', hidden);
       removeEventListener('pagehide', leaving);
       void saveNote().then((ok) => {
-        if (!ok) setAside(user, { id, from, to: note }, { problem: over() || failed, gone });
+        if (!ok && ownDraft) void setAside(user, ownDraft, { problem: over() || failed, gone });
         else if (keptBoth) toast(KEPT_BOTH);
       });
     };

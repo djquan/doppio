@@ -1,6 +1,6 @@
 import { settle, STATUS, USER, type ApiFailure } from '../api/client.ts';
 import type { User } from '../api/types.ts';
-import { deleteReplica, unsentIn } from '../replica/db.ts';
+import { deleteReplica, discardReplica, resetWarning, unsentIn, type LocalWork } from '../replica/db.ts';
 import { closeReplica, openUserReplica, type Replica } from '../replica/replica.ts';
 import { syncContent, sweepImages, DEFAULT_BUDGET, IMAGE_CACHE } from '../sync/content.ts';
 import { createEngine, type Engine } from '../sync/engine.ts';
@@ -11,6 +11,7 @@ import { dropFolders, loadFolders } from './folders.ts';
 import {
   askWhoIsSignedIn,
   cachedUser,
+  changingSession,
   fetchAs,
   finishSignOut,
   onUserChange,
@@ -21,7 +22,7 @@ import {
   startSignOut,
 } from './identity.ts';
 import { go, route } from './router.ts';
-import type { SignOutWarning } from './signOut.ts';
+import { coversSignOut, warningFor, type SignOutWarning } from './signOut.ts';
 import { app } from './state.svelte.ts';
 import { offerNote, toast, toasts } from './toasts.ts';
 import { forgetUndo } from './undo.ts';
@@ -43,7 +44,7 @@ let stopTriggers: (() => void) | null = null;
 let unsubscribeStatus: (() => void) | null = null;
 
 async function activate(user: User): Promise<void> {
-  if (app.user?.id === user.id && app.phase === 'ready') return;
+  if (app.user?.id === user.id && app.phase === 'ready' && app.replica?.open) return;
   await deactivate();
   app.user = user;
   loadFolders(user.id);
@@ -182,7 +183,13 @@ export async function boot(): Promise<void> {
   retrySignOut();
   const leaving = signingOut();
   if (leaving) {
-    await removeLibrary(leaving);
+    await changingSession(async () => {
+      if (signingOut() === leaving) {
+        await deleteReplica(leaving);
+        await removeUnusedImages();
+      }
+    });
+    if (cachedUser()) return followUser();
     void finishSignOut().then((told) => told && offerSetup());
     return show(null);
   }
@@ -233,6 +240,10 @@ export async function pendingCount(): Promise<number> {
 
 export type ResetWarning = Awaited<ReturnType<typeof unsentIn>>;
 
+function waitingForTabs() {
+  toast('Close other Doppio tabs to finish checking the local copy.', undefined, 30_000);
+}
+
 /** Only discard the copy and changes the person saw. Drafts live separately and stay. */
 export async function startOver(confirmed?: ResetWarning): Promise<ResetWarning | undefined> {
   const userId = app.user?.id;
@@ -240,13 +251,16 @@ export async function startOver(confirmed?: ResetWarning): Promise<ResetWarning 
   const current = await unsentIn(userId);
   if (app.trouble !== 'newer' || app.user?.id !== userId || cachedUser()?.id !== userId) return;
   if (confirmed?.stamp !== current.stamp) return current;
-  if (current.stamp) await deleteReplica(userId);
+  if (current.stamp) {
+    const confirmedCopy = (work: LocalWork) =>
+      cachedUser()?.id === userId && app.user?.id === userId && resetWarning(userId, work).stamp === current.stamp;
+    const discarded = await changingSession(() => discardReplica(userId, confirmedCopy, waitingForTabs));
+    if (!discarded) return unsentIn(userId);
+  }
   location.reload();
 }
 
-/** Delete someone's local copy and the images nobody else in this browser needs. */
-async function removeLibrary(userId: string): Promise<void> {
-  await deleteReplica(userId);
+async function removeUnusedImages(): Promise<void> {
   if (typeof caches === 'undefined') return;
   await sweepImages(caches).catch(() => caches.delete(IMAGE_CACHE));
 }
@@ -261,16 +275,25 @@ function retrySignOut(): void {
 }
 
 /** Delete this person's local copy and end the session, now here and as soon as possible on the server. */
-export async function logout(confirmed: SignOutWarning): Promise<{ serverReached: boolean }> {
-  const user = app.user;
-  app.engine?.stop();
-  if (user) {
-    // Drafts go first. A window that is still open keeps what is being typed in it for the next sign in.
-    for (const draft of confirmed.drafts.values()) releaseDraft(user.id, draft);
-    dropFolders(user.id);
-    await startSignOut(user.id);
-  }
-  await show(null);
-  if (user) await removeLibrary(user.id);
+export async function logout(confirmed: SignOutWarning, stillConfirmed: () => boolean) {
+  const { replica } = confirmed;
+  const { userId } = replica;
+  const current = () => stillConfirmed() && app.replica === replica && cachedUser()?.id === userId;
+  const signedOut = await changingSession(async () => {
+    if (!replica.open || !current()) return false;
+    app.engine?.stop();
+    closeReplica(replica);
+    const confirmedCopy = (work: LocalWork) => current() && coversSignOut(confirmed, warningFor(replica, work));
+    if (!(await discardReplica(userId, confirmedCopy, waitingForTabs))) return false;
+    for (const draft of confirmed.drafts.values()) releaseDraft(userId, draft);
+    dropFolders(userId);
+    await startSignOut(userId);
+    await show(null);
+    return true;
+  }).finally(async () => {
+    if (app.replica === replica && !replica.open) await show(cachedUser());
+  });
+  if (!signedOut) return;
+  await removeUnusedImages();
   return { serverReached: await finishSignOut() };
 }

@@ -125,14 +125,18 @@
         if (current.recovered.size !== recovered.value.length) replica.bus.emit(['recovered']);
         return;
       }
+      const result = await logout(current, () => mounted && warning === previous);
+      if (!result) {
+        if (cachedUser()?.id === replica.userId) toast('The local copy changed. Check it before signing out.');
+      } else if (!result.serverReached) {
+        toast('Signed out on this device. The server could not be reached, so Doppio will tell it as soon as it answers.');
+      }
     } catch {
-      if (mounted && app.replica === replica) toast('Could not check for unsent changes. You are still signed in.');
+      if (cachedUser()?.id === replica.userId) toast('Could not check for unsent changes. You are still signed in.');
       return;
     } finally {
       checking = false;
     }
-    const { serverReached } = await logout(current);
-    if (!serverReached) toast('Signed out on this device. The server could not be reached, so Doppio will tell it as soon as it answers.');
   }
   const link = $derived(invite ? `${location.origin}/#/join/${invite.code}` : '');
 </script>

@@ -71,6 +71,27 @@ export async function replicaNames(page: Page): Promise<string[]> {
   return page.evaluate(async () => (await indexedDB.databases()).map((d) => d.name!).filter((n) => n.startsWith('doppio-')).sort());
 }
 
+/** Finish one last local write when the other tab asks to remove the library. */
+export async function recoverOnClose(page: Page, url: string) {
+  await page.goto(`${url}/icon.svg`);
+  const [name] = await replicaNames(page);
+  if (!name) throw new Error('Expected an existing library');
+  await page.evaluate((name) => new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open(name);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => {
+        const tx = db.transaction('recovered', 'readwrite');
+        tx.objectStore('recovered').add({ title: 'Crossing', quote: 'Last ferry', note: 'Keep this', color: 'green', tags: [] });
+        tx.oncomplete = () => { document.title = 'Passage stored'; };
+        db.close();
+      };
+      resolve();
+    };
+  }), name);
+}
+
 /** Wait until the service worker serves this page and holds the whole app. */
 export async function installApp(page: Page) {
   await page.evaluate(() => navigator.serviceWorker.ready);

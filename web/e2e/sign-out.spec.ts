@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { uuidv7 } from '../src/lib/uuid.ts';
 import { authed, setupAdmin } from './support/api.ts';
-import { expect, installApp, replicaNames, signInThroughTheUi, signOutThroughTheUi, test } from './support/test.ts';
+import { expect, installApp, recoverOnClose, replicaNames, setupThroughTheUi, signInThroughTheUi, signOutThroughTheUi, test } from './support/test.ts';
 
 const FIRST = 'The case for slow software that works offline';
 const TOLD = 'Signed out on this device. The server could not be reached, so Doppio will tell it as soon as it answers.';
@@ -86,6 +86,23 @@ test('signing out asks again when another tab revises a draft without changing t
   await page.goto(`${doppio.url}/#/read/${doc}`);
   await page.locator('.body mark').first().click();
   await expect(page.getByRole('dialog', { name: 'Edit highlight' }).getByLabel('Note')).toHaveValue(draft + ' later');
+});
+
+test('signing out preserves a passage saved while another tab closes its library', async ({ page, context, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await page.goto(`${doppio.url}/#/settings/account`);
+  const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
+  await signOut.click();
+  await expect(page.getByRole('button', { name: 'Stay signed in' })).toBeVisible();
+  const other = await context.newPage();
+  await recoverOnClose(other, doppio.url);
+  await signOut.click();
+  await expect(other).toHaveTitle('Passage stored');
+  await expect(page.getByText('You have 1 local copy on this device.', { exact: false })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Download recovered highlights' })).toBeVisible();
+  await signOutThroughTheUi(page, doppio.url);
+  expect(await replicaNames(page)).toEqual([]);
 });
 
 test('signing out works when the storage of the browser is full', async ({ page, fx }) => {

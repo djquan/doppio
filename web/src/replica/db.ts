@@ -1,4 +1,4 @@
-import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction, type StoreNames } from 'idb';
 import type { Document, FilePage, Highlight, Subscription } from '../api/types.ts';
 import type { RecoveredHighlight } from '../lib/highlight.ts';
 import type { Op } from '../sync/ops.ts';
@@ -237,29 +237,76 @@ export async function imagesInUse(): Promise<Set<string>> {
   return used;
 }
 
-/** Read queued revisions and recovered keys from one snapshot without retaining the article text. */
-export async function localWork(db: Db) {
-  const copies = db.objectStoreNames.contains('recovered');
-  if (!copies && db.version >= 12) throw new Error('Cannot inspect recovered highlights');
-  const tx = db.transaction(copies ? ['outbox', 'recovered'] : ['outbox']);
+type WorkTransaction = IDBPTransaction<Schema, StoreNames<Schema>[], 'readonly' | 'versionchange'>;
+
+async function readWork(version: number, tx: WorkTransaction) {
+  const copies = tx.objectStoreNames.contains('recovered');
+  if (!copies && version >= 12) throw new Error('Cannot inspect recovered highlights');
   const [entries, keys] = await Promise.all([
     tx.objectStore('outbox').getAll(),
     copies ? tx.objectStore('recovered').getAllKeys() : [],
-    tx.done,
   ]);
-  return { revisions: entries.map(({ seq, rev }) => [seq, rev] as const), keys };
+  return { version, revisions: entries.map(({ seq, rev }) => [seq, rev] as const), keys };
 }
+
+export type LocalWork = Awaited<ReturnType<typeof readWork>>;
+
+/** Read queued revisions and recovered keys from one snapshot without retaining the article text. */
+export async function localWork(db: Db): Promise<LocalWork> {
+  const copies = db.objectStoreNames.contains('recovered');
+  const tx = db.transaction(copies ? ['outbox', 'recovered'] : ['outbox']);
+  const [work] = await Promise.all([readWork(db.version, tx), tx.done]);
+  return work;
+}
+
+export function resetWarning(userId: string, { version, revisions, keys }: LocalWork) {
+  return { userId, count: revisions.length + keys.length, stamp: JSON.stringify([version, revisions, keys]) };
+}
+
+// Only an empty shell can reach this version. A crash before deletion must not let an
+// ordinary open repopulate the library while another tab finishes removing it.
+const DISCARDED = 2_147_483_647;
 
 export async function unsentIn(userId: string) {
   const db = await openExisting(dbNameFor(userId));
   if (!db) return { userId, count: 0, stamp: '' };
   try {
-    const { revisions, keys } = await localWork(db);
-    const stamp = JSON.stringify([db.version, revisions, keys]);
-    return { userId, count: revisions.length + keys.length, stamp };
+    if (db.version === DISCARDED && !db.objectStoreNames.length) return resetWarning(userId, { version: DISCARDED, keys: [], revisions: [] });
+    return resetWarning(userId, await localWork(db));
   } finally {
     db.close();
   }
+}
+
+/** Only a version change can wait for every writer and still cancel deletion after reading their edits. */
+export async function discardReplica(userId: string, accept: (work: LocalWork) => boolean, blocked?: () => void): Promise<boolean> {
+  let refused = false;
+  let db: Db;
+  try {
+    db = await openDB<Schema>(dbNameFor(userId), DISCARDED, {
+      blocked,
+      async upgrade(copy, version, _next, tx) {
+        tx.done.catch(() => {});
+        try {
+          if (!version || !accept(await readWork(version, tx))) {
+            refused = true;
+            tx.abort();
+            return;
+          }
+          for (const store of Array.from(copy.objectStoreNames)) copy.deleteObjectStore(store);
+        } catch {
+          try { tx.abort(); } catch { /* Already aborted by IndexedDB. */ }
+        }
+      },
+    });
+  } catch (error) {
+    if (refused) return false;
+    throw error;
+  }
+  db.close();
+  if (db.objectStoreNames.length) throw new Error('Cannot remove an unrecognized library');
+  await deleteReplica(userId);
+  return true;
 }
 
 export async function deleteReplica(userId: string): Promise<void> {

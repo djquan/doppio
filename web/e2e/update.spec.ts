@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { VERSION } from '../src/replica/db.ts';
 import { startDoppio, type RunningServer } from './support/server.ts';
 import type { Page } from '@playwright/test';
-import { expect, installApp, replicaNames, setupThroughTheUi, test as base } from './support/test.ts';
+import { expect, installApp, recoverOnClose, replicaNames, setupThroughTheUi, test as base } from './support/test.ts';
 
 /** Put a build in place of the running one that differs in its page, as a release does. */
 function publish(webDir: string, title: string) {
@@ -176,6 +176,21 @@ test('starting over asks again if a different tab recovered a highlight after th
   await expect(page.getByText('1 change made here never reached the server and will be lost.')).toBeVisible();
   await reset.click();
   await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+});
+
+test('starting over preserves a passage saved while another tab closes its library', async ({ page, context, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await openWithLaterVersion(page, doppio.url);
+  await page.getByRole('button', { name: 'Use this version instead' }).click();
+  await expect(page.getByText('Everything made here has reached the server.')).toBeVisible();
+  const other = await context.newPage();
+  await recoverOnClose(other, doppio.url);
+  await page.getByRole('button', { name: 'Delete this copy and download again' }).click();
+  await expect(other).toHaveTitle('Passage stored');
+  await expect(page.getByText('1 change made here never reached the server and will be lost.')).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Use this version instead' }).click();
+  await expect(page.getByText('1 change made here never reached the server and will be lost.')).toBeVisible();
 });
 
 test('checking for unsent changes after another tab removed the library still lets it open', async ({ page, doppio }) => {

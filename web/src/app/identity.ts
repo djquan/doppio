@@ -40,6 +40,11 @@ async function locked<T>(mode: LockMode, fn: () => Promise<T>): Promise<T> {
   return navigator.locks ? await navigator.locks.request(LOCK, { mode }, fn) : fn();
 }
 
+/** Keep a new sign-in from reopening a library during local cleanup. */
+export function changingSession<T>(fn: () => Promise<T>): Promise<T> {
+  return locked('exclusive', fn);
+}
+
 /** Who signed out here without the server knowing yet. */
 export const signingOut = (): string | null => localStorage.getItem(SIGNING_OUT);
 
@@ -58,7 +63,7 @@ export const askWhoIsSignedIn = (): Promise<Result<User>> => locked('shared', as
 
 /** Run a request that sets the session cookie. Someone signing in replaces a sign out that waited. */
 export function signInWith(request: () => Promise<Result<User>>): Promise<Result<User>> {
-  return locked('exclusive', async () => {
+  return changingSession(async () => {
     if (signingOut()) await endSession();
     localStorage.setItem(CHANGING, '1');
     const res = await request();
@@ -91,7 +96,7 @@ async function endSession(): Promise<boolean> {
 }
 
 /** Tell the server about a sign out that it has not heard of. Returns whether it knows now. */
-export const finishSignOut = (): Promise<boolean> => locked('exclusive', async () => !signingOut() || endSession());
+export const finishSignOut = (): Promise<boolean> => changingSession(async () => !signingOut() || endSession());
 
 /** A fetch that only works while `userId` is the person signed in. Otherwise nothing is sent. */
 export function fetchAs(userId: string, onOtherPerson: () => void): typeof fetch {

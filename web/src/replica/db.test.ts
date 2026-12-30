@@ -1,7 +1,60 @@
 import { openDB } from 'idb';
 import { expect, it } from 'vitest';
 import { countIdb } from '../testing/idb-count.ts';
-import { dbNameFor, deleteReplica, imagesInUse, openReplica, unsentIn, VERSION } from './db.ts';
+import { dbNameFor, deleteReplica, discardReplica, imagesInUse, openReplica, unsentIn, VERSION } from './db.ts';
+
+it('the last edit by a closing writer can veto deletion without changing the library version', async () => {
+  const user = crypto.randomUUID();
+  const name = dbNameFor(user);
+  const db = await openReplica(user);
+  const op = { type: 'deleteHighlight', id: 'h' } as const;
+  const seq = await db.add('outbox', { op, rev: 0 });
+  db.close();
+  const writer = await openDB(name);
+  writer.onversionchange = () => {
+    const tx = writer.transaction('outbox', 'readwrite');
+    void tx.store.put({ seq, op, rev: 1 });
+    writer.close();
+  };
+  expect(await discardReplica(user, ({ revisions }) => revisions[0]?.[1] === 0)).toBe(false);
+  const reopened = await openReplica(user);
+  expect(reopened.version).toBe(VERSION);
+  expect(await reopened.get('outbox', seq)).toEqual({ seq, rev: 1, op });
+  reopened.close();
+  expect(await discardReplica(user, ({ revisions }) => revisions[0]?.[1] === 1)).toBe(true);
+  expect((await indexedDB.databases()).some((copy) => copy.name === name)).toBe(false);
+});
+
+it('a cancelled or failed last check never commits even when the queue is empty', async () => {
+  const user = crypto.randomUUID();
+  const db = await openReplica(user);
+  await db.put('meta', 42, 'cursor');
+  db.close();
+  await expect(discardReplica(user, () => { throw new Error('Draft storage is unavailable'); })).rejects.toThrow();
+  expect(await discardReplica(user, () => false)).toBe(false);
+  const intact = await openReplica(user);
+  expect(await intact.get('meta', 'cursor')).toBe(42);
+  intact.close();
+  await deleteReplica(user);
+});
+
+it('an unreadable queue keeps its library intact when removal fails', async () => {
+  const user = crypto.randomUUID();
+  const name = dbNameFor(user);
+  const db = await openDB(name, VERSION, {
+    upgrade(db) {
+      db.createObjectStore('recovered');
+    },
+  });
+  await db.put('recovered', 'still here', 3);
+  db.close();
+  await expect(discardReplica(user, () => true)).rejects.toThrow();
+  const intact = await openDB(name);
+  expect(intact.version).toBe(VERSION);
+  expect(await intact.get('recovered', 3)).toBe('still here');
+  intact.close();
+  await deleteReplica(user);
+});
 
 it('checking for unsent changes leaves a missing library alone', async () => {
   const user = crypto.randomUUID();

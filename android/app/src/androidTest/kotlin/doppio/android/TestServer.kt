@@ -47,7 +47,7 @@ data class SiteFeed(val url: String, val folder: String? = null)
 data class Site(val url: String, val saved: List<SavedPage>, val feeds: List<SiteFeed>)
 
 @Serializable
-private data class Started(val url: String, val setupToken: String, val site: Site)
+private data class Started(val url: String, val setupToken: String, val site: Site, val paired: Boolean = false)
 
 enum class Way { OPEN, REFUSE, PORTAL, LOSE, NEWER, UNDELETABLE, HOLD_CONTENT }
 
@@ -62,6 +62,7 @@ class TestServer : ExternalResource() {
     val url get() = started.url
     val setupToken get() = started.setupToken
     val site get() = started.site
+    val paired get() = started.paired
     val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     private fun control(path: String, body: String = ""): String {
@@ -83,6 +84,8 @@ class TestServer : ExternalResource() {
     fun way(way: Way) = tell("way", way.name.lowercase())
     /** Give this server an account called dan, with everything on the test site in its library. */
     fun seed() = tell("seed")
+    fun readOnDesktop() = tell("desktop")
+    fun resumeOnDesktop() = tell("resume")
     /** Give dan a PDF, a scan and a book with a note at its end. */
     fun giveFiles() = tell("files")
     /** What dan highlighted in two books on a Kindle. */

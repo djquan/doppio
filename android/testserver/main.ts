@@ -9,8 +9,10 @@ import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
+import type { desktopReader } from '../../web/e2e/support/handoff.ts';
 import { Doppio, type Way } from '../../web/e2e/support/restartable.ts';
-import { giveBooks, giveFiles, giveNewsletter, seed } from './seed.ts';
+import { root } from '../../web/e2e/support/server.ts';
+import { giveBooks, giveFiles, giveNewsletter, PASSWORD, seed } from './seed.ts';
 import { startSite } from './site.ts';
 
 /** The port that the device knows. Another one here lets several devices be tested at once. */
@@ -21,6 +23,19 @@ const reverse = (port: string | number, here = port) => execFileSync(adb, ['reve
 
 const site = await startSite();
 const servers = new Map<string, Doppio>();
+const companion = process.argv[2] === '--paired' ? await import('../../web/e2e/support/handoff.ts') : undefined;
+const readers = new Map<Doppio, Awaited<ReturnType<typeof desktopReader>>>();
+
+async function close(server: Doppio) {
+  servers.delete(new URL(server.url).port);
+  const reader = readers.get(server);
+  readers.delete(server);
+  try {
+    await reader?.close();
+  } finally {
+    await server.close();
+  }
+}
 
 const actions: Record<string, (server: Doppio, body: string) => unknown> = {
   way: (server, body) => server.connect(body as Way),
@@ -34,7 +49,16 @@ const actions: Record<string, (server: Doppio, body: string) => unknown> = {
   books: (server) => giveBooks(server, site),
   newsletter: (server) => giveNewsletter(server),
   requests: (server) => server.requests,
-  close: (server) => (servers.delete(new URL(server.url).port), server.close()),
+  desktop: async (server) => {
+    if (!companion || readers.has(server)) throw new Error('Start with --paired and open one desktop reader per test.');
+    readers.set(server, await companion.desktopReader(server.url, PASSWORD));
+  },
+  resume: (server) => {
+    const reader = readers.get(server);
+    if (!reader) throw new Error('Open the desktop reader first.');
+    return reader.resume();
+  },
+  close,
 };
 
 /** `POST /new` starts a server. `POST /<port>/<action>` does something to it. */
@@ -44,11 +68,11 @@ const control = createServer(async (req, res) => {
     const body = await text(req);
     let answer: unknown;
     if (name === 'new') {
-      const server = await new Doppio().open();
+      const server = await new Doppio(companion ? join(root, 'web/dist') : undefined).open();
       const { port } = new URL(server.url);
       servers.set(port, server);
       reverse(port);
-      answer = { url: server.url, setup_token: server.setupToken, site };
+      answer = { url: server.url, setup_token: server.setupToken, site, paired: !!companion };
     } else {
       answer = await actions[action!]!(servers.get(name)!, body);
     }
@@ -60,7 +84,7 @@ const control = createServer(async (req, res) => {
 });
 
 async function end(code: number): Promise<void> {
-  await Promise.all([...servers.values()].map((s) => s.close()));
+  await Promise.all([...servers.values()].map(close));
   process.exit(code);
 }
 process.on('SIGINT', () => void end(130));

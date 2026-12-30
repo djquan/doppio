@@ -2044,6 +2044,63 @@ class AppTest {
         see("Inbox")
     }
 
+    @Test fun theDesktopAndPhoneTradePassagesAndKeepBothOfflineNotes() {
+        org.junit.Assume.assumeTrue("Run testserver/main.ts with --paired", server.paired)
+        size("390x844", 1.15f)
+        start { server.forgetHighlights() }
+        val title = "A long article"
+        see(title)
+        val (id, mark) = runBlocking {
+            session.engine.cycleFully()
+            val doc = session.db.documents().all().single { it.title == title }
+            val mark = session.mutations.createHighlight(doc.id, "Paragraph 42 of a long article.", null, Ink.GREEN)
+            session.sync()
+            assertTrue(session.queued().isEmpty())
+            doc.id to mark
+        }
+        server.readOnDesktop()
+        val fromDesk = runBlocking {
+            session.engine.cycleFully()
+            session.db.documents().get(id)!!.readingPosition!!.offset
+        }
+        server.way(Way.REFUSE)
+        go("Search")
+        see("Continue reading")
+        see(title).touch()
+        val page = reading(title)
+        until("the phone opens where the desktop stopped") { kotlin.math.abs(page.eyeOffset() - fromDesk) < 150 }
+        page.string("scrollBy(0, document.querySelectorAll('#body p')[81].getBoundingClientRect().top - innerHeight / 3 + 12), 'ok'")
+        until("the later passage is saved offline") {
+            runBlocking { (session.db.documents().get(id)?.readingPosition?.offset ?: 0) > fromDesk + 5000 }
+        }
+        device.pressBack()
+        see("Continue reading")
+        runBlocking { session.mutations.editNote(mark, "", "Written on the phone") }
+        server.way(Way.OPEN)
+        val farthest = runBlocking {
+            session.engine.cycleFully()
+            assertTrue(session.queued().isEmpty())
+            session.api.document(id).data.progress
+        }
+        server.resumeOnDesktop()
+        val earlier = runBlocking {
+            session.engine.cycleFully()
+            val note = session.db.highlights().get(mark)!!.note
+            for (part in listOf("Written on desktop 🖋️", "Written on the phone")) assertEquals(2, note.split(part).size)
+            val doc = session.db.documents().get(id)!!
+            assertEquals(farthest, doc.progress, 0.00001)
+            assertTrue(session.queued().isEmpty())
+            doc.readingPosition!!.offset
+        }
+        assertTrue(earlier < fromDesk - 2000)
+        server.way(Way.REFUSE)
+        see(title).touch()
+        val reopened = reading(title)
+        until("the phone resumes the earlier passage without losing the furthest percentage") {
+            kotlin.math.abs(reopened.eyeOffset() - earlier) < 150
+        }
+    }
+
     @Test fun aPassageReadOnAnotherDeviceOpensOfflineAndReadingOnUpdatesBothCopies() {
         start()
         see("A long article")

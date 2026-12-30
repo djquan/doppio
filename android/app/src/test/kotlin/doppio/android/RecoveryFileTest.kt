@@ -1,0 +1,47 @@
+package doppio.android
+
+import doppio.android.api.Ink
+import doppio.android.api.WireJson
+import doppio.android.sync.RecoveredHighlight
+import doppio.android.text.BadRecoveryFile
+import doppio.android.text.readRecoveryFile
+import java.io.ByteArrayInputStream
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Test
+
+class RecoveryFileTest {
+    private val copy = RecoveredHighlight("A spring", "Clouds over ☕", "Fog", Ink.PINK, listOf("rain"))
+    private fun read(text: String) = text.byteInputStream().readRecoveryFile()
+
+    @Test fun aMergedNoteAndTwoSourcesSurviveAnExportAndRepeatedRowsCountOnce() {
+        val merged = copy.copy(note = "🍃".repeat(20_001))
+        val other = copy.copy(title = "A river")
+        assertEquals(listOf(copy, merged, other), read(WireJson.encodeToString(listOf(copy, merged, copy, other))))
+    }
+
+    @Test fun anInvalidEntryRefusesTheEntireFile() {
+        for (bad in listOf(
+            copy.copy(quote = "  "), copy.copy(quote = "🌊".repeat(20_001)), copy.copy(note = "a".repeat(200_001)),
+            copy.copy(tags = listOf("a", "a")), copy.copy(tags = listOf("a ")), copy.copy(tags = listOf("🌊".repeat(65))),
+        )) {
+            assertThrows(BadRecoveryFile::class.java) { read(WireJson.encodeToString(listOf(copy, bad))) }
+        }
+        val original = WireJson.encodeToString(copy)
+        for (bad in listOf(
+            "[]", "{}", "[$original, {}]", "[$original] true", "[$original, ${original.dropLast(1)},\"id\":\"some-id\"}]",
+            "[$original]".replace("\"Fog\"", "1"), "[$original]".replace("Fog", "\\ud800"),
+            "[$original]".replace("pink", "purple"), "[$original]".replace("rain", ""),
+        )) {
+            assertThrows(BadRecoveryFile::class.java) { read(bad) }
+        }
+        assertThrows(BadRecoveryFile::class.java) { read(WireJson.encodeToString(List(5_001) { copy })) }
+        assertThrows(BadRecoveryFile::class.java) { ByteArrayInputStream(byteArrayOf(-1)).readRecoveryFile() }
+    }
+
+    @Test fun readingStopsAfterOneByteOverTheLimit() {
+        val stream = ByteArrayInputStream(ByteArray(5 * 1024 * 1024 + 100))
+        assertThrows(BadRecoveryFile::class.java) { stream.readRecoveryFile() }
+        assertEquals(99, stream.available())
+    }
+}

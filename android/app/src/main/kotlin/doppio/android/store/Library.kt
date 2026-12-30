@@ -322,6 +322,9 @@ interface Metas {
     @Query("SELECT name FROM meta WHERE name LIKE :pattern")
     suspend fun namesLike(pattern: String): List<String>
 
+    @Query("SELECT value FROM meta WHERE name LIKE :pattern")
+    suspend fun valuesLike(pattern: String): List<String>
+
     @Query("SELECT EXISTS(SELECT 1 FROM meta WHERE name LIKE :pattern)")
     fun hasLike(pattern: String): Flow<Boolean>
 

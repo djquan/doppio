@@ -668,6 +668,21 @@ class SyncTest {
         assertEquals(current, app.drafts.of(current.highlight))
     }
 
+    @Test fun importingTwiceConcurrentlyAddsEachMissingCopyOnceAndLeavesTheOutboxAlone() = test {
+        val first = RecoveredHighlight("Original", "q", "original", Ink.PINK, listOf("walk"))
+        val second = first.copy(note = "an extra thought")
+        val key = Library.RECOVERED + uuidv7()
+        app.db.meta().put(Meta(key, WireJson.encodeToString(first)))
+        val results = coroutineScope { List(2) { async { app.mutations.keepRecovered(listOf(first, second, second)) } }.awaitAll() }
+        assertEquals(listOf(0, 1), results.sorted())
+        assertEquals(WireJson.encodeToString(first), app.db.meta().get(key))
+        val copies = app.db.meta().like(Library.RECOVERED + "%").first()
+        assertEquals(2, copies.size)
+        assertTrue(copies.any { it.value == WireJson.encodeToString(second) })
+        assertTrue(app.queued().isEmpty())
+        assertTrue(app.library().second.isEmpty())
+    }
+
     @Test fun twoRestoresOfARecoveredPassageKeepOneNewCopyAndTheExistingNote() = test {
         val id = me.save("/long").id
         app.sync()

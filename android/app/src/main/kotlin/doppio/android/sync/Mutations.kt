@@ -14,7 +14,9 @@ import doppio.android.api.PatchSubscription
 import doppio.android.api.SaveDocument
 import doppio.android.api.Subscribe
 import doppio.android.api.TagEdit
+import doppio.android.api.WireJson
 import doppio.android.store.Library
+import doppio.android.store.Meta
 import doppio.android.store.Pin
 import doppio.android.store.currentId
 import doppio.android.text.Limit
@@ -52,6 +54,16 @@ class Mutations(private val db: Library, private val writes: Writes, private val
     }
 
     suspend fun restoreRecovered(article: String, key: String) = writes.restoreRecovered(article, key, now()).also { if (it) afterWrite() }
+
+    /** A file may overlap a previous import or a passage recovered locally during sync. */
+    internal suspend fun keepRecovered(copies: List<RecoveredHighlight>): Int = db.withWriteTransaction {
+        val known = db.meta().valuesLike(Library.RECOVERED + "%").mapTo(mutableSetOf()) {
+            WireJson.decodeFromString<RecoveredHighlight>(it)
+        }
+        val added = copies.filter { known.add(it) }
+        for (copy in added) db.meta().put(Meta(Library.RECOVERED + uuidv7(), WireJson.encodeToString(copy)))
+        added.size
+    }
 
     suspend fun clearRecovered(keys: List<String>) {
         db.withWriteTransaction {

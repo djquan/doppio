@@ -79,8 +79,6 @@ import doppio.android.session.After
 import doppio.android.session.LineLength
 import doppio.android.session.TextSize
 import doppio.android.session.Theme
-import doppio.android.store.Library
-import doppio.android.sync.RecoveredHighlight
 import doppio.android.text.OpmlTooLarge
 import doppio.android.text.readOpml
 import doppio.android.text.PASSWORD_MIN
@@ -324,44 +322,13 @@ private fun AccountSettings(app: AppState) {
         Text(if (account.user.isAdmin) "${account.user.username}, admin" else account.user.username)
         Quiet(account.server)
     }
-    RecoveredHighlights(app)
+    Section("Recovered highlights") { RecoverySettings(app.session) }
     Password(app)
     Tokens(app)
     if (account.user.isAdmin) Invites(app)
     Section("Sign out") {
         Quiet("Signing out removes your articles and highlights from this device. Synced copies stay on the server.")
         OutlinedButton({ app.sheet = Sheet.SignOut }) { Text("Sign out") }
-    }
-}
-
-@Composable
-private fun RecoveredHighlights(app: AppState) {
-    val session = app.session
-    val copies by remember(session) { session.db.meta().like(Library.RECOVERED + "%") }.collectAsStateWithLifecycle(emptyList())
-    val pick = highlightPicker(session)
-    var clearing by remember(session) { mutableStateOf<List<String>?>(null) }
-    if (copies.isEmpty()) return
-    Section("Recovered highlights") {
-        Quiet("This device kept ${plural(copies.size, "local copy", "local copies")} after a sync problem. Open the article and choose More actions > Recovered highlights to restore a passage. If the file is missing, upload it again on the web first.")
-        Quiet("Signing out deletes these copies. Check that restored highlights have synced before clearing them. Keep the JSON file private.")
-        OutlinedButton({
-            val rows = copies
-            pick("doppio-recovered-highlights.json", "application/json") { output ->
-                val data = rows.map { WireJson.decodeFromString<RecoveredHighlight>(it.value) }
-                output.write(WireJson.encodeToString(data).encodeToByteArray())
-            }
-        }) { Text("Download recovered highlights") }
-        val keys = clearing
-        if (keys == null) {
-            TextButton({ clearing = copies.map { it.name } }) { Text("Clear recovered highlights") }
-        } else {
-            Problem("Delete ${plural(keys.size, "local copy", "local copies")}? This cannot be undone.")
-            OutlinedButton({
-                session.scope.launch { session.triage.changeAndSay { clearRecovered(keys) } }
-                clearing = null
-            }) { Text("Delete local copies") }
-            TextButton({ clearing = null }) { Text("Keep highlights") }
-        }
     }
 }
 

@@ -611,7 +611,8 @@ class AppTest {
         gone("Delete local copies")
         tap("Clear recovered highlights")
         tap("Delete local copies")
-        gone("Recovered highlights")
+        gone("Download recovered highlights")
+        see("Import recovered highlights")
         assertEquals(0, runBlocking { app.accounts.unsent() })
     }
 
@@ -641,6 +642,62 @@ class AppTest {
         }
     }
 
+    private fun chooseDownload(button: String, name: String) {
+        see(button).performScrollTo().touch()
+        // The picker can replace the file list while the drawer slides.
+        until("the file picker shows the file") {
+            val next = device.findObject(By.textStartsWith(name)) ?: device.findObject(By.text("Downloads")) ?: device.findObject(By.desc("Show roots"))
+            val point = try {
+                next?.visibleCenter
+            } catch (_: StaleObjectException) {
+                return@until false
+            }
+            if (point != null) device.click(point.x, point.y)
+            Thread.sleep(1_000)
+            isOnTop()
+        }
+    }
+
+    @Test fun aWebRecoveryFileCanBePreviewedAndKeptOfflineWithoutDuplicates() {
+        val name = "recovery-${System.currentTimeMillis()}"
+        val path = "/sdcard/Download/$name.json"
+        val data = """[{"title":"Morning fog","quote":"Clouds over ☕","color":"green","note":"From the train","tags":["sky"]}]"""
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        try {
+            val (output, input) = instrumentation.uiAutomation.executeShellCommandRw("tee $path")
+            ParcelFileDescriptor.AutoCloseInputStream(output).use { written ->
+                ParcelFileDescriptor.AutoCloseOutputStream(input).use { it.write(data.encodeToByteArray()) }
+                assertEquals(data, written.readBytes().decodeToString())
+            }
+            start()
+            runBlocking { session.engine.cycleFully() }
+            server.way(Way.REFUSE)
+            go("Settings")
+            tap("Account")
+            val choose = "Import recovered highlights"
+            chooseDownload(choose, name)
+            see("Morning fog")
+            see("Clouds over ☕")
+            tap("Cancel import")
+            gone("Keep on this device")
+            gone("Download recovered highlights")
+            chooseDownload(choose, name)
+            tap("Keep on this device")
+            see("Added 1 local copy.")
+            chooseDownload(choose, name)
+            tap("Keep on this device")
+            see("These copies are already on this device.")
+            runBlocking {
+                assertEquals(1, app.accounts.unsent())
+                assertTrue(session.queued().isEmpty())
+                val copy = session.db.meta().like(doppio.android.store.Library.RECOVERED + "%").first().single()
+                assertEquals(Json.parseToJsonElement(data).jsonArray.single(), Json.parseToJsonElement(copy.value))
+            }
+        } finally {
+            device.executeShellCommand("rm -f $path")
+        }
+    }
+
     @Test fun importsFeedsFromAFile() {
         // Android remembers deleted files for a while, so the name is new each time.
         val name = "feeds-${System.currentTimeMillis()}"
@@ -657,25 +714,10 @@ class AppTest {
             start()
             go("Settings")
             tap("Feeds")
-            fun choose(name: String) {
-                tap("Import an OPML file")
-                // The picker can replace the file list while the drawer slides.
-                until("the file picker shows the file") {
-                    val next = device.findObject(By.textStartsWith(name)) ?: device.findObject(By.text("Downloads")) ?: device.findObject(By.desc("Show roots"))
-                    val point = try {
-                        next?.visibleCenter
-                    } catch (_: StaleObjectException) {
-                        return@until false
-                    }
-                    if (point != null) device.click(point.x, point.y)
-                    Thread.sleep(1_000)
-                    isOnTop()
-                }
-            }
             device.executeShellCommand("dd if=/dev/zero of=$large bs=1024 count=5121")
-            choose("large-$name")
+            chooseDownload("Import an OPML file", "large-$name")
             see("OPML files can be up to 5 MiB.")
-            choose(name)
+            chooseDownload("Import an OPML file", name)
             see("Followed 1 new feed. 0 were already followed.")
             onServer("it is followed") { (_, _, feeds) -> feeds.values.any { it.feedUrl.endsWith("/imported.xml") } }
         } finally {

@@ -8,7 +8,9 @@ In the reader, choose **More actions > Related articles** to find other download
 
 Leave **Search** empty to continue reading a recent download or open a pinned article. **Pinned offline** shows articles whose current text is on this device. Check **Settings > Reading** for pins waiting to download.
 
-If a restored server cannot accept a new highlight, open **Settings > Account > Recovered highlights** on the original device to save the quote and note as JSON. To restore a passage, upload any missing file again on the web, then open the article on that Android device. Choose **More actions > Recovered highlights**, check the quote and choose **Restore to this article**. Wait for sync before signing out or clearing the local copies.
+If a restored server cannot accept a new highlight, open **Settings > Account > Recovered highlights** on the original device to save the quote and note as JSON. To bring the file to Android, choose **Import recovered highlights** in the same section, check the account and passages, then choose **Keep on this device**. Import works offline, skips identical copies and accepts recovery files up to 5 MiB and 5,000 entries.
+
+To restore a passage, upload any missing file again on the web, then open the article on the device holding the copy. Choose **More actions > Recovered highlights**, check the quote and choose **Restore to this article**. Wait for sync before signing out or clearing the local copies.
 
 After the first sync, you can read downloaded articles, search the local library, edit highlights, and do the daily review offline. The app queues changes and sends them when the server is reachable. It prioritizes Later, then Inbox, then the newest unseen feed items. Adjust the number of articles kept on the device in the reading settings. The app also keeps articles you opened in the past day and articles with pending highlight changes.
 

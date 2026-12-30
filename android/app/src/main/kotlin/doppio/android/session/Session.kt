@@ -63,6 +63,8 @@ class Session(context: Context, signedIn: Account, secret: String, prefs: Prefs)
     val images = Images(File(folder, "images"), api)
     internal val texts = Texts(File(folder, "texts"))
     val offline = Offline(scope, db, api, texts, images) { prefs.reading.value.budget }
+    internal val downloadedVersions = offline.downloads().map { it.versions }
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), null)
     val queues = Queues(File(folder, "queues"))
 
     fun saveLists() = scope.launch(Dispatchers.IO) { queues.save() }

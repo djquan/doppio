@@ -1,7 +1,9 @@
 package doppio.android.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,8 +51,8 @@ import doppio.android.api.Document
 import doppio.android.api.Location
 import doppio.android.session.Queue
 import doppio.android.session.Rows
+import doppio.android.session.listRows
 import doppio.android.session.refresh
-import doppio.android.session.rowsOf
 import doppio.android.text.isNewsletter
 import doppio.android.text.name
 import doppio.android.text.plural
@@ -66,15 +69,21 @@ fun ArticlesScreen(app: AppState, place: Articles) {
     val session = app.session
     val spec = place.list
     val queue = remember(place) { session.queues.at(place.visit, spec) }
-    val rows by remember(queue) { session.rowsOf(queue).flowOn(Dispatchers.Default) }.collectAsStateWithLifecycle(null)
+    val state by queue.state.collectAsStateWithLifecycle()
+    val downloadedOnly = state.downloadedOnly
+    val listing by key(queue, downloadedOnly) {
+        remember { session.listRows(queue, downloadedOnly).flowOn(Dispatchers.Default) }.collectAsStateWithLifecycle(null)
+    }
+    val shown = listing?.visible
+    val hasArticles = !listing?.all?.rows.isNullOrEmpty()
     val status by session.status.collectAsStateWithLifecycle()
     val feeds by session.feeds.collectAsStateWithLifecycle()
-    val scroll = rememberLazyListState()
+    val scroll = key(downloadedOnly) { rememberLazyListState() }
     val scope = rememberCoroutineScope()
     val open = app.navigator.open?.id
 
     val restart: () -> Unit = {
-        rows?.let { session.refresh(queue, it, open) }
+        listing?.let { session.refresh(queue, it.all, open) }
         scope.launch { scroll.scrollToItem(0) }
     }
     LaunchedEffect(app.again) {
@@ -85,26 +94,35 @@ fun ArticlesScreen(app: AppState, place: Articles) {
 
     val feed = feeds?.find { it.id == spec.subscription }
     val title = feed?.name ?: spec.folder ?: TITLES.getValue(spec.location)
-    val unseen = rows?.unseen ?: 0
+    val unseen = shown?.unseen ?: 0
     val note = when {
         unseen > 0 -> "$unseen unseen"
-        spec.location != Location.FEED && !rows?.rows.isNullOrEmpty() -> plural(rows!!.rows.size, "item")
+        spec.location != Location.FEED && shown != null && shown.rows.isNotEmpty() -> plural(shown.rows.size, "item")
         else -> null
     }
     Column(Modifier.fillMaxSize()) {
         Head(title, note = note) {
-            if (!rows?.rows.isNullOrEmpty()) GlyphButton(Glyph.DOWNLOAD, "Manage offline pins", { app.sheet = Sheet.OfflinePins(place) })
+            if (hasArticles) GlyphButton(Glyph.DOWNLOAD, "Manage offline pins", { app.sheet = Sheet.OfflinePins(place) })
             if (feed != null) GlyphButton(Glyph.SETTINGS, if (feed.isNewsletter) "Edit newsletter" else "Edit feed", { app.sheet = Sheet.EditFeed(feed.id) })
-            if (spec.location == Location.FEED && unseen > 0) {
-                GlyphButton(Glyph.CHECKS, "Mark all as seen", { session.scope.launch { session.triage.mark(rows!!.rows, true, queue) } })
+            if (spec.location == Location.FEED && shown != null && unseen > 0) {
+                GlyphButton(Glyph.CHECKS, "Mark all as seen", { session.scope.launch { session.triage.mark(shown.rows, true, queue) } })
             }
             if (spec.location == Location.INBOX) GlyphButton(Glyph.PLUS, "Save a link", { app.sheet = Sheet.Save() })
         }
         if (spec.location == Location.FEED) FeedBar(app, spec.seen == true, spec.subscription != null || spec.folder != null) { seen ->
             app.navigator.swap(visiting(spec.copy(seen = seen)))
         }
-        val shown = rows
-        if (shown != null && shown.rows.isNotEmpty() && shown.incoming.isNotEmpty()) Incoming(shown.incoming.size) { restart() }
+        if (downloadedOnly) {
+            FlowRow(
+                Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Quiet("Downloaded text only")
+                TextButton({ queue.filterDownloads(false) }) { Text("Clear filter") }
+            }
+        }
+        if (hasArticles && shown != null && shown.incoming.isNotEmpty()) Incoming(shown.incoming.size) { restart() }
         if (feed?.problem != null) Problem("This feed has a problem: ${feed.problem}", Modifier.padding(horizontal = 18.dp, vertical = 6.dp))
 
         when {
@@ -112,7 +130,8 @@ fun ArticlesScreen(app: AppState, place: Articles) {
             shown.rows.isEmpty() && shown.incoming.isNotEmpty() -> {}
             else -> Refreshable({ session.engine.cycle(force = true).join(); restart() }) {
                 if (shown.rows.isEmpty()) {
-                    Nothing(app, place, following = !feeds.isNullOrEmpty())
+                    if (downloadedOnly) Empty("No downloaded text in this list.")
+                    else Nothing(app, place, following = !feeds.isNullOrEmpty())
                 } else {
                     val names = remember(feeds) { feeds.orEmpty().associate { it.id to it.name } }
                     DocList(app, queue, shown, scroll, open, place.visit) { doc ->

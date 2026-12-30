@@ -349,7 +349,8 @@ private fun rememberNeighbours(app: AppState, place: Read): Neighbours? {
     val queue = remember(place.visit) { place.visit?.let { app.session.queues.find(it) } } ?: return null
     val state by queue.state.collectAsStateWithLifecycle()
     val members by app.session.documentsAt(queue.spec.location).collectAsStateWithLifecycle()
-    return remember(place.id, state, members) { app.session.neighbours(queue, place.id) }
+    val versions = if (state.downloadedOnly) app.session.downloadedVersions.collectAsStateWithLifecycle().value else null
+    return remember(place.id, state, members, versions) { app.session.neighbours(queue, place.id) }
 }
 
 @Composable

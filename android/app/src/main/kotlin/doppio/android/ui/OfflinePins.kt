@@ -38,8 +38,9 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun OfflinePins(session: Session, sheet: Sheet.OfflinePins, change: (Map<String, Boolean>) -> Unit, close: () -> Unit) {
     val (place, changes) = sheet
-    val choices by remember(session, place) {
-        val queue = session.queues.at(place.visit, place.list)
+    val queue = remember(session, place) { session.queues.at(place.visit, place.list) }
+    val state by queue.state.collectAsStateWithLifecycle()
+    val choices by remember(queue) {
         session.rowsOf(queue).map { rows ->
             rows.rows.filter { it.contentState != ContentState.NONE }
         }.flowOn(Dispatchers.Default)
@@ -62,6 +63,12 @@ internal fun OfflinePins(session: Session, sheet: Sheet.OfflinePins, change: (Ma
         }
         LazyColumn(Modifier.weight(1f, fill = false)) {
             item { Quiet("Check download progress in Settings > Reading.", Modifier.padding(bottom = 8.dp)) }
+            if (!state.downloadedOnly) item {
+                TextButton({
+                    queue.filterDownloads(true)
+                    close()
+                }, enabled = !busy && changes.isEmpty()) { Text("Show downloaded text only") }
+            }
             items(docs, key = { it.id }) { doc ->
                 val checked = changes[doc.id] ?: (doc.id in pins)
                 Row(

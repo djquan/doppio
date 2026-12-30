@@ -32,6 +32,7 @@ data class QueueState(
     val order: List<String>? = null,
     /** Articles opened from here. They stay in the list of unseen articles, although they are seen now. */
     val opened: Set<String> = emptySet(),
+    val downloadedOnly: Boolean = false,
 )
 
 /**
@@ -48,6 +49,8 @@ class Queue(val spec: ListSpec, state: QueueState = QueueState()) {
 
     fun open(id: String) = current.update { it.copy(opened = it.opened + id) }
 
+    fun filterDownloads(enabled: Boolean) = current.update { it.copy(downloadedOnly = enabled) }
+
     fun reopen(ids: Collection<String>) = current.update { it.copy(opened = it.opened + ids) }
 
     /** The person marked these as seen, so nothing keeps them in the list. Returns the ones that were kept. */
@@ -63,12 +66,12 @@ class Queue(val spec: ListSpec, state: QueueState = QueueState()) {
     /** A saved page that turned out to be here already has another id now. */
     fun rename(replacements: Map<String, String>) = current.updateAndGet { state ->
         val now = { id: String -> replacements[id] ?: id }
-        QueueState(state.order?.map(now)?.distinct(), state.opened.map(now).toSet())
+        state.copy(order = state.order?.map(now)?.distinct(), opened = state.opened.map(now).toSet())
     }
 
     /** Start afresh. The article that is open belongs to the list however fresh that is. */
     fun start(order: List<String>, open: String? = null) {
-        current.value = QueueState(order, setOfNotNull(open?.takeIf { it in order }))
+        current.update { it.copy(order = order, opened = setOfNotNull(open?.takeIf { it in order })) }
     }
 
     // A step usually starts at the current article or one of its neighbors. Check each ID again

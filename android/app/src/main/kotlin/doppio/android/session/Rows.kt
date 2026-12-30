@@ -1,6 +1,7 @@
 package doppio.android.session
 
 import doppio.android.api.Document
+import doppio.android.api.DocumentKind
 import doppio.android.store.replacements
 import doppio.android.text.byFolder
 import kotlinx.coroutines.flow.Flow
@@ -9,6 +10,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 
 /** Build once in the session scope. The list and the reader both need the same ordered lookup. */
 internal class ArticleIndex(documents: List<Document>) {
@@ -80,6 +82,23 @@ private fun Session.orderedRows(queue: Queue): Flow<Rows> {
     }
 }
 
+internal fun Document.hasDownloadedText(versions: Map<String, Long>) =
+    versions[id] == contentId && (kind != DocumentKind.PDF || wordCount > 0)
+
+/** Refresh uses the whole list so clearing the filter can bring back the hidden rows in order. */
+internal data class ListRows(val all: Rows, val visible: Rows = all)
+
+internal fun Session.listRows(queue: Queue, downloadedOnly: Boolean): Flow<ListRows> {
+    val all = rowsOf(queue)
+    if (!downloadedOnly) return all.map { ListRows(it) }
+    return combine(all, downloadedVersions.filterNotNull()) { rows, versions ->
+        val docs = documentsAt(queue.spec.location).value?.byId.orEmpty()
+        val visible = rows.rows.filter { it.hasDownloadedText(versions) }
+        val incoming = rows.incoming.filter { docs[it]?.hasDownloadedText(versions) == true }
+        ListRows(rows, Rows(visible, incoming))
+    }
+}
+
 /** Read a list anew. The article that is open stays in it. */
 fun Session.refresh(queue: Queue, rows: Rows, open: String?) {
     val fresh = rows.incoming.toSet() + rows.rows.filter { queue.spec.matches(it) || it.id == open }.map { it.id }
@@ -90,5 +109,7 @@ fun Session.refresh(queue: Queue, rows: Rows, open: String?) {
 /** What is around an article in the list it was opened from. */
 fun Session.neighbours(queue: Queue, id: String): Neighbours {
     val byId = documentsAt(queue.spec.location).value?.byId ?: return Neighbours()
-    return queue.neighbours(id, byId::get)
+    if (!queue.state.value.downloadedOnly) return queue.neighbours(id, byId::get)
+    val versions = downloadedVersions.value ?: return Neighbours()
+    return queue.neighbours(id) { key -> byId[key]?.takeIf { it.hasDownloadedText(versions) } }
 }

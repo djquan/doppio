@@ -1695,6 +1695,88 @@ class AppTest {
         reading(COFFEE)
     }
 
+    @Test fun anEmptyDownloadsFilterCanBeClearedWithLargeText() {
+        size("390x844")
+        start()
+        runBlocking {
+            session.engine.cycleFully()
+            server.way(Way.REFUSE)
+            session.db.contents().delete(session.db.documents().at(Location.INBOX).first().map { it.id })
+        }
+        tap("Manage offline pins")
+        tap("Show downloaded text only")
+        see("No downloaded text in this list.")
+        size("320x568", 2f)
+        until("the new text size is applied") { server.context.resources.configuration.fontScale == 2f }
+        compose.waitForIdle()
+        see("No downloaded text in this list.").assertIsDisplayed()
+        see("Clear filter").assertIsDisplayed()
+        tap("Clear filter")
+        gone("Downloaded text only")
+        see(COFFEE)
+    }
+
+    @Test fun aNewArrivalCanBeShownWhenEveryEarlierArticleIsHiddenByTheFilter() {
+        size("390x844")
+        start()
+        val arrival = runBlocking {
+            session.engine.cycleFully()
+            server.way(Way.REFUSE)
+            session.db.contents().delete(session.db.documents().at(Location.INBOX).first().map { it.id })
+            val versions = session.offline.downloads().first().versions
+            session.db.documents().at(Location.LATER).first().first { versions[it.id] == it.contentId }
+        }
+        tap("Manage offline pins")
+        tap("Show downloaded text only")
+        see("No downloaded text in this list.")
+        runBlocking { session.mutations.moveDocument(arrival.id, Location.INBOX) }
+        tap("1 new item. Show")
+        see(arrival.title)
+        gone(COFFEE)
+        tap("Clear filter")
+        see(COFFEE)
+    }
+
+    @Test fun downloadedTextKeepsOfflineNavigationInsideTheAvailableArticles() {
+        size("390x844")
+        start()
+        runBlocking { session.engine.cycleFully() }
+        val docs = runBlocking { session.db.documents().at(Location.INBOX).first() }
+        val (first, middle, last) = docs.take(3)
+        val held = runBlocking {
+            val versions = session.offline.downloads().first().versions
+            for (doc in docs.take(3)) assertEquals(doc.contentId, versions[doc.id])
+            server.way(Way.REFUSE)
+            val content = requireNotNull(session.db.contents().get(middle.id))
+            session.db.contents().delete(listOf(middle.id))
+            session.mutations.pinOffline(middle.id, true)
+            content
+        }
+        tap("Manage offline pins")
+        tap("Show downloaded text only")
+        see("Downloaded text only")
+        gone(middle.title)
+        tap(first.title)
+        reading(first.title)
+        scenario!!.recreate()
+        reading(first.title)
+        tap("Next article")
+        reading(last.title)
+        tap("Previous article")
+        reading(first.title)
+        device.pressBack()
+        see("Downloaded text only")
+        gone(middle.title)
+        runBlocking { session.db.contents().put(held) }
+        see(middle.title)
+        runBlocking { session.db.contents().put(held.copy(contentId = held.contentId + 1)) }
+        gone(middle.title)
+        tap("Clear filter")
+        see(middle.title)
+        assertTrue(runBlocking { middle.id in session.db.pins().ids() })
+        assertEquals(middle.seen, runBlocking { session.db.documents().get(middle.id)?.seen })
+    }
+
     @Test fun pinsCanBeChangedAsAGroupOfflineWithoutOpeningOrMarkingArticlesSeen() {
         size("390x844", 1f)
         start()

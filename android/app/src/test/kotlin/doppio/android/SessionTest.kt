@@ -12,6 +12,7 @@ import doppio.android.session.Neighbours
 import doppio.android.session.Queue
 import doppio.android.session.Queues
 import doppio.android.session.Undone
+import doppio.android.session.hasDownloadedText
 import doppio.android.session.rowsFrom
 import doppio.android.sync.Body
 import doppio.android.text.noticeFor
@@ -178,6 +179,36 @@ class QueueTest {
             assertEquals(listOf("today"), Queues(file).find("visit")!!.state.value.order)
         } finally {
             folder.deleteRecursively()
+        }
+    }
+
+    @Test fun onlyMatchingTextIsAvailableAndScannedPagesNeedAConnection() {
+        val article = item("a").copy(contentId = 3)
+        assertEquals(false, article.hasDownloadedText(emptyMap()))
+        assertEquals(false, article.hasDownloadedText(mapOf("a" to 2L)))
+        val current = mapOf("a" to 3L)
+        assertTrue(article.hasDownloadedText(current))
+        val pdf = article.copy(kind = DocumentKind.PDF, wordCount = 0)
+        assertEquals(false, pdf.hasDownloadedText(current))
+        assertTrue(pdf.copy(wordCount = 10).hasDownloadedText(current))
+    }
+
+    @Test fun downloadsStayFilteredThroughRefreshRenameAndRestart() {
+        val file = File.createTempFile("queues", ".json")
+        try {
+            val lists = Queues(file)
+            val queue = lists.at("active", feed)
+            queue.filterDownloads(true)
+            queue.start(listOf("a", "b", "c"))
+            queue.rename(mapOf("b" to "updated"))
+            lists.at("unfiltered", feed).start(listOf("a"))
+            lists.save()
+            val restored = Queues(file)
+            assertTrue(restored.find("active")!!.state.value.downloadedOnly)
+            assertEquals(false, restored.find("unfiltered")!!.state.value.downloadedOnly)
+            assertEquals(listOf("a", "updated", "c"), restored.find("active")!!.state.value.order)
+        } finally {
+            file.delete()
         }
     }
 

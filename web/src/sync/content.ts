@@ -94,7 +94,10 @@ export async function keepImages(r: Replica, urls: Iterable<string>, deps: Image
         const response = await fetchImage(url);
         const isImage = response.ok && response.headers.get('content-type')?.startsWith('image/');
         // Storing would wait for the rest of the image, and until then the person may sign out.
-        if (isImage) await response.clone().arrayBuffer();
+        if (isImage && !(await response.clone().arrayBuffer()).byteLength) {
+          queue.length = 0;
+          return;
+        }
         if (!r.open) return;
         if (isImage) {
           await cache.put(url, response);

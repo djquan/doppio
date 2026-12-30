@@ -3,6 +3,7 @@
   import type { FilePage } from '../api/types.ts';
   import { trimmed, type Placement, type Span } from '../reader/anchor.ts';
   import { widthOf } from '../reader/letters.ts';
+  import { discardDamagedImage } from '../replica/images.ts';
 
   /**
    * The pages of a PDF as they were printed. On each picture lie the lines of the text, unseen, so
@@ -14,8 +15,9 @@
     text: string;
     placements: Placement[];
     onresize: () => void;
+    onlost: () => void;
   }
-  let { pages, text, placements, onresize }: Props = $props();
+  let { pages, text, placements, onresize, onlost }: Props = $props();
 
   /** Lines are laid out on a page this wide, which is then scaled to the size on screen. */
   const WIDE = 1000;
@@ -24,6 +26,22 @@
   let near = $state.raw<ReadonlySet<number>>(new Set());
   let missing = $state.raw<ReadonlySet<number>>(new Set());
   let wide = $state(WIDE);
+
+  async function failed(index: number, path: string) {
+    const offline = !navigator.onLine;
+    if (await discardDamagedImage(path)) onlost();
+    missing = new Set([...missing, index]);
+    if (offline && navigator.onLine) {
+      await tick();
+      retry(index);
+    }
+  }
+
+  function retry(index: number) {
+    const remaining = new Set(missing);
+    remaining.delete(index);
+    missing = remaining;
+  }
 
   const sheets = () => Array.from(root!.children) as HTMLElement[];
   const paper = (i: number) => sheets()[i]!.firstElementChild as HTMLElement;
@@ -148,14 +166,19 @@
   export const step = (delta: 1 | -1): void => scrollBy(0, delta * innerHeight * 0.6);
 </script>
 
+<svelte:window ononline={() => (missing = new Set())} />
+
 <div class="pages" bind:this={root} style:--fit={wide / WIDE}>
   {#each pages as page, i (i)}
     <section data-page={i} aria-label="Page {i + 1} of {pages.length}">
       <div class="paper" style:aspect-ratio="{page.width} / {page.height}">
         {#if missing.has(i)}
-          <p class="gone">This page is not saved on this device. It shows when Doppio can reach the server.</p>
+          <div class="gone">
+            <p>This page is not saved on this device.</p>
+            <button type="button" class="btn small" onclick={() => retry(i)}>Retry download</button>
+          </div>
         {:else}
-          <img src={page.image_url} alt={page.lines.length ? '' : `Page ${i + 1}, a picture without text`} loading="lazy" decoding="async" draggable="false" onerror={() => (missing = new Set([...missing, i]))} />
+          <img src={page.image_url} alt={page.lines.length ? '' : `Page ${i + 1}, a picture without text`} loading="lazy" decoding="async" draggable="false" onerror={() => failed(i, page.image_url)} />
         {/if}
         {#if near.has(i)}
           <div class="layer" style:width="{WIDE}px" style:height="{highOf(page)}px">
@@ -173,7 +196,7 @@
 <style>
   .paper { position: relative; isolation: isolate; overflow: hidden; background: #fff; border-radius: 0.2rem; box-shadow: 0 0 0 1px var(--rule); }
   img { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-select: none; }
-  .gone { padding: 2rem 1.2rem; color: #4d5b58; max-width: 26rem; margin-inline: auto; }
+  .gone { position: relative; z-index: 1; padding: 2rem 1.2rem; color: #4d5b58; max-width: 26rem; margin-inline: auto; }
   .n { text-align: center; font-size: 0.82rem; color: var(--steel); padding: 0.4rem 0 1.4rem; }
   .layer { position: absolute; left: 0; top: 0; transform: scale(var(--fit)); transform-origin: 0 0; font-family: sans-serif; color: transparent; mix-blend-mode: multiply; }
   .line { position: absolute; white-space: pre; transform-origin: 0 0; cursor: text; }

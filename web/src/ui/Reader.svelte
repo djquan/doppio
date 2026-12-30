@@ -721,7 +721,7 @@
           <div bind:this={wordsEl} onclick={onBodyClick} onkeydown={onBodyKey}>
             <TextBody bind:this={textView} bind:el={bodyEl} {row} placements={paged ? [] : placements} hidden={paged} onrender={(got) => (rendered = got)} />
             {#if paged && pages && pages.of === row?.content_id}
-              {#key pages}<Pages bind:this={pagesView} pages={pages.list} {text} {placements} onresize={measure} />{/key}
+              {#key pages}<Pages bind:this={pagesView} pages={pages.list} {text} {placements} onresize={measure} onlost={() => app.replica?.bus.emit(['pins'])} />{/key}
             {/if}
           </div>
         {/if}

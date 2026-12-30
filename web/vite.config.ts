@@ -61,7 +61,8 @@ export default defineConfig({
                 {
                   // A proxy may answer with a page, which would then stay in the image's place.
                   cacheWillUpdate: async ({ response }) =>
-                    response.status === 200 && response.headers.get('content-type')?.startsWith('image/') ? response : null,
+                    response.status === 200 && response.headers.get('content-length') !== '0' &&
+                    response.headers.get('content-type')?.startsWith('image/') ? response : null,
                 },
               ],
             },

@@ -35,6 +35,63 @@ test('save a page, read it offline, highlight it, and the highlight survives a r
   await expect(page.locator('mark[data-hid]')).toHaveText('quick brown fox');
 });
 
+for (const repair of ['Retry images', 'reconnect']) test(`a broken article image recovers in place on ${repair}`, async ({ page, doppio, context }) => {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, user);
+  const id = uuidv7();
+  const path = `/coast-${id}.png`;
+  const html = `<article><p>Looking across the bay.</p><img src="${origin.url}${path}" alt="Coast"><p>Low tide at sunset.</p></article>`;
+  if (repair === 'reconnect') origin.publishImage(path);
+  await api.put(`/documents/${id}`, { url: `${origin.url}/bay`, title: 'Evening coast', location: 'later', html, at: 1 });
+  await signInThroughTheUi(page, doppio, user.username);
+  await installApp(page);
+  await expect.poll(() => bodiesStored(page)).toBe(1);
+  const body = page.locator('.body');
+  const photo = body.getByAltText('Coast');
+  const width = () => photo.evaluate((img: HTMLImageElement) => img.naturalWidth);
+  const retry = page.getByRole('button', { name: 'Retry images' });
+  const size = () => page.evaluate(async () => {
+    const cache = await caches.open('doppio-images');
+    const [key] = await cache.keys();
+    const saved = key && await cache.match(key);
+    return saved ? (await saved.blob()).size : 0;
+  });
+  if (repair === 'reconnect') {
+    // Damage the automatic download before the browser has decoded the image.
+    await expect.poll(size).toBeGreaterThan(12);
+    await context.setOffline(true);
+    await page.evaluate(async () => {
+      const cache = await caches.open('doppio-images');
+      const [url] = await cache.keys();
+      const original = url && await cache.match(url);
+      if (!original) throw new Error('The image is missing');
+      const blob = await original.blob();
+      await cache.put(url, new Response(blob.slice(0, 12, blob.type)));
+    });
+    await expect.poll(size).toBe(12);
+  }
+  await page.goto(doppio.url + '/#/read/' + id);
+  await expect(body).toContainText('Low tide at sunset.');
+  const text = await body.textContent();
+  await expect(retry).toBeVisible();
+  expect(await width()).toBe(0);
+  await expect.poll(size).toBe(0);
+  expect(await body.textContent()).toBe(text);
+  if (repair === 'reconnect') await context.setOffline(false);
+  else {
+    origin.publishImage(path);
+    await retry.click();
+  }
+  await expect.poll(width).toBe(180);
+  await expect(retry).toHaveCount(0);
+  expect(await body.textContent()).toBe(text);
+  await expect.poll(size).toBeGreaterThan(12);
+  await context.setOffline(true);
+  await page.reload();
+  await expect.poll(width).toBe(180);
+  await expect(retry).toHaveCount(0);
+});
+
 test('a pinned article distinguishes missing images from saved text and retries just the download', async ({ page, doppio, context }) => {
   const user = await setupAdmin(doppio.url, doppio.setupToken);
   const api = authed(doppio.url, user);

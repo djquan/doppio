@@ -719,7 +719,7 @@
         {:else}
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
           <div bind:this={wordsEl} onclick={onBodyClick} onkeydown={onBodyKey}>
-            <TextBody bind:this={textView} bind:el={bodyEl} {row} placements={paged ? [] : placements} hidden={paged} onrender={(got) => (rendered = got)} />
+            <TextBody bind:this={textView} bind:el={bodyEl} {row} placements={paged ? [] : placements} hidden={paged} onrender={(got) => (rendered = got)} onlost={() => app.replica?.bus.emit(['pins'])} />
             {#if paged && pages && pages.of === row?.content_id}
               {#key pages}<Pages bind:this={pagesView} pages={pages.list} {text} {placements} onresize={measure} onlost={() => app.replica?.bus.emit(['pins'])} />{/key}
             {/if}

@@ -1,5 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
+  import { discardDamagedImage } from '../replica/images.ts';
   import type { ContentRow } from '../replica/db.ts';
   import { blockOf, blockSpan, blocksOf, offsetOnLine, paintMarks, rangeAt, spanOfRange, spansOf, wrapMarks, type Placement, type Span } from '../reader/anchor.ts';
   import { headingsOf, type Heading } from '../reader/contents.ts';
@@ -11,9 +13,28 @@
     placements: Placement[];
     hidden: boolean;
     el?: HTMLElement;
+    onlost: () => void;
     onrender: (body: { text: string; headings: Heading[] }) => void;
   }
-  let { row, placements, hidden, el = $bindable(), onrender }: Props = $props();
+  let { row, placements, hidden, el = $bindable(), onrender, onlost }: Props = $props();
+
+  const missing = new SvelteSet<HTMLImageElement>();
+  async function failed({ target }: Event) {
+    if (!(target instanceof HTMLImageElement)) return;
+    const path = target.getAttribute('src');
+    if (!path?.startsWith('/api/v1/images/')) return;
+    const offline = !navigator.onLine;
+    const discarded = await discardDamagedImage(path);
+    if (!el?.contains(target) || target.naturalWidth) return;
+    if (discarded) onlost();
+    if (offline && navigator.onLine) target.src = path;
+    else missing.add(target);
+  }
+
+  function retryImages() {
+    for (const image of missing) image.src = image.src;
+    missing.clear();
+  }
 
   let blocks: Element[] | undefined;
   let spans: Span[] | undefined;
@@ -25,6 +46,7 @@
     const key = `${row.document_id}:${row.content_id}`;
     if (key === renderedKey) return;
     renderedKey = key;
+    missing.clear();
     el.innerHTML = row.html;
     painted = undefined;
     for (const a of el.querySelectorAll<HTMLAnchorElement>('a[href]')) {
@@ -92,8 +114,16 @@
   }
 </script>
 
+<svelte:window ononline={retryImages} />
+
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="prose body" {hidden} bind:this={el} {onpointerover}></div>
+<div class="prose body" {hidden} bind:this={el} {onpointerover} onerrorcapture={failed}></div>
+{#if missing.size && !hidden}
+  <p class="hint" role="status">
+    {missing.size === 1 ? 'One image couldn’t load.' : 'Some images couldn’t load.'}
+    <button type="button" class="btn small" onclick={retryImages}>Retry images</button>
+  </p>
+{/if}
 
 <style>
   .body[hidden] { display: none; }

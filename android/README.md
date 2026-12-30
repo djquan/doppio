@@ -4,35 +4,62 @@ Doppio runs on Android 15 and later, including foldables. It uses the [same API]
 
 ## What works offline
 
-In the reader, choose **More actions > Related articles** to find other downloads by tag, author, feed or publication. Press Back to return to the previous article.
+After the first sync, you can read downloads, search your library, edit highlights, and review passages offline. Doppio sends your changes when the server is reachable again.
 
-Leave **Search** empty to continue reading a recent download or open a pinned article. **Pinned offline** shows articles whose current text is on this device. Check **Settings > Reading** for pins waiting to download.
-
-If a restored server cannot accept a new highlight, open **Settings > Account > Recovered highlights** on the original device to save the quote and note as JSON. To bring the file to Android, choose **Import recovered highlights** in the same section, check the account and passages, then choose **Keep on this device**. Import works offline, skips identical copies and accepts recovery files up to 5 MiB and 5,000 entries.
-
-You can also import `pending-highlights.json` from **Download pending changes** in the Chrome extension. Android skips pending deletions. Chrome may still send the original notes, so check the article before restoring a passage.
-
-To restore a passage, upload any missing file again on the web, then open the article on the device holding the copy. Choose **More actions > Recovered highlights**, check the quote and choose **Restore to this article**. Wait for sync before signing out or clearing the local copies.
-
-After the first sync, you can read downloaded articles, search the local library, edit highlights, and do the daily review offline. The app queues changes and sends them when the server is reachable. It prioritizes Later, then Inbox, then the newest unseen feed items. Adjust the number of articles kept on the device in the reading settings. The app also keeps articles you opened in the past day and articles with pending highlight changes.
-
-In **Search**, choose **Articles** or **Highlights** to search only those items. **All** searches both. Without a connection, the app reads short batches from this device and stops after 40 matches. Highlight searches include notes and tags. Article searches include titles, excerpts, tags, author and site names, and the full text of downloaded articles.
-
-If you delete a Doppio highlight by mistake, tap **Undo** or press **Z** before closing the app. This works offline and keeps the note you were typing. Deleting an article or an imported Kindle highlight is permanent.
-
-In **Highlights**, tap **Export highlights** to save Markdown or JSON with the Android file picker. Choose a tag before exporting to save just those highlights. To export one article in reading order, open it and choose **More actions > Export highlights**. The file includes notes and tags, even changes waiting to sync. Keep it private. Leave **Include original links** off unless you want to share the source addresses too.
-
-In a downloaded article, open **More actions > Find in article** to look for words in the text. The arrows move between matches. On a keyboard, press **F** to open Find, **Enter** or **Shift+Enter** to move between matches, and **Escape** to close it. The search stays on the device. It needs a WebView that supports CSS highlights.
-
-Use the web app to upload PDFs and EPUBs, view original PDF pages, or connect a newsletter mailbox. Connect Kindle in the [Chrome extension](../README.md#kindle-highlights). The Android app shows extracted text, newsletter articles, and the highlights and notes from Kindle books.
+Doppio downloads articles from Later first, then Inbox, then the newest unseen feed items. Set the limit in **Settings > Reading > Articles kept on this device**. Doppio also keeps articles you opened in the past day and articles with pending highlight changes.
 
 ### Keep individual articles
 
-Choose **More actions > Pin text offline** in an article to keep its text after archiving it. Pins stay on this device outside the automatic limit. Check **Settings > Reading** for the downloaded text size and the status of each pin. Wait for **Text saved** before disconnecting. **Earlier copy saved** means the previous version is still readable. Images depend on a separate download.
+To keep an article after you archive it, open **More actions > Pin text offline**. Pins stay on this device outside the download limit. Images download separately.
 
-To change several pins at once, tap the download icon at the top of Inbox, Later, Feed or Archive. Check or uncheck articles, then tap **Save pins**. **Pin all** selects every listed article with text. Longer lists offer **Pin first 50** and let you select more individually. **Cancel** leaves all pins unchanged. You can make these choices offline without marking articles as seen. Downloads resume when you reconnect.
+To pin a group before you go offline, follow these steps.
 
-Tap a pinned title to read it, then choose **More actions > Remove offline pin** to let the app reclaim the space. Signing out clears this account's pins and downloads.
+1. Tap the download icon at the top of Inbox, Later, Feed, or Archive.
+2. Check the articles you want to keep. **Pin all** selects every listed article with text. For longer lists, choose **Pin first 50** and check any others individually.
+3. Tap **Save pins**. This leaves read status unchanged. If you're offline, downloads resume when you reconnect.
+4. Open **Settings > Reading > Pinned on this device**. Wait for **Text saved** beside each title. **Waiting for text** means there's no local copy yet. **Earlier copy saved** means you can still read the previous version.
+
+To remove a pin, tap the title and choose **More actions > Remove offline pin**. To remove several pins from one list, tap the download icon above the list. Uncheck the articles and tap **Save pins**.
+
+### Read downloaded articles
+
+Tap the download icon at the top of a list and choose **Show downloaded text only**. The list and the reader's navigation buttons skip missing downloads, older copies, and PDFs without text. Tap **Clear filter** to see the full list again.
+
+In **Search**, select **All** or **Articles** and leave the search field empty. Look for unfinished downloads under **Continue reading** and other pins under **Pinned offline**. A pinned article already in **Continue reading** has a label there.
+
+In the reader, choose **More actions > Related articles** to find other downloads by tag, author, feed, or publication. Press Back to return to the previous article.
+
+### Search offline
+
+In **Search**, choose **Articles**, **Highlights**, or **All**. Offline search stops after 40 matches. Highlight searches include notes and tags. Article searches include titles, excerpts, tags, authors, site names, and downloaded text.
+
+In a downloaded article, choose **More actions > Find in article**. Tap the arrows to move between matches. On a keyboard, press **F** to open Find, **Enter** or **Shift+Enter** to move between matches, and **Escape** to close it. Find runs on the device and needs a WebView that supports CSS highlights.
+
+### Undo or export highlights
+
+If you delete a Doppio highlight by mistake, tap **Undo** or press **Z** before closing the app. Undo keeps the note you were typing. Deleting an article or an imported Kindle highlight is permanent.
+
+In **Highlights**, tap **Export highlights** to save Markdown or JSON with the Android file picker. To export one tag, choose it first. To export one article in reading order, open it and choose **More actions > Export highlights**.
+
+Keep the file private. It includes notes and tags, even changes waiting to sync. Leave **Include original links** off unless you want to share the source addresses too.
+
+### Recover unsent highlights
+
+Signing out removes unsent changes, downloads, pins, and recovered highlights from this device. If Doppio warns about unsent changes, tap **Stay signed in** and let the app sync.
+
+If the server can no longer accept a highlight after a restore, check **Settings > Account > Recovered highlights** on the original device. To save the local copies, tap **Download recovered highlights**. Keep the JSON file private. If you see numbered parts, save each one.
+
+To move recovered passages to Android, use the recovery files or Chrome's `pending-highlights.json`. A regular highlight export cannot restore passages.
+
+1. Open **Settings > Account > Import recovered highlights**. Choose one file at a time. Each file can contain up to 5,000 entries and must be 5 MiB or smaller.
+2. Check the account and the preview. Tap **Keep on this device**. Import works offline and skips identical copies and pending deletions.
+3. If a PDF or EPUB is missing, upload it again on the web. Open the destination article on Android. Chrome can still send the original note, so check for it before restoring a copy.
+4. Choose **More actions > Recovered highlights**. If you have more than ten copies, filter by title, quote, note, or tag.
+5. Check the quote and tap **Restore to this article**. Wait for the highlight to sync before clearing the local copies or signing out.
+
+### Use other devices
+
+Use the web app to upload PDFs and EPUBs, view original PDF pages, or connect a newsletter mailbox. Connect Kindle in the [Chrome extension](../README.md#kindle-highlights). Android shows extracted text, newsletter articles, and highlights and notes from Kindle books.
 
 ## How the app fits together
 

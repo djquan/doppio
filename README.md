@@ -166,7 +166,7 @@ If a snapshot predates a PDF upload, the server may be unable to save an offline
 
 To bring those copies to another device, choose **Settings > Account > Import recovered highlights** on the web or Android. Choose the JSON file from **Download recovered highlights**, check the preview and account name, then choose **Keep on this device**. This works offline for files up to 5 MiB and 5,000 entries. Doppio skips exact duplicates. Only passages you restore to an article enter sync. The local copies remain until you clear them or sign out.
 
-Upload the missing file again on the web if needed. In the browser or Android app holding the copy, open the article and choose **More actions > Recovered highlights**. Check the title and passage, then choose **Restore to this article**. Doppio keeps the quote and note even if the text has changed. Check that the highlight has synced before clearing the local copies or signing out.
+Upload the missing file again on the web if needed. In the browser or Android app holding the copy, open the article and choose **More actions > Recovered highlights**. When there are more than ten copies, filter by title, quote, note or tag. Check the title and passage, then choose **Restore to this article**. Doppio keeps the quote and note even if the text has changed. Check that the highlight has synced before clearing the local copies or signing out.
 
 ## Release, upgrade and go back
 

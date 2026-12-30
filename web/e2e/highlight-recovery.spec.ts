@@ -46,6 +46,47 @@ test('a recovery file stays local until confirmed and one invalid passage reject
   expect((await (await page.request.get(doppio.url + '/api/v1/highlights')).json()).highlights).toEqual([]);
 });
 
+test('an offline reader can narrow a large recovery file by title, passage, note and tag', async ({ page, doppio, context }) => {
+  await setupThroughTheUi(page, doppio);
+  await installApp(page);
+  await saveFiles(page, paper());
+  await page.getByRole('link', { name: 'Reading Pages in Order' }).first().click();
+  await expect(page.locator('.prose p', { hasText: 'A page is made for the eye.' }).first()).toBeVisible();
+  await page.goto(doppio.url + '/#/settings/account');
+  await context.setOffline(true);
+  const rows = Array.from({ length: 1_200 }, (_, i) => ({
+    title: 'Book ' + i, quote: 'Other passage ' + i, note: 'Travel', color: 'blue', tags: ['route'],
+  }));
+  rows.push({ title: 'Stones', quote: 'A page is made for the eye.', note: 'At the station', color: 'green', tags: ['ferry'] });
+  await page.getByLabel('Recovery file').setInputFiles({
+    name: 'recovered.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(rows)),
+  });
+  await page.getByRole('button', { name: 'Keep on this device' }).click();
+  await expect(page.getByText('Added 1201 local copies.')).toBeVisible();
+  await page.goto(doppio.url + '/#/inbox');
+  await page.getByRole('link', { name: 'Reading Pages in Order' }).first().click();
+  await page.locator('.reader').getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('button', { name: 'Recovered highlights', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Recovered highlights' });
+  const filter = dialog.getByLabel('Filter recovered highlights');
+  const passages = dialog.getByRole('button', { name: 'Restore to this article' });
+  await expect(passages).toHaveCount(10);
+  await expect(filter).toBeVisible();
+  await dialog.getByRole('button', { name: 'Show more highlights' }).click();
+  await expect(passages).toHaveCount(20);
+  await filter.fill('missing');
+  await expect(dialog.getByText('No matching highlights.')).toBeVisible();
+  await filter.fill('stones EYE station ferry');
+  await expect(passages).toHaveCount(1);
+  await expect(dialog.getByText('At the station')).toBeVisible();
+  await passages.click();
+  await expect(dialog.getByText('Already in this article')).toBeVisible();
+  await filter.clear();
+  await expect(passages).toHaveCount(10);
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(page.locator('.prose mark')).toHaveText('A page is made for the eye.');
+});
+
 test('a restored server missing an uploaded PDF leaves the offline quote and note available for recovery', async ({ page }) => {
   const server = await new Doppio(join(root, 'web/dist')).open();
   try {

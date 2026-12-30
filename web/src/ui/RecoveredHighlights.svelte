@@ -3,6 +3,7 @@
   import { live } from '../app/live.svelte.ts';
   import { app } from '../app/session.svelte.ts';
   import { alreadyInArticle, type RecoveredHighlight } from '../lib/highlight.ts';
+  import { fold } from '../lib/search.ts';
   import { change } from './change.ts';
   import Popup from './Popup.svelte';
 
@@ -27,6 +28,13 @@
   let busy = $state(false);
   let problem = $state('');
   let limit = $state(10);
+  let query = $state('');
+  const fields = $derived(copies.value.map(({ copy }) => fold([copy.title, copy.quote, copy.note, ...copy.tags].join(' '))));
+  const matches = $derived.by(() => {
+    if (!query.trim()) return copies.value;
+    const words = fold(query.trim()).split(/\s+/).slice(0, 12);
+    return copies.value.filter((_, i) => words.every((word) => fields[i]!.includes(word)));
+  });
 
   async function restore(key: number) {
     if (!owner?.open || owner !== app.replica || busy) return;
@@ -44,8 +52,12 @@
     </header>
     <p>Restore to <strong>{article.title || 'Untitled article'}</strong>. If Doppio can’t place the quote, it stays in this article’s highlights.</p>
     <p class="hint">Local copies stay in Settings &gt; Account until you clear them or sign out.</p>
+    {#if copies.value.length > 10 || query}
+      <input class="input" type="search" aria-label="Filter recovered highlights" placeholder="Filter by title, quote, note or tag"
+        bind:value={query} oninput={() => (limit = 10)} />
+    {/if}
     {#if problem}<p role="alert">{problem}</p>{/if}
-    {#each copies.value.slice(0, limit) as { key, copy } (key)}
+    {#each matches.slice(0, limit) as { key, copy } (key)}
       <section data-ink={copy.color}>
         <h3>{copy.title || 'Untitled article'}</h3>
         <blockquote>{copy.quote}</blockquote>
@@ -60,9 +72,9 @@
         {/if}
       </section>
     {:else}
-      <p role="status">{copies.ready ? 'No recovered highlights on this device.' : 'Loading…'}</p>
+      <p role="status">{!copies.ready ? 'Loading…' : copies.value.length ? 'No matching highlights.' : 'No recovered highlights on this device.'}</p>
     {/each}
-    {#if limit < copies.value.length}
+    {#if limit < matches.length}
       <button class="btn quiet" type="button" onclick={() => (limit += 10)}>Show more highlights</button>
     {/if}
   </div>

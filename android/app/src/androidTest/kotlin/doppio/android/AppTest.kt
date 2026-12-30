@@ -73,6 +73,7 @@ import doppio.android.session.Draft
 import doppio.android.session.Reading
 import doppio.android.sync.Op
 import doppio.android.sync.Phase
+import doppio.android.sync.RecoveredHighlight
 import doppio.android.sync.TagChange
 import doppio.android.sync.Writes
 import doppio.android.text.byPlace
@@ -656,6 +657,33 @@ class AppTest {
             Thread.sleep(1_000)
             isOnTop()
         }
+    }
+
+    @Test fun anOfflineReaderCanFindAndRestoreOnePassageInALargeRecoveryFile() {
+        start()
+        val target = RecoveredHighlight("Stones", "The oak leaves", "At the station", Ink.PINK, listOf("ferry"))
+        runBlocking {
+            session.engine.cycleFully()
+            server.way(Way.REFUSE)
+            val others = List(1_200) { RecoveredHighlight("Other $it", "The train", "At home", Ink.GREEN, emptyList()) }
+            assertEquals(1_201, session.mutations.keepRecovered(others + target))
+        }
+        tap(COFFEE)
+        reading(COFFEE)
+        tap("More actions")
+        tap("Recovered highlights")
+        see("Show more highlights")
+        val filter = "Filter recovered highlights"
+        type(filter, "missing")
+        see("No matching highlights.")
+        type(filter, "stones LEAVES station ferry")
+        see("At the station")
+        gone("Show more highlights")
+        see("Restore to this article").performScrollTo().touch()
+        see("Already in this article")
+        val library = runBlocking { session.library() }
+        val created = library.second.values.single(target::matches)
+        assertEquals(COFFEE, library.first.getValue(created.documentId).title)
     }
 
     @Test fun aWebRecoveryFileCanBePreviewedAndKeptOfflineWithoutDuplicates() {

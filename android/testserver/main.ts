@@ -49,9 +49,9 @@ const actions: Record<string, (server: Doppio, body: string) => unknown> = {
   books: (server) => giveBooks(server, site),
   newsletter: (server) => giveNewsletter(server),
   requests: (server) => server.requests,
-  desktop: async (server) => {
+  desktop: async (server, body) => {
     if (!companion || readers.has(server)) throw new Error('Start with --paired and open one desktop reader per test.');
-    readers.set(server, await companion.desktopReader(server.url, PASSWORD));
+    readers.set(server, await companion.desktopReader(server.url, PASSWORD, body === 'scan'));
   },
   resume: (server) => {
     const reader = readers.get(server);

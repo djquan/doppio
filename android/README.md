@@ -21,7 +21,7 @@ To pin a group before you go offline, follow these steps.
 
 If pictures are missing, tap **Retry download** under the title.
 
-For a PDF, choose **More actions > Save all PDF pages offline**. Wait for the full page count in **Settings > Reading**. This also works for scans with no text. Choose **More actions > View PDF pages** to browse the printed pages. Pinch or double-tap to zoom. Close the viewer to return to your place in the text. Select passages and make highlights in the text view.
+For a PDF, choose **More actions > Save all PDF pages offline**. Wait for the full page count in **Settings > Reading**. This also works for scans with no text. Choose **More actions > View PDF pages** to browse the printed pages. Pinch or double-tap to zoom. Scans without text reopen on the printed page you reached on Android or the web. If the PDF has text, browsing the printed pages leaves your text bookmark in place. Select passages and make highlights in the text view.
 
 To remove a pin, tap the title and choose **More actions > Remove offline pin**. To remove several pins from one list, tap the download icon above the list. Uncheck the articles and tap **Save pins**.
 
@@ -145,15 +145,15 @@ Run the Gradle task online once to cache the Android test runner. Building the t
 
 The Node test runner uses `adb reverse` to connect the device to a control server and temporary Doppio servers. The control port defaults to `8099`. Set `ANDROID_SERIAL` to select one device.
 
-To include the Chrome and Android handoff test, build the web app and pass `--paired` to the runner. Run these commands in `android/` with a fresh emulator. Chrome defaults to `/usr/bin/google-chrome`. Set `CHROME` to override it.
+To include the Chrome and Android handoff tests, build the web app and pass `--paired` to the runner. Run these commands in `android/` with a fresh emulator. Chrome defaults to `/usr/bin/google-chrome`. Set `CHROME` to override it.
 
 ```sh
 npm --prefix ../web run build
 node testserver/main.ts --paired -- ./gradlew :app:connectedDebugAndroidTest \
-  -Pandroid.testInstrumentationRunnerArguments.class=doppio.android.AppTest#theDesktopAndPhoneTradePassagesAndKeepBothOfflineNotes
+  -Pandroid.testInstrumentationRunnerArguments.class=doppio.android.AppTest#theDesktopAndPhoneTradePassagesAndKeepBothOfflineNotes,doppio.android.AppTest#chromeAndAndroidTradePrintedPageNumbersForAScan
 ```
 
-The two clients share a temporary account. Each changes the same note offline. They resume each other's passages at different screen widths and check the merged note and reading position. The default device run skips this test.
+The two clients share a temporary account. Each changes the same note offline. They resume each other's passages at different screen widths and check the merged note and reading position. A second test opens a scanned PDF from Chrome on an offline phone and resumes on an earlier page in a fresh browser. The default device run skips both tests.
 
 For a sharded run, install the debug and debug test APKs on each emulator. Run one command per device with a distinct serial, `DOPPIO_TEST_PORT`, and zero-based `shardIndex`. This example runs the second of three shards.
 

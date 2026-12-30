@@ -39,12 +39,20 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import doppio.android.api.Document
 import doppio.android.session.Session
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
-/** Inspect the printed page without moving the text reader or its bookmark. */
+/** A scan uses page numbers. A PDF with text keeps the bookmark from its text reader. */
 @Composable
 fun PdfPages(session: Session, doc: Document, close: () -> Unit) = key(doc.id, doc.contentId) {
     var paths by remember { mutableStateOf<List<String>?>(null) }
-    var selected by rememberSaveable { mutableIntStateOf(0) }
+    val scan = doc.wordCount == 0L
+    var selected by rememberSaveable { mutableIntStateOf(-1) }
+    var moved by rememberSaveable { mutableStateOf(false) }
+    fun go(index: Int) {
+        moved = scan
+        selected = index
+    }
     var attempt by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var page by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -52,9 +60,22 @@ fun PdfPages(session: Session, doc: Document, close: () -> Unit) = key(doc.id, d
         loading = true
         page = null
         val pages = paths ?: session.offline.pageImages(doc.id, doc.contentId)
-        if (pages.isNotEmpty()) paths = pages
-        val path = pages.getOrNull(selected)
-        if (path != null) page = session.offline.openPage(path)?.asImageBitmap()
+        if (pages.isNotEmpty()) {
+            paths = pages
+            if (selected !in pages.indices) {
+                selected = if (scan && doc.progress < 1) (doc.progress * pages.size).roundToInt().coerceIn(pages.indices) else 0
+                return@LaunchedEffect
+            }
+            val index = selected
+            val image = session.offline.openPage(pages[index])
+            page = image?.asImageBitmap()
+            if (image != null && moved) {
+                moved = false
+                session.scope.launch {
+                    session.triage.changeAndSay { setProgress(doc.id, index.toDouble() / pages.size) }
+                }
+            }
+        }
         loading = false
     }
     Column(Modifier.fillMaxHeight(0.93f).fillMaxWidth()) {
@@ -62,8 +83,8 @@ fun PdfPages(session: Session, doc: Document, close: () -> Unit) = key(doc.id, d
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             GlyphButton(Glyph.CLOSE, "Close PDF pages", close)
             Text(if (count == 0) "PDF pages" else "${selected + 1} of $count", Modifier.weight(1f).padding(horizontal = 8.dp))
-            GlyphButton(Glyph.BACK, "Previous PDF page", { selected-- }, enabled = selected > 0)
-            GlyphButton(Glyph.NEXT, "Next PDF page", { selected++ }, enabled = selected + 1 < count)
+            GlyphButton(Glyph.BACK, "Previous PDF page", { go(selected - 1) }, enabled = selected > 0)
+            GlyphButton(Glyph.NEXT, "Next PDF page", { go(selected + 1) }, enabled = selected + 1 < count)
         }
         Box(Modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.Center) {
             val image = page

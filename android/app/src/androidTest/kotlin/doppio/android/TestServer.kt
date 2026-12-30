@@ -85,6 +85,7 @@ class TestServer : ExternalResource() {
     /** Give this server an account called dan, with everything on the test site in its library. */
     fun seed() = tell("seed")
     fun readOnDesktop() = tell("desktop")
+    fun readScanOnDesktop() = tell("desktop", "scan")
     fun resumeOnDesktop() = tell("resume")
     /** Give dan a PDF, a scan and a book with a note at its end. */
     fun giveFiles() = tell("files")

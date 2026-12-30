@@ -196,6 +196,31 @@ test('a scan is shown as pages and says why there is no text', async ({ page, do
   await expect(pagesButton(page)).toHaveCount(0);
 });
 
+test('a scan resumes on the same printed page after a change of screen size and a backwards move', async ({ page, context, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await saveFiles(page, scan(7));
+  await installApp(page);
+  await open(page, 'scan');
+  const sheet = (n: number) => page.getByLabel(`Page ${n} of 7`, { exact: true });
+  const read = async (n: number) => {
+    await sheet(n).evaluate((el) => scrollBy(0, el.getBoundingClientRect().top - 100));
+    await expect.poll(() => progressHere(page, 'scan')).toBeCloseTo((n - 1) / 7, 5);
+  };
+  await read(4);
+  await expect.poll(() => storedProgress(doppio, 'scan')).toBeCloseTo(3 / 7, 5);
+  await context.setOffline(true);
+  await page.setViewportSize(page.viewportSize()!.width < 500 ? { width: 1280, height: 740 } : { width: 390, height: 844 });
+  await page.reload();
+  await expect(sheet(4)).toBeInViewport();
+  await read(2);
+  await page.reload();
+  await expect(sheet(2)).toBeInViewport();
+  await context.setOffline(false);
+  await expect.poll(() => storedProgress(doppio, 'scan')).toBeCloseTo(1 / 7, 5);
+  await page.evaluate(() => scrollTo(0, 0));
+  await expect.poll(() => storedProgress(doppio, 'scan')).toBe(0);
+});
+
 test('a book opens where the person stopped, also after they went back to an earlier chapter', async ({ page, doppio }) => {
   await setupThroughTheUi(page, doppio);
   await saveFiles(page, book());

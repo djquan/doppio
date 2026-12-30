@@ -278,6 +278,7 @@
     doc: () => d,
     contentId: () => row?.content_id,
     length: () => text.length,
+    scanPages: () => scan ? pages?.list.length ?? 0 : 0,
     // A font or image arriving late can move the words without changing the column width or text size.
     layout: () => (columnEl && bodyEl ? `${innerHeight} ${columnEl.clientWidth} ${bodyEl.clientHeight} ${getComputedStyle(bodyEl).fontSize}` : ''),
     toHighlight: async () => {

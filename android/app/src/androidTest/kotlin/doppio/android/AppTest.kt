@@ -2092,6 +2092,71 @@ class AppTest {
         gone(COFFEE)
     }
 
+    @Test fun chromeAndAndroidTradePrintedPageNumbersForAScan() {
+        org.junit.Assume.assumeTrue("Run testserver/main.ts with --paired", server.paired)
+        size("390x844")
+        start()
+        server.readScanOnDesktop()
+        val id = runBlocking {
+            session.engine.cycleFully()
+            val scan = session.db.documents().all().single { it.title == "scan" }
+            assertEquals(3.0 / 7, scan.progress, 0.000005)
+            session.mutations.pinOffline(scan.id, true, pages = true)
+            session.engine.cycleFully()
+            server.way(Way.REFUSE)
+            scan.id
+        }
+        go("Search")
+        see("Continue reading")
+        see("scan").touch()
+        until("the scan is open") { "This PDF is a scan." in notice() }
+        tap("More actions")
+        tap("View PDF pages")
+        see("PDF page 4 of 7")
+        tap("Previous PDF page")
+        see("PDF page 3 of 7")
+        until("the earlier page is saved while offline") {
+            runBlocking { kotlin.math.abs(session.db.documents().get(id)!!.progress - 2.0 / 7) < 0.000005 }
+        }
+        server.way(Way.OPEN)
+        runBlocking { session.engine.cycleFully() }
+        server.resumeOnDesktop()
+    }
+
+    @Test fun aScanResumesThePrintedPageOfflineAndSendsBackwardMoves() {
+        size("390x844")
+        start { server.giveFiles() }
+        val id = runBlocking {
+            session.engine.cycleFully()
+            val scan = session.db.documents().all().single { it.title == "scan" }
+            session.mutations.pinOffline(scan.id, true, pages = true)
+            session.engine.cycleFully()
+            server.way(Way.REFUSE)
+            scan.id
+        }
+        tapTitle("scan")
+        until("the scan is open") { "This PDF is a scan." in notice() }
+        tap("More actions")
+        tap("View PDF pages")
+        see("PDF page 1 of 2")
+        tap("Next PDF page")
+        see("PDF page 2 of 2")
+        until("the second page is saved offline") { runBlocking { session.db.documents().get(id)!!.progress == 0.5 } }
+        tap("Close PDF pages")
+        gone("Close PDF pages")
+        scenario!!.recreate()
+        until("the scan is open again") { "This PDF is a scan." in notice() }
+        tap("More actions")
+        tap("View PDF pages")
+        see("PDF page 2 of 2")
+        server.way(Way.OPEN)
+        runBlocking { session.engine.cycleFully() }
+        onServer("the printed page is shared") { it.first[id]?.progress == 0.5 }
+        tap("Previous PDF page")
+        see("PDF page 1 of 2")
+        onServer("going back to the first page is shared") { it.first[id]?.progress == 0.0 }
+    }
+
     @Test fun aDamagedPinnedPageCanBeRepairedWithoutFetchingItsNeighbor() {
         size("390x844")
         start { server.giveFiles() }

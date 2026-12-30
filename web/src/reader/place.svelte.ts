@@ -27,6 +27,8 @@ interface Reading {
   contentId: () => number | undefined;
   /** How long the text is. */
   length: () => number;
+  /** A document without words has one position per printed page. */
+  scanPages: () => number;
   /** Something that is another when every line has moved. */
   layout: () => string;
   /** Go to the highlight that the article was opened for, if there is one. */
@@ -57,7 +59,7 @@ export function lastAbove(parts: Element[], y: number): number {
  * gone before their place is saved.
  */
 export function keepPlace(on: Reading) {
-  /** The noted place, or null at the very top. */
+  /** A character offset or, in a scan, a zero-based page. Null at the very top. */
   let offset: number | null = null;
   let ended = false;
   /** The same as something on the screen, to hold on to when every line moves. */
@@ -69,7 +71,7 @@ export function keepPlace(on: Reading) {
   /** Where the page was scrolled to by going there. That is not a move, so the place stays what it was. */
   let landed: number | null = null;
   let opened = false;
-  let furthest = 0;
+  let furthest: number | null = null;
   /** What was saved last. In a book it starts as the place where the book opened. */
   let saved = -1;
   let savedOffset: number | null = null;
@@ -79,13 +81,14 @@ export function keepPlace(on: Reading) {
   let detour = $state.raw<{ link: HTMLElement; top: number; note: Element } | null>(null);
 
   /**
-   * In a book or a PDF, progress is where a person is in the text, whatever shows it, and also when
-   * they went back. In an article it is the furthest they scrolled.
+   * Books and PDFs follow a person backwards, by character in text or by printed page in a scan.
+   * An article keeps the furthest percentage and an independent passage.
    */
-  const byText = () => on.doc()?.kind !== 'article' && on.length() > 0;
+  const units = () => on.scanPages() || on.length();
+  const byPlace = () => on.doc()?.kind !== 'article' && units() > 0;
   /** Progress that is worth saving: a fiftieth, or in something long about a minute of reading. */
-  const stepOf = (doc: Document) => Math.min(0.02, 200 / Math.max(1, doc.word_count));
-  const now = () => (ended ? 1 : (offset ?? 0) / on.length());
+  const stepOf = (doc: Document) => on.scanPages() ? 0 : Math.min(0.02, 200 / Math.max(1, doc.word_count));
+  const now = () => (ended ? 1 : (offset ?? 0) / units());
   const lowest = () => document.documentElement.scrollHeight - innerHeight;
   const moved = () => laidOut !== '' && laidOut !== on.layout();
 
@@ -95,13 +98,14 @@ export function keepPlace(on: Reading) {
     if (!surface || moved()) return;
     const y = eyes();
     const parts = scrollY > 0 ? surface.landmarks() : [];
-    const block = parts[lastAbove(parts, y)];
+    const index = lastAbove(parts, y);
+    const block = parts[index];
     const box = block?.getBoundingClientRect();
     line = block && box ? { block, part: Math.min(1, (y - box.top) / box.height), past: Math.max(0, y - box.bottom), y } : null;
     if (scrollY === landed) return;
     landed = null;
     ended = scrollY >= lowest() - 2;
-    offset = scrollY > 0 ? surface.offsetAt(y) : null;
+    offset = scrollY <= 0 ? null : on.scanPages() ? Math.max(0, index) : surface.offsetAt(y);
   }
   function here(): number | null {
     note();
@@ -137,7 +141,7 @@ export function keepPlace(on: Reading) {
   }
   function arrive() {
     if (awaited === null) return;
-    if (byText()) saved = awaited / on.length();
+    if (byPlace()) saved = awaited / units();
     show(awaited, eyes());
     landed = scrollY;
     awaited = null;
@@ -153,8 +157,14 @@ export function keepPlace(on: Reading) {
     const highlight = await on.toHighlight();
     if (!highlight && doc.progress > stepOf(doc)) {
       const at = doc.reading_position;
-      if (byText() && doc.progress < 1) show(Math.floor(doc.progress * on.length()), eyes());
-      else if (!byText() && doc.progress < 0.97) {
+      const count = on.scanPages();
+      if (count && doc.progress < 1) {
+        // A page index divided by the page count can round down in the stored fraction.
+        const index = Math.min(count - 1, Math.round(doc.progress * count));
+        const sheet = on.surface()?.landmarks()[index];
+        if (index && sheet) scrollBy({ top: sheet.getBoundingClientRect().top - TOP, behavior: 'instant' });
+      } else if (byPlace() && doc.progress < 1) show(Math.floor(doc.progress * on.length()), eyes());
+      else if (!byPlace() && doc.progress < 0.97) {
         if (at && at.content_id === on.contentId() && at.offset >= 0 && at.offset < on.length()) show(at.offset, eyes());
         else scrollTo(0, doc.progress * lowest());
       }
@@ -165,7 +175,7 @@ export function keepPlace(on: Reading) {
     // At the top there was no jump. A first scroll during font loading belongs to the reader.
     landed = scrollY > 0 ? scrollY : null;
     savedOffset = offset;
-    saved = byText() ? now() : doc.progress;
+    saved = byPlace() ? Math.round(now() * 1e5) / 1e5 : doc.progress;
   }
   $effect(() => {
     if (opened || !on.doc() || !on.surface()) return;
@@ -179,21 +189,21 @@ export function keepPlace(on: Reading) {
     // While every line moves, the note is elsewhere until the page went back to it.
     if (detour && !moved() && isFar(detour.note)) detour = null;
     if (lowest() <= 0 || detour || landed !== null) return;
-    furthest = Math.max(furthest, Math.min(1, scrollY / lowest()));
+    furthest = Math.max(furthest ?? 0, Math.min(1, scrollY / lowest()));
     clearTimeout(timer);
     timer = setTimeout(save, 1500);
   }
   async function save() {
     const doc = on.doc();
-    if (!doc || !opened || detour || furthest === 0 || doc.content_id !== on.contentId()) return;
-    const rounded = Math.round((byText() ? now() : furthest) * 1e5) / 1e5;
+    if (!doc || !opened || detour || furthest === null || doc.content_id !== on.contentId()) return;
+    const rounded = Math.round((byPlace() ? now() : furthest) * 1e5) / 1e5;
     // Another device may have read on since this one was looked at, so a book counts from `saved`.
     const last = writing?.progress ?? saved;
     const previousOffset = writing ? writing.offset : savedOffset;
-    const [before, done] = byText() ? [last, 1] : [Math.max(last, doc.progress), 0.98];
-    const advanced = rounded !== before && (writing || rounded !== doc.progress) && (byText() || rounded > before) &&
+    const [before, done] = byPlace() ? [last, 1] : [Math.max(last, doc.progress), 0.98];
+    const advanced = rounded !== before && (writing || rounded !== doc.progress) && (byPlace() || rounded > before) &&
       (Math.abs(rounded - before) >= stepOf(doc) || rounded >= done);
-    const position = !byText() && offset !== null && offset >= 0 && offset < on.length() && doc.content_id > 0
+    const position = !byPlace() && offset !== null && offset >= 0 && offset < on.length() && doc.content_id > 0
       ? { content_id: doc.content_id, offset } : undefined;
     // In an unfinished article, returning to an earlier paragraph moves the bookmark only.
     const reread = position && previousOffset !== null && before === last && before < 0.97 &&

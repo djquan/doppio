@@ -1,5 +1,6 @@
 import { chromium, type Page } from '@playwright/test';
 import { launchOptions } from '../../playwright.config.ts';
+import { saveFiles, scan } from './files.ts';
 import { bodiesStored, expect, installApp, outboxCount, signInThroughTheUi } from './test.ts';
 
 const title = 'A long article';
@@ -20,7 +21,7 @@ async function savedMove(page: Page, id: string, paragraph: number) {
 }
 
 /** Desktop half of the opt-in Android handoff test. The Android test owns the temporary server. */
-export async function desktopReader(url: string, password: string) {
+export async function desktopReader(url: string, password: string, readScan = false) {
   const browser = await chromium.launch(launchOptions);
   try {
     const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
@@ -29,6 +30,27 @@ export async function desktopReader(url: string, password: string) {
     page.setDefaultTimeout(10_000);
     await signInThroughTheUi(page, { url }, 'dan', password);
     await installApp(page);
+    if (readScan) {
+      await saveFiles(page, scan(7));
+      await page.getByRole('link', { name: /scan/ }).first().click();
+      const fourth = page.getByLabel('Page 4 of 7', { exact: true });
+      const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && !!r.request().postData()?.includes('"progress"') && r.ok());
+      await fourth.evaluate((el) => scrollBy(0, el.getBoundingClientRect().top - 100));
+      await saved;
+      await page.goto(url + '/#/inbox');
+      return {
+        close: () => browser.close(),
+        async resume() {
+          const next = await browser.newPage({ viewport: { width: 1150, height: 710 } });
+          next.on('pageerror', (e) => errors.push(e.message));
+          await signInThroughTheUi(next, { url }, 'dan', password);
+          await next.getByRole('link', { name: /scan/ }).first().click();
+          await expect(next.getByLabel('Page 3 of 7', { exact: true })).toBeInViewport();
+          await expect(next.getByLabel('Page 4 of 7', { exact: true })).not.toBeInViewport();
+          expect(errors).toEqual([]);
+        },
+      };
+    }
     await page.getByRole('link', { name: new RegExp(title) }).first().click();
     await page.waitForURL('**/#/read/*');
     const id = page.url().split('/').pop()!;

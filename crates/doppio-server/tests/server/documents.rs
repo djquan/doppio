@@ -454,6 +454,76 @@ async fn offline_readers_keep_the_furthest_percentage_and_the_latest_passage_in_
 }
 
 #[tokio::test]
+async fn a_delayed_reset_keeps_only_progress_from_the_new_reading_in_every_order() {
+    let w = world().await;
+    let at = now_ms() - 1000;
+    let mut ids = seed_feed_docs(&w, 24, false).await;
+    for a in 0..4 {
+        for b in (0..4).filter(|&b| b != a) {
+            for c in (0..4).filter(|&c| c != a && c != b) {
+                let order = [a, b, c, 6 - a - b - c];
+                let path = format!("/documents/{}", ids.pop().unwrap());
+                let doc = w.alice.get(&path).await.json;
+                let read = |progress: f64, offset: i64, time: i64| {
+                    json!({
+                        "progress": progress,
+                        "reading_position": {"content_id": doc["content_id"], "offset": offset},
+                        "at": time
+                    })
+                };
+                let updates = [
+                    read(0.99, 18, at),
+                    json!({"progress": 0, "at": at + 1}),
+                    read(0.6, 15, at + 2),
+                    read(0.2, 5, at + 3),
+                ];
+                for i in order {
+                    w.alice.patch(&path, &updates[i]).await;
+                }
+                let result = w.alice.get(&path).await.json;
+                assert_eq!(result["progress"], 0.6, "{order:?}");
+                assert_eq!(result["progress_at"], at + 3);
+                assert_eq!(result["reading_position"]["offset"], 5);
+                let cursor = changes_after(&w.alice, 0).await["cursor"].as_i64().unwrap();
+                for patch in updates.iter().rev() {
+                    assert_eq!(w.alice.patch(&path, patch).await.json, result);
+                }
+                assert_eq!(changes_after(&w.alice, cursor).await["changes"], json!([]));
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_late_percentage_only_read_fences_off_old_bookmarks_without_spurious_sync() {
+    let w = world().await;
+    let id = seed_feed_docs(&w, 1, false).await[0];
+    let path = format!("/documents/{id}");
+    let doc = w.alice.get(&path).await.json;
+    let at = now_ms() - 1000;
+    let read = |time: i64, progress: f64| {
+        json!({
+            "progress": progress, "at": at + time,
+            "reading_position": {"content_id": doc["content_id"], "offset": time}
+        })
+    };
+    let latest = w.alice.patch(&path, &read(10, 0.25)).await.json;
+    let cursor = changes_after(&w.alice, 0).await["cursor"].as_i64().unwrap();
+    let boundary = json!({"at": at + 5, "progress": 0.7});
+    for patch in [&boundary, &read(4, 0.9), &read(5, 0.8), &boundary] {
+        assert_eq!(w.alice.patch(&path, patch).await.json, latest);
+    }
+    assert_eq!(changes_after(&w.alice, cursor).await["changes"], json!([]));
+
+    let ahead = w.alice.patch(&path, &read(7, 0.6)).await.json;
+    assert_eq!(ahead["progress"], 0.6);
+    assert_eq!(ahead["reading_position"], latest["reading_position"]);
+    let reset = json!({"at": at + 8, "progress": 0.1});
+    assert_eq!(w.alice.patch(&path, &reset).await.json, latest);
+    assert_eq!(w.alice.patch(&path, &read(7, 0.6)).await.json, latest);
+}
+
+#[tokio::test]
 async fn a_position_from_another_body_cannot_change_the_reading_place() {
     let w = world().await;
     let id = seed_feed_docs(&w, 1, false).await[0];

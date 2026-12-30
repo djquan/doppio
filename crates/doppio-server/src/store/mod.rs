@@ -69,6 +69,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0013_review_intervals.sql"),
     include_str!("../../migrations/0014_early_edits.sql"),
     include_str!("../../migrations/0015_note_edits.sql"),
+    include_str!("../../migrations/0016_reading_peaks.sql"),
 ];
 
 const READERS: usize = 4;

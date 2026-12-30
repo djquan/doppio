@@ -26,6 +26,7 @@ const SHIPPED: &[&str] = &[
     "f0cdd4c86efa01284c7c32896651e35b3d1445c484a42bb6eb79b68b507ff5c7",
     "c3c57901ad9f750bffc86e949e9010faac1f89954f38c988849cb1c504ad0fbf",
     "7b8279177f39a3b9839eab4bf0aec4f55d926d57d5aa03c77d0d6b21d427f28e",
+    "e4bfe7e942b5dbf217b5c77682dfc987c13c244154270ffb41d0ffbb14c5ef10",
 ];
 
 struct Dir(PathBuf);
@@ -135,6 +136,38 @@ fn shipped_migrations_have_not_changed() {
         })
         .collect();
     assert_eq!(now, SHIPPED);
+}
+
+#[test]
+fn an_existing_bookmark_seeds_the_reading_until_the_body_changes() {
+    let dir = Dir::new();
+    let store = dir.open_at(&MIGRATIONS[..15]).expect("open schema 15");
+    {
+        let conn = lock(&store.inner.writer);
+        conn.execute_batch(LIBRARY).expect("create a library");
+        conn.execute_batch(
+            "UPDATE users SET rev = 3 WHERE id = 'u';
+             UPDATE documents SET position_content_id = content_id, position_offset = 6,
+                 progress = 0.5, progress_at = 12, position_since = 1, rev = 3
+             WHERE user_id = 'u' AND id = 'd';",
+        )
+        .expect("save a precise bookmark");
+    }
+    drop(store);
+    let store = dir.open();
+    let conn = lock(&store.inner.writer);
+    let progress: f64 = conn.query_row(
+        "SELECT progress FROM reading_peaks WHERE user_id = 'u' AND document_id = 'd' AND at = 12",
+        [], |row| row.get(0),
+    ).expect("find the migrated percentage");
+    assert_eq!(progress, 0.5);
+    conn.execute_batch(
+        "INSERT INTO contents VALUES (2, 'Next', '<p>New</p>', 'New', 1, 2);
+         UPDATE users SET rev = 4 WHERE id = 'u';
+         UPDATE documents SET content_id = 2, rev = 4 WHERE user_id = 'u' AND id = 'd';",
+    )
+    .expect("replace the article text");
+    assert_eq!(count(&conn, "reading_peaks"), 0);
 }
 
 #[test]

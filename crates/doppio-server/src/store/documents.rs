@@ -282,45 +282,137 @@ fn clocks(conn: &Connection, user_id: &str, id: &str) -> Result<Option<Clocks>> 
         .optional()?)
 }
 
+struct ReadingPeaks<'a> {
+    db: &'a Connection,
+    user: &'a str,
+    id: &'a str,
+}
+
+impl ReadingPeaks<'_> {
+    fn furthest_from(&self, at: Millis) -> Result<Option<f64>> {
+        Ok(self
+            .db
+            .prepare_cached(
+                "SELECT progress FROM reading_peaks
+                 WHERE user_id = ?1 AND document_id = ?2 AND at >= ?3
+                   AND progress IS NOT NULL ORDER BY at LIMIT 1",
+            )?
+            .query_row(params![self.user, self.id, at], |row| row.get(0))
+            .optional()?)
+    }
+
+    // A delayed reset is always the first row. It fences off even earlier retries.
+    fn already_reset(&self, at: Millis) -> Result<bool> {
+        Ok(self
+            .db
+            .prepare_cached(
+                "SELECT progress IS NULL AND at >= ?3 FROM reading_peaks
+                 WHERE user_id = ?1 AND document_id = ?2 ORDER BY at LIMIT 1",
+            )?
+            .query_row(params![self.user, self.id, at], |row| row.get(0))
+            .optional()?
+            .unwrap_or(false))
+    }
+
+    fn insert(&self, at: Millis, progress: Option<f64>) -> Result<()> {
+        self.db
+            .prepare_cached(
+                "INSERT INTO reading_peaks (user_id, document_id, at, progress)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?
+            .execute(params![self.user, self.id, at, progress])?;
+        Ok(())
+    }
+
+    fn forget_through(&self, at: Millis) -> Result<()> {
+        self.db
+            .prepare_cached(
+                "DELETE FROM reading_peaks WHERE user_id = ?1 AND document_id = ?2 AND at <= ?3",
+            )?
+            .execute(params![self.user, self.id, at])?;
+        Ok(())
+    }
+
+    // A later, equal or higher reading outlives every reset that could leave this one in play.
+    fn remember(&self, at: Millis, progress: f64) -> Result<()> {
+        if self
+            .furthest_from(at)?
+            .is_some_and(|later| later >= progress)
+        {
+            return Ok(());
+        }
+        self.db
+            .prepare_cached(
+                "DELETE FROM reading_peaks
+                 WHERE user_id = ?1 AND document_id = ?2 AND at <= ?3 AND progress <= ?4",
+            )?
+            .execute(params![self.user, self.id, at, progress])?;
+        self.insert(at, Some(progress))
+    }
+}
+
 impl Clocks {
-    fn read_to(&mut self, change: &DocumentChange, at: Millis) -> bool {
+    fn read_to(
+        &mut self,
+        peaks: ReadingPeaks<'_>,
+        change: &DocumentChange,
+        at: Millis,
+    ) -> Result<bool> {
         let Some(progress) = change.progress else {
-            return false;
+            return Ok(false);
         };
         let position = change.reading_position;
         if position.is_some_and(|p| p.content_id != self.content_id) {
-            return false;
+            return Ok(false);
         }
-        // The most recent passage can be earlier than the furthest point reached offline.
-        // A percentage alone, a reset, or a new body starts a separate reading.
-        let precise = self.article && position.is_some() && progress > 0.0;
-        let continuing = precise && self.position_offset.is_some() && self.progress > 0.0;
+        let active = self.article && self.position_offset.is_some() && self.progress > 0.0;
         let since = self
             .position_since
-            .filter(|_| continuing)
+            .filter(|_| active)
             .unwrap_or(self.progress_at);
-        if at <= self.progress_at {
-            if !continuing || at <= since {
-                return false;
-            }
-            let offset = position.map(|p| p.offset);
-            let tie = at == self.progress_at && offset > self.position_offset;
-            if tie {
-                self.position_offset = offset;
-            }
-            let further = progress > self.progress;
-            self.progress = self.progress.max(progress);
-            return further || tie;
+        if at <= since || (at <= self.progress_at && peaks.already_reset(at)?) {
+            return Ok(false);
         }
-        self.progress = if continuing {
-            self.progress.max(progress)
+        let precise = self.article && position.is_some() && progress > 0.0;
+        let offset = position.map(|p| p.offset);
+        if precise {
+            peaks.remember(at, progress)?;
+            if at <= self.progress_at {
+                let tie = at == self.progress_at && offset > self.position_offset;
+                if tie {
+                    self.position_offset = offset;
+                }
+                let further = progress > self.progress;
+                self.progress = self.progress.max(progress);
+                return Ok(further || tie);
+            }
+            self.progress = if active {
+                self.progress.max(progress)
+            } else {
+                progress
+            };
+            self.position_since = Some(since);
         } else {
-            progress
-        };
+            if active {
+                peaks.forget_through(at)?;
+                // A reset can arrive after the next reading has already started.
+                if at < self.progress_at {
+                    let remaining = peaks.furthest_from(at)?.unwrap_or(self.progress);
+                    if remaining == self.progress {
+                        peaks.insert(at, None)?;
+                        return Ok(false);
+                    }
+                    self.progress = remaining;
+                    self.position_since = Some(at);
+                    return Ok(true);
+                }
+            }
+            self.progress = progress;
+            self.position_since = None;
+        }
         self.progress_at = at;
-        self.position_offset = position.map(|p| p.offset);
-        self.position_since = precise.then_some(since);
-        true
+        self.position_offset = offset;
+        Ok(true)
     }
 }
 
@@ -368,7 +460,12 @@ pub fn change_document(
     }
     if change.progress.is_some() {
         let floor = state.position_since.unwrap_or(state.progress_at);
-        changed |= state.read_to(&change, time("document.progress", floor)?);
+        let peaks = ReadingPeaks {
+            db: tx.conn(),
+            user: &user,
+            id: &doc_id,
+        };
+        changed |= state.read_to(peaks, &change, time("document.progress", floor)?)?;
     }
     if let Some(edit) = change.tags {
         let at = time("document.tags", state.tags_at)?;

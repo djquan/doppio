@@ -752,7 +752,9 @@ export interface components {
              * @description From 0 to 1.
              */
             progress: number;
+            progress_at?: number | null;
             published_at?: number | null;
+            reading_position?: components["schemas"]["ReadingPosition"] | null;
             seen: boolean;
             site_name?: string | null;
             /** Format: int64 */
@@ -968,6 +970,7 @@ export interface components {
             location?: components["schemas"]["Location"] | null;
             /** Format: double */
             progress?: number | null;
+            reading_position?: components["schemas"]["ReadingPosition"] | null;
             seen?: boolean | null;
             tag_edit?: components["schemas"]["TagEdit"] | null;
             tags?: string[] | null;
@@ -988,6 +991,16 @@ export interface components {
         PatchSubscriptionRequest: {
             folder?: string | null;
             title?: string | null;
+        };
+        /** @description A place in one immutable copy of the article, independent of the screen layout. */
+        ReadingPosition: {
+            /** Format: int64 */
+            content_id: number;
+            /**
+             * Format: int32
+             * @description UTF-16 code units from the beginning of the canonical text.
+             */
+            offset: number;
         };
         /** @description A book that a device still has and this server does not, after an older backup was restored. */
         ReturnBookRequest: {

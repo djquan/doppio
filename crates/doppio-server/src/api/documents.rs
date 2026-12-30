@@ -224,10 +224,18 @@ async fn patch_document(
     if request.progress.is_some_and(|p| !(0.0..=1.0).contains(&p)) {
         return Err(Error::invalid("progress is from 0 to 1"));
     }
+    if let Some(position) = request.reading_position
+        && (request.progress.is_none() || position.offset < 0 || position.content_id <= 0)
+    {
+        return Err(Error::invalid(
+            "a reading position needs progress, a content id and a nonnegative offset",
+        ));
+    }
     let change = DocumentChange {
         location: request.location,
         seen: request.seen,
         progress: request.progress,
+        reading_position: request.reading_position,
         tags: store::TagChange::from_request(request.tags, request.tag_edit)?,
         at: validate::clamp_at(request.at),
     };

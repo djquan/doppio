@@ -1,4 +1,4 @@
-import type { Document, Highlight, Subscription } from '../../api/types.ts';
+import type { Document, Highlight, PatchDocumentRequest, Subscription } from '../../api/types.ts';
 import { fromKindle } from '../../lib/highlight.ts';
 import { mergeNote } from '../../lib/notes.ts';
 
@@ -111,6 +111,7 @@ export class SimServer {
       long(body?.note, typeof body?.quote === 'string' ? 200_000 : 20_000) ||
       long(body?.quote, 20_000) ||
       (body?.progress != null && !(body.progress >= 0 && body.progress <= 1)) ||
+      (body?.reading_position != null && (body.progress == null || body.reading_position.content_id <= 0 || body.reading_position.offset < 0)) ||
       body?.ids?.length > 1000 ||
       SimServer.tags(body?.tags).some((t) => [...t].length > 64) ||
       SimServer.tags(body?.tags).length > 50
@@ -314,10 +315,20 @@ export class SimServer {
     return this.json(201, value);
   }
 
-  patchDocument(id: string, body: any): Row<Document> | undefined {
+  patchDocument(id: string, body: PatchDocumentRequest): Row<Document> | undefined {
     const row = this.documents.get(id);
     if (!row) return undefined;
-    this.lww(row, ['location', 'seen', 'progress', 'tags'], body.tags ? { ...body, tags: SimServer.tags(body.tags) } : body);
+    const before = row.clocks.progress;
+    const { location, seen, reading_position } = body;
+    const progress = !reading_position || reading_position.content_id === row.value.content_id ? body.progress : undefined;
+    this.lww(row, ['location', 'seen', 'progress', 'tags'], {
+      at: body.at, location: location ?? undefined, seen: seen ?? undefined, progress: progress ?? undefined,
+      tags: body.tags ? SimServer.tags(body.tags) : undefined,
+    });
+    if (row.clocks.progress !== before) {
+      row.value.progress_at = progress ? row.clocks.progress : undefined;
+      row.value.reading_position = reading_position ?? undefined;
+    }
     return row;
   }
 

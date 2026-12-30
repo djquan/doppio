@@ -67,10 +67,8 @@ test('the simulator of the sync tests answers as the real server does', async ({
     const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
     const real: Send = (method, path, body) => fetch(`${doppio.url}/api/v1${path}`, { method, headers, body: JSON.stringify(body) });
     const sim = new SimServer();
-    const simulated: Send = (method, path, body) => {
-      sim.now = Date.now();
-      return sim.fetch(`http://sim.test/api/v1${path}`, { method, body: JSON.stringify(body) });
-    };
+    const simulated: Send = (method, path, body) =>
+      sim.fetch(`http://sim.test/api/v1${path}`, { method, body: JSON.stringify(body) });
     const cursors = { real: 0, sim: 0 };
 
     async function expectSameNews(after: string, empty = false) {
@@ -80,7 +78,14 @@ test('the simulator of the sync tests answers as the real server does', async ({
       expect(news(b), `what a device hears after ${after}`).toEqual(news(a));
     }
     async function expectSameAnswer(method: string, path: string, body?: unknown) {
-      const [a, b] = [await answered(await real(method, path, body)), await answered(await simulated(method, path, body))];
+      const sent = Date.now();
+      const a = await answered(await real(method, path, body));
+      sim.now = Date.now();
+      // A future progress clock gets clamped during the HTTP call, before the second request starts.
+      if (body && typeof body === 'object' && 'at' in body && typeof body.at === 'number' && body.at > sim.now &&
+        a.body && typeof a.body === 'object' && 'progress_at' in a.body && typeof a.body.progress_at === 'number' &&
+        a.body.progress_at >= sent && a.body.progress_at <= sim.now) sim.now = a.body.progress_at;
+      const b = await answered(await simulated(method, path, body));
       expect(b, `the answer to ${method} ${path} ${JSON.stringify(body)}`).toEqual(a);
       return a.status;
     }

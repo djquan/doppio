@@ -59,6 +59,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0007_obsolete_page_fetches.sql"),
     include_str!("../../migrations/0008_search_candidates.sql"),
     include_str!("../../migrations/0009_tag_edits.sql"),
+    include_str!("../../migrations/0010_reading_position.sql"),
 ];
 
 const READERS: usize = 4;

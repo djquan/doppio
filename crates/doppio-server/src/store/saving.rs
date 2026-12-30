@@ -159,6 +159,7 @@ fn take_out_of_feed(
         location: Some(to),
         seen: None,
         progress: None,
+        reading_position: None,
         tags: tags.map(super::TagChange::Replace),
         at,
     };

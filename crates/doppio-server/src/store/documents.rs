@@ -8,7 +8,9 @@ use super::text::{
     Binds, Keyset, Page, Text, enum_col, opt_uuid_col, tags_col, tags_json, uuid_col,
 };
 use super::tx::WriteTx;
-use crate::api::types::{ContentState, Document, DocumentKind, DocumentSource, Location, Millis};
+use crate::api::types::{
+    ContentState, Document, DocumentKind, DocumentSource, Location, Millis, ReadingPosition,
+};
 use crate::api::validate;
 use crate::error::{Error, Result};
 use crate::files::original_address;
@@ -16,7 +18,9 @@ use crate::files::original_address;
 /// The columns `document_from_row` reads, in order.
 pub(super) const DOCUMENT_COLUMNS: &str = "d.id, d.kind, d.source, d.subscription_id, d.url, \
      d.title, d.author, d.site_name, d.image_url, d.excerpt, d.word_count, d.published_at, \
-     d.content_id, d.content_state, d.location, d.seen, d.progress, d.tags, d.sort_at";
+     d.content_id, d.content_state, d.location, d.seen, d.progress, d.tags, d.sort_at, \
+     CASE WHEN d.progress > 0 THEN d.progress_at END, \
+     CASE WHEN d.position_content_id = d.content_id THEN d.position_offset END";
 
 /// SQL for a live document `d` that came from a feed and that its person never kept in any way. Only
 /// these may go when the feed or time does.
@@ -26,6 +30,7 @@ pub(super) const UNTOUCHED_IN_FEED: &str = "d.deleted_at IS NULL AND d.location 
                     WHERE h.document_id = d.id AND h.deleted_at IS NULL)";
 
 pub(super) fn document_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Document> {
+    let content_id = row.get(12)?;
     Ok(Document {
         id: uuid_col(row, 0)?,
         kind: enum_col(row, 1)?,
@@ -39,21 +44,34 @@ pub(super) fn document_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Doc
         excerpt: row.get(9)?,
         word_count: row.get(10)?,
         published_at: row.get(11)?,
-        content_id: row.get(12)?,
+        content_id,
         content_state: enum_col(row, 13)?,
         location: enum_col(row, 14)?,
         seen: row.get(15)?,
         progress: row.get(16)?,
         tags: tags_col(row, 17)?,
         sort_at: row.get(18)?,
+        progress_at: row.get(19)?,
+        reading_position: row
+            .get::<_, Option<i32>>(20)?
+            .map(|offset| ReadingPosition { content_id, offset }),
     })
 }
 
 pub fn get_document(conn: &Connection, user_id: Uuid, id: Uuid) -> Result<Option<Document>> {
+    read_document(conn, user_id, id, DOCUMENT_COLUMNS)
+}
+
+pub(super) fn read_document(
+    conn: &Connection,
+    user_id: Uuid,
+    id: Uuid,
+    columns: &str,
+) -> Result<Option<Document>> {
     Ok(conn
         .query_row(
             &format!(
-                "SELECT {DOCUMENT_COLUMNS} FROM documents d
+                "SELECT {columns} FROM documents d
                  WHERE d.id = ?1 AND d.user_id = ?2 AND d.deleted_at IS NULL"
             ),
             params![id.to_string(), user_id.to_string()],
@@ -214,6 +232,7 @@ pub struct DocumentChange {
     pub location: Option<Location>,
     pub seen: Option<bool>,
     pub progress: Option<f64>,
+    pub reading_position: Option<ReadingPosition>,
     pub tags: Option<TagChange>,
     pub at: Millis,
 }
@@ -225,6 +244,8 @@ struct Clocks {
     seen_at: Millis,
     progress: f64,
     progress_at: Millis,
+    content_id: i64,
+    position_offset: Option<i32>,
     tags: Vec<String>,
     tags_at: Millis,
 }
@@ -232,7 +253,8 @@ struct Clocks {
 fn clocks(conn: &Connection, user_id: &str, id: &str) -> Result<Option<Clocks>> {
     Ok(conn
         .prepare_cached(
-            "SELECT location, location_at, seen, seen_at, progress, progress_at, tags, tags_at
+            "SELECT location, location_at, seen, seen_at, progress, progress_at, tags, tags_at,
+                    content_id, CASE WHEN position_content_id = content_id THEN position_offset END
              FROM documents WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
         )?
         .query_row(params![id, user_id], |row| {
@@ -245,6 +267,8 @@ fn clocks(conn: &Connection, user_id: &str, id: &str) -> Result<Option<Clocks>> 
                 progress_at: row.get(5)?,
                 tags: tags_col(row, 6)?,
                 tags_at: row.get(7)?,
+                content_id: row.get(8)?,
+                position_offset: row.get(9)?,
             })
         })
         .optional()?)
@@ -286,12 +310,19 @@ pub fn change_document(
         at,
     );
     changed |= last_writer_wins(&mut state.seen, &mut state.seen_at, change.seen, at);
-    changed |= last_writer_wins(
-        &mut state.progress,
-        &mut state.progress_at,
-        change.progress,
-        at,
-    );
+    if change
+        .reading_position
+        .is_none_or(|place| place.content_id == state.content_id)
+        && last_writer_wins(
+            &mut state.progress,
+            &mut state.progress_at,
+            change.progress,
+            at,
+        )
+    {
+        state.position_offset = change.reading_position.map(|place| place.offset);
+        changed = true;
+    }
     if let Some(edit) = change.tags {
         changed |= edit.apply(
             tx,
@@ -339,6 +370,7 @@ pub fn edit_document(
         location: edit.location.filter(|location| *location != state.location),
         seen: edit.seen.filter(|seen| *seen != state.seen),
         progress: None,
+        reading_position: None,
         tags: (tags != state.tags).then_some(TagChange::Replace(tags)),
         at: now.max(last + 1),
     };
@@ -357,7 +389,8 @@ fn write_clocks(tx: &mut WriteTx<'_>, user: &str, id: &str, state: &Clocks) -> R
     tx.conn()
         .prepare_cached(
             "UPDATE documents SET location = ?2, location_at = ?3, seen = ?4, seen_at = ?5,
-            progress = ?6, progress_at = ?7, tags = ?8, tags_at = ?9, rev = ?10
+            progress = ?6, progress_at = ?7, tags = ?8, tags_at = ?9, rev = ?10,
+            position_content_id = CASE WHEN ?12 IS NOT NULL THEN content_id END, position_offset = ?12
          WHERE id = ?1 AND user_id = ?11",
         )?
         .execute(params![
@@ -371,7 +404,8 @@ fn write_clocks(tx: &mut WriteTx<'_>, user: &str, id: &str, state: &Clocks) -> R
             tags_json(&state.tags),
             state.tags_at,
             rev,
-            user
+            user,
+            state.position_offset
         ])?;
     Ok(())
 }

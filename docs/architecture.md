@@ -103,6 +103,12 @@ An anchor is `start` and `end` into that text, counted in **UTF-16 code units**,
 
 The web and Android readers check the stored offsets against the text before using them. If a quote moved, they search first for its exact text, then with whitespace collapsed. The extension uses the same collapsed search on the live page. Matching context breaks ties, followed by distance from the saved position in the original text.
 
+## Reading position
+
+`PATCH /documents/{id}` accepts an optional `reading_position` with `progress`. The position contains the current `content_id` and a nonnegative UTF-16 offset into its canonical text. Both values follow the progress clock. A stale body cannot move the position or its clock, even with a newer timestamp. Other fields in the patch keep their own clocks. A later progress write from an older client clears the offset. When the body changes the server stops returning the old offset. Readers fall back to a fraction for older copies or offsets outside the available text.
+
+Documents with positive progress include `progress_at`, the timestamp accepted by the server for that field. Changing a tag, changing the location or syncing the same request again leaves it alone. Neither the article text nor the device name is part of a position.
+
 ## Files
 
 A PDF or an EPUB becomes a document with a body like any other, so highlights, search, progress and offline reading work as they do for an article. A person sends the file (`PUT /documents/{id}/file`, source `file`), or saves an address that turns out to lead to one (source `saved`).

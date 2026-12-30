@@ -9,8 +9,9 @@ use uuid::Uuid;
 use super::{checked_database, io_error, stage::in_new_directory};
 use crate::api::types::{Document, DocumentKind, DocumentSource};
 use crate::error::{Error, Result};
+use crate::store::documents::{DOCUMENT_COLUMNS, read_document};
 use crate::store::highlights::{HIGHLIGHT_COLUMNS, highlight_from_row};
-use crate::store::{contents, get_document, text::uuid_col};
+use crate::store::{contents, text::uuid_col};
 
 fn library(snapshot: &Path, username: &str) -> Result<(Connection, usize, Uuid)> {
     let (db, version) = checked_database(snapshot)?;
@@ -57,7 +58,14 @@ pub fn recover_article(
     destination: &Path,
 ) -> Result<usize> {
     let (db, version, user) = library(snapshot, username)?;
-    let doc = get_document(&db, user, id)?.ok_or_else(Error::not_found)?;
+    let columns = if version < 10 {
+        DOCUMENT_COLUMNS
+            .replace("d.position_content_id", "NULL")
+            .replace("d.position_offset", "NULL")
+    } else {
+        DOCUMENT_COLUMNS.to_owned()
+    };
+    let doc = read_document(&db, user, id, &columns)?.ok_or_else(Error::not_found)?;
     let text = contents::text_of(&db, doc.content_id)?.ok_or_else(Error::not_found)?;
     in_new_directory(destination, || {
         if version >= 3

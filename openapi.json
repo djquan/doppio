@@ -414,11 +414,33 @@
             "format": "double",
             "type": "number"
           },
+          "progress_at": {
+            "oneOf": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "published_at": {
             "oneOf": [
               {
                 "format": "int64",
                 "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reading_position": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReadingPosition",
+                "description": "The last reading position when it belongs to the current text."
               },
               {
                 "type": "null"
@@ -1156,6 +1178,17 @@
               "null"
             ]
           },
+          "reading_position": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReadingPosition",
+                "description": "Send with progress. A different content_id leaves both fields unchanged.\nSending progress alone clears the precise position."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "seen": {
             "type": [
               "boolean",
@@ -1271,6 +1304,25 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "ReadingPosition": {
+        "description": "A place in one immutable copy of the article, independent of the screen layout.",
+        "properties": {
+          "content_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "UTF-16 code units from the beginning of the canonical text.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "content_id",
+          "offset"
+        ],
         "type": "object"
       },
       "ReturnBookRequest": {

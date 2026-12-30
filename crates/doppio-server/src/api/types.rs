@@ -161,6 +161,14 @@ pub enum ContentState {
     None,
 }
 
+/// A place in one immutable copy of the article, independent of the screen layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ReadingPosition {
+    pub content_id: i64,
+    /// UTF-16 code units from the beginning of the canonical text.
+    pub offset: i32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct Document {
     pub id: Uuid,
@@ -183,6 +191,12 @@ pub struct Document {
     pub seen: bool,
     /// From 0 to 1.
     pub progress: f64,
+    /// Time of the last accepted progress update. Omitted at zero progress.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress_at: Option<Millis>,
+    /// The last reading position when it belongs to the current text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reading_position: Option<ReadingPosition>,
     pub tags: Vec<String>,
     pub sort_at: Millis,
 }
@@ -240,6 +254,9 @@ pub struct PatchDocumentRequest {
     pub location: Option<Location>,
     pub seen: Option<bool>,
     pub progress: Option<f64>,
+    /// Send with progress. A different content_id leaves both fields unchanged.
+    /// Sending progress alone clears the precise position.
+    pub reading_position: Option<ReadingPosition>,
     pub tags: Option<Vec<String>>,
     /// With `tags`, merge additions and removals into the current list. Omit for a clock-based replacement.
     pub tag_edit: Option<TagEdit>,

@@ -314,6 +314,95 @@ async fn changes_after(alice: &Account, cursor: i64) -> Value {
 }
 
 #[tokio::test]
+async fn a_reading_position_follows_progress_across_devices_and_only_for_its_reader() {
+    let w = world().await;
+    let bob = w.server.member(&w.alice, "bob").await;
+    let id = seed_feed_docs(&w, 1, false).await[0];
+    let path = format!("/documents/{id}");
+    let doc = w.alice.get(&path).await.json;
+    let position = json!({"content_id": doc["content_id"], "offset": 8});
+    let at = now_ms() - 100;
+    let edit = json!({"progress": 0.5, "reading_position": position, "at": at});
+    let cursor = changes_after(&w.alice, 0).await["cursor"].as_i64().unwrap();
+    assert_eq!(bob.patch(&path, &edit).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(bob.get(&path).await.status, StatusCode::NOT_FOUND);
+    let saved = w.alice.patch(&path, &edit).await.json;
+    assert_eq!(saved["reading_position"], position);
+    assert_eq!(saved["progress_at"], at);
+    let page = changes_after(&w.alice, cursor).await;
+    assert_eq!(page["changes"][0]["document"], saved);
+    let cursor = page["cursor"].as_i64().unwrap();
+    assert_eq!(w.alice.patch(&path, &edit).await.json, saved);
+    let stale = json!({"progress": 0.8, "at": at - 1});
+    assert_eq!(w.alice.patch(&path, &stale).await.json, saved);
+    assert_eq!(changes_after(&w.alice, cursor).await["changes"], json!([]));
+    let tagged = w
+        .alice
+        .patch(&path, &json!({"tags": ["one"], "at": at + 1}))
+        .await
+        .json;
+    assert_eq!(tagged["reading_position"], position);
+    assert_eq!(tagged["progress_at"], at);
+    let legacy = w
+        .alice
+        .patch(&path, &json!({"progress": 0.7, "at": at + 2}))
+        .await
+        .json;
+    assert_eq!(legacy["progress"], 0.7);
+    assert!(legacy["reading_position"].is_null());
+    assert_eq!(legacy["progress_at"], at + 2);
+}
+
+#[tokio::test]
+async fn a_position_from_another_body_cannot_change_the_reading_place() {
+    let w = world().await;
+    let id = seed_feed_docs(&w, 1, false).await[0];
+    let path = format!("/documents/{id}");
+    let doc = w.alice.get(&path).await.json;
+    let content = doc["content_id"].as_i64().unwrap();
+    let position = json!({"content_id": content + 1, "offset": 5});
+    let at = now_ms() - 100;
+    let old = json!({"progress": 0.5, "reading_position": position, "at": at});
+    assert_eq!(w.alice.patch(&path, &old).await.json, doc);
+    let orphan = json!({"reading_position": position, "at": at});
+    assert_eq!(
+        w.alice.patch(&path, &orphan).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let place = json!({"content_id": content, "offset": 5});
+    let fresh = json!({"progress": 0.6, "reading_position": place, "at": at - 1});
+    assert_eq!(
+        w.alice.patch(&path, &fresh).await.json["reading_position"],
+        place
+    );
+}
+
+#[tokio::test]
+async fn replacing_a_page_retires_its_position_even_when_an_older_device_reads_on() {
+    let w = world().await;
+    let path = format!("/documents/{}", Uuid::now_v7());
+    let mut request = json!({
+        "url": "https://example.test/tide", "html": "<p>A rising tide.</p>", "at": 1
+    });
+    let first = w.alice.put(&path, &request).await.json;
+    let place = json!({"content_id": first["content_id"], "offset": 5});
+    let mut patch = json!({"reading_position": place, "progress": 0.4, "at": 10});
+    let reading = w.alice.patch(&path, &patch).await.json;
+    assert_eq!(reading["reading_position"], place);
+    request["html"] = json!("<p>A different forecast.</p>");
+    request["replace"] = json!(true);
+    request["at"] = json!(20);
+    let other = format!("/documents/{}", Uuid::now_v7());
+    let replaced = w.alice.put(&other, &request).await.json;
+    assert_eq!(replaced["id"], first["id"]);
+    assert_ne!(replaced["content_id"], first["content_id"]);
+    assert!(replaced["reading_position"].is_null());
+    patch["at"] = json!(30);
+    patch["progress"] = json!(0.9);
+    assert_eq!(w.alice.patch(&path, &patch).await.json, replaced);
+}
+
+#[tokio::test]
 async fn replaying_a_patch_changes_nothing_and_makes_no_new_revision() {
     let w = world().await;
     let id = seed_feed_docs(&w, 1, false).await[0];

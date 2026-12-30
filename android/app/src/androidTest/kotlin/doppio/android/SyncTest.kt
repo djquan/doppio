@@ -749,7 +749,7 @@ class SyncTest {
         elsewhere(Op.PatchDoc(id, PatchDocument(soon(), progress = 0.45)))
         app.engine.cycleFully()
         server.way(Way.REFUSE)
-        assertEquals(listOf(id), app.offline.unfinished().first().map { it.id })
+        assertEquals(listOf(id), app.offline.unfinished().first().map { it.article.id })
         assertEquals(listOf(id), app.db.wantedOffline(1).documents.map { it.id })
         assertTrue(app.db.wantedOffline(0).documents.isEmpty())
         assertTrue(app.offline.open(documentHere(id)!!) is Body.Ready)

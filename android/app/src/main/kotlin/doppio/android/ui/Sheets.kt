@@ -105,7 +105,7 @@ sealed interface Sheet {
     @Serializable data class SelectArticles(val place: Articles, val ids: Set<String>) : Sheet
     @Serializable data class EditFeed(val id: String, val title: String? = null, val folder: String? = null) : Sheet
     @Serializable data class EditHighlight(val id: String, val note: Boolean = false) : Sheet
-    @Serializable data class DocumentActions(val id: String) : Sheet
+    @Serializable data class DocumentActions(val id: String, val pages: Boolean = false) : Sheet
     @Serializable data class DeleteDocument(val id: String) : Sheet
     @Serializable data class DocumentTags(val id: String) : Sheet
     @Serializable data class Marks(val document: String, val unplaced: Set<String>) : Sheet
@@ -143,7 +143,7 @@ fun Sheets(app: AppState) {
             is Sheet.SelectArticles -> SelectArticles(app.session, open, { app.sheet = open.copy(ids = it) }, close)
             is Sheet.EditFeed -> FeedForm(app, open, close)
             is Sheet.EditHighlight -> HighlightEditor(app, open, close)
-            is Sheet.DocumentActions -> DocumentActions(app, open.id, close)
+            is Sheet.DocumentActions -> DocumentActions(app, open, close)
             is Sheet.DeleteDocument -> DeleteForm(app, open.id, close)
             is Sheet.DocumentTags -> DocumentTags(app, open.id)
             is Sheet.Marks -> Marks(app, open.document, open.unplaced, onGo = close)
@@ -397,13 +397,14 @@ fun <T> Choices(options: List<T>, value: T, label: (T) -> String, modifier: Modi
     }
 
 @Composable
-private fun DocumentActions(app: AppState, id: String, onClose: () -> Unit) {
+private fun DocumentActions(app: AppState, actions: Sheet.DocumentActions, onClose: () -> Unit) {
+    val id = actions.id
     val watched by remember(id) { app.session.db.documents().watch(id) }.collectAsStateWithLifecycle(null)
     val pinned by remember(id) { app.session.db.pins().watch(id) }.collectAsStateWithLifecycle(null)
     val marked by remember(id) { app.session.db.highlights().hasAny(id) }.collectAsStateWithLifecycle(false)
     val doc = watched ?: return
     var related by rememberSaveable(id) { mutableStateOf(false) }
-    var pages by rememberSaveable(id) { mutableStateOf(false) }
+    var pages by rememberSaveable(id) { mutableStateOf(actions.pages) }
     val pdf = doc.kind == DocumentKind.PDF && doc.contentState == ContentState.READY
     if (pages && pdf) {
         PdfPages(app.session, doc, onClose)

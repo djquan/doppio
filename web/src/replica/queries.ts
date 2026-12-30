@@ -2,9 +2,10 @@ import type { Document, Highlight, Location, SearchHit, SearchScope, Subscriptio
 import { inProgress } from '../lib/filters.ts';
 import { fromKindle } from '../lib/highlight.ts';
 import { scanLocal } from '../lib/search.ts';
+import { scanPage } from '../lib/scan.ts';
 import { emptyCounts, type Counts } from './counts.ts';
 import { currentId, RECENT_DOCUMENTS, replacedBy, type Db, type RecentDocuments } from './db.ts';
-import { cachedImages, imageKey } from './images.ts';
+import { cachedImages, hasCachedImage, imageKey } from './images.ts';
 import type { Replica } from './replica.ts';
 
 const locationRange = (location: Location) => IDBKeyRange.bound([location, -Infinity], [location, Infinity]);
@@ -101,7 +102,22 @@ export async function wantedOffline(db: Db, budget: number) {
   return { documents, scans };
 }
 
-export async function continueReading(db: Db, current = () => true): Promise<Document[]> {
+type ReadingItem = Document & { scan?: { page: number; count: number; saved: boolean } };
+
+async function withScanPages(rows: Document[], scans: Map<string, string[]>): Promise<ReadingItem[]> {
+  if (!scans.size) return rows;
+  return Promise.all(rows.map(async (doc) => {
+    const pages = scans.get(doc.id);
+    if (!pages) return doc;
+    const index = scanPage(doc.progress, pages.length);
+    const url = pages[index];
+    const saved = url ? await hasCachedImage(url) : false;
+    return { ...doc, scan: { page: index + 1, count: pages.length, saved } };
+  }));
+}
+
+export async function continueReading(db: Db, current = () => true): Promise<ReadingItem[]> {
+  const scans = new Map<string, string[]>();
   const tx = db.transaction(['contentInfo', 'documents', 'lookup']);
   const info = tx.objectStore('contentInfo');
   const opened = info.index('by-opened');
@@ -111,11 +127,13 @@ export async function continueReading(db: Db, current = () => true): Promise<Doc
     const doc = await docs.get(id);
     if (!doc || doc.content_state === 'none' || !inProgress(doc)) return;
     const local = await info.get(id);
-    return local?.content_id === doc.content_id ? doc : undefined;
+    if (!local || local.content_id !== doc.content_id) return;
+    if (doc.kind === 'pdf' && !doc.word_count) scans.set(id, local.page_images);
+    return doc;
   }
   const copies = await Promise.all(recent.map(downloaded));
   const rows = copies.filter((doc) => doc !== undefined);
-  if (rows.length === CONTINUE_LIMIT) return rows;
+  if (rows.length === CONTINUE_LIMIT) return withScanPages(rows, scans);
   // Older clients only recorded a local opening time. Fill unused places from those downloads.
   const ids = (await opened.getAllKeys(IDBKeyRange.lowerBound(0, true))).reverse().filter((id) => !recent.includes(id));
   // Start with just enough to fill the list. Long runs of finished articles can be read together.
@@ -123,11 +141,11 @@ export async function continueReading(db: Db, current = () => true): Promise<Doc
     const batch = ids.slice(i, i + (i < 8 ? CONTINUE_LIMIT - rows.length : 64));
     for (const doc of await Promise.all(batch.map(downloaded))) {
       if (doc) rows.push(doc);
-      if (rows.length === CONTINUE_LIMIT) return rows;
+      if (rows.length === CONTINUE_LIMIT) return withScanPages(rows, scans);
     }
     i += batch.length;
   }
-  return rows;
+  return withScanPages(rows, scans);
 }
 
 /** A saved list can still refer to the temporary ID of an article that now has a download. */

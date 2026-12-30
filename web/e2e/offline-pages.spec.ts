@@ -68,6 +68,8 @@ test('a new device keeps the bookmarked scan page and its neighbors without pinn
     await other.goto(doppio.url + '/#/search');
     await other.reload();
     const resume = other.getByRole('region', { name: 'Continue reading' });
+    await expect(resume).toContainText('Page 7 of 12');
+    await expect(resume).toContainText('Page saved offline');
     await expect(resume).not.toContainText('Pinned offline');
     await resume.getByRole('link', { name: /scan/ }).click();
     await expect(other.getByLabel('Page 7 of 12', { exact: true })).toBeInViewport();
@@ -77,6 +79,18 @@ test('a new device keeps the bookmarked scan page and its neighbors without pinn
       await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1600);
     }
     expect(await saved()).toEqual([6, 7, 8]);
+    await other.goBack();
+    await expect(resume).toBeVisible();
+    await other.evaluate(async () => {
+      const cache = await caches.open('doppio-images');
+      for (const request of await cache.keys()) await cache.delete(request);
+    });
+    await other.reload();
+    await expect(resume).toContainText('Needs connection');
+    await expect(resume).not.toContainText('Page saved offline');
+    await other.context().setOffline(false);
+    await expect(resume).toContainText('Page saved offline', { timeout: 15000 });
+    await expect(resume).not.toContainText('Needs connection');
   } finally {
     await other.close();
   }

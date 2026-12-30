@@ -5,6 +5,15 @@ export function imageKey(url: string) {
   return pathname + search;
 }
 
+/** Check one bookmarked scan page without listing the whole image cache. */
+export async function hasCachedImage(url: string): Promise<boolean> {
+  try {
+    return !!(await globalThis.caches?.match(url, { cacheName: IMAGE_CACHE }));
+  } catch {
+    return false;
+  }
+}
+
 /** Storage can be cleared independently of IndexedDB. Check the cache before promising media. */
 export async function cachedImages(): Promise<Set<string>> {
   try {

@@ -41,6 +41,10 @@ import kotlinx.coroutines.withContext
 internal fun scanPage(progress: Double, count: Int): Int =
     if (count <= 0 || progress >= 1) 0 else (progress * count).roundToInt().coerceIn(0 until count)
 
+data class ResumePage(val number: Int, val count: Int, val saved: Boolean)
+
+data class ReadingItem(val article: UnfinishedArticle, val page: ResumePage?)
+
 data class ContentPlan(val fetch: List<String>, val evict: List<String>)
 
 data class MediaCount(val stored: Int, val total: Int) {
@@ -219,8 +223,16 @@ class Offline(
         relatedArticles(source, rows) { texts.fileFor(it.id, it.contentId).isFile }
     }.flowOn(Dispatchers.IO)
 
-    fun unfinished(): Flow<List<UnfinishedArticle>> = db.contents().unfinished().map { rows ->
-        rows.filter { texts.fileFor(it.id, it.contentId).isFile }
+    fun unfinished(): Flow<List<ReadingItem>> = combine(db.contents().unfinished(), mediaRevision) { rows, _ ->
+        rows.mapNotNull { article ->
+            if (!texts.fileFor(article.id, article.contentId).isFile) return@mapNotNull null
+            val page = article.scanPages?.let { count ->
+                val index = scanPage(article.progress, count)
+                val path = db.pins().pageImage(article.id, article.contentId, index)
+                ResumePage(index + 1, count, path != null && images.has(path))
+            }
+            ReadingItem(article, page)
+        }
     }.flowOn(Dispatchers.IO)
 
     fun pinnedDownloads(): Flow<List<PinnedArticle>> = combine(db.pins().downloaded(), mediaRevision) { rows, _ ->

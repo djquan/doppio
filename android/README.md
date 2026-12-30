@@ -21,7 +21,7 @@ To pin a group before you go offline, follow these steps.
 
 If pictures are missing, tap **Retry download** under the title.
 
-For a PDF, choose **More actions > Save all PDF pages offline**. Wait for the full page count in **Settings > Reading**. This also works for scans with no text. Choose **More actions > View PDF pages** to browse the printed pages. Pinch or double-tap to zoom. Scans without text reopen on the printed page you reached on Android or the web. If the PDF has text, browsing the printed pages leaves your text bookmark in place. Select passages and make highlights in the text view.
+For a PDF, choose **More actions > Save all PDF pages offline**. Wait for the full page count in **Settings > Reading**. This also works for scans with no text. Choose **More actions > View PDF pages** to browse the printed pages. Pinch or double-tap to zoom. Scans without text reopen on the printed page you reached on Android or the web. Tap a scan in **Continue reading** or **Pinned offline** to go straight to the printed page. **Page saved offline** applies to the bookmarked page. **Needs connection** means that page has not downloaded or is no longer on the device. If the PDF has text, browsing the printed pages leaves your text bookmark in place. Select passages and make highlights in the text view.
 
 To remove a pin, tap the title and choose **More actions > Remove offline pin**. To remove several pins from one list, tap the download icon above the list. Uncheck the articles and tap **Save pins**.
 

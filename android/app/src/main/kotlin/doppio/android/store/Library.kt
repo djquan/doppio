@@ -66,7 +66,7 @@ data class OfflineArticle(val id: String, val contentId: Long)
 
 data class HighlightOwner(val id: String, val documentId: String)
 
-data class UnfinishedArticle(val id: String, val contentId: Long, val title: String, val progress: Double)
+data class UnfinishedArticle(val id: String, val contentId: Long, val title: String, val progress: Double, val scanPages: Int?)
 
 data class DownloadedArticle(
     val id: String,
@@ -123,6 +123,9 @@ interface Pins {
 
     @Query("SELECT imageUrl FROM pdf_pages WHERE documentId = :id AND contentId = :contentId ORDER BY number")
     suspend fun pageImages(id: String, contentId: Long): List<String>
+
+    @Query("SELECT imageUrl FROM pdf_pages WHERE documentId = :id AND number = :page AND contentId = :contentId")
+    suspend fun pageImage(id: String, contentId: Long, page: Int): String?
 
     @Query("DELETE FROM pdf_pages WHERE documentId IN (:ids)")
     suspend fun clearPages(ids: Collection<String>)
@@ -320,7 +323,10 @@ interface Contents {
     fun watch(): Flow<List<OfflineArticle>>
 
     @Query(
-        """SELECT d.id, c.contentId, d.title, d.progress
+        """SELECT d.id, c.contentId, d.title, d.progress,
+                  CASE WHEN d.kind = 'PDF' AND d.wordCount = 0 THEN
+                      (SELECT COUNT(*) FROM pdf_pages p WHERE p.documentId = d.id AND p.contentId = d.contentId)
+                  END AS scanPages
            FROM content c JOIN documents d ON d.id = c.documentId
            WHERE (c.openedAt > 0 OR d.progressAt > 0) AND d.progress > 0.02 AND d.progress < 0.97
            AND d.contentId = c.contentId AND d.contentState != 'NONE'

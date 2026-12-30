@@ -166,15 +166,21 @@ private fun ContinueReading(app: AppState) {
     val articles = rows ?: return
     val downloads = pins ?: return
     if (articles.isEmpty() && downloads.isEmpty()) return Empty(SEARCH_HINT)
-    val shelf = remember(articles, downloads) { downloads.filterNot { pin -> articles.any { it.id == pin.id } } }
+    val shelf = remember(articles, downloads) { downloads.filterNot { pin -> articles.any { it.article.id == pin.id } } }
     LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp)) {
         if (articles.isNotEmpty()) item { ShelfTitle("Continue reading") }
-        items(articles, key = { it.id }) { article ->
-            val pinned = if (downloads.any { it.id == article.id }) " · Pinned offline" else ""
-            DownloadRow(app, article.id, article.title, "${(article.progress * 100).roundToInt()}% read$pinned")
+        items(articles, key = { it.article.id }) { (article, page) ->
+            val position = if (page != null && page.count > 0) "Page ${page.number} of ${page.count}" else "${(article.progress * 100).roundToInt()}% read"
+            val status = when {
+                downloads.any { it.id == article.id } -> " · Pinned offline"
+                page == null -> ""
+                page.saved -> " · Page saved offline"
+                else -> " · Needs connection"
+            }
+            DownloadRow(app, article.id, article.title, position + status, scan = page != null)
         }
         if (shelf.isNotEmpty()) item { ShelfTitle("Pinned offline") }
-        items(shelf, key = { it.id }) { pin -> DownloadRow(app, pin.id, pin.title) }
+        items(shelf, key = { it.id }) { pin -> DownloadRow(app, pin.id, pin.title, scan = pin.scan) }
         item { BottomRoom() }
     }
 }
@@ -188,10 +194,13 @@ private fun ShelfTitle(title: String) {
 }
 
 @Composable
-private fun DownloadRow(app: AppState, id: String, title: String, detail: String? = null) {
+private fun DownloadRow(app: AppState, id: String, title: String, detail: String? = null, scan: Boolean = false) {
     val palette = LocalPalette.current
     Column(
-        Modifier.fillMaxWidth().clickable(onClickLabel = "Open") { app.navigator.read(id) }
+        Modifier.fillMaxWidth().clickable(onClickLabel = "Open") {
+            app.navigator.read(id)
+            if (scan) app.sheet = Sheet.DocumentActions(id, pages = true)
+        }
             .background(if (app.navigator.open?.id == id) palette.enamelSoft else palette.ground)
             .padding(horizontal = 18.dp, vertical = 11.dp),
     ) {

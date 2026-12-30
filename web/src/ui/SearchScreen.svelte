@@ -212,7 +212,12 @@
         <li>
           <a class="hit" {...link(hrefFor({ name: 'read', id: doc.id }))}>
             <span class="title">{doc.title}</span>
-            <span class="meta"><span class="num">{Math.round(doc.progress * 100)}% read</span>{siteOf(doc)}{#if pinned.has(doc.id)}<span>Pinned offline</span>{/if}</span>
+            <span class="meta">
+              <span class="num">{doc.scan?.count ? `Page ${doc.scan.page} of ${doc.scan.count}` : `${Math.round(doc.progress * 100)}% read`}</span>
+              {siteOf(doc)}
+              {#if pinned.has(doc.id)}<span>Pinned offline</span>
+              {:else if doc.scan}<span>{doc.scan.saved ? 'Page saved offline' : 'Needs connection'}</span>{/if}
+            </span>
           </a>
         </li>
       {/each}

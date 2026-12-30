@@ -2138,10 +2138,8 @@ class AppTest {
         }
         go("Search")
         see("Continue reading")
+        see("Page 4 of 7 · Page saved offline")
         see("scan").touch()
-        until("the scan is open") { "This PDF is a scan." in notice() }
-        tap("More actions")
-        tap("View PDF pages")
         see("PDF page 4 of 7")
         tap("Previous PDF page")
         see("PDF page 3 of 7")
@@ -2151,6 +2149,33 @@ class AppTest {
         server.way(Way.OPEN)
         runBlocking { session.engine.cycleFully() }
         server.resumeOnDesktop()
+    }
+
+    @Test fun aMissingResumePageSaysItNeedsAConnectionAndCanBeRetried() {
+        size("390x844")
+        start { server.giveFiles() }
+        val id = runBlocking {
+            session.engine.cycleFully()
+            val scan = session.db.documents().all().single { it.title == "scan" }
+            session.mutations.setProgress(scan.id, 0.5)
+            session.engine.cycleFully()
+            val pages = session.db.pins().pageImages(scan.id, scan.contentId)
+            server.way(Way.REFUSE)
+            assertTrue(session.images.open(pages.last())!!.delete())
+            scan.id
+        }
+        go("Search")
+        see("Page 2 of 2 · Needs connection")
+        see("scan").touch()
+        see("Retry download")
+        assertEquals(0.5, runBlocking { session.db.documents().get(id)!!.progress }, 0.000005)
+        server.way(Way.OPEN)
+        tap("Retry download")
+        see("PDF page 2 of 2")
+        tap("Close PDF pages")
+        gone("Close PDF pages")
+        device.pressBack()
+        see("Page 2 of 2 · Page saved offline")
     }
 
     @Test fun aScanResumesThePrintedPageOfflineAndSendsBackwardMoves() {

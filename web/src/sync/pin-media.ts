@@ -46,7 +46,7 @@ export async function keepOfflineMedia(
     for (const url of pages.slice(Math.max(0, at - 1), at + 2)) urls.add(url);
   }
   if (!urls.size || !r.open) return complete;
-  const refresh = () => r.bus.emit(['pins']);
+  const refresh = () => r.bus.emit(scans.length ? ['pins', 'content'] : ['pins']);
   try {
     return await keepImages(r, urls, deps, refresh) && complete;
   } finally {

@@ -180,6 +180,24 @@ it('upgrades unseen counts across batches without changing pending edits or coun
   upgraded.close();
 });
 
+it('reads only the article titles requested for a page while keeping the full highlight count', async () => {
+  const articles = Array.from({ length: 75 }, () => makeDoc());
+  const tx = db.transaction(['documents', 'highlights'], 'readwrite');
+  for (const [i, doc] of articles.entries()) {
+    await tx.objectStore('documents').put(doc);
+    await tx.objectStore('highlights').put(makeHighlight({ document_id: doc.id, highlighted_at: i }));
+  }
+  await tx.done;
+  const calls = await countIdb(async () => {
+    const { highlights, docs } = await highlightsAndArticles(db, (all) => all.slice(0, 5));
+    expect(highlights).toHaveLength(articles.length);
+    expect([...docs.values()]).toEqual(articles.slice(-5).reverse());
+  });
+  expect(calls.read.documents).toBe(5);
+  expect(calls.requests).toBeLessThan(20);
+  expect((await highlightsAndArticles(db)).docs.size).toBe(articles.length);
+});
+
 it('reads the article and its highlights from the same side of a concurrent replacement', async () => {
   const article = makeDoc({ id: 'local' });
   const mark = makeHighlight({ document_id: article.id });

@@ -16,11 +16,22 @@
 
   const at = fromStore(route);
   const day = today();
-  const found = live(() => 0, (r) => highlightsAndArticles(r.db), { highlights: [] as Highlight[], docs: new Map<string, Document>() });
-
   /** A person who asked for more today gets the usual number again tomorrow. */
   let asked = $state.raw({ day: 0, goal: DAILY });
-  const review = $derived(reviewOf(found.value.highlights, day.start, asked.day === day.start ? asked.goal : DAILY));
+  const found = live(
+    () => ({ start: day.start, goal: asked.day === day.start ? asked.goal : DAILY }),
+    async (r, { start, goal }) => {
+      let review = reviewOf([], start, goal);
+      const { highlights, docs } = await highlightsAndArticles(r.db, (all) => {
+        review = reviewOf(all, start, goal);
+        return review.list;
+      });
+      return { review, highlights, docs };
+    },
+    { review: reviewOf([], 0), highlights: [] as Highlight[], docs: new Map<string, Document>() },
+    (before, next) => before.start === next.start,
+  );
+  const review = $derived(found.value.review);
 
   /** One that was looked at already, while the person is back at it. */
   let backAt = $state<string | null>(null);

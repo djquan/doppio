@@ -5,7 +5,7 @@ import { watched } from './watched.ts';
 
 export interface Live<T> {
   readonly value: T;
-  /** False until the first read for the current key has finished. */
+  /** True when a result is available, including a previous page retained during pagination. */
   readonly ready: boolean;
 }
 
@@ -14,15 +14,24 @@ export interface Live<T> {
  * in another tab. A slow older read never overwrites a newer one, and the last value stays on
  * screen while the next one loads.
  */
-export function live<K, T>(key: () => K, read: (r: Replica, k: K, current: () => boolean) => Promise<T>, initial: T): Live<T> {
+export function live<K, T>(
+  key: () => K,
+  read: (r: Replica, k: K, current: () => boolean) => Promise<T>,
+  initial: T,
+  keepWhileLoading?: (previous: K, next: K) => boolean,
+): Live<T> {
   let value = $state.raw(initial);
   let ready = $state(false);
+  let loaded: { replica: Replica; key: K } | undefined;
   $effect(() => {
     const k = key();
     const r = app.replica;
+    if (!r || loaded?.replica !== r || !keepWhileLoading?.(loaded.key, k)) {
+      loaded = undefined;
+      value = initial;
+      ready = false;
+    }
     if (!r) return;
-    value = initial;
-    ready = false;
     let alive = true;
     let version = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -38,6 +47,7 @@ export function live<K, T>(key: () => K, read: (r: Replica, k: K, current: () =>
       const needed = () => alive && mine === version && r.open;
       const v = await read({ ...r, db }, k, needed);
       if (needed()) {
+        loaded = { replica: r, key: k };
         value = v;
         ready = true;
       }

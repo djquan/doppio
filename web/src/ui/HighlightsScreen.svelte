@@ -28,39 +28,54 @@
   const at = fromStore(route);
   const open = $derived(at.current.name === 'read' ? hrefFor(at.current) : '');
 
-  // Together, because a title that comes later moves everything below it.
-  const found = live(() => 0, (r) => highlightsAndArticles(r.db), { highlights: [] as Highlight[], docs: new Map<string, Document>() });
+  let limit = $state(PAGE);
+  // Read ahead in growing batches so scrolling doesn't reread every highlight for each page.
+  const capacity = $derived(PAGE * 2 ** Math.ceil(Math.log2(limit / PAGE)));
+  const found = live(
+    () => ({ tag, capacity }),
+    async (r, key) => {
+      const snapshot = await highlightsAndArticles(r.db, (all) => articleHeads(all, key.tag, key.capacity));
+      return { ...snapshot, capacity: key.capacity };
+    },
+    { highlights: [] as Highlight[], docs: new Map<string, Document>(), capacity: 0 },
+    (before, next) => before.tag === next.tag,
+  );
   const day = today();
   const review = $derived(reviewOf(found.value.highlights, day.start));
   const due = $derived(review.list.length - review.done);
   const tags = $derived([...new Set(found.value.highlights.flatMap((h) => h.tags))].sort((a, b) => a.localeCompare(b)));
   const filtered = $derived(tag ? found.value.highlights.filter((h) => h.tags.includes(tag)) : found.value.highlights);
 
-  /** The article with the newest highlight comes first, as the highlights do. */
-  const groups = $derived.by(() => {
+  /** Each displayed group has at least one highlight, so this many titles always cover the page. */
+  function* articleHeads(all: Highlight[], filter: string | undefined, count: number) {
+    const seen = new Set<string>();
+    for (const h of all) {
+      if (seen.has(h.document_id) || (filter && !h.tags.includes(filter))) continue;
+      seen.add(h.document_id);
+      yield h;
+      if (seen.size >= count) return;
+    }
+  }
+
+  /** Newest article group first, then passages in reading order inside it. */
+  function group(marks: Highlight[], docs: Map<string, Document>, room: number) {
     const byDoc = new Map<string, Highlight[]>();
-    for (const h of filtered) {
+    for (const h of marks) {
       const group = byDoc.get(h.document_id);
       if (group) group.push(h);
-      else byDoc.set(h.document_id, [h]);
+      else if (byDoc.size < room) byDoc.set(h.document_id, [h]);
     }
-    return [...byDoc].map(([id, hs]) => ({
-      doc: found.value.docs.get(id),
-      id,
-      items: hs.sort(byPlace),
-    }));
-  });
-
-  let limit = $state(PAGE);
-  const drawn = $derived.by(() => {
-    let room = limit;
-    return groups.flatMap((g) => {
-      if (room <= 0) return [];
-      const items = g.items.slice(0, room);
+    const groups = [];
+    for (const [id, hs] of byDoc) {
+      if (room <= 0) break;
+      const items = hs.sort(byPlace).slice(0, room);
       room -= items.length;
-      return [{ ...g, items }];
-    });
-  });
+      groups.push({ doc: docs.get(id), id, items });
+    }
+    return groups;
+  }
+
+  const drawn = $derived(group(filtered, found.value.docs, Math.min(limit, found.value.capacity)));
   // While an article is open beside it, the screen has no place of its own in the history.
   $effect.pre(() => {
     if (at.current.name !== 'highlights') return;
@@ -71,7 +86,7 @@
 
   let end = $state<HTMLElement>();
   $effect(() => {
-    if (limit >= filtered.length) return;
+    if (limit > found.value.capacity || limit >= filtered.length) return;
     // Beside an article the screen scrolls by itself. A new observer also tells when the end is still near.
     const more = new IntersectionObserver((seen) => seen.some((s) => s.isIntersecting) && (limit += PAGE), { root: open ? end!.closest('[data-pane]') : null, rootMargin: '1200px' });
     more.observe(end!);
@@ -81,12 +96,23 @@
   let exporting = $state.raw<DOMRect | null>(null);
   let links = $state(false);
 
-  function save(format: 'md' | 'json') {
+  let saving = $state(false);
+  async function save(format: 'md' | 'json') {
+    const replica = app.replica;
+    const popup = exporting;
+    const filter = tag;
+    if (!replica || saving || !popup) return;
+    saving = true;
     try {
+      const { highlights, docs } = await highlightsAndArticles(replica.db, (all) => articleHeads(all, filter, Infinity));
+      if (replica !== app.replica || !replica.open || popup !== exporting || tag !== filter) return;
+      const groups = group(filter ? highlights.filter((h) => h.tags.includes(filter)) : highlights, docs, Infinity);
       download(exportHighlights(groups, format, links), `doppio-highlights.${format}`);
       exporting = null;
     } catch {
-      toast('Could not download the highlights. Try a smaller set by choosing a tag.');
+      if (replica === app.replica) toast('Could not download the highlights. Try a smaller set by choosing a tag.');
+    } finally {
+      saving = false;
     }
   }
 
@@ -118,12 +144,13 @@
       <h2>Export {plural(filtered.length, 'highlight')}</h2>
       {#if tag}<p>Tagged <strong>{tag}</strong></p>{/if}
       <p class="hint">Includes notes and tags on this device. Keep the file private.</p>
-      <label><input type="checkbox" bind:checked={links} />Include original links</label>
+      <label><input type="checkbox" bind:checked={links} disabled={saving} />Include original links</label>
       {#if links}<p class="hint">Some links may give access to private pages.</p>{/if}
       <div class="formats">
-        <button type="button" class="btn primary" onclick={() => save('md')}>Markdown</button>
-        <button type="button" class="btn" onclick={() => save('json')}>JSON</button>
+        <button type="button" class="btn primary" disabled={saving} onclick={() => save('md')}>Markdown</button>
+        <button type="button" class="btn" disabled={saving} onclick={() => save('json')}>JSON</button>
       </div>
+      {#if saving}<p role="status">Preparing highlights…</p>{/if}
     </div>
   </Popup>
 {/if}

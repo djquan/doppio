@@ -108,11 +108,16 @@ export function findDocuments(db: Db, ids: string[]): Promise<(Document | undefi
 export const highlightsOf = async (db: Db, documentId: string): Promise<Highlight[]> =>
   (await db.getAllFromIndex('highlights', 'by-document', documentId)).sort((a, b) => a.highlighted_at - b.highlighted_at);
 
-/** Read both sides in one transaction so a concurrent save cannot move a highlight away from its article. */
-export async function highlightsAndArticles(db: Db): Promise<{ highlights: Highlight[]; docs: Map<string, Document> }> {
+/** Read the selected titles in the same snapshot as the highlights, even during a duplicate save. */
+export async function highlightsAndArticles(
+  db: Db,
+  articlesFor: (all: Highlight[]) => Iterable<Highlight> = (all) => all,
+): Promise<{ highlights: Highlight[]; docs: Map<string, Document> }> {
   const tx = readArticles(db, 'highlights');
   const highlights = (await tx.objectStore('highlights').index('by-time').getAll()).reverse();
-  const ids = [...new Set(highlights.map((h) => h.document_id))];
+  const wanted = new Set<string>();
+  for (const h of articlesFor(highlights)) wanted.add(h.document_id);
+  const ids = [...wanted];
   const articles = await Promise.all(ids.map((id) => articleIn(tx, id)));
   const docs = new Map<string, Document>();
   articles.forEach((d, i) => {

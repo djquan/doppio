@@ -3,6 +3,36 @@ import { uuidv7 } from '../src/lib/uuid.ts';
 import { authed, setupAdmin } from './support/api.ts';
 import { expect, signInThroughTheUi, test } from './support/test.ts';
 
+test('offline export and scrolling preserve titles beyond the first page of articles', async ({ page, doppio, context }) => {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, user);
+  for (let i = 0; i < 65; i++) {
+    const doc = uuidv7();
+    const quote = `The boat leaves from pier number ${i}.`;
+    await api.put(`/documents/${doc}`, {
+      at: i + 1, url: `https://example.org/pier/${i}`, title: `Pier ${i}`, html: `<article><p>${quote}</p></article>`,
+    });
+    await api.put(`/highlights/${uuidv7()}`, { document_id: doc, quote, tags: i === 0 ? ['first'] : [], at: i + 1 });
+  }
+  await signInThroughTheUi(page, doppio, user.username);
+  await page.goto(`${doppio.url}/#/highlights`);
+  await expect(page.locator('.head')).toContainText('65 highlights');
+  await context.setOffline(true);
+  const titles = page.locator('section.doc h2 a');
+  await expect(titles).toHaveCount(60);
+  await page.getByRole('button', { name: 'Export highlights' }).click();
+  const saving = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'JSON' }).click();
+  const exported: { title: string }[] = JSON.parse(await readFile(await (await saving).path(), 'utf8'));
+  const expected = Array.from({ length: 65 }, (_, i) => `Pier ${64 - i}`);
+  expect(exported.map((g) => g.title)).toEqual(expected);
+  await titles.last().scrollIntoViewIfNeeded();
+  await expect(titles).toHaveText(expected);
+  await page.locator('.filters').getByRole('link', { name: 'first' }).click();
+  await expect(titles).toHaveText(['Pier 0']);
+  await expect(page.locator('.wrap .quote')).toHaveText('The boat leaves from pier number 0.');
+});
+
 test('offline exports include every matching highlight even below the last rendered row', async ({ page, doppio, context }) => {
   const user = await setupAdmin(doppio.url, doppio.setupToken);
   const api = authed(doppio.url, user);

@@ -3,6 +3,56 @@ import { uuidv7 } from '../src/lib/uuid.ts';
 import { authed, setupAdmin } from './support/api.ts';
 import { expect, signInThroughTheUi, test } from './support/test.ts';
 
+test('the reader exports just the open article in reading order with offline notes', async ({ page, doppio, context }) => {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, user);
+  const url = 'https://example.test/walk?access=private';
+  const quotes = ['We followed the river.', 'A crane stood on the far bank.'];
+  for (const [index, title] of ['River walk', 'Personal journal'].entries()) {
+    const id = uuidv7();
+    await api.put(`/documents/${id}`, {
+      title, at: Date.now(), url: index ? 'https://example.test/diary' : url,
+      html: `<article>${quotes.map((q) => `<p>${q}</p>`).join('')}</article>`,
+    });
+    for (const quote of [...quotes].reverse()) {
+      await api.put(`/highlights/${uuidv7()}`, {
+        document_id: id, quote, note: index ? 'Keep this private' : '', tags: ['river'], at: Date.now(),
+      });
+    }
+  }
+  await signInThroughTheUi(page, doppio, user.username);
+  await page.getByRole('link', { name: /River walk/ }).first().click();
+  const marks = page.locator('.body mark[data-hid]');
+  await expect(marks).toHaveCount(2);
+  await context.setOffline(true);
+  await marks.first().click();
+  const editor = page.getByRole('dialog', { name: 'Edit highlight' });
+  await editor.getByLabel('Note').fill('Remember the map');
+  await editor.getByRole('button', { name: 'Done' }).click();
+  const more = page.locator('.reader').getByRole('button', { name: 'More actions' });
+  const dialog = page.getByRole('dialog', { name: 'Export highlights' });
+  for (const format of ['Markdown', 'JSON']) {
+    await more.click();
+    await page.getByRole('button', { name: 'Export highlights' }).click({ timeout: 4000 });
+    await expect(dialog).toContainText('River walk');
+    await expect(dialog).toContainText('2 highlights');
+    await expect(dialog.getByLabel('Include original links')).not.toBeChecked();
+    if (format === 'Markdown') await dialog.getByLabel('Include original links').check();
+    const saving = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: format }).click();
+    const text = await readFile(await (await saving).path(), 'utf8');
+    expect(text).toContain('Remember the map');
+    expect(text).not.toContain('Keep this private');
+    if (format === 'JSON') {
+      expect(text).not.toContain('example.test');
+      expect(JSON.parse(text)).toEqual([expect.objectContaining({
+        title: 'River walk', highlights: quotes.map((quote) => expect.objectContaining({ quote, tags: ['river'] })),
+      })]);
+    } else expect(text).toContain(url);
+    await expect(dialog).toHaveCount(0);
+  }
+});
+
 test('offline export and scrolling preserve titles beyond the first page of articles', async ({ page, doppio, context }) => {
   const user = await setupAdmin(doppio.url, doppio.setupToken);
   const api = authed(doppio.url, user);

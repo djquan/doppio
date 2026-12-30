@@ -12,15 +12,14 @@
   import { today } from '../app/today.svelte.ts';
   import { app } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
-  import { download } from '../lib/download.ts';
-  import { exportHighlights } from '../lib/exportHighlights.ts';
+  import type { Db } from '../replica/db.ts';
   import { age, plural, siteOf } from '../lib/format.ts';
   import { asText, byPlace, fromKindle, locationOf } from '../lib/highlight.ts';
   import { reviewOf } from '../lib/review.ts';
   import { highlightsAndArticles } from '../replica/queries.ts';
   import ScreenHead from './ScreenHead.svelte';
   import Icon from './Icon.svelte';
-  import Popup from './Popup.svelte';
+  import ExportHighlights from './ExportHighlights.svelte';
 
   let { tag }: { tag?: string } = $props();
 
@@ -94,26 +93,11 @@
   });
 
   let exporting = $state.raw<DOMRect | null>(null);
-  let links = $state(false);
 
-  let saving = $state(false);
-  async function save(format: 'md' | 'json') {
-    const replica = app.replica;
-    const popup = exporting;
+  async function forExport(db: Db) {
     const filter = tag;
-    if (!replica || saving || !popup) return;
-    saving = true;
-    try {
-      const { highlights, docs } = await highlightsAndArticles(replica.db, (all) => articleHeads(all, filter, Infinity));
-      if (replica !== app.replica || !replica.open || popup !== exporting || tag !== filter) return;
-      const groups = group(filter ? highlights.filter((h) => h.tags.includes(filter)) : highlights, docs, Infinity);
-      download(exportHighlights(groups, format, links), `doppio-highlights.${format}`);
-      exporting = null;
-    } catch {
-      if (replica === app.replica) toast('Could not download the highlights. Try a smaller set by choosing a tag.');
-    } finally {
-      saving = false;
-    }
+    const { highlights, docs } = await highlightsAndArticles(db, (all) => articleHeads(all, filter, Infinity));
+    return group(filter ? highlights.filter((h) => h.tags.includes(filter)) : highlights, docs, Infinity);
   }
 
   async function copy(h: Highlight) {
@@ -132,27 +116,15 @@
   {/if}
   {#if filtered.length && app.status.ready}
     <button type="button" class="btn quiet small" aria-label="Export highlights" title="Export highlights" aria-haspopup="dialog" onclick={(event) => {
-      links = false;
       exporting = event.currentTarget.getBoundingClientRect();
     }}><Icon name="download" size={20} /><span class="word">Export</span></button>
   {/if}
 </ScreenHead>
 
 {#if exporting && filtered.length && app.status.ready}
-  <Popup label="Export highlights" from={exporting} width={338} onclose={() => (exporting = null)}>
-    <div class="export">
-      <h2>Export {plural(filtered.length, 'highlight')}</h2>
-      {#if tag}<p>Tagged <strong>{tag}</strong></p>{/if}
-      <p class="hint">Includes notes and tags on this device. Keep the file private.</p>
-      <label><input type="checkbox" bind:checked={links} disabled={saving} />Include original links</label>
-      {#if links}<p class="hint">Some links may give access to private pages.</p>{/if}
-      <div class="formats">
-        <button type="button" class="btn primary" disabled={saving} onclick={() => save('md')}>Markdown</button>
-        <button type="button" class="btn" disabled={saving} onclick={() => save('json')}>JSON</button>
-      </div>
-      {#if saving}<p role="status">Preparing highlights…</p>{/if}
-    </div>
-  </Popup>
+  {#key tag}
+    <ExportHighlights from={exporting} count={filtered.length} {tag} read={forExport} onclose={() => (exporting = null)} />
+  {/key}
 {/if}
 
 {#if tags.length}
@@ -204,9 +176,6 @@
 </div>
 
 <style>
-  .export { display: grid; gap: 0.6rem; padding: 0.7rem; }
-  .export label, .formats { display: flex; align-items: center; gap: 0.6rem; min-height: 2.75rem; flex-wrap: wrap; }
-  .formats button { flex: 1; }
   .review { text-decoration: none; }
   .filters { display: flex; gap: 0.4rem; padding: 0.3rem 1.1rem 1.2rem; overflow-x: auto; scrollbar-width: none; }
   .filters a { flex: none; text-decoration: none; padding: 0 0.85rem; min-height: 2.25rem; display: inline-flex; align-items: center; border-radius: 1.2rem; border: 1px solid var(--rule); font-size: 0.9rem; }

@@ -2,7 +2,7 @@ import type { Document, Highlight } from '../api/types.ts';
 import { urlIn } from './format.ts';
 import { locationOf } from './highlight.ts';
 
-interface Group {
+export interface HighlightGroup {
   doc: Document | undefined;
   items: Highlight[];
 }
@@ -27,7 +27,7 @@ function lines(text: string, prefix: string): string {
   return literal(text).split(/\r\n?|\n/).map((line) => prefix + line).join('  \n');
 }
 
-export function exportHighlights(groups: Group[], format: 'md' | 'json', links: boolean): Blob {
+export function exportHighlights(groups: HighlightGroup[], format: 'md' | 'json', links: boolean): Blob {
   const parts: string[] = [format === 'md' ? '# Doppio highlights\n' : '[\n'];
   for (const { doc, items } of groups) {
     // A page with no title often has its private address in the title field too.

@@ -11,9 +11,9 @@
   import { app } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
   import { nameOf } from '../lib/feeds.ts';
-  import { fromKindle } from '../lib/highlight.ts';
+  import { byPlace, fromKindle } from '../lib/highlight.ts';
   import { ago, fullDate, plural, readingTime, siteOf } from '../lib/format.ts';
-  import type { ContentRow } from '../replica/db.ts';
+  import type { ContentRow, Db } from '../replica/db.ts';
   import { allDocumentTags, findDocument, highlightsOf } from '../replica/queries.ts';
   import { settle } from '../api/client.ts';
   import { ensureContent, ensurePages } from '../sync/content.ts';
@@ -30,6 +30,7 @@
   import Contents from './Contents.svelte';
   import Related from './Related.svelte';
   import RecoveredHighlights from './RecoveredHighlights.svelte';
+  import ExportHighlights from './ExportHighlights.svelte';
   import FindInArticle from './FindInArticle.svelte';
   import HighlightEditor from './HighlightEditor.svelte';
   import Icon from './Icon.svelte';
@@ -83,6 +84,7 @@
   let menu = $state.raw<DOMRect | null>(null);
   let related = $state.raw<DOMRect | null>(null);
   let recover = $state.raw<DOMRect | null>(null);
+  let exporting = $state.raw<{ from: DOMRect; id: string } | null>(null);
   const copies = live(() => !!menu && !book, (r, show) => show ? r.db.count('recovered') : Promise.resolve(0), 0);
   const prefs = fromStore(reading);
 
@@ -554,6 +556,13 @@
     void tick().then(act);
   }
 
+  async function forExport(db: Db) {
+    const article = d;
+    if (!article || article.id !== exporting?.id) return [];
+    const items = await highlightsOf(db, article.id);
+    return [{ doc: article, items: items.sort(byPlace) }];
+  }
+
   onMount(() =>
     offer('reader', {
       back: leave,
@@ -744,6 +753,10 @@
   {#if sheet}<MarginSheet highlights={hls.value} {unplaced} from={sheet} onjump={(h) => jump(h.id)} onedit={(h) => openEditor(h.id)} onclose={closeSheet} />{/if}
   {#if contents}<Contents {headings} here={contents.here} from={contents.from} onpick={(h) => place.goTo(h.start)} onclose={() => (contents = null)} />{/if}
   {#if related && d}<Related source={d} from={related} onclose={() => (related = null)} />{/if}
+  {#if exporting && d && exporting.id === d.id && hls.value.length && app.status.ready}
+    <ExportHighlights from={exporting.from} count={hls.value.length} title={d.title || 'Untitled'}
+      read={forExport} onclose={() => (exporting = null)} />
+  {/if}
   {#if recover && d && !book}
     <RecoveredHighlights article={d} marks={hls.value} from={recover} onclose={() => (recover = null)} />
   {/if}
@@ -751,6 +764,11 @@
     <Popup label="Actions for {d.title}" from={menu} width={240} onclose={() => (menu = null)}>
       {#if searchable}<button type="button" class="option" onclick={() => choose(find)}><Icon name="search" size={20} />Find in article</button>{/if}
       <button type="button" class="option" aria-haspopup="dialog" onclick={() => choose(() => (related = more?.getBoundingClientRect() ?? null))}><Icon name="list" size={20} />Related articles</button>
+      {#if hls.value.length && app.status.ready}
+        <button type="button" class="option" aria-haspopup="dialog" onclick={() => choose(() => {
+          if (more && d) exporting = { from: more.getBoundingClientRect(), id: d.id };
+        })}><Icon name="download" size={20} />Export highlights</button>
+      {/if}
       {#if copies.value}
         <button type="button" class="option" aria-haspopup="dialog" onclick={() => choose(() => (recover = more?.getBoundingClientRect() ?? null))}><Icon name="highlights" size={20} />Recovered highlights</button>
       {/if}

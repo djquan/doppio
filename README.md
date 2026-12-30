@@ -42,7 +42,7 @@ The [Compose example](deploy/compose.yaml) uses an existing image. Adjust the ho
 - In the web or Android reader, choose **More actions > Related articles** to see up to five other downloads. Shared tags come first, followed by the same author, feed or publication. Use Back to return to the article you started from.
 - In the web or Android reader’s text view, press <kbd>F</kbd> or choose **More actions > Find in article**. Use the arrow buttons, <kbd>Enter</kbd> or <kbd>Shift</kbd>+<kbd>Enter</kbd> to step through matches, even offline. Press <kbd>Escape</kbd> to close.
 - Open **Highlights** to find a passage by tag or review up to five highlights for the day. Press <kbd>?</kbd> to see keyboard shortcuts.
-- On the web or Android, open **Highlights** and choose **Export** to save your highlights, notes and tags as Markdown or JSON. Choose a tag first to export just that group. The file uses the copy on this device, even offline. Original links are optional because some grant access to private pages.
+- On the web or Android, open **Highlights** and choose **Export** to save your highlights, notes and tags as Markdown or JSON. Choose a tag first to export just that group. In the web reader, choose **More actions > Export highlights** to save one article in reading order. The file uses the copy on this device, even offline. Original links are optional because some grant access to private pages.
 
 <p align="center">
   <img width="31%" src="docs/screenshots/feed-phone-light.png" alt="The mobile web feed with unseen articles and an All feeds filter">

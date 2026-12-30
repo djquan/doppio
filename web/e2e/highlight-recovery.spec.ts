@@ -52,6 +52,40 @@ test('a restored server missing an uploaded PDF leaves the offline quote and not
       { title, quote, note: 'On the train', color: 'green', tags: [] },
     ]);
     await expect(recover).toBeVisible();
+    expect((await api.get('/highlights')).highlights).toEqual([]);
+    await page.context().setOffline(false);
+    await page.goto(server.url + '/#/inbox');
+    await saveFiles(page, paper());
+    await page.getByRole('link', { name: title }).first().click();
+    await expect(paragraph).toBeVisible();
+    await page.context().setOffline(true);
+    const openCopies = async () => {
+      await page.locator('.reader').getByRole('button', { name: 'More actions' }).click();
+      await page.getByRole('button', { name: 'Recovered highlights', exact: true }).click({ timeout: 4000 });
+    };
+    const copies = page.getByRole('dialog', { name: 'Recovered highlights' });
+    await openCopies();
+    await expect(copies).toContainText(title);
+    await expect(copies).toContainText('On the train');
+    await copies.getByRole('button', { name: 'Close' }).click();
+    await expect(mark).toHaveCount(0);
+    await openCopies();
+    await copies.getByRole('button', { name: 'Restore to this article' }).click();
+    await expect(copies).toContainText('Already in this article');
+    await copies.getByRole('button', { name: 'Close' }).click();
+    await page.reload();
+    await expect(paragraph).toBeVisible();
+    await openCopies();
+    await expect(copies).toContainText('Already in this article');
+    await expect(copies.getByRole('button', { name: 'Restore to this article' })).toHaveCount(0);
+    await copies.getByRole('button', { name: 'Close' }).click();
+    await page.context().setOffline(false);
+    await expect.poll(async () => (await api.get('/highlights')).highlights).toEqual([
+      expect.objectContaining({ quote, note: 'On the train', color: 'green', anchor: expect.objectContaining({ start: expect.any(Number) }) }),
+    ]);
+    await expect(mark).toHaveText(quote);
+    await page.goto(server.url + '/#/settings/account');
+    await expect(recover).toBeVisible();
     await page.getByRole('button', { name: 'Clear recovered highlights' }).click();
     await page.getByRole('button', { name: 'Keep highlights' }).click();
     await expect(recover).toBeVisible();
@@ -61,7 +95,7 @@ test('a restored server missing an uploaded PDF leaves the offline quote and not
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Sign out' })).toBeVisible();
     await expect(recover).toHaveCount(0);
-    expect((await api.get('/highlights')).highlights).toEqual([]);
+    expect((await api.get('/highlights')).highlights).toHaveLength(1);
   } finally {
     await server.close();
   }

@@ -1,5 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { Document, FilePage, Highlight, Subscription } from '../api/types.ts';
+import type { RecoveredHighlight } from '../lib/highlight.ts';
 import type { Op } from '../sync/ops.ts';
 import { countDocument, emptyCounts, type Counts } from './counts.ts';
 import { lookupFor, type Lookup } from './lookup.ts';
@@ -65,7 +66,7 @@ interface Schema extends DBSchema {
   contentInfo: { key: string; value: ContentInfo; indexes: { 'by-opened': number } };
   content: { key: string; value: ContentRow };
   outbox: { key: number; value: OutboxEntry };
-  recovered: { key: number; value: Pick<Highlight, 'quote' | 'note' | 'color' | 'tags'> & { title: string } };
+  recovered: { key: number; value: RecoveredHighlight };
   meta: { key: string; value: unknown };
 }
 

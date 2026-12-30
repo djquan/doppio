@@ -6,7 +6,7 @@ import type { Replica } from '../replica/replica.ts';
 import type { Op } from './ops.ts';
 import {
   editSelection, enqueue, enqueueNote, enqueueSave, pinOffline, pinSelected, removeHighlight, restoreHighlight,
-  reviewPatch, undoPins, type PinBatch, type PinStatus,
+  restoreRecovered, reviewPatch, undoPins, type PinBatch, type PinStatus,
 } from './writes.ts';
 
 const SEEN_CHUNK = 1000;
@@ -55,6 +55,7 @@ export interface Mutations {
   /** The person looked at it in the review. */
   markReviewed(id: string): Promise<void>;
   deleteHighlight(id: string): Promise<Highlight | undefined>;
+  restoreRecovered(article: string, key: number): Promise<boolean>;
   undoDeleteHighlight(mark: Highlight): Promise<boolean>;
   /** The feed names itself. A site's label for its feed is often just "Atom". */
   follow(feedUrl: string): Promise<string>;
@@ -145,6 +146,15 @@ export function createMutations(r: Replica, afterWrite: () => void, now: () => n
       return stored;
     },
     markReviewed: (id) => run([reviewPatch(id, now())]),
+    async restoreRecovered(article, key) {
+      const at = now();
+      const result = await restoreRecovered(r, article, key, uuidv7(at), at);
+      if (result === 'missing') throw new Refused('Choose an article that is still in your library.');
+      if (result === 'unavailable') throw new Refused('This local copy is unavailable or has no quote.');
+      if (result === 'duplicate') return false;
+      afterWrite();
+      return true;
+    },
     async deleteHighlight(id) {
       const mark = await removeHighlight(r, id);
       if (mark) afterWrite();

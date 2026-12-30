@@ -1,5 +1,5 @@
 import type { Change, Document, Highlight, Subscription } from '../api/types.ts';
-import { fromKindle } from '../lib/highlight.ts';
+import { alreadyInArticle, fromKindle } from '../lib/highlight.ts';
 import { mergeNote } from '../lib/notes.ts';
 import { pageKey } from '../lib/page-key.ts';
 import { same } from '../lib/same.ts';
@@ -340,6 +340,23 @@ const createOf = ({ id, document_id, quote, anchor, note, color, tags, highlight
 });
 
 export const reviewPatch = (id: string, at: number): Op => ({ type: 'patchHighlight', id, body: { reviewed_at: at, at } });
+
+/** Restoring a copy is explicit. Keep the original until the person clears it, even after a successful sync. */
+export async function restoreRecovered(r: Replica, article: string, key: number, id: string, at: number) {
+  const result = await inTx(r.db, async (tx) => {
+    const doc = await tx.objectStore('documents').get(await currentIdIn(tx, article));
+    if (!doc || fromKindle(doc)) return 'missing';
+    const copy = await tx.objectStore('recovered').get(key);
+    if (!copy || !copy.quote.trim()) return 'unavailable';
+    const marks = await tx.objectStore('highlights').index('by-document').getAll(doc.id);
+    if (alreadyInArticle(marks, copy)) return 'duplicate';
+    const { quote, note, tags, color } = copy;
+    return queue(tx, [{ type: 'putHighlight', id, body: { document_id: doc.id, quote, note, tags, color, at, anchor: null } }]);
+  });
+  if (typeof result === 'string') return result;
+  r.bus.emit([...result]);
+  return 'restored';
+}
 
 /** Snapshot the last committed note in the same transaction that removes it. */
 export async function removeHighlight(r: Replica, id: string): Promise<Highlight | undefined> {

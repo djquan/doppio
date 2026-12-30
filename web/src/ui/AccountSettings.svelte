@@ -206,7 +206,8 @@
 {#if recovered.value.length}
   <section>
     <h2>Recovered highlights</h2>
-    <p>The server couldn’t save {recovered.value.length === 1 ? 'one highlight' : `${recovered.value.length} highlights`}. Download the quotes, notes, colors and tags as JSON before signing out. These copies exist only on this device.</p>
+    <p>This device kept {recovered.value.length === 1 ? 'one local copy' : `${recovered.value.length} local copies`} after a sync problem. Open the article and choose <strong>More actions &gt; Recovered highlights</strong> to restore a passage. Upload the file again first if it’s missing.</p>
+    <p>Download the quotes, notes, colors and tags as JSON before signing out. Check that restored highlights have synced before clearing these copies.</p>
     <p class="row">
       <button class="btn" type="button" onclick={downloadRecovered}>Download recovered highlights</button>
       {#if !clearing}

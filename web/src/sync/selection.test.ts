@@ -16,6 +16,37 @@ afterEach(() => closeReplica(replica));
 
 const read = (id: string) => replica.db.get('documents', id);
 
+const copy = { title: 'Pier', quote: 'Along the bank', note: 'In summer', color: 'green', tags: ['river'] } as const;
+it('two restores of a recovered passage leave one new highlight and keep the local copy', async () => {
+  const doc = makeDoc();
+  const saved = { ...copy, tags: [...copy.tags] };
+  const earlier = makeHighlight({ ...saved, document_id: doc.id, note: 'A different thought' });
+  await applyServer(replica, [{ type: 'document', document: doc }, { type: 'highlight', highlight: earlier }]);
+  const key = await replica.db.add('recovered', saved);
+  const results = await Promise.all([actions.restoreRecovered(doc.id, key), actions.restoreRecovered(doc.id, key)]);
+  expect(results).toEqual([true, false]);
+  expect(await replica.db.get('recovered', key)).toEqual(saved);
+  expect(await replica.db.get('highlights', earlier.id)).toEqual(earlier);
+  const fresh = (await replica.db.getAll('highlights')).filter((h) => h.id !== earlier.id);
+  expect(fresh).toEqual([expect.objectContaining({
+    quote: saved.quote, note: saved.note, color: saved.color, tags: saved.tags, document_id: doc.id, anchor: null,
+  })]);
+  expect((await replica.db.getAll('outbox')).map((entry) => entry.op.type)).toEqual(['putHighlight']);
+});
+
+it('a missing article, a Kindle import and a cleared copy cannot be used to restore a passage', async () => {
+  const doc = makeDoc();
+  const kindle = makeDoc({ source: 'kindle' });
+  await applyServer(replica, [doc, kindle].map((document) => ({ type: 'document', document })));
+  const key = await replica.db.add('recovered', { ...copy, tags: [...copy.tags] });
+  await expect(actions.restoreRecovered('missing', key)).rejects.toThrow('article');
+  await expect(actions.restoreRecovered(kindle.id, key)).rejects.toThrow('article');
+  await replica.db.delete('recovered', key);
+  await expect(actions.restoreRecovered(doc.id, key)).rejects.toThrow('copy');
+  expect(await replica.db.count('outbox')).toBe(0);
+  expect(await replica.db.count('highlights')).toBe(0);
+});
+
 it('pinning a selection skips unavailable text, resolves duplicates and respects later pins', async () => {
   const [first, second, third, temp, missing, scan] = [
     makeDoc(), makeDoc(), makeDoc(), makeDoc(), makeDoc({ content_state: 'none' }), makeDoc({ kind: 'pdf', word_count: 0 }),

@@ -71,5 +71,6 @@ arrows on links, em dashes anywhere, and any CSS framework or component library.
 
 - The web reader wraps highlights in `mark` elements for focus, clicks, and printing. Splitting text nodes must preserve `textContent`. Count [anchor offsets](src/reader/anchor.ts) in UTF-16 code units. The extension uses CSS Custom Highlights on the original site so it can leave the site's text nodes alone.
 - **Find in article** uses one temporary CSS highlight over the active match. Searching a passage must leave saved marks, selections and the reading position intact. A jump alone does not count as reading progress.
+- Offer **Recovered highlights** in the reader only when this device holds copies. Show the destination, source title, quote and note before restoring. Prioritize matching titles and let the reader decide where the passage belongs.
 - [Reader.svelte](src/ui/Reader.svelte) shows margin notes when half the difference between the reader width and the text column is at least 224 px. Otherwise, open the notes in a sheet. Keep the article column at the chosen width.
 - [The server](../crates/doppio-server/src/http.rs) sends a Content Security Policy header. [The entry page](index.html) also sets a policy in a meta tag. The browser enforces both. Keep scripts and styles in same-origin files and avoid inline scripts and styles.

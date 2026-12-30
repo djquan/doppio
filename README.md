@@ -162,7 +162,9 @@ Run [`doppio verify-backup`](docs/verify-backup.md) on a copy of the snapshot an
 
 When the server rejects a device's old sync cursor, the device keeps its outbox and downloads the library again. It can offer missing highlights and recover linked articles and Kindle books. Recovery depends on what the device still holds. Expect to lose other changes since the snapshot, including newer edits to existing highlights. See [sync recovery](docs/architecture.md#sync) and [Kindle recovery](docs/architecture.md#kindle) for exceptions.
 
-If the server cannot accept a new offline highlight, for example because the snapshot predates a PDF upload, check **Settings > Account > Recovered highlights** on the device where you made it. Download the JSON before signing out. It includes article titles, quotes, notes, colors and tags. Keep it private. Downloading leaves the local copies in place until you clear them or sign out.
+If a snapshot predates a PDF upload, the server may be unable to save an offline highlight. Check **Settings > Account > Recovered highlights** on the device where you made it. Download the private JSON before signing out. It includes article titles, quotes, notes, colors and tags.
+
+On the web, upload the missing file again if needed. Open the article on the device holding the copy and choose **More actions > Recovered highlights**. Check the title and passage, then choose **Restore to this article**. Doppio keeps the quote and note even if the text has changed. Check that the highlight has synced before clearing the local copies or signing out.
 
 ## Release, upgrade and go back
 

@@ -1,4 +1,11 @@
 import type { Anchor, Document, Highlight } from '../api/types.ts';
+import { same } from './same.ts';
+
+export type RecoveredHighlight = Pick<Highlight, 'quote' | 'note' | 'color' | 'tags'> & { title: string };
+
+export function alreadyInArticle(marks: Highlight[], copy: RecoveredHighlight): boolean {
+  return marks.some((h) => h.quote === copy.quote && h.note === copy.note && h.color === copy.color && same(h.tags, copy.tags));
+}
 
 /** A Kindle book is known through its highlights and has no text here, unlike a book that was sent as a file. */
 export const fromKindle = (d: Pick<Document, 'source'> | undefined): boolean => d?.source === 'kindle';

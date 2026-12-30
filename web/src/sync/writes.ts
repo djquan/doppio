@@ -147,6 +147,52 @@ const currentIdIn = (tx: Tx, id: string): Promise<string> => currentId((key) => 
 
 export type PinStatus = 'ready' | 'waiting' | 'removed' | 'gone';
 
+export type PinBatch = { id: string; added: string[]; waiting: number; unavailable: number };
+
+export async function pinSelected(r: Replica, ids: string[], batchId: string): Promise<PinBatch> {
+  const batch = await inTx(r.db, async (tx) => {
+    const real = new Set(await Promise.all(ids.map((id) => currentIdIn(tx, id))));
+    const pins = tx.objectStore('pins');
+    const result: PinBatch = { id: batchId, added: [], waiting: 0, unavailable: 0 };
+    const rows = await Promise.all([...real].map(async (id) => {
+      const [doc, pinned, info] = await Promise.all([
+        tx.objectStore('documents').get(id), pins.get(id), tx.objectStore('contentInfo').get(id),
+      ]);
+      return { doc, pinned, info };
+    }));
+    const writes = [];
+    for (const { doc, pinned, info } of rows) {
+      if (pinned) continue;
+      if (!doc || doc.content_state === 'none' || fromKindle(doc) || (doc.kind === 'pdf' && !doc.word_count)) {
+        result.unavailable++;
+        continue;
+      }
+      result.added.push(doc.id);
+      if (!info || info.content_id !== doc.content_id) result.waiting++;
+      writes.push(pins.put(batchId, doc.id));
+    }
+    await Promise.all(writes);
+    return result;
+  });
+  if (batch.added.length) r.bus.emit(['pins']);
+  return batch;
+}
+
+export async function undoPins(r: Replica, batch: PinBatch): Promise<number> {
+  const removed = await inTx(r.db, async (tx) => {
+    const pins = tx.objectStore('pins');
+    const ids = new Set(await Promise.all(batch.added.map((id) => currentIdIn(tx, id))));
+    const changed = await Promise.all([...ids].map(async (id) => {
+      if (await pins.get(id) !== batch.id) return false;
+      await pins.delete(id);
+      return true;
+    }));
+    return changed.filter(Boolean).length;
+  });
+  if (removed) r.bus.emit(['pins']);
+  return removed;
+}
+
 /** A pin belongs to this account on this device and never goes into the outbox. */
 export async function pinOffline(r: Replica, id: string, keep: boolean): Promise<PinStatus> {
   const status = await inTx<PinStatus>(r.db, async (tx) => {
@@ -589,7 +635,10 @@ export async function adoptExisting(r: Replica, finished: OutboxEntry | null, te
     applyChange(after, existing);
     reapply(after, ops);
     const pins = tx.objectStore('pins');
-    if (real.kind === 'document' && after.documents.has(real.id) && await pins.get(tempId)) await pins.put(true, real.id);
+    if (real.kind === 'document' && after.documents.has(real.id)) {
+      const pin = await pins.get(tempId);
+      if (pin && !await pins.get(real.id)) await pins.put(pin, real.id);
+    }
     return persist(tx, before, after);
   });
   r.bus.emit([...scopes, 'outbox']);

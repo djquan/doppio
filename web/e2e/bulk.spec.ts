@@ -2,6 +2,48 @@ import { uuidv7 } from '../src/lib/uuid.ts';
 import { authed, setupAdmin } from './support/api.ts';
 import { expect, installApp, signInThroughTheUi, test } from './support/test.ts';
 
+test('a group can be pinned offline and undo leaves the existing pin alone', async ({ page, doppio, context }) => {
+  const dan = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, dan);
+  for (const title of ['North', 'South', 'West']) {
+    const html = `<article><h1>${title}</h1>${'<p>The ferry sails every hour.</p>'.repeat(12)}</article>`;
+    await api.put(`/documents/${uuidv7()}`, { url: `https://example.com/${title}`, title, html, location: 'archive', at: 1 });
+  }
+  await signInThroughTheUi(page, doppio, dan.username);
+  await installApp(page);
+  const archive = () => page.goto(`${doppio.url}/#/archive`);
+  const settings = () => page.goto(`${doppio.url}/#/settings/reading`);
+  const select = page.getByRole('button', { name: 'Select articles' });
+  const dialog = page.getByRole('dialog', { name: 'Select articles' });
+  const pin = dialog.getByRole('button', { name: 'Pin text offline' });
+  await archive();
+  await expect(page.locator('.list .row')).toHaveCount(3);
+  await context.setOffline(true);
+  await select.click();
+  await dialog.getByRole('checkbox', { name: /North/ }).check();
+  await pin.click({ timeout: 4000 });
+  await select.click();
+  await dialog.getByRole('button', { name: 'Select all' }).click();
+  await pin.click();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await settings();
+  await expect(page.getByText('Waiting for text')).toHaveCount(1);
+  await expect(page.getByRole('link', { name: 'North', exact: true })).toBeVisible();
+  await archive();
+  await select.click();
+  await dialog.getByRole('button', { name: 'Select all' }).click();
+  await pin.click();
+  await settings();
+  await page.reload();
+  await expect(page.getByText('Waiting for text')).toHaveCount(3);
+  await context.setOffline(false);
+  await expect(page.getByText('Text saved', { exact: true })).toHaveCount(3);
+  await context.setOffline(true);
+  await page.reload();
+  await page.getByRole('link', { name: 'South', exact: true }).click();
+  await expect(page.locator('.body')).toContainText('The ferry sails every hour.');
+});
+
 test('a selection archives offline, restores each seen state and adds a tag without losing another device’s tags', async ({ page, doppio, context }) => {
   const dan = await setupAdmin(doppio.url, doppio.setupToken);
   const api = authed(doppio.url, dan);

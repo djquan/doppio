@@ -6,7 +6,7 @@
   import Icon from './Icon.svelte';
   import Popup from './Popup.svelte';
   import type { Queue } from './queue.svelte.ts';
-  import { editArticles, markArticles } from './triage.ts';
+  import { editArticles, markArticles, pinArticles } from './triage.ts';
 
   let { rows, queue, origin }: { rows: Document[]; queue: Queue; origin: (doc: Document) => string } = $props();
 
@@ -30,7 +30,7 @@
     open = true;
   }
 
-  async function apply(edit: SelectionEdit | 'seen') {
+  async function apply(edit: SelectionEdit | 'seen' | 'pin') {
     if (!selected.length || busy) return;
     busy = true;
     try {
@@ -38,7 +38,7 @@
         if (await markArticles(selected, seen, queue)) open = false;
         else problem = 'Could not store this change. Try again.';
       } else {
-        problem = await editArticles(selected, edit);
+        problem = edit === 'pin' ? await pinArticles(selected) : await editArticles(selected, edit);
         if (!problem) open = false;
       }
     } finally {
@@ -98,6 +98,7 @@
           {/if}
           <button type="button" class="btn small" disabled={busy || !selected.length} onclick={() => apply('seen')}>{!selected.length || seen ? 'Mark as seen' : 'Mark as unseen'}</button>
           <button type="button" class="btn small" disabled={busy || !selected.length} onclick={() => (tag = '')}>Add tag</button>
+          <button type="button" class="btn small" disabled={busy || !selected.length} onclick={() => apply('pin')}>Pin text offline</button>
         </div>
       {/if}
     </div>

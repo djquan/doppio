@@ -55,7 +55,7 @@ interface Schema extends DBSchema {
     indexes: { 'by-document': string; 'by-time': number };
   };
   counts: { key: 'unseen'; value: Counts };
-  pins: { key: string; value: true };
+  pins: { key: string; value: true | string }; // Individual pin or the batch that added it.
   lookup: {
     key: string;
     value: Lookup;

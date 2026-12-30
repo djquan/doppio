@@ -4,7 +4,10 @@ import { tagPatch, type TagChange } from '../lib/tags.ts';
 import { uuidv7 } from '../lib/uuid.ts';
 import type { Replica } from '../replica/replica.ts';
 import type { Op } from './ops.ts';
-import { editSelection, enqueue, enqueueNote, enqueueSave, pinOffline, removeHighlight, restoreHighlight, reviewPatch, type PinStatus } from './writes.ts';
+import {
+  editSelection, enqueue, enqueueNote, enqueueSave, pinOffline, pinSelected, removeHighlight, restoreHighlight,
+  reviewPatch, undoPins, type PinBatch, type PinStatus,
+} from './writes.ts';
 
 const SEEN_CHUNK = 1000;
 
@@ -34,6 +37,8 @@ export interface Mutations {
   editSelected(docs: SelectedArticle[], edit: SelectionEdit, undo?: boolean): Promise<SelectedArticle[]>;
   deleteDocument(id: string): Promise<void>;
   pinOffline(id: string, keep: boolean): Promise<Exclude<PinStatus, 'gone'>>;
+  pinSelected(ids: string[]): Promise<PinBatch>;
+  undoPins(batch: PinBatch): Promise<number>;
   createHighlight(input: {
     documentId: string;
     quote: string;
@@ -113,6 +118,12 @@ export function createMutations(r: Replica, afterWrite: () => void, now: () => n
       if (status === 'waiting') afterWrite();
       return status;
     },
+    async pinSelected(ids) {
+      const batch = await pinSelected(r, ids, uuidv7(now()));
+      if (batch.waiting) afterWrite();
+      return batch;
+    },
+    undoPins: (batch) => undoPins(r, batch),
     async createHighlight({ documentId, quote, anchor, color, note }) {
       accept(tooLong('quote', quote) || tooLong('note', note ?? ''));
       const id = uuidv7(now());

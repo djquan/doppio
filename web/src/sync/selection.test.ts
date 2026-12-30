@@ -16,6 +16,37 @@ afterEach(() => closeReplica(replica));
 
 const read = (id: string) => replica.db.get('documents', id);
 
+it('pinning a selection skips unavailable text, resolves duplicates and respects later pins', async () => {
+  const [first, second, third, temp, missing, scan] = [
+    makeDoc(), makeDoc(), makeDoc(), makeDoc(), makeDoc({ content_state: 'none' }), makeDoc({ kind: 'pdf', word_count: 0 }),
+  ] as const;
+  const docs = [first, second, third, temp, missing, scan];
+  await applyServer(replica, docs.map((document) => ({ type: 'document', document })));
+  await adoptExisting(replica, null, temp.id, { type: 'document', document: third });
+  await actions.pinOffline(first.id, true);
+  const batch = await actions.pinSelected([...docs.map((d) => d.id), 'gone']);
+  expect(batch.added).toEqual([second.id, third.id]);
+  expect(batch.waiting).toBe(2);
+  expect(batch.unavailable).toBe(3);
+  await actions.pinOffline(second.id, false);
+  await actions.pinOffline(second.id, true);
+  expect(await actions.undoPins(batch)).toBe(1);
+  expect(await actions.undoPins(batch)).toBe(0);
+  expect(await replica.db.getAllKeys('pins')).toEqual([first.id, second.id].sort());
+  expect(await replica.db.count('outbox')).toBe(0);
+});
+
+it('undoing a batch after a duplicate save leaves a preexisting pin on the surviving article', async () => {
+  const first = makeDoc();
+  const temp = makeDoc();
+  await applyServer(replica, [first, temp].map((document) => ({ type: 'document', document })));
+  await actions.pinOffline(first.id, true);
+  const batch = await actions.pinSelected([temp.id]);
+  await adoptExisting(replica, null, temp.id, { type: 'document', document: first });
+  expect(await actions.undoPins(batch)).toBe(0);
+  expect(await replica.db.getAllKeys('pins')).toEqual([first.id]);
+});
+
 it('undoing a highlight deletion never brings back a missing article', async () => {
   const document = makeDoc();
   const highlight = makeHighlight({ document_id: document.id, note: 'My note' });

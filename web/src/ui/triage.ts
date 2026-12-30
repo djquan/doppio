@@ -7,6 +7,7 @@ import { fromKindle } from '../lib/highlight.ts';
 import { store } from '../lib/store.ts';
 import { findDocuments, highlightsOf } from '../replica/queries.ts';
 import type { Mutations, SelectedArticle, SelectionEdit } from '../sync/mutations.ts';
+import type { PinBatch } from '../sync/writes.ts';
 import { change, changeAndSay, SIGNED_OUT } from './change.ts';
 import type { Queue } from './queue.svelte.ts';
 
@@ -45,6 +46,29 @@ export function editArticles(docs: Document[], edit: SelectionEdit): Promise<str
       let undone = 0;
       const ok = await changeAndSay(async (m) => { undone = (await m.editSelected(changed, edit, true)).length; });
       return !ok ? 'failed' : undone ? 'done' : 'changed';
+    });
+    return '';
+  });
+}
+
+export function pinArticles(docs: Document[]): Promise<string> {
+  const replica = app.replica;
+  return inTurn(async () => {
+    if (!replica || replica !== app.replica) return SIGNED_OUT;
+    let result: PinBatch | undefined;
+    const problem = await change(async (m) => { result = await m.pinSelected(docs.map((d) => d.id)); });
+    if (replica !== app.replica) return SIGNED_OUT;
+    const batch = result;
+    if (!batch) return problem;
+    if (!batch.added.length) return batch.unavailable ? 'No more articles with text to pin.' : 'These articles are already pinned.';
+    let message = `Pinned ${plural(batch.added.length, 'article')} on this device.`;
+    if (batch.waiting) message += ` Waiting for text on ${batch.waiting}.`;
+    if (batch.unavailable) message += ` Skipped ${batch.unavailable} without text.`;
+    sayUndoable(message, async () => {
+      if (replica !== app.replica) return 'changed';
+      let removed = 0;
+      const ok = await changeAndSay(async (m) => { removed = await m.undoPins(batch); });
+      return !ok ? 'failed' : removed ? 'done' : 'changed';
     });
     return '';
   });

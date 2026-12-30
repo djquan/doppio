@@ -48,7 +48,7 @@ The web reader uses [Literata](../licenses/Literata-OFL.txt) for articles and qu
 - A list never reshuffles under the reader. New items wait behind "N new items. Show". Items
   moved away stay as a row with an Undo.
 - Moving, archiving, and marking read offer Undo. Restore the previous read state along with the previous location. Deleting an article also deletes its highlights. Confirm the deletion and clear the undo history.
-- **Select articles** opens a checklist for the current list, with 50 rows at a time. Name how many will be selected when more are available. Keep a failed selection open for correction. Bulk actions offer Undo and leave existing tags and newer moves alone.
+- **Select articles** opens a checklist for the current list, with 50 rows at a time. Name how many will be selected when more are available. Keep a failed selection open for correction. Bulk actions offer Undo and leave existing tags, pins and newer changes alone. When pinning, distinguish articles waiting for text from those with no text to save.
 - **Filter articles** narrows the current list, including new item counts, bulk selection and reader navigation. Show active filters with a clear action. In-progress articles use the same thresholds as the progress bars.
 - With a mouse, a row's actions wait behind its date and take its place on hover and on focus.
 - Show the local library before waiting for the network.

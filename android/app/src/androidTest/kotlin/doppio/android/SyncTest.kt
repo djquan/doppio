@@ -1059,6 +1059,18 @@ class SyncTest {
         assertEquals(listOf(id), app.db.pins().ids())
     }
 
+    @Test fun theReaderAndBackgroundDownloadsShareOnePageRequest() = test {
+        server.giveFiles()
+        app.engine.cycleFully()
+        val scan = app.db.documents().all().single { it.title == "scan" }
+        val path = app.offline.pageImages(scan.id, scan.contentId).last()
+        val before = server.requests().size
+        val copies = coroutineScope { List(8) { async { app.images.open(path)!! } }.awaitAll() }
+        assertTrue(copies.first().length() > 0L)
+        assertEquals(1, copies.distinct().size)
+        assertEquals(1, server.requests().drop(before).count { it == "GET $path" })
+    }
+
     @Test fun aMissingScanPageIsRetriedAndUnpinningRemovesThePageList() = test {
         server.giveFiles()
         app.engine.cycleFully()

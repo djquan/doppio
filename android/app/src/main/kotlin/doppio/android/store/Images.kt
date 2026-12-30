@@ -13,11 +13,16 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 
 const val IMAGES = "$API_PREFIX/images/"
 
 /** The images of the stored articles, as files named after their address on the server. */
-class Images(private val folder: File, private val api: Api) {
+class Images(private val folder: File, private val api: Api, private val scope: CoroutineScope) {
+    private val downloads = mutableMapOf<String, Deferred<Got>>()
     /** Images that Doppio said it cannot get. They are not asked for again until the app starts anew. */
     private val refused: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
@@ -38,8 +43,19 @@ class Images(private val folder: File, private val api: Api) {
 
     enum class Got { STORED, REFUSED, NO_ANSWER }
 
-    /** Stores the image unless it is here already. */
+    /** Leaving the reader must not cancel a download the offline sync is waiting for. */
     suspend fun keep(path: String): Got {
+        if (has(path)) return Got.STORED
+        val request = synchronized(downloads) {
+            downloads[path] ?: scope.async(Dispatchers.IO) { download(path) }.also { started ->
+                downloads[path] = started
+                started.invokeOnCompletion { synchronized(downloads) { downloads.remove(path, started) } }
+            }
+        }
+        return request.await()
+    }
+
+    private suspend fun download(path: String): Got {
         if (has(path)) return Got.STORED
         if (path in refused) return Got.REFUSED
         return when (val reply = api.image(path)) {

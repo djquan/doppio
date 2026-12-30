@@ -3,9 +3,8 @@
   import { hrefFor, type Place } from '../app/router.ts';
   import { app } from '../app/session.svelte.ts';
   import { plural, siteOf } from '../lib/format.ts';
-  import BulkActions from './BulkActions.svelte';
+  import ListTools from './ListTools.svelte';
   import DocList from './DocList.svelte';
-  import FilterArticles from './FilterArticles.svelte';
   import FilterSummary from './FilterSummary.svelte';
   import Incoming from './Incoming.svelte';
   import ScreenHead from './ScreenHead.svelte';
@@ -29,8 +28,7 @@
 </script>
 
 <ScreenHead title={titles[place]} note={unseen ? `${unseen} unseen` : found.rows.length ? plural(found.rows.length, 'item') : ''}>
-  <BulkActions {queue} rows={found.rows} origin={siteOf} />
-  <FilterArticles {queue} />
+  <ListTools {queue} rows={found.rows} origin={siteOf} />
 </ScreenHead>
 <FilterSummary {queue} />
 <Incoming count={found.incoming} />

@@ -4,42 +4,31 @@
   import { tagIn } from '../lib/tags.ts';
   import type { SelectionEdit } from '../sync/mutations.ts';
   import Icon from './Icon.svelte';
-  import Popup from './Popup.svelte';
   import type { Queue } from './queue.svelte.ts';
   import { editArticles, markArticles, pinArticles } from './triage.ts';
 
-  let { rows, queue, origin }: { rows: Document[]; queue: Queue; origin: (doc: Document) => string } = $props();
+  let { rows, queue, origin, busy = $bindable(), onclose }: { busy: boolean; onclose: () => void; rows: Document[]; queue: Queue; origin: (doc: Document) => string } = $props();
 
   const page = 50;
   const picked = new SvelteSet<string>();
-  let open = $state(false);
-  let busy = $state(false);
   let limit = $state(page);
   let tag = $state<string | null>(null);
   let problem = $state('');
-  const shown = $derived(open ? rows.slice(0, limit) : []);
+  const shown = $derived(rows.slice(0, limit));
   const selected = $derived(shown.filter((d) => picked.has(d.id)));
   const all = $derived(shown.length === selected.length);
   const seen = $derived(selected.some((d) => !d.seen));
-
-  function start() {
-    picked.clear();
-    limit = page;
-    tag = null;
-    problem = '';
-    open = true;
-  }
 
   async function apply(edit: SelectionEdit | 'seen' | 'pin') {
     if (!selected.length || busy) return;
     busy = true;
     try {
       if (edit === 'seen') {
-        if (await markArticles(selected, seen, queue)) open = false;
+        if (await markArticles(selected, seen, queue)) onclose();
         else problem = 'Could not store this change. Try again.';
       } else {
         problem = edit === 'pin' ? await pinArticles(selected) : await editArticles(selected, edit);
-        if (!problem) open = false;
+        if (!problem) onclose();
       }
     } finally {
       busy = false;
@@ -47,63 +36,54 @@
   }
 </script>
 
-{#if rows.length}
-  <button type="button" class="btn quiet small" aria-label="Select articles" aria-haspopup="dialog" title="Select articles" disabled={busy} onclick={start}>
-    <Icon name="select" size={20} /><span class="word">Select</span>
-  </button>
-{/if}
-{#if open}
-  <Popup label="Select articles" width={496} onclose={() => (open = false)}>
-    <div class="selection">
-      <div class="line">
-        <h2 aria-live="polite">{selected.length} selected</h2>
-        <button type="button" class="btn quiet small" disabled={busy || !shown.length} onclick={() => {
-          if (all) picked.clear();
-          else for (const d of shown) picked.add(d.id);
-        }}>{all ? 'Clear selection' : shown.length === rows.length ? 'Select all' : `Select first ${shown.length}`}</button>
-        <button type="button" class="btn quiet small" aria-label="Close selection" onclick={() => (open = false)}><Icon name="close" size={18} /></button>
-      </div>
-      <div class="choices">
-        {#each shown as d (d.id)}
-          <label>
-            <input type="checkbox" disabled={busy} checked={picked.has(d.id)} onchange={(e) => {
-              if (e.currentTarget.checked) picked.add(d.id);
-              else picked.delete(d.id);
-              problem = '';
-            }} />
-            <span>{d.title || 'Untitled article'}<small>{origin(d)}</small></span>
-          </label>
-        {:else}
-          <p class="hint">No articles left in this list.</p>
-        {/each}
-        {#if shown.length < rows.length}
-          <button type="button" class="btn quiet" onclick={() => (limit += page)}>Show more articles</button>
-        {/if}
-      </div>
-      {#if problem}<p class="hint" role="alert">{problem}</p>{/if}
-      {#if tag !== null}
-        <form class="line" onsubmit={(e) => {
-          e.preventDefault();
-          const value = tagIn(tag ?? '');
-          if (value) void apply({ type: 'addTag', tag: value });
-        }}>
-          <input class="input" aria-label="Tag" placeholder="Add a tag" bind:value={tag} disabled={busy} oninput={() => (problem = '')} {@attach (el) => el.focus()} />
-          <button type="submit" class="btn primary small" disabled={busy || !tag.trim() || !selected.length}>Apply tag</button>
-          <button type="button" class="btn quiet small" disabled={busy} onclick={() => { tag = null; problem = ''; }}>Back</button>
-        </form>
-      {:else}
-        <div class="line actions">
-          {#if queue.place !== 'archive'}
-            <button type="button" class="btn small" disabled={busy || !selected.length} onclick={() => apply({ type: 'archive' })}>Archive</button>
-          {/if}
-          <button type="button" class="btn small" disabled={busy || !selected.length} onclick={() => apply('seen')}>{!selected.length || seen ? 'Mark as seen' : 'Mark as unseen'}</button>
-          <button type="button" class="btn small" disabled={busy || !selected.length} onclick={() => (tag = '')}>Add tag</button>
-          <button type="button" class="btn small" disabled={busy || !selected.length} onclick={() => apply('pin')}>Pin text offline</button>
-        </div>
+<div class="selection">
+  <div class="line">
+    <h2 aria-live="polite">{selected.length} selected</h2>
+    <button type="button" class="btn quiet small" disabled={busy || !shown.length} {@attach (el) => el.focus()} onclick={() => {
+      if (all) picked.clear();
+      else for (const d of shown) picked.add(d.id);
+    }}>{all ? 'Clear selection' : shown.length === rows.length ? 'Select all' : `Select first ${shown.length}`}</button>
+    <button type="button" class="btn quiet small" aria-label="Close selection" onclick={onclose}><Icon name="close" size={18} /></button>
+  </div>
+  <div class="choices">
+    {#each shown as d (d.id)}
+      <label>
+        <input type="checkbox" disabled={busy} checked={picked.has(d.id)} onchange={(e) => {
+          if (e.currentTarget.checked) picked.add(d.id);
+          else picked.delete(d.id);
+          problem = '';
+        }} />
+        <span>{d.title || 'Untitled article'}<small>{origin(d)}</small></span>
+      </label>
+    {:else}
+      <p class="hint">No articles left in this list.</p>
+    {/each}
+    {#if shown.length < rows.length}
+      <button type="button" class="btn quiet" onclick={() => (limit += page)}>Show more articles</button>
+    {/if}
+  </div>
+  {#if problem}<p class="hint" role="alert">{problem}</p>{/if}
+  {#if tag !== null}
+    <form class="line" onsubmit={(e) => {
+      e.preventDefault();
+      const value = tagIn(tag ?? '');
+      if (value) void apply({ type: 'addTag', tag: value });
+    }}>
+      <input class="input" aria-label="Tag" placeholder="Add a tag" bind:value={tag} disabled={busy} oninput={() => (problem = '')} {@attach (el) => el.focus()} />
+      <button type="submit" class="btn primary small" disabled={busy || !tag.trim() || !selected.length}>Apply tag</button>
+      <button type="button" class="btn quiet small" disabled={busy} onclick={() => { tag = null; problem = ''; }}>Back</button>
+    </form>
+  {:else}
+    <div class="line actions">
+      {#if queue.place !== 'archive'}
+        <button type="button" class="btn small" disabled={busy || !selected.length} onclick={() => apply({ type: 'archive' })}>Archive</button>
       {/if}
+      <button type="button" class="btn small" disabled={busy || !selected.length} onclick={() => apply('seen')}>{!selected.length || seen ? 'Mark as seen' : 'Mark as unseen'}</button>
+      <button type="button" class="btn small" disabled={busy || !selected.length} onclick={() => (tag = '')}>Add tag</button>
+      <button type="button" class="btn small" disabled={busy || !selected.length} onclick={() => apply('pin')}>Pin text offline</button>
     </div>
-  </Popup>
-{/if}
+  {/if}
+</div>
 
 <style>
   .selection { display: grid; gap: 0.65rem; padding: 0.35rem; }

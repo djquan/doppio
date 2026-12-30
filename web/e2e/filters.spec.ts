@@ -15,7 +15,13 @@ test('downloaded text filters out pending pins and keeps offline navigation insi
   const rows = page.locator('.list .row');
   await expect(rows).toHaveCount(3);
   await context.setOffline(true);
-  await page.getByRole('button', { name: 'Select articles' }).click();
+  await page.reload();
+  const select = page.getByRole('button', { name: 'Select articles' });
+  await select.click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(select).toBeFocused();
+  await select.click();
   await page.getByRole('checkbox', { name: /Morning walk/ }).check();
   await page.getByRole('checkbox', { name: /Evening run/ }).check();
   await page.getByRole('button', { name: 'Pin text offline' }).click();
@@ -53,6 +59,7 @@ test('a saved filter works offline, keeps the next article in the filtered list 
   const rows = page.locator('.list .row');
   await expect(rows).toHaveCount(5);
   await context.setOffline(true);
+  await page.reload();
   const filter = page.getByRole('button', { name: 'Filter articles' });
   const dialog = page.getByRole('dialog', { name: 'Filter articles' });
   await filter.click();

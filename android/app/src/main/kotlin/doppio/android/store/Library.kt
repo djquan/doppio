@@ -311,6 +311,9 @@ interface Metas {
     @Query("SELECT COUNT(*) FROM meta WHERE name LIKE :pattern")
     suspend fun countLike(pattern: String): Int
 
+    @Query("SELECT EXISTS(SELECT 1 FROM meta WHERE name LIKE :pattern)")
+    fun hasLike(pattern: String): Flow<Boolean>
+
     @Upsert suspend fun put(row: Meta)
 
     @Query("DELETE FROM meta WHERE name = :name")

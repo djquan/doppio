@@ -342,7 +342,8 @@ private fun RecoveredHighlights(app: AppState) {
     var clearing by remember(session) { mutableStateOf<List<String>?>(null) }
     if (copies.isEmpty()) return
     Section("Recovered highlights") {
-        Quiet("The server couldn’t save ${plural(copies.size, "highlight")}. Signing out deletes these local copies. Download the quotes, notes, colors and tags as JSON and keep the file private.")
+        Quiet("This device kept ${plural(copies.size, "local copy", "local copies")} after a sync problem. Open the article and choose More actions > Recovered highlights to restore a passage. If the file is missing, upload it again on the web first.")
+        Quiet("Signing out deletes these copies. Check that restored highlights have synced before clearing them. Keep the JSON file private.")
         OutlinedButton({
             val rows = copies
             pick("doppio-recovered-highlights.json", "application/json") { output ->

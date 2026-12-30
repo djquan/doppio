@@ -164,7 +164,7 @@ When the server rejects a device's old sync cursor, the device keeps its outbox 
 
 If a snapshot predates a PDF upload, the server may be unable to save an offline highlight. Check **Settings > Account > Recovered highlights** on the device where you made it. Download the private JSON before signing out. It includes article titles, quotes, notes, colors and tags.
 
-On the web, upload the missing file again if needed. Open the article on the device holding the copy and choose **More actions > Recovered highlights**. Check the title and passage, then choose **Restore to this article**. Doppio keeps the quote and note even if the text has changed. Check that the highlight has synced before clearing the local copies or signing out.
+Upload the missing file again on the web if needed. In the browser or Android app holding the copy, open the article and choose **More actions > Recovered highlights**. Check the title and passage, then choose **Restore to this article**. Doppio keeps the quote and note even if the text has changed. Check that the highlight has synced before clearing the local copies or signing out.
 
 ## Release, upgrade and go back
 

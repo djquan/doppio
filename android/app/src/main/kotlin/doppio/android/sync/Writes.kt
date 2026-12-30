@@ -26,13 +26,28 @@ import kotlinx.serialization.Serializable
 data class Notice(val message: String, val note: String? = null)
 
 @Serializable
-data class RecoveredHighlight(val title: String, val quote: String, val note: String, val color: Ink, val tags: List<String>)
+data class RecoveredHighlight(val title: String, val quote: String, val note: String, val color: Ink, val tags: List<String>) {
+    fun matches(mark: Highlight) = mark.quote == quote && mark.note == note && mark.color == color && mark.tags == tags
+}
 
 /** Every change to the stored library. Each function does all of its work or none of it. */
 class Writes(private val db: Library) {
     /** Show the changes now and queue their requests. A crash cannot leave one without the other. */
     suspend fun enqueue(asked: List<Op>, now: Long) {
         if (asked.isNotEmpty()) db.withWriteTransaction { queue(asked, now) }
+    }
+
+    /** A recovered copy stays available until the person clears it. Concurrent restores can only add it once. */
+    suspend fun restoreRecovered(article: String, key: String, now: Long): Boolean = db.withWriteTransaction {
+        require(key.startsWith(Library.RECOVERED))
+        val doc = db.documents().get(db.currentId(article))
+        if (doc == null || doc.fromKindle) throw Refused("Choose an article that is still in your library.")
+        val copy = db.meta().get(key)?.let { WireJson.decodeFromString<RecoveredHighlight>(it) }
+        if (copy == null || copy.quote.isBlank()) throw Refused("This local copy is unavailable or has no quote.")
+        if (db.highlights().onDocuments(listOf(doc.id)).any(copy::matches)) return@withWriteTransaction false
+        val body = CreateHighlight(doc.id, copy.quote, now, null, copy.color, copy.note, copy.tags)
+        queue(listOf(Op.PutMark(uuidv7(now), body)), now)
+        true
     }
 
     suspend fun removeHighlight(id: String, now: Long): Highlight? = db.withWriteTransaction {

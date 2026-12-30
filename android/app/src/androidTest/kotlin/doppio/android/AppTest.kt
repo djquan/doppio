@@ -505,7 +505,7 @@ class AppTest {
         assertEquals(expected.map { it.note }.sorted(), marks.map { it.jsonObject.getValue("note").jsonPrimitive.content }.sorted())
     }
 
-    @Test fun aRestoreMissingTheUploadKeepsTheOfflineHighlightInAccountSettings() {
+    private fun recoverMissingUpload() {
         start()
         runBlocking {
             session.engine.cycleFully()
@@ -521,6 +521,44 @@ class AppTest {
             repeat(3) { session.engine.cycleFully() }
         }
         server.way(Way.REFUSE)
+    }
+
+    @Test fun anOfflineReaderRestoresAPassageToTheUploadedFileOnlyOnce() {
+        size("390x844", 1f)
+        recoverMissingUpload()
+        val title = "Reading Pages in Order"
+        server.way(Way.OPEN)
+        server.giveFiles()
+        runBlocking { session.engine.cycleFully() }
+        server.way(Way.REFUSE)
+        go("Search")
+        type("Articles and highlights", "reading pages in order")
+        see("You are offline. Searching articles, downloaded text, highlights and notes on this device.")
+        tapTitle(title)
+        reading(title)
+        tap("More actions")
+        tap("Recovered highlights")
+        see("From the train")
+        tap("Restore to this article")
+        see("Already in this article")
+        gone("Restore to this article")
+        device.pressBack()
+        gone("Already in this article")
+        tap("More actions")
+        tap("Recovered highlights")
+        see("Already in this article")
+        server.way(Way.OPEN)
+        runBlocking { session.engine.cycleFully() }
+        onServer("a single copy with the note is placed in the new file") { (documents, highlights) ->
+            val target = documents.values.single { it.title == title }
+            val mark = highlights.values.singleOrNull { it.documentId == target.id }
+            mark?.note == "From the train" && mark.color == Ink.GREEN && mark.anchor != null
+        }
+        assertEquals(1, runBlocking { app.accounts.unsent() })
+    }
+
+    @Test fun aRestoreMissingTheUploadKeepsTheOfflineHighlightInAccountSettings() {
+        recoverMissingUpload()
         go("Settings")
         tap("Account")
         see("Download recovered highlights").performScrollTo().touch()

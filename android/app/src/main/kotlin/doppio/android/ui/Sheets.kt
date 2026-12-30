@@ -71,6 +71,7 @@ import doppio.android.session.ListSpec
 import doppio.android.session.Session
 import doppio.android.session.TextSize
 import doppio.android.session.Theme
+import doppio.android.store.Library
 import doppio.android.store.currentId
 import doppio.android.sync.TagChange
 import doppio.android.text.Limit
@@ -368,6 +369,11 @@ private fun DocumentActions(app: AppState, id: String, onClose: () -> Unit) {
     val pinned by remember(id) { app.session.db.pins().watch(id) }.collectAsStateWithLifecycle(null)
     val doc = watched ?: return
     var related by rememberSaveable(id) { mutableStateOf(false) }
+    var recover by rememberSaveable(id) { mutableStateOf(false) }
+    if (recover && !doc.fromKindle) {
+        RecoverySheet(app.session, doc, onClose)
+        return
+    }
     if (related) {
         val matches by remember(doc) { app.session.offline.related(doc) }.collectAsStateWithLifecycle(null)
         SheetForm("Related articles") {
@@ -393,6 +399,10 @@ private fun DocumentActions(app: AppState, id: String, onClose: () -> Unit) {
     SheetColumn {
         app.findInArticle?.let { find -> Option(Glyph.SEARCH, "Find in article") { onClose(); find() } }
         Option(Glyph.LIST, "Related articles") { related = true }
+        if (!doc.fromKindle) {
+            val copies by remember(app.session) { app.session.db.meta().hasLike(Library.RECOVERED + "%") }.collectAsStateWithLifecycle(false)
+            if (copies) Option(Glyph.HIGHLIGHTS, "Recovered highlights") { recover = true }
+        }
         pinned?.let { keep ->
             if (keep || doc.contentState != ContentState.NONE) {
                 Option(Glyph.DOWNLOAD, if (keep) "Remove offline pin" else "Pin text offline") { onClose(); app.pinOffline(id, !keep) }

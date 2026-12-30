@@ -14,6 +14,7 @@ import doppio.android.api.PatchHighlight
 import doppio.android.api.SearchHit
 import doppio.android.api.Subscribe
 import doppio.android.api.SubscriptionKind
+import doppio.android.api.WireJson
 import doppio.android.session.Draft
 import doppio.android.session.ListSpec
 import doppio.android.session.Prefs
@@ -34,6 +35,7 @@ import doppio.android.sync.Kind
 import doppio.android.sync.Mutations
 import doppio.android.sync.Op
 import doppio.android.sync.Phase
+import doppio.android.sync.RecoveredHighlight
 import doppio.android.sync.Refused
 import doppio.android.sync.TagChange
 import doppio.android.sync.Writes
@@ -638,6 +640,30 @@ class SyncTest {
         app.sync()
         assertEquals("theirs\n\nmine", me.library().second[mark]!!.note)
         assertEquals(setOf(id, saved), me.library().first.keys)
+        assertSynced()
+    }
+
+    @Test fun twoRestoresOfARecoveredPassageKeepOneNewCopyAndTheExistingNote() = test {
+        val id = me.save("/long").id
+        app.sync()
+        val earlier = app.mutations.mark(id, "another note")
+        app.sync()
+        server.way(Way.REFUSE)
+        val key = Library.RECOVERED + uuidv7()
+        val copy = RecoveredHighlight("Original", "q", "recovered", Ink.PINK, listOf("walk"))
+        app.db.meta().put(Meta(key, WireJson.encodeToString(copy)))
+        val results = coroutineScope { List(2) { async { app.mutations.restoreRecovered(id, key) } }.awaitAll() }
+        assertEquals(1, results.count { it })
+        assertEquals(1, app.queued().size)
+        assertEquals(WireJson.encodeToString(copy), app.db.meta().get(key))
+        app.mutations.clearRecovered(listOf(key))
+        assertEquals("This local copy is unavailable or has no quote.", app.triage.change { restoreRecovered(id, key) })
+        server.way(Way.OPEN)
+        app.sync()
+        val marks = me.library().second
+        assertEquals(2, marks.size)
+        assertEquals("another note", marks[earlier]?.note)
+        assertEquals(1, marks.values.count(copy::matches))
         assertSynced()
     }
 

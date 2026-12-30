@@ -51,6 +51,8 @@ class Mutations(private val db: Library, private val writes: Writes, private val
         if (problem != null) throw Refused(problem)
     }
 
+    suspend fun restoreRecovered(article: String, key: String) = writes.restoreRecovered(article, key, now()).also { if (it) afterWrite() }
+
     suspend fun clearRecovered(keys: List<String>) {
         db.withWriteTransaction {
             for (key in keys) {

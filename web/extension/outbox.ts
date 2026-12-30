@@ -112,7 +112,14 @@ async function deliver(to: Connection, key: string, revision: number, savePage?:
     if (!item || item.edit.revision !== revision) return changed;
     if ((await connection())?.token !== to.token) return { ...changed, queued: true };
     const result = await send(to, item, savePage);
-    if (!result.ok && result.why !== 'gone') return { ...result, queued: true };
+    if (!result.ok) {
+      if (result.why !== 'gone') return { ...result, queued: true };
+      // A deletion between a repeated PUT and its PATCH cannot acknowledge the newer note.
+      const { note, from, remove } = item.edit;
+      if (!remove && note && note !== from) {
+        return { ok: false, why: 'refused', message: 'The highlight was deleted before the note could be saved.', queued: true };
+      }
+    }
     await navigator.locks.request(key, async () => {
       const latest = await pending(key);
       if (!latest) return;

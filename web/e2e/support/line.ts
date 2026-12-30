@@ -7,7 +7,12 @@ type State = 'up' | 'down' | 'deaf';
 /** A line to Doppio that can be slow or broken, and that shows what went over it. */
 export async function startLine(to: string) {
   /** `delay` holds a request back, and `lag` its answer. */
-  const line = { url: '', to, delay: 0, lag: 0, state: 'up' as State, sent: [] as { method: string; path: string; cookie?: string; body: string }[], stop: async () => {} };
+  const line = {
+    url: '', to, delay: 0, lag: 0, state: 'up' as State,
+    sent: [] as { method: string; path: string; cookie?: string; body: string }[],
+    beforeReply: async (_method: string, _path: string) => {},
+    stop: async () => {},
+  };
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (c) => chunks.push(c)).on('end', () => {
@@ -18,7 +23,10 @@ export async function startLine(to: string) {
         if (line.state === 'down') return void res.destroy();
         const on = request(line.to + req.url, { method: req.method, headers: { ...req.headers, host: new URL(line.to).host } }, (answer) => {
           if (line.state === 'deaf') return void answer.resume().on('end', () => res.destroy());
-          setTimeout(() => answer.pipe(res.writeHead(answer.statusCode!, answer.headers)), lag);
+          void line.beforeReply(req.method!, req.url!).then(
+            () => setTimeout(() => answer.pipe(res.writeHead(answer.statusCode!, answer.headers)), lag),
+            () => { answer.resume(); res.destroy(); },
+          );
         });
         on.on('error', () => res.destroy()).end(body);
       }, line.delay);

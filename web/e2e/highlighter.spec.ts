@@ -1232,6 +1232,47 @@ test('a note made offline survives closing its tab and reloading the extension',
   await expect(options.getByText('1 highlight change waiting to send.')).toHaveCount(0);
 });
 
+test('deleting a highlight during replay cannot discard the later offline note', async ({ ext, doppio, site, line, dan }) => {
+  const { page, on } = await reading(ext, `${site.url}/kettles`);
+  line.state = 'deaf';
+  await on.select('made of glass');
+  await on.press('button', 'Highlight green');
+  await expect.poll(on.says).toContain('Kept in this browser');
+  const [first] = await highlights(doppio.url, dan);
+  expect(first!.note).toBe('');
+  line.state = 'down';
+  await on.clickOn('made of glass');
+  await on.press('textbox', 'Note');
+  await page.keyboard.type('Written later');
+  await page.keyboard.press('Escape');
+  await expect.poll(on.says).toContain('Kept in this browser');
+  await page.close();
+
+  const options = await ext.context.newPage();
+  await options.goto(ext.options);
+  const retry = options.getByRole('button', { name: 'Retry now' });
+  const sent = line.sent.length;
+  line.state = 'up';
+  // Delete on the server after it answered the repeated PUT, before Chrome can send the note.
+  line.beforeReply = async (method, path) => {
+    if (method === 'PUT' && path.endsWith(first!.id)) await authed(doppio.url, dan).del(`/highlights/${first!.id}`);
+  };
+  await retry.click();
+  const replay = () => line.sent.slice(sent).filter((r) => r.path.endsWith(first!.id)).map((r) => r.method);
+  await expect.poll(replay).toEqual(['PUT', 'PATCH']);
+  await expect(retry).toBeVisible();
+  expect(await highlights(doppio.url, dan)).toEqual([]);
+  const file = options.waitForEvent('download');
+  await options.getByRole('button', { name: 'Download pending changes' }).click();
+  expect(JSON.parse(await readFile(await (await file).path(), 'utf8'))).toEqual([
+    { quote: 'made of glass', color: 'green', note: 'Written later' },
+  ]);
+  line.beforeReply = async () => {};
+  await retry.click();
+  await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => h.note)).toEqual(['Written later']);
+  await expect(options.getByText(/waiting to send/)).toHaveCount(0);
+});
+
 test('only the original account receives a queued change after disconnecting and reconnecting', async ({ ext, doppio, site, line, dan }) => {
   const { page, on } = await reading(ext, `${site.url}/kettles`);
   line.state = 'down';

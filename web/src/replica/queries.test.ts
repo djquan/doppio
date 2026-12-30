@@ -69,6 +69,23 @@ it('omits automatic downloads until someone opens them', async () => {
   expect(await continueReading(db)).toEqual([]);
 });
 
+it('finds older unfinished downloads in recent order when the newest ones are finished or missing', async () => {
+  const tx = db.transaction(['documents', 'contentInfo'], 'readwrite');
+  for (let i = 1; i <= 500; i++) {
+    const id = String(i).padStart(3, '0');
+    if (i !== 7) void tx.objectStore('documents').put(makeDoc({ id, progress: i <= 8 ? 0.5 : 1 }));
+    void tx.objectStore('contentInfo').put({ document_id: id, content_id: 1, opened_at: Math.ceil(i / 2), images: [], page_images: [] });
+  }
+  await tx.done;
+  expect((await continueReading(db)).map((d) => d.id)).toEqual(['008', '006', '005', '004', '003']);
+  const cancelled = await countIdb(async () => {
+    let checks = 0;
+    expect(await continueReading(db, () => ++checks < 3)).toEqual([]);
+  });
+  expect(cancelled.read.documents).toBeLessThan(100);
+  expect(cancelled.read.content).toBeUndefined();
+});
+
 it('lists one place, newest first, and by id where the times are equal', async () => {
   const docs = [
     makeDoc({ id: 'a', location: 'inbox', sort_at: 5 }),
@@ -194,6 +211,23 @@ it('distinguishes current pinned downloads from pending and older copies without
     expect(pins.filter((p) => p.current).map((p) => p.title)).toEqual(['West']);
   });
   expect(calls.read.content).toBeUndefined();
+});
+
+it('stops looking up pins after leaving the offline list', async () => {
+  const tx = db.transaction(['pins', 'documents'], 'readwrite');
+  for (let i = 0; i < 400; i++) {
+    const doc = makeDoc();
+    void tx.objectStore('pins').put(true, doc.id);
+    void tx.objectStore('documents').put(doc);
+  }
+  await tx.done;
+  let checks = 0;
+  const work = await countIdb(async () => {
+    await offlineStatus(db, () => ++checks === 1);
+  });
+  expect(work.read.documents).toBeGreaterThan(0);
+  expect(work.read.documents).toBeLessThan(400);
+  expect(work.read.content).toBeUndefined();
 });
 
 it('reads only the article titles requested for a page while keeping the full highlight count', async () => {

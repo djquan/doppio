@@ -71,7 +71,7 @@
   );
   const saved = live(
     () => idle,
-    async (r, show) => show ? (await offlineStatus(r.db)).pins.filter((p) => p.current) : [],
+    async (r, show, current) => show ? (await offlineStatus(r.db, current)).pins.filter((p) => p.current) : [],
     [],
   );
   const pinned = $derived(new Set(saved.value.map((p) => p.id)));

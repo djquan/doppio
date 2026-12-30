@@ -16,7 +16,7 @@
 
   // svelte-ignore state_referenced_locally
   let budget = $state(offlineBudget());
-  const copies = live(() => null, (r) => offlineStatus(r.db), { stored: 0, pins: [] });
+  const copies = live(() => null, (r, _, current) => offlineStatus(r.db, current), { stored: 0, pins: [] });
   let usage = $state<number | undefined>();
   let persisted = $state<boolean | null>(null);
 

@@ -61,29 +61,38 @@ export async function wantedOffline(db: Db, budget: number): Promise<Document[]>
 export async function continueReading(db: Db, current = () => true): Promise<Document[]> {
   const tx = db.transaction(['contentInfo', 'documents']);
   const opened = tx.objectStore('contentInfo').index('by-opened');
+  const docs = tx.objectStore('documents');
   const rows: Document[] = [];
-  let at = await opened.openKeyCursor(IDBKeyRange.lowerBound(0, true), 'prev');
-  while (at && current()) {
-    const doc = await tx.objectStore('documents').get(at.primaryKey);
-    if (doc && inProgress(doc)) rows.push(doc);
-    if (rows.length === 5) break;
-    at = await at.continue();
+  const ids = (await opened.getAllKeys(IDBKeyRange.lowerBound(0, true))).reverse();
+  // Start with just enough to fill the list. Long runs of finished articles can be read together.
+  for (let i = 0; i < ids.length && current();) {
+    const batch = ids.slice(i, i + (i < 8 ? 5 - rows.length : 64));
+    for (const doc of await Promise.all(batch.map((id) => docs.get(id)))) {
+      if (doc && inProgress(doc)) rows.push(doc);
+      if (rows.length === 5) return rows;
+    }
+    i += batch.length;
   }
   return rows;
 }
 
-export async function offlineStatus(db: Db) {
+export async function offlineStatus(db: Db, current = () => true) {
   const tx = db.transaction(['pins', 'documents', 'contentInfo']);
   const info = tx.objectStore('contentInfo');
+  const docs = tx.objectStore('documents');
   const ids = await tx.objectStore('pins').getAllKeys();
-  const pins = await Promise.all(ids.map(async (id) => {
-    const [doc, copy] = await Promise.all([tx.objectStore('documents').get(id), info.get(id)]);
-    if (!doc) return;
-    const current = !!copy && copy.content_id === doc.content_id;
-    const status = !copy ? 'Waiting for text' : current ? 'Text saved' : 'Earlier copy saved';
-    return { id, title: doc.title, status, current };
-  }));
-  return { stored: await info.count(), pins: pins.filter((p) => p !== undefined) };
+  const pins = [];
+  for (let i = 0; i < ids.length && current(); i += 128) {
+    const batch = ids.slice(i, i + 128);
+    const pairs = await Promise.all(batch.map((id) => Promise.all([docs.get(id), info.get(id)])));
+    for (const [doc, copy] of pairs) {
+      if (!doc) continue;
+      const saved = !!copy && copy.content_id === doc.content_id;
+      const status = !copy ? 'Waiting for text' : saved ? 'Text saved' : 'Earlier copy saved';
+      pins.push({ id: doc.id, title: doc.title, status, current: saved });
+    }
+  }
+  return { stored: await info.count(), pins };
 }
 
 const readArticles = (db: Db, ...also: 'highlights'[]) => db.transaction(['documents', 'meta', ...also]);

@@ -30,6 +30,8 @@ Use the web app to upload PDFs and EPUBs, view original PDF pages, or connect a 
 
 Choose **More actions > Pin text offline** in an article to keep its text after archiving it. Pins stay on this device outside the automatic limit. Check **Settings > Reading** for the downloaded text size and the status of each pin. Wait for **Text saved** before disconnecting. **Earlier copy saved** means the previous version is still readable. Images depend on a separate download.
 
+To change several pins at once, tap the download icon at the top of Inbox, Later, Feed or Archive. Check or uncheck articles, then tap **Save pins**. **Pin all** selects every listed article with text. Longer lists offer **Pin first 50** and let you select more individually. **Cancel** leaves all pins unchanged. You can make these choices offline without marking articles as seen. Downloads resume when you reconnect.
+
 Tap a pinned title to read it, then choose **More actions > Remove offline pin** to let the app reclaim the space. Signing out clears this account's pins and downloads.
 
 ## How the app fits together

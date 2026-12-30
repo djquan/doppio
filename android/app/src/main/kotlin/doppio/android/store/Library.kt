@@ -81,11 +81,16 @@ data class PinnedArticle(val id: String, val title: String, val contentId: Long)
 interface Pins {
     @Upsert suspend fun put(pin: Pin)
 
+    @Upsert suspend fun put(pins: List<Pin>)
+
     @Query("DELETE FROM pins WHERE id IN (:ids)")
     suspend fun delete(ids: Collection<String>)
 
     @Query("SELECT id FROM pins")
     suspend fun ids(): List<String>
+
+    @Query("SELECT id FROM pins")
+    fun watchIds(): Flow<List<String>>
 
     @Query("SELECT EXISTS(SELECT 1 FROM pins WHERE id = :id)")
     fun watch(id: String): Flow<Boolean>
@@ -134,6 +139,9 @@ interface Documents {
 
     @Query("SELECT * FROM documents WHERE id IN (:ids)")
     suspend fun get(ids: Collection<String>): List<Document>
+
+    @Query("SELECT COUNT(*) FROM documents WHERE id IN (:ids) AND contentState != 'NONE'")
+    suspend fun pinnable(ids: List<String>): Int
 
     @Query("SELECT * FROM documents WHERE id IN (:ids)")
     fun watch(ids: Collection<String>): Flow<List<Document>>

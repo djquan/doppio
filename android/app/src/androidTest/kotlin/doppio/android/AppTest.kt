@@ -38,6 +38,8 @@ import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.isOff
+import androidx.compose.ui.test.isOn
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -1588,6 +1590,76 @@ class AppTest {
         choose("All")
         see("Basket size").touch()
         reading(COFFEE)
+    }
+
+    @Test fun pinsCanBeChangedAsAGroupOfflineWithoutOpeningOrMarkingArticlesSeen() {
+        size("390x844", 1f)
+        start()
+        runBlocking { session.engine.cycleFully() }
+        val before = runBlocking { session.library().first }
+        val coffee = before.values.single { it.title == COFFEE }
+        val slow = before.values.single { it.title == SLOW }
+        val long = before.values.single { it.title == "A long article" }
+        server.way(Way.REFUSE)
+        runBlocking { session.mutations.pinOffline(coffee.id, true) }
+        fun pinned() = runBlocking { session.db.pins().ids().toSet() }
+        fun box(title: String, on: Boolean): SemanticsNodeInteraction {
+            val match = hasText(title) and (if (on) isOn() else isOff())
+            until("the pin for $title is $on") { compose.onAllNodes(match).fetchSemanticsNodes().isNotEmpty() }
+            return compose.onNode(match)
+        }
+        tap("Manage offline pins")
+        box(COFFEE, true)
+        box(SLOW, false).touch()
+        tap("Cancel")
+        gone("Save pins")
+        assertEquals(setOf(coffee.id), pinned())
+        tap("Manage offline pins")
+        tap("Pin all")
+        box(SLOW, true)
+        box(long.title, true)
+        scenario!!.recreate()
+        box(SLOW, true)
+        tap("Save pins")
+        gone("Save pins")
+        assertTrue(pinned().containsAll(listOf(coffee.id, slow.id, long.id)))
+        tap("Manage offline pins")
+        box(SLOW, true).touch()
+        tap("Save pins")
+        gone("Save pins")
+        assertTrue(coffee.id in pinned() && long.id in pinned() && slow.id !in pinned())
+        assertEquals(before.mapValues { it.value.seen }, runBlocking { session.library().first.mapValues { it.value.seen } })
+        assertTrue(runBlocking { session.queued().isEmpty() })
+    }
+
+    @Test fun pinFirstFiftySurvivesLargeTextAndKeepsAnExistingPinOutsideTheSelection() {
+        size("390x844")
+        start()
+        val batch = runBlocking {
+            session.engine.cycleFully()
+            server.way(Way.REFUSE)
+            val original = session.library().first.values.single { it.title == COFFEE }
+            val at = System.currentTimeMillis()
+            List(72) { i ->
+                original.copy(id = doppio.android.text.uuidv7(), title = "Walk $i", location = Location.ARCHIVE, sortAt = at + 72 - i)
+            }.also { docs ->
+                session.db.documents().put(docs)
+                session.mutations.pinOffline(docs.last().id, true)
+            }
+        }
+        go("Archive")
+        see("Walk 0")
+        tap("Manage offline pins")
+        tap("Pin first 50")
+        fun checked() = compose.onAllNodes(hasText("Walk 0") and isOn()).fetchSemanticsNodes().isNotEmpty()
+        until("the first article is checked") { checked() }
+        size("320x568", 2f)
+        until("large type is applied") { server.context.resources.configuration.fontScale == 2f }
+        compose.waitForIdle()
+        until("the selection is still checked") { checked() }
+        tap("Save pins")
+        gone("Save pins")
+        assertEquals((batch.take(50) + batch.last()).map { it.id }.toSet(), runBlocking { session.db.pins().ids().toSet() })
     }
 
     @Test fun emptySearchOpensPinnedTextOfflineAndHidesItAfterUnpinning() {

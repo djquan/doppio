@@ -97,6 +97,7 @@ sealed interface Sheet {
     @Serializable data class Save(val url: String = "", val title: String? = null, val shared: Boolean = false) : Sheet
     @Serializable data object More : Sheet
     @Serializable data object PickFeed : Sheet
+    @Serializable data class OfflinePins(val place: Articles, val changes: Map<String, Boolean> = emptyMap()) : Sheet
     @Serializable data class EditFeed(val id: String) : Sheet
     @Serializable data class EditHighlight(val id: String, val note: Boolean = false) : Sheet
     @Serializable data class DocumentActions(val id: String) : Sheet
@@ -122,6 +123,7 @@ fun Sheets(app: AppState) {
             is Sheet.Save -> key(open) { SaveForm(app, open, close) }
             Sheet.More -> SheetColumn { for (to in MORE) Option(to.glyph, to.label, chosen = to.isHere(app.navigator.main)) { close(); app.choose(to) } }
             Sheet.PickFeed -> FeedPicker(app, close)
+            is Sheet.OfflinePins -> OfflinePins(app.session, open, { app.sheet = open.copy(changes = it) }, close)
             is Sheet.EditFeed -> FeedForm(app, open.id, close)
             is Sheet.EditHighlight -> HighlightEditor(app, open, close)
             is Sheet.DocumentActions -> DocumentActions(app, open.id, close)

@@ -88,6 +88,20 @@ class Mutations(private val db: Library, private val writes: Writes, private val
         afterWrite()
     }
 
+    /** Change only the boxes the reader touched. A replaced ID must not unpin an older copy. */
+    internal suspend fun editPins(changes: Map<String, Boolean>) {
+        if (changes.isEmpty()) return
+        db.withWriteTransaction {
+            for (ids in changes.keys.chunked(500)) {
+                if (db.documents().pinnable(ids) != ids.size) throw Refused("This list changed. Reopen offline pins and try again.")
+                val (add, remove) = ids.partition { changes.getValue(it) }
+                if (add.isNotEmpty()) db.pins().put(add.map(::Pin))
+                if (remove.isNotEmpty()) db.pins().delete(remove)
+            }
+        }
+        afterWrite()
+    }
+
     /** A page that is already saved moves to the location too. */
     suspend fun saveUrl(url: String, title: String? = null, location: Location = Location.INBOX): String {
         val at = now()

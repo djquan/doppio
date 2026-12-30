@@ -1035,6 +1035,26 @@ class SyncTest {
         for (budget in 0..7) assertEquals(pins + expected.drop(1).take(budget), app.db.wantedOffline(budget))
     }
 
+    @Test fun aStalePinSelectionRollsBackTheEntireGroupAndNeverUnpinsAReplacement() = test {
+        val original = me.save("/long")
+        app.sync()
+        server.way(Way.REFUSE)
+        app.mutations.pinOffline(original.id, true)
+        val docs = List(504) { original.copy(id = uuidv7()) }
+        app.db.documents().put(docs)
+        val batch = docs.associate { it.id to true }
+        val old = uuidv7()
+        app.db.replace(old, original.id)
+        val problem = app.triage.change { editPins(batch + (old to false)) }
+        assertTrue(problem.orEmpty().contains("list changed"))
+        assertEquals(listOf(original.id), app.db.pins().ids())
+        app.mutations.editPins(batch)
+        assertEquals(batch.keys + original.id, app.db.pins().ids().toSet())
+        app.mutations.editPins(batch.mapValues { false })
+        assertEquals(listOf(original.id), app.db.pins().ids())
+        assertTrue(app.queued().isEmpty())
+    }
+
     @Test fun aPinFollowsADuplicateSaveAndSurvivesReopeningUntilDeletion() = test {
         val id = me.save("/long").id
         server.way(Way.REFUSE)

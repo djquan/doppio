@@ -6,7 +6,7 @@ import { makeDoc, makeHighlight } from '../testing/factories.ts';
 import { dbNameFor, openReplica, replacedBy, type Db } from './db.ts';
 import { closeReplica, openUserReplica, type Replica } from './replica.ts';
 import { relatedArticles } from './related.ts';
-import { batches, continueReading, findDocuments, highlightsAndArticles, locationReader, offlineStatus, searchLocal, unseenCounts, wantedOffline } from './queries.ts';
+import { batches, continueReading, downloadedOrder, downloadedVersions, findDocuments, highlightsAndArticles, locationReader, offlineStatus, searchLocal, unseenCounts, wantedOffline } from './queries.ts';
 
 let db: Db;
 let replica: Replica;
@@ -15,6 +15,26 @@ beforeEach(async () => {
   db = replica.db;
 });
 afterEach(() => closeReplica(replica));
+
+it('skips a gap in downloads without losing the open article or a renamed neighbor', async () => {
+  await db.put('meta', 'old', replacedBy('first'));
+  await db.put('meta', 'real', replacedBy('old'));
+  for (const id of ['a', 'real', 'another']) {
+    await db.put('documents', makeDoc({ id }));
+    await db.put('contentInfo', { document_id: id, content_id: 5, opened_at: 0, images: [], page_images: [] });
+  }
+  const gap = Array.from({ length: 8000 }, (_, i) => String(i));
+  const work = await countIdb(async () => {
+    const ids = await downloadedOrder(db, ['a', 'open', ...gap, 'first'], 'open');
+    expect(ids).toEqual(['a', 'open', 'first']);
+    const docs = await findDocuments(db, ids.slice(2));
+    expect(await downloadedVersions(db, docs)).toEqual(new Map([['real', 5]]));
+  });
+  expect(work.read.documents).toBe(1);
+  expect(work.read.contentInfo).toBe(1);
+  expect(work.read.content).toBeUndefined();
+  expect(work.requests).toBeLessThan(12);
+});
 
 it('ranks only downloads, preferring shared tags to author and publication without reading bodies', async () => {
   const source = makeDoc({ id: 'a', tags: ['Coast', 'river'], author: 'J. Lee', site_name: 'Port', subscription_id: 'bridge' });

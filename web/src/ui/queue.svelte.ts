@@ -3,7 +3,7 @@ import { live } from '../app/live.svelte.ts';
 import { go, listHere, route, setListHere } from '../app/router.ts';
 import { app } from '../app/session.svelte.ts';
 import { isFilter, matchesFilter, type ArticleFilter } from '../lib/filters.ts';
-import { findDocuments, locationReader } from '../replica/queries.ts';
+import { downloadedOrder, downloadedVersions, findDocuments, locationReader } from '../replica/queries.ts';
 import type { Db } from '../replica/db.ts';
 
 const PAGE = 60;
@@ -143,20 +143,16 @@ export interface Neighbours {
   next?: Document;
 }
 
-async function downloadedVersions(db: Db) {
-  const copies = await db.getAll('contentInfo');
-  return new Map(copies.map((copy) => [copy.document_id, copy.content_id]));
-}
-
 export async function neighbours(db: Db, queue: Queue, id: string): Promise<Neighbours> {
-  const order = queue.order ?? [];
+  const filtered = queue.filter?.downloaded;
+  const order = filtered ? await downloadedOrder(db, queue.order ?? [], id) : queue.order ?? [];
   const at = order.indexOf(id);
   if (at < 0) return {};
-  const downloads = queue.filter?.downloaded ? await downloadedVersions(db) : undefined;
   // Mostly the first one will do. Behind a long stretch of marked articles, look at more at a time.
   const look = async (ids: string[]) => {
     for (let from = 0, n = 1; from < ids.length; from += n, n = Math.min(512, n * 8)) {
       const docs = await findDocuments(db, ids.slice(from, from + n));
+      const downloads = filtered ? await downloadedVersions(db, docs) : undefined;
       const hit = docs.find((d) => d && d.id !== id && queue.shows(d, downloads));
       if (hit) return hit;
     }

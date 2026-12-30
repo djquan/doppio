@@ -3,7 +3,7 @@ import { inProgress } from '../lib/filters.ts';
 import { fromKindle } from '../lib/highlight.ts';
 import { scanLocal } from '../lib/search.ts';
 import { emptyCounts, type Counts } from './counts.ts';
-import { currentId, RECENT_DOCUMENTS, type Db, type RecentDocuments } from './db.ts';
+import { currentId, RECENT_DOCUMENTS, replacedBy, type Db, type RecentDocuments } from './db.ts';
 import type { Replica } from './replica.ts';
 
 const locationRange = (location: Location) => IDBKeyRange.bound([location, -Infinity], [location, Infinity]);
@@ -74,6 +74,28 @@ export async function continueReading(db: Db, current = () => true): Promise<Doc
     i += batch.length;
   }
   return rows;
+}
+
+/** A saved list can still refer to the temporary ID of an article that now has a download. */
+export async function downloadedOrder(db: Db, order: string[], open: string) {
+  const tx = db.transaction(['contentInfo', 'meta']);
+  const prefix = replacedBy('');
+  const [ids, aliases] = await Promise.all([
+    tx.objectStore('contentInfo').getAllKeys(),
+    tx.objectStore('meta').getAllKeys(IDBKeyRange.bound(prefix, prefix + '\uffff')),
+  ]);
+  const candidates = new Set(ids);
+  for (const alias of aliases) candidates.add(alias.slice(prefix.length));
+  return order.filter((id) => id === open || candidates.has(id));
+}
+
+/** Read the versions for a whole list, or just the next candidates while reading. */
+export async function downloadedVersions(db: Db, docs?: (Document | undefined)[]) {
+  const info = db.transaction('contentInfo').store;
+  const copies = docs ? await Promise.all(docs.map((d) => d && info.get(d.id))) : await info.getAll();
+  const versions = new Map<string, number>();
+  for (const copy of copies) if (copy) versions.set(copy.document_id, copy.content_id);
+  return versions;
 }
 
 export async function offlineStatus(db: Db, current = () => true) {

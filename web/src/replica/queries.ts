@@ -107,10 +107,13 @@ export async function continueReading(db: Db, current = () => true): Promise<Doc
   const opened = info.index('by-opened');
   const docs = tx.objectStore('documents');
   const recent = await tx.objectStore('lookup').index('by-reading').getAllKeys(null, CONTINUE_LIMIT);
-  const copies = await Promise.all(recent.map(async (id) => {
-    const [doc, local] = await Promise.all([docs.get(id), info.get(id)]);
-    return doc && local?.content_id === doc.content_id ? doc : undefined;
-  }));
+  async function downloaded(id: string) {
+    const doc = await docs.get(id);
+    if (!doc || doc.content_state === 'none' || !inProgress(doc)) return;
+    const local = await info.get(id);
+    return local?.content_id === doc.content_id ? doc : undefined;
+  }
+  const copies = await Promise.all(recent.map(downloaded));
   const rows = copies.filter((doc) => doc !== undefined);
   if (rows.length === CONTINUE_LIMIT) return rows;
   // Older clients only recorded a local opening time. Fill unused places from those downloads.
@@ -118,8 +121,8 @@ export async function continueReading(db: Db, current = () => true): Promise<Doc
   // Start with just enough to fill the list. Long runs of finished articles can be read together.
   for (let i = 0; i < ids.length && current();) {
     const batch = ids.slice(i, i + (i < 8 ? CONTINUE_LIMIT - rows.length : 64));
-    for (const doc of await Promise.all(batch.map((id) => docs.get(id)))) {
-      if (doc && inProgress(doc)) rows.push(doc);
+    for (const doc of await Promise.all(batch.map(downloaded))) {
+      if (doc) rows.push(doc);
       if (rows.length === CONTINUE_LIMIT) return rows;
     }
     i += batch.length;

@@ -79,7 +79,7 @@ it('offers the five most recently opened unfinished copies without reading their
     expect((await continueReading(db)).map((d) => d.id)).toEqual(['96', '95', '94', '93', '92']);
   });
   expect(work.read.documents).toBe(7);
-  expect(work.read.contentInfo).toBeUndefined();
+  expect(work.read.contentInfo).toBe(5);
   expect(work.read.content).toBeUndefined();
 });
 
@@ -110,6 +110,19 @@ it('reserves at most five automatic downloads for recent reading across devices 
   expect(await continueReading(db)).toEqual(reading.slice(0, 5));
   await applyServer(replica, [{ type: 'document', document: { ...reading[0]!, progress: 1 } }]);
   expect(await continueReading(db)).toEqual(reading.slice(1, 6));
+});
+
+it('skips older copies and empty articles when filling Continue reading from local opening times', async () => {
+  const docs = [
+    makeDoc({ id: 'current', progress: 0.5 }),
+    makeDoc({ id: 'older', progress: 0.5, content_id: 2 }),
+    makeDoc({ id: 'empty', progress: 0.5, content_state: 'none' }),
+  ];
+  for (const [index, doc] of docs.entries()) {
+    await db.put('documents', doc);
+    await db.put('contentInfo', { document_id: doc.id, content_id: 1, opened_at: index + 1, images: [], page_images: [] });
+  }
+  expect((await continueReading(db)).map((d) => d.id)).toEqual(['current']);
 });
 
 it('omits automatic downloads until someone opens them', async () => {

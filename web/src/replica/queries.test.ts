@@ -83,6 +83,15 @@ it('offers the five most recently opened unfinished copies without reading their
   expect(work.read.content).toBeUndefined();
 });
 
+it('only selects scan images within the recent reading limit and automatic budget', async () => {
+  const scans = Array.from({ length: 7 }, (_, i) =>
+    makeDoc({ kind: 'pdf', word_count: 0, progress_at: 100 - i, progress: 0.5 }));
+  await applyServer(replica, scans.map((document) => ({ type: 'document', document })));
+  expect((await wantedOffline(db, 0)).scans).toEqual([]);
+  expect((await wantedOffline(db, 2)).scans).toEqual(scans.slice(0, 2));
+  expect((await wantedOffline(db, 20)).scans).toEqual(scans.slice(0, 5));
+});
+
 it('reserves at most five automatic downloads for recent reading across devices and keeps pins outside the budget', async () => {
   const reading = Array.from({ length: 7 }, (_, i) =>
     makeDoc({ id: String(i), location: 'archive', progress_at: 100 - i, progress: 0.5 }));
@@ -91,9 +100,9 @@ it('reserves at most five automatic downloads for recent reading across devices 
   const empty = makeDoc({ content_state: 'none', progress_at: 151, progress: 0.4 });
   await applyServer(replica, [empty, finished, later, ...reading].map((document) => ({ type: 'document', document })));
   await db.put('pins', true, '2');
-  expect((await wantedOffline(db, 0)).map((d) => d.id)).toEqual(['2']);
-  expect((await wantedOffline(db, 2)).map((d) => d.id)).toEqual(['2', '0', '1']);
-  expect((await wantedOffline(db, 6)).map((d) => d.id)).toEqual(['2', '0', '1', '3', '4', later.id]);
+  expect((await wantedOffline(db, 0)).documents.map((d) => d.id)).toEqual(['2']);
+  expect((await wantedOffline(db, 2)).documents.map((d) => d.id)).toEqual(['2', '0', '1']);
+  expect((await wantedOffline(db, 6)).documents.map((d) => d.id)).toEqual(['2', '0', '1', '3', '4', later.id]);
   expect(await continueReading(db)).toEqual([]);
   for (const { id } of reading) {
     await db.put('contentInfo', { document_id: id, content_id: 1, opened_at: 0, images: [], page_images: [] });
@@ -154,7 +163,7 @@ it('fills the offline budget with Later, then Inbox, then unseen feed items, new
   const docs = [feedOld, pdf, archived, feedSeen, inbox, kindle, later, book, feedNew];
   await applyServer(replica, docs.map((document) => ({ type: 'document', document })));
   const expected = [later, book, inbox, pdf, feedNew, feedOld];
-  for (let budget = 0; budget <= 7; budget++) expect(await wantedOffline(db, budget)).toEqual(expected.slice(0, budget));
+  for (let budget = 0; budget <= 7; budget++) expect((await wantedOffline(db, budget)).documents).toEqual(expected.slice(0, budget));
 });
 
 it('finds older unread items beyond a long run of seen feed items without any duplicates', async () => {
@@ -163,7 +172,7 @@ it('finds older unread items beyond a long run of seen feed items without any du
   const seen = Array.from({ length: 2100 }, (_, i) => makeDoc({ location: 'feed', sort_at: i + 1, seen: true }));
   await applyServer(replica, [newest, oldest, ...seen].map((document) => ({ type: 'document', document })));
   const { read } = await countIdb(async () => {
-    expect(await wantedOffline(db, 2)).toEqual([newest, oldest]);
+    expect((await wantedOffline(db, 2)).documents).toEqual([newest, oldest]);
   });
   expect(read.documents).toBe(2);
 }, 15_000);
@@ -226,7 +235,7 @@ it('indexes progress already pulled by version 12 without losing a queued edit o
     expect(await next.get('meta', 'cursor')).toBe(0);
     expect(await next.get('pins', 'pinned')).toBe(true);
     expect(await next.getAll('outbox')).toEqual([{ ...pending, seq: 1 }]);
-    expect(await wantedOffline(next, 1)).toEqual([reading]);
+    expect((await wantedOffline(next, 1)).documents).toEqual([reading]);
   } finally {
     next.close();
   }
@@ -264,7 +273,7 @@ it('upgrades unseen counts across batches without changing pending edits or coun
   const upgraded = await openReplica(user);
   expect(await unseenCounts(upgraded)).toEqual({ inbox: 1101, later: 2, feed: 4, bySubscription: { s: 2, t: 1 } });
   expect(await upgraded.getKeyFromIndex('lookup', 'by-page', 'https://example.test/')).toBe('a');
-  expect((await wantedOffline(upgraded, 3)).map((doc) => doc.id)).toEqual(['4', 'a', 'x1099']);
+  expect((await wantedOffline(upgraded, 3)).documents.map((doc) => doc.id)).toEqual(['4', 'a', 'x1099']);
   expect(await upgraded.get('meta', 'cursor')).toBe(0);
   expect(await upgraded.getAll('outbox')).toEqual([{ ...pending, seq: 1 }]);
   upgraded.close();

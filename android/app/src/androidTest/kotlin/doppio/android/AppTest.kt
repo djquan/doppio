@@ -2101,8 +2101,10 @@ class AppTest {
             session.engine.cycleFully()
             val scan = session.db.documents().all().single { it.title == "scan" }
             assertEquals(3.0 / 7, scan.progress, 0.000005)
-            session.mutations.pinOffline(scan.id, true, pages = true)
-            session.engine.cycleFully()
+            val pages = session.offline.pageImages(scan.id, scan.contentId)
+            assertEquals(7, pages.size)
+            assertEquals(listOf(3, 4, 5), pages.indices.filter { session.images.has(pages[it]) }.map { it + 1 })
+            assertTrue(session.db.pins().ids().isEmpty())
             server.way(Way.REFUSE)
             scan.id
         }

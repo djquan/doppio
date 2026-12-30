@@ -14,6 +14,7 @@ import androidx.room3.PrimaryKey
 import androidx.room3.Query
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
+import androidx.room3.Transaction
 import androidx.room3.Upsert
 import androidx.room3.migration.Migration
 import androidx.room3.withReadTransaction
@@ -22,6 +23,7 @@ import androidx.sqlite.driver.AndroidSQLiteDriver
 import androidx.sqlite.execSQL
 import doppio.android.api.Anchor
 import doppio.android.api.Document
+import doppio.android.api.DocumentKind
 import doppio.android.api.Highlight
 import doppio.android.api.Location
 import doppio.android.api.ReadingPosition
@@ -88,7 +90,7 @@ data class PinStatus(val pinned: Boolean, val pages: Boolean)
 @Entity(
     tableName = "pdf_pages",
     primaryKeys = ["documentId", "number"],
-    foreignKeys = [ForeignKey(entity = Pin::class, parentColumns = ["id"], childColumns = ["documentId"], onDelete = ForeignKey.CASCADE)],
+    foreignKeys = [ForeignKey(entity = Document::class, parentColumns = ["id"], childColumns = ["documentId"], onDelete = ForeignKey.CASCADE)],
 )
 data class PdfPage(val documentId: String, val number: Int, val contentId: Long, val imageUrl: String)
 
@@ -99,7 +101,13 @@ interface Pins {
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun addTextPins(pins: List<Pin>)
 
     @Query("DELETE FROM pins WHERE id IN (:ids)")
-    suspend fun delete(ids: Collection<String>)
+    suspend fun removePins(ids: Collection<String>)
+
+    @Transaction
+    suspend fun delete(ids: Collection<String>) {
+        clearPages(ids)
+        removePins(ids)
+    }
 
     @Query("SELECT id FROM pins")
     suspend fun ids(): List<String>
@@ -116,8 +124,11 @@ interface Pins {
     @Query("SELECT imageUrl FROM pdf_pages WHERE documentId = :id AND contentId = :contentId ORDER BY number")
     suspend fun pageImages(id: String, contentId: Long): List<String>
 
-    @Query("DELETE FROM pdf_pages WHERE documentId = :id")
-    suspend fun clearPages(id: String)
+    @Query("DELETE FROM pdf_pages WHERE documentId IN (:ids)")
+    suspend fun clearPages(ids: Collection<String>)
+
+    @Query("DELETE FROM pdf_pages WHERE documentId NOT IN (:recent) AND documentId NOT IN (SELECT id FROM pins WHERE pages)")
+    suspend fun forgetOtherPages(recent: List<String>)
 
     @Upsert suspend fun putPages(rows: List<PdfPage>)
 
@@ -128,8 +139,8 @@ interface Pins {
     )
     suspend fun missingPages(): List<OfflineArticle>
 
-    @Query("SELECT * FROM pdf_pages ORDER BY documentId, number")
-    suspend fun allPages(): List<PdfPage>
+    @Query("SELECT * FROM pdf_pages WHERE documentId IN (SELECT id FROM pins WHERE pages) ORDER BY documentId, number")
+    suspend fun pinnedPages(): List<PdfPage>
 
     @Query("SELECT c.* FROM pins p JOIN content c ON p.id = c.documentId WHERE NOT p.pages")
     suspend fun texts(): List<Content>
@@ -206,11 +217,11 @@ interface Documents {
     suspend fun offlineAt(location: Location, limit: Int): List<OfflineArticle>
 
     @Query(
-        """SELECT id, contentId FROM documents
+        """SELECT * FROM documents
            WHERE progressAt > 0 AND progress > 0.02 AND progress < 0.97 AND contentState != 'NONE'
            ORDER BY progressAt DESC, id ASC LIMIT 5""",
     )
-    suspend fun recentReading(): List<OfflineArticle>
+    suspend fun recentReading(): List<Document>
 
     @Query("SELECT id FROM documents")
     suspend fun ids(): List<String>
@@ -461,6 +472,22 @@ private val REVIEW_INTERVALS = object : Migration(7, 8) {
     }
 }
 
+/** A recent scan can have a saved page list even when the whole PDF is not pinned. */
+private val SCAN_PAGES = object : Migration(8, 9) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("ALTER TABLE pdf_pages RENAME TO pinned_pages")
+        connection.execSQL(
+            """CREATE TABLE pdf_pages (
+                documentId TEXT NOT NULL, number INTEGER NOT NULL, contentId INTEGER NOT NULL, imageUrl TEXT NOT NULL,
+                PRIMARY KEY(documentId, number), FOREIGN KEY(documentId) REFERENCES documents(id) ON DELETE CASCADE
+            )""",
+        )
+        connection.execSQL("INSERT INTO pdf_pages SELECT * FROM pinned_pages WHERE documentId IN (SELECT id FROM documents)")
+        connection.execSQL("DROP TABLE pinned_pages")
+        connection.readAgain()
+    }
+}
+
 private fun SQLiteConnection.readAgain() = execSQL("UPDATE meta SET value = '0' WHERE name = '${Library.CURSOR}'")
 
 /**
@@ -472,7 +499,7 @@ private fun SQLiteConnection.readAgain() = execSQL("UPDATE meta SET value = '0' 
  */
 @Database(
     entities = [Document::class, Highlight::class, Subscription::class, Content::class, Pin::class, PdfPage::class, OutboxEntry::class, Meta::class],
-    version = 8,
+    version = 9,
 )
 @ColumnTypeConverters(Converters::class)
 abstract class Library : RoomDatabase() {
@@ -505,7 +532,7 @@ abstract class Library : RoomDatabase() {
                         connection.execSQL("PRAGMA synchronous = FULL")
                     }
                 })
-                .addMigrations(REVIEWS, SUBSCRIPTION_KINDS, TAG_EDITS, OFFLINE_PINS, READING_POSITIONS, PDF_PINS, REVIEW_INTERVALS)
+                .addMigrations(REVIEWS, SUBSCRIPTION_KINDS, TAG_EDITS, OFFLINE_PINS, READING_POSITIONS, PDF_PINS, REVIEW_INTERVALS, SCAN_PAGES)
                 .setQueryCoroutineContext(Dispatchers.IO)
                 .build()
 
@@ -515,12 +542,15 @@ abstract class Library : RoomDatabase() {
     }
 }
 
+data class OfflineSelection(val documents: List<OfflineArticle>, val scans: List<Document>)
+
 /** Read only enough rows to fill the offline budget, in the same order as the lists on screen. */
-suspend fun Library.wantedOffline(budget: Int): List<OfflineArticle> = withReadTransaction {
+suspend fun Library.wantedOffline(budget: Int): OfflineSelection = withReadTransaction {
     val pinned = pins().wanted()
-    if (budget <= 0) return@withReadTransaction pinned
-    val recent = documents().recentReading().filterNot { it in pinned }.take(budget)
-    pinned + buildList {
+    if (budget <= 0) return@withReadTransaction OfflineSelection(pinned, emptyList())
+    val reading = documents().recentReading()
+    val recent = reading.map { OfflineArticle(it.id, it.contentId) }.filterNot { it in pinned }.take(budget)
+    val wanted = pinned + buildList {
         addAll(recent)
         for (location in listOf(Location.LATER, Location.INBOX, Location.FEED)) {
             if (size >= budget) break
@@ -528,6 +558,8 @@ suspend fun Library.wantedOffline(budget: Int): List<OfflineArticle> = withReadT
             addAll(documents().offlineAt(location, left + recent.size).filterNot { it in recent }.take(left))
         }
     }
+    val scans = reading.filter { it.kind == DocumentKind.PDF && it.wordCount == 0L && OfflineArticle(it.id, it.contentId) in wanted }
+    OfflineSelection(wanted, scans)
 }
 
 private const val REPLACED = "replaced:"

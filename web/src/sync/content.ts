@@ -226,7 +226,7 @@ export async function ensurePages(r: Replica, api: Api, body: ContentRow): Promi
 /** Keep the offline set current: download what is missing and drop what no longer fits. */
 export async function syncContent(r: Replica, api: Api, deps: ContentDeps): Promise<Plan> {
   const stored = new Map((await r.db.getAll('contentInfo')).map((row) => [row.document_id, row]));
-  const wanted = await wantedOffline(r.db, deps.budget);
+  const { documents: wanted, scans } = await wantedOffline(r.db, deps.budget);
   const recent = Date.now() - RECENTLY_OPENED_MS;
   const plan = planContent({
     wanted,
@@ -266,9 +266,9 @@ export async function syncContent(r: Replica, api: Api, deps: ContentDeps): Prom
   if (r.open && (!deps.online || deps.online())) {
     const ids = await r.db.getAllKeys('pins');
     const pins = new Set(ids);
-    if (ids.length && deps.caches && deps.fetchImage) {
-      const { keepPinnedMedia } = await import('./pin-media.ts');
-      await keepPinnedMedia(r, api, ids, stored, deps);
+    if ((ids.length || scans.length) && deps.caches && deps.fetchImage) {
+      const { keepOfflineMedia } = await import('./pin-media.ts');
+      await keepOfflineMedia(r, api, ids, stored, deps, scans);
     }
     const rest = [...stored.values()].flatMap((body) => pins.has(body.document_id) ? [] : body.images);
     if (rest.length && r.open) await keepImages(r, rest, deps);

@@ -104,7 +104,7 @@ it('drops the temporary count on duplicate saves and the obsolete one after a re
   expect(await inbox(r, 'inbox')).toEqual([duplicate]);
   expect(await later(r, 'later')).toEqual([doc]);
   await adoptExisting(r, null, duplicate.id, { type: 'document', document: doc });
-  expect(await wantedOffline(r.db, 10)).toEqual([doc]);
+  expect((await wantedOffline(r.db, 10)).documents).toEqual([doc]);
   expect(await r.db.getAllKeys('lookup')).toEqual([doc.id]);
   expect(await unseenCounts(r.db)).toMatchObject({ inbox: 0, later: 1 });
   expect(await inbox(r, 'inbox')).toEqual([]);
@@ -122,13 +122,13 @@ it('stops planning downloads at the last unread feed article, even after local e
   await applyServer(r, feed.map((document) => ({ type: 'document', document })));
   const m = createMutations(r, () => {});
   const plan = (expected: typeof feed) => countIdb(async () => {
-    expect(await wantedOffline(r.db, 200)).toEqual(expected);
+    expect((await wantedOffline(r.db, 200)).documents).toEqual(expected);
   });
   expect((await plan([newest])).read.documents).toBe(1);
   await m.setSeen([newest.id], true);
   expect((await plan([])).read.documents ?? 0).toBe(0);
   await m.setSeen([feed[0]!.id], false);
-  expect((await wantedOffline(r.db, 200)).map((d) => d.id)).toEqual([feed[0]!.id]);
+  expect((await wantedOffline(r.db, 200)).documents.map((d) => d.id)).toEqual([feed[0]!.id]);
 });
 
 it('checks only the page being saved and moves a match with different tracking parameters', async () => {

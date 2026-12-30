@@ -6,7 +6,7 @@ Doppio runs on Android 15 and later, including foldables. It uses the [same API]
 
 After the first sync, you can read downloads, search your library, edit highlights, and review passages offline. Doppio sends your changes when the server is reachable again.
 
-Doppio downloads up to five recent unfinished reads from any device first, including items in Archive. It uses the remaining space for Later, Inbox, then the newest unseen feed items. Set the limit in **Settings > Reading > Articles kept on this device**. Doppio also keeps articles you opened in the past day and articles with pending highlight changes.
+Doppio downloads up to five recent unfinished reads from any device first, including items in Archive. For a scan, it downloads the bookmarked page and one page on either side. It uses the remaining space for Later, Inbox, then the newest unseen feed items. Set the limit in **Settings > Reading > Articles kept on this device**. Doppio also keeps articles you opened in the past day and articles with pending highlight changes.
 
 ### Keep individual articles
 

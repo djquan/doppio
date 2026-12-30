@@ -9,7 +9,7 @@
   import { offlineBudget, setOfflineBudget } from '../app/session.svelte.ts';
   import { fileSize } from '../lib/files.ts';
   import { offlineStatus } from '../replica/queries.ts';
-  import { keepPinnedMedia } from '../sync/pin-media.ts';
+  import { keepOfflineMedia } from '../sync/pin-media.ts';
   import { fromStore } from 'svelte/store';
   import { changeAndSay } from './change.ts';
   import Choices from './Choices.svelte';
@@ -34,7 +34,7 @@
     try {
       const info = await r.db.get('contentInfo', id);
       if (!info || !r.open) return;
-      const done = await keepPinnedMedia(r, engine.api, [id], new Map([[id, info]]), {
+      const done = await keepOfflineMedia(r, engine.api, [id], new Map([[id, info]]), {
         fetchImage: patientFetch, caches: globalThis.caches,
       });
       if (r.open && !done) toast('Some images are still missing. Check your connection and available space.');

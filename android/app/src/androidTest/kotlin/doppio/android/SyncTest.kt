@@ -717,8 +717,8 @@ class SyncTest {
         app.engine.cycleFully()
         server.way(Way.REFUSE)
         assertEquals(listOf(id), app.offline.unfinished().first().map { it.id })
-        assertEquals(listOf(id), app.db.wantedOffline(1).map { it.id })
-        assertTrue(app.db.wantedOffline(0).isEmpty())
+        assertEquals(listOf(id), app.db.wantedOffline(1).documents.map { it.id })
+        assertTrue(app.db.wantedOffline(0).documents.isEmpty())
         assertTrue(app.offline.open(documentHere(id)!!) is Body.Ready)
         assertTrue(app.queued().isEmpty())
     }
@@ -1095,8 +1095,40 @@ class SyncTest {
         assertTrue(app.offline.retryMedia(pin))
         assertTrue(app.offline.downloads().first().media.getValue(pin.id).complete)
         app.mutations.pinOffline(scan.id, false)
-        assertTrue(app.db.pins().allPages().isEmpty())
+        assertTrue(app.db.pins().pinnedPages().isEmpty())
+        assertTrue(app.db.pins().pageImages(scan.id, scan.contentId).isEmpty())
         assertSynced()
+    }
+
+    @Test fun versionEightKeepsPinnedPagesAndAnOfflineBookmarkWhenPageListsMove() = test {
+        server.giveFiles()
+        app.engine.cycleFully()
+        val scan = app.db.documents().all().single { it.title == "scan" }
+        app.mutations.pinOffline(scan.id, true, pages = true)
+        app.engine.cycleFully()
+        val pages = app.db.pins().pageImages(scan.id, scan.contentId)
+        assertEquals(2, pages.size)
+        server.way(Way.REFUSE)
+        app.mutations.setProgress(scan.id, 0.5)
+        val pending = app.queued()
+        assertTrue(pending.isNotEmpty())
+        app.close()
+        asInVersion(server.context.getDatabasePath("doppio-${me.user.id}.db"), 8)
+        server.way(Way.OPEN)
+        app = me.session()
+        server.way(Way.REFUSE)
+        assertEquals("0", app.db.meta().get(Library.CURSOR))
+        assertEquals(pending, app.queued())
+        assertTrue(app.db.pins().includesPages(scan.id))
+        assertEquals(pages, app.offline.pageImages(scan.id, scan.contentId))
+        assertTrue(pages.all(app.images::has))
+        assertEquals(0.5, documentHere(scan.id)!!.progress, 0.0)
+        server.way(Way.OPEN)
+        app.sync()
+        assertSynced()
+        assertEquals(0.5, me.library().first.getValue(scan.id).progress, 0.0)
+        assertTrue(app.db.pins().includesPages(scan.id))
+        assertEquals(pages, app.db.pins().pageImages(scan.id, scan.contentId))
     }
 
     @Test fun versionSevenKeepsPendingNotesAndScannedPagesWhileRereadingReviewIntervals() = test {
@@ -1371,11 +1403,11 @@ class SyncTest {
 
         val order = listOf(later, book, inbox) + listOf(newest, tied).sortedByDescending { it.id } + old
         val expected = order.map { OfflineArticle(it.id, it.contentId) }
-        for (budget in 0..7) assertEquals(expected.take(budget), app.db.wantedOffline(budget))
+        for (budget in 0..7) assertEquals(expected.take(budget), app.db.wantedOffline(budget).documents)
         app.mutations.pinOffline(later.id, true)
         app.mutations.pinOffline(archived.id, true)
         val pins = listOf(expected.first(), OfflineArticle(archived.id, archived.contentId)).sortedBy { it.id }
-        for (budget in 0..7) assertEquals(pins + expected.drop(1).take(budget), app.db.wantedOffline(budget))
+        for (budget in 0..7) assertEquals(pins + expected.drop(1).take(budget), app.db.wantedOffline(budget).documents)
     }
 
     @Test fun aStalePinSelectionRollsBackTheEntireGroupAndNeverUnpinsAReplacement() = test {
@@ -1411,7 +1443,7 @@ class SyncTest {
         assertEquals(listOf(id), app.db.pins().ids())
         elsewhere(Op.PatchDoc(id, PatchDocument(soon(), Location.ARCHIVE)))
         app.engine.cycleFully()
-        assertEquals(listOf(id), app.db.wantedOffline(0).map { it.id })
+        assertEquals(listOf(id), app.db.wantedOffline(0).documents.map { it.id })
         app.close()
         app = me.session()
         server.way(Way.REFUSE)

@@ -1,5 +1,6 @@
 import { onMount, tick, untrack } from 'svelte';
 import type { Document, ReadingPosition } from '../api/types.ts';
+import { scanPage } from '../lib/scan.ts';
 import type { Span } from './anchor.ts';
 
 /**
@@ -159,8 +160,7 @@ export function keepPlace(on: Reading) {
       const at = doc.reading_position;
       const count = on.scanPages();
       if (count && doc.progress < 1) {
-        // A page index divided by the page count can round down in the stored fraction.
-        const index = Math.min(count - 1, Math.round(doc.progress * count));
+        const index = scanPage(doc.progress, count);
         const sheet = on.surface()?.landmarks()[index];
         if (index && sheet) scrollBy({ top: sheet.getBoundingClientRect().top - TOP, behavior: 'instant' });
       } else if (byPlace() && doc.progress < 1) show(Math.floor(doc.progress * on.length()), eyes());

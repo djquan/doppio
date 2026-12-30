@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import doppio.android.api.Document
 import doppio.android.session.Session
-import kotlin.math.roundToInt
+import doppio.android.sync.scanPage
 import kotlinx.coroutines.launch
 
 /** A scan uses page numbers. A PDF with text keeps the bookmark from its text reader. */
@@ -63,7 +63,7 @@ fun PdfPages(session: Session, doc: Document, close: () -> Unit) = key(doc.id, d
         if (pages.isNotEmpty()) {
             paths = pages
             if (selected !in pages.indices) {
-                selected = if (scan && doc.progress < 1) (doc.progress * pages.size).roundToInt().coerceIn(pages.indices) else 0
+                selected = if (scan) scanPage(doc.progress, pages.size) else 0
                 return@LaunchedEffect
             }
             val index = selected

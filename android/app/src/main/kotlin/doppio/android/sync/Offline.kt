@@ -23,6 +23,7 @@ import doppio.android.text.RelatedArticle
 import doppio.android.text.relatedArticles
 import java.io.IOException
 import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -35,6 +36,10 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** Recover a printed page from a progress fraction written to five decimal places on the web. */
+internal fun scanPage(progress: Double, count: Int): Int =
+    if (count <= 0 || progress >= 1) 0 else (progress * count).roundToInt().coerceIn(0 until count)
 
 data class ContentPlan(val fetch: List<String>, val evict: List<String>)
 
@@ -74,7 +79,7 @@ class Offline(
     private val mediaRevision = MutableStateFlow(0L)
 
     /** Page descriptions are committed together. A late answer must not restore a removed pin. */
-    suspend fun pageImages(id: String, contentId: Long): List<String> = withContext(Dispatchers.IO) {
+    suspend fun pageImages(id: String, contentId: Long, resume: Boolean = false): List<String> = withContext(Dispatchers.IO) {
         val saved = bestEffort { db.pins().pageImages(id, contentId) }.orEmpty()
         if (saved.isNotEmpty()) return@withContext saved
         val result = (api.pages(id) as? Reply.Ok)?.data ?: return@withContext emptyList()
@@ -82,8 +87,9 @@ class Offline(
         val paths = result.pages.map { it.imageUrl }
         bestEffort {
             db.withWriteTransaction {
-                if (!db.pins().includesPages(id) || db.documents().get(id)?.contentId != contentId) return@withWriteTransaction
-                db.pins().clearPages(id)
+                if (db.documents().get(id)?.contentId != contentId) return@withWriteTransaction
+                if (!db.pins().includesPages(id) && !(resume && db.contents().get(id)?.contentId == contentId)) return@withWriteTransaction
+                db.pins().clearPages(listOf(id))
                 db.pins().putPages(paths.mapIndexed { index, path -> PdfPage(id, index, contentId, path) })
             }
         }
@@ -165,7 +171,7 @@ class Offline(
     suspend fun sync() {
         val cached = db.contents().all()
         val recent = System.currentTimeMillis() - RECENTLY_OPENED_MS
-        val wanted = db.wantedOffline(budget())
+        val (wanted, scans) = db.wantedOffline(budget())
         val plan = planContent(
             wanted = wanted,
             cached = texts.available(cached),
@@ -190,8 +196,16 @@ class Offline(
         val kept = db.contents().all()
         for (pdf in db.pins().missingPages()) pageImages(pdf.id, pdf.contentId)
         val pins = db.pins().ids().toHashSet()
-        val used = db.pins().allPages().mapTo(linkedSetOf()) { it.imageUrl }
+        db.pins().forgetOtherPages(scans.map { it.id })
+        val used = db.pins().pinnedPages().mapTo(linkedSetOf()) { it.imageUrl }
         for (copy in kept) if (copy.documentId in pins) used.addAll(copy.images)
+        for (scan in scans) {
+            if (scan.id in pins && db.pins().includesPages(scan.id)) continue
+            if (kept.none { it.documentId == scan.id && it.contentId == scan.contentId }) continue
+            val paths = pageImages(scan.id, scan.contentId, resume = true)
+            val at = scanPage(scan.progress, paths.size)
+            used.addAll(paths.subList(maxOf(0, at - 1), minOf(paths.size, at + 2)))
+        }
         for (copy in kept) used.addAll(copy.images)
         texts.sweep(kept)
         images.sweep(used)
@@ -215,7 +229,7 @@ class Offline(
     }.flowOn(Dispatchers.IO)
 
     private suspend fun mediaCounts(pins: List<PinnedArticle>): Map<String, MediaCount> {
-        val pages = if (pins.any { it.pages }) db.pins().allPages().groupBy { it.documentId } else emptyMap()
+        val pages = if (pins.any { it.pages }) db.pins().pinnedPages().groupBy { it.documentId } else emptyMap()
         val articles = if (pins.any { !it.pages }) db.pins().texts().associateBy { it.documentId } else emptyMap()
         return pins.associate { pin ->
             val paths = if (pin.pages) {

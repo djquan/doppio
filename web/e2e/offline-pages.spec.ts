@@ -1,5 +1,6 @@
+import { authed, signIn } from './support/api.ts';
 import { saveFiles, scan } from './support/files.ts';
-import { expect, installApp, setupThroughTheUi, test } from './support/test.ts';
+import { expect, installApp, setupThroughTheUi, signInThroughTheUi, test } from './support/test.ts';
 
 for (const recovery of ['Retry download', 'reconnect']) test(`a damaged PDF page can recover in place with ${recovery}`, async ({ page, context, doppio }) => {
   await setupThroughTheUi(page, doppio);
@@ -42,4 +43,41 @@ for (const recovery of ['Retry download', 'reconnect']) test(`a damaged PDF page
   await page.reload();
   await missing.scrollIntoViewIfNeeded();
   await expect.poll(width).toBe(1600);
+});
+
+test('a new device keeps the bookmarked scan page and its neighbors without pinning the whole file', async ({ page, browser, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await saveFiles(page, scan(12));
+  await expect(page.getByText('Saved to your inbox.')).toBeVisible();
+  const api = authed(doppio.url, await signIn(doppio.url, 'dan'));
+  const id = (await api.get('/documents')).documents[0].id;
+  await api.patch('/documents/' + id, { location: 'archive', progress: 0.5, at: Date.now() });
+  const other = await browser.newPage({ viewport: { width: 425, height: 810 } });
+  try {
+    await signInThroughTheUi(other, doppio, 'dan');
+    await installApp(other);
+    const saved = () => other.evaluate(async () => {
+      const cache = await caches.open('doppio-images');
+      return (await cache.keys()).flatMap((r) => {
+        const page = decodeURIComponent(r.url).match(/\/page\/(\d+)\//);
+        return page ? [Number(page[1])] : [];
+      }).sort((a, b) => a - b);
+    });
+    await expect.poll(saved, { timeout: 15000 }).toEqual([6, 7, 8]);
+    await other.context().setOffline(true);
+    await other.goto(doppio.url + '/#/search');
+    await other.reload();
+    const resume = other.getByRole('region', { name: 'Continue reading' });
+    await expect(resume).not.toContainText('Pinned offline');
+    await resume.getByRole('link', { name: /scan/ }).click();
+    await expect(other.getByLabel('Page 7 of 12', { exact: true })).toBeInViewport();
+    for (const n of [7, 6, 8]) {
+      const image = other.getByAltText(`Page ${n}, a picture without text`);
+      await image.scrollIntoViewIfNeeded();
+      await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1600);
+    }
+    expect(await saved()).toEqual([6, 7, 8]);
+  } finally {
+    await other.close();
+  }
 });

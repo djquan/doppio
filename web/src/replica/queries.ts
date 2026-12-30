@@ -66,7 +66,7 @@ export function locationReader() {
 }
 
 /** Use one snapshot so an article moving between lists cannot occupy two places in the budget. */
-export async function wantedOffline(db: Db, budget: number): Promise<Document[]> {
+export async function wantedOffline(db: Db, budget: number) {
   const limit = Math.max(0, Math.floor(budget));
   const tx = db.transaction(['documents', 'lookup', 'pins']);
   const docs = tx.objectStore('documents');
@@ -95,7 +95,10 @@ export async function wantedOffline(db: Db, budget: number): Promise<Document[]>
       if (chosen.size === capacity) break;
     }
   }
-  return (await Promise.all([...chosen].map((id) => docs.get(id)))).filter((doc) => doc !== undefined);
+  const documents = (await Promise.all([...chosen].map((id) => docs.get(id)))).filter((doc) => doc !== undefined);
+  const resuming = new Set<string>(recent);
+  const scans = documents.filter((doc) => doc.kind === 'pdf' && !doc.word_count && resuming.has(doc.id));
+  return { documents, scans };
 }
 
 export async function continueReading(db: Db, current = () => true): Promise<Document[]> {

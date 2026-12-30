@@ -279,8 +279,13 @@ interface Contents {
     suspend fun delete(documentIds: Collection<String>)
 }
 
+data class QueuedRevision(val seq: Long, val rev: Int)
+
 @Dao
 interface Outbox {
+    @Query("SELECT seq, rev FROM outbox")
+    suspend fun revisions(): List<QueuedRevision>
+
     @Query("SELECT * FROM outbox ORDER BY seq")
     suspend fun all(): List<OutboxEntry>
 
@@ -314,8 +319,8 @@ interface Metas {
     @Query("SELECT * FROM meta WHERE name LIKE :pattern ORDER BY name")
     fun like(pattern: String): Flow<List<Meta>>
 
-    @Query("SELECT COUNT(*) FROM meta WHERE name LIKE :pattern")
-    suspend fun countLike(pattern: String): Int
+    @Query("SELECT name FROM meta WHERE name LIKE :pattern")
+    suspend fun namesLike(pattern: String): List<String>
 
     @Query("SELECT EXISTS(SELECT 1 FROM meta WHERE name LIKE :pattern)")
     fun hasLike(pattern: String): Flow<Boolean>

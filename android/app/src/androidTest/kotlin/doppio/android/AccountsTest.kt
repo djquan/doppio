@@ -9,7 +9,9 @@ import doppio.android.api.Setup
 import doppio.android.api.WireJson
 import doppio.android.api.status
 import doppio.android.session.Accounts
+import doppio.android.session.Draft
 import doppio.android.session.Prefs
+import doppio.android.session.SignOutResult
 import doppio.android.session.StoredJson
 import doppio.android.sync.Phase
 import java.io.File
@@ -25,6 +27,15 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+
+internal suspend fun Accounts.unsent(): Int = session.value?.let { signOutWarning(it)?.count } ?: 0
+
+/** Test cleanup can discard everything still held by its own disposable account. */
+internal suspend fun Accounts.signOut(): Boolean {
+    val current = session.value ?: return true
+    val warning = checkNotNull(signOutWarning(current))
+    return signOut(warning) == SignOutResult.COMPLETE
+}
 
 class AccountsTest {
     @get:Rule val server = TestServer()
@@ -88,6 +99,47 @@ class AccountsTest {
             assertEquals(Phase.IDLE, session.engine.phase)
         } finally {
             session.close()
+        }
+    }
+
+    @Test fun aDiscardConfirmationCannotSignOutAnotherPerson() = runBlocking {
+        val dan = server.admin()
+        server.invite(dan, "sam")
+        signIn("dan").data
+        val before = accounts.session.value!!
+        val agreed = checkNotNull(accounts.signOutWarning(before))
+        assertTrue(accounts.signOut())
+        signIn("sam").data
+        val sam = accounts.session.value!!
+        assertNull(accounts.signOutWarning(before))
+        assertEquals(SignOutResult.CHANGED, accounts.signOut(agreed))
+        assertEquals(sam, accounts.session.value)
+        assertEquals("sam", sam.account.user.username)
+    }
+
+    @Test fun editsToADraftAndAQueuedRequestNeedFreshConfirmationEvenWhenTheirCountStaysTheSame() = runBlocking {
+        val article = server.admin().save("/long").id
+        signIn().data
+        val session = accounts.session.value!!
+        session.sync()
+        server.way(Way.REFUSE)
+        try {
+            session.mutations.setProgress(article, 0.4)
+            val first = checkNotNull(accounts.signOutWarning(session))
+            session.mutations.setProgress(article, 0.6)
+            assertEquals(1, accounts.unsent())
+            assertEquals(SignOutResult.CHANGED, accounts.signOut(first))
+            val draft = Draft(article, "", "before")
+            session.drafts.hold(draft)
+            val second = checkNotNull(accounts.signOutWarning(session))
+            val latest = draft.copy(to = "after")
+            session.drafts.hold(latest)
+            assertEquals(2, accounts.unsent())
+            assertEquals(SignOutResult.CHANGED, accounts.signOut(second))
+            assertEquals(latest, session.drafts.of(draft.highlight))
+            assertEquals(0.6, session.db.documents().get(article)!!.progress, 0.00001)
+        } finally {
+            server.way(Way.OPEN)
         }
     }
 

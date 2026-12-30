@@ -69,6 +69,7 @@ import doppio.android.session.Action
 import doppio.android.session.LineLength
 import doppio.android.session.ListSpec
 import doppio.android.session.Session
+import doppio.android.session.SignOutWarning
 import doppio.android.session.TextSize
 import doppio.android.session.Theme
 import doppio.android.store.Library
@@ -452,19 +453,44 @@ private fun DeleteForm(app: AppState, id: String, onClose: () -> Unit) {
 @Composable
 private fun SignOutForm(app: AppState, onClose: () -> Unit) {
     val doppio = LocalContext.current.applicationContext as DoppioApp
-    val status by app.session.status.collectAsStateWithLifecycle()
-    var unsent by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(status) { unsent = doppio.accounts.unsent() }
-    val count = unsent ?: return
+    val session = app.session
+    var warning by remember(session) { mutableStateOf<SignOutWarning?>(null) }
+    var problem by remember(session) { mutableStateOf<String?>(null) }
+    var busy by remember(session) { mutableStateOf(false) }
+    var checking by remember(session) { mutableStateOf(true) }
+    LaunchedEffect(session, checking) {
+        if (checking) {
+            warning = doppio.accounts.signOutWarning(session)
+            checking = false
+        }
+    }
     SheetForm("Sign out") {
+        val agreed = warning
+        if (checking || agreed == null) {
+            if (checking) Quiet("Checking for unsent changes…") else {
+                Problem("Could not check for unsent changes. Your library is still here.")
+                OutlinedButton({ checking = true }) { Text("Try again") }
+            }
+            TextButton(onClose) { Text("Stay signed in") }
+            return@SheetForm
+        }
+        val count = agreed.count
         Text("Signing out removes your articles and highlights from this device, including any recovered highlights. Synced copies stay on the server.")
+        problem?.let { Problem(it) }
         if (count > 0) {
             val (have, them) = if (count == 1) "has" to "it" else "have" to "them"
             Problem("${plural(count, "change")} $have not been sent yet. Signing out now discards $them.")
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button({ doppio.signOut(count) }) { Text(if (count > 0) "Discard and sign out" else "Sign out") }
-            TextButton(onClose) { Text("Stay signed in") }
+            Button({
+                busy = true
+                doppio.signOut(agreed) {
+                    checking = true
+                    problem = it
+                    busy = false
+                }
+            }, enabled = !busy) { Text(if (count > 0) "Discard and sign out" else "Sign out") }
+            TextButton(onClose, enabled = !busy) { Text("Stay signed in") }
         }
     }
 }

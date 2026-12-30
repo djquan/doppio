@@ -10,6 +10,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import doppio.android.session.Accounts
 import doppio.android.session.Background
 import doppio.android.session.Prefs
+import doppio.android.session.SignOutResult
+import doppio.android.session.SignOutWarning
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -35,11 +37,14 @@ class DoppioApp : Application() {
         syncWhileOpen()
     }
 
-    /** `agreed` is how many unsent changes the person was told they lose. With more of them by now, they are asked again. */
-    fun signOut(agreed: Int) {
+    internal fun signOut(agreed: SignOutWarning, onProblem: (String) -> Unit) {
         ProcessLifecycleOwner.get().lifecycleScope.launch {
-            if (accounts.unsent() > agreed) return@launch
-            if (!accounts.signOut()) Background.soon(this@DoppioApp)
+            when (accounts.signOut(agreed)) {
+                SignOutResult.COMPLETE -> Unit
+                SignOutResult.OFFLINE -> Background.soon(this@DoppioApp)
+                SignOutResult.CHANGED -> onProblem("Local changes arrived. Check the warning again.")
+                SignOutResult.FAILED -> onProblem("Could not sign out. Check the free space on this device and try again.")
+            }
         }
     }
 

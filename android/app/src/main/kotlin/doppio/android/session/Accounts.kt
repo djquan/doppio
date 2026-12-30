@@ -1,8 +1,10 @@
 package doppio.android.session
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
 import android.os.Build
 import androidx.core.content.edit
+import androidx.room3.withReadTransaction
 import doppio.android.api.Api
 import doppio.android.api.CreateToken
 import doppio.android.api.CreatedToken
@@ -15,6 +17,7 @@ import doppio.android.api.WireJson
 import doppio.android.api.serverRoot
 import doppio.android.api.status
 import doppio.android.store.Library
+import doppio.android.store.QueuedRevision
 import doppio.android.text.isUuid
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +26,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -35,6 +37,21 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 /** A token of someone who signed out here before the server heard of it. The secret is in the vault. */
 @Serializable
 private data class Leaving(val server: String, val tokenId: String)
+
+/** A warning only covers work that was present when it opened. A completed send needs no new warning. */
+internal class SignOutWarning(
+    private val session: Session,
+    private val edits: Set<QueuedRevision>,
+    private val copies: Set<String>,
+    private val drafts: Set<Draft>,
+) {
+    val count = edits.size + copies.size + drafts.size
+
+    fun covers(now: SignOutWarning) = session === now.session &&
+        edits.containsAll(now.edits) && copies.containsAll(now.copies) && drafts.containsAll(now.drafts)
+}
+
+internal enum class SignOutResult { CHANGED, COMPLETE, OFFLINE, FAILED }
 
 /** Who is signed in on this device. */
 class Accounts(private val context: Context, private val prefs: Prefs) {
@@ -116,24 +133,52 @@ class Accounts(private val context: Context, private val prefs: Prefs) {
 
     private fun refused(why: String) = Reply.Failed(Failure.Refused(0, "here", why))
 
-    /** How many changes would be lost by signing out now. */
-    suspend fun unsent(): Int = session.value?.run {
-        db.outbox().count().first() + db.meta().countLike(Library.RECOVERED + "%") + drafts.all().size
-    } ?: 0
+    private suspend fun Session.warning(): SignOutWarning? = try {
+        db.withReadTransaction {
+            SignOutWarning(
+                this@warning,
+                db.outbox().revisions().toSet(),
+                db.meta().namesLike(Library.RECOVERED + "%").toSet(),
+                drafts.all().toSet(),
+            )
+        }
+    } catch (_: SQLiteException) {
+        null
+    }
 
-    /** Delete this person's library here, and end the token now or as soon as the server answers. Returns whether it knows. */
-    suspend fun signOut(): Boolean = turn.withLock {
-        val session = current.value ?: return true
+    internal suspend fun signOutWarning(session: Session): SignOutWarning? = turn.withLock {
+        if (current.value === session) session.warning() else null
+    }
+
+    /** A sign-in may have completed while the warning was open or while we waited for the turn. */
+    internal suspend fun signOut(agreed: SignOutWarning): SignOutResult = withContext(Dispatchers.IO) {
+        turn.withLock { leave(agreed) }
+    }
+
+    private suspend fun leave(agreed: SignOutWarning): SignOutResult {
+        val session = current.value ?: return SignOutResult.COMPLETE
+        val warning = session.warning() ?: return SignOutResult.FAILED
+        if (!agreed.covers(warning)) return SignOutResult.CHANGED
         val account = session.account
-        stored.edit(commit = true) {
+        val pending = leaving()
+        val saved = stored.commitChanges {
             remove(ACCOUNT)
             putString(DELETING, account.user.id)
-            putString(LEAVING, StoredJson.encodeToString(leaving() + Leaving(account.server, account.tokenId)))
+            putString(LEAVING, StoredJson.encodeToString(pending + Leaving(account.server, account.tokenId)))
+        }
+        if (!saved) {
+            // A failed commit still changes the preferences in memory. Keep the library and its key together.
+            stored.edit(commit = true) {
+                putString(ACCOUNT, StoredJson.encodeToString(account))
+                remove(DELETING)
+                putString(LEAVING, StoredJson.encodeToString(pending))
+            }
+            return SignOutResult.FAILED
         }
         current.value = null
         session.close()
-        withContext(Dispatchers.IO) { finishDeleting() }
-        revoke()
+        finishDeleting()
+        return if (revoke()) SignOutResult.COMPLETE else SignOutResult.OFFLINE
     }
 
     /** Also at the next start, if the app was ended in the middle of signing out. */

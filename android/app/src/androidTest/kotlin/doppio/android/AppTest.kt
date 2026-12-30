@@ -69,6 +69,7 @@ import doppio.android.api.Login
 import doppio.android.api.PatchHighlight
 import doppio.android.api.Req
 import doppio.android.api.WireJson
+import doppio.android.session.Draft
 import doppio.android.session.Reading
 import doppio.android.sync.Op
 import doppio.android.sync.Phase
@@ -705,11 +706,36 @@ class AppTest {
         }
     }
 
+    @Test fun signingOutAsksAgainIfANewDraftArrivesWhileTheWarningIsOpen() {
+        start()
+        runBlocking {
+            session.engine.cycleFully()
+            eventually("all edits are sent") { session.queued().isEmpty() }
+        }
+        go("Settings")
+        tap("Account")
+        see("Sign out")
+        compose.onAllNodes(hasText("Sign out") and hasClickAction()).onFirst().performScrollTo().touch()
+        see("Signing out removes your articles and highlights from this device, including any recovered highlights. Synced copies stay on the server.")
+        val mark = runBlocking { session.library() }.second.values.first()
+        val late = Draft(mark.id, mark.note, "Before the train leaves")
+        session.drafts.hold(late)
+        tap("Sign out")
+        see("Discard and sign out")
+        tap("Stay signed in")
+        gone("Stay signed in")
+        assertEquals(late, session.drafts.of(mark.id))
+    }
+
     @Test fun signingOutWithAnArticleOpenLeadsToTheSignIn() {
         start()
         tap(COFFEE)
         reading(COFFEE)
-        app.signOut(agreed = 100)
+        val agreed = runBlocking {
+            session.engine.cycleFully()
+            checkNotNull(app.accounts.signOutWarning(session))
+        }
+        app.signOut(agreed) { }
         see("Welcome to Doppio")
         assertTrue(isOnTop())
     }

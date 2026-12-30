@@ -7,6 +7,7 @@ type Undo = () => Promise<Undone>;
 const LIMIT = 50;
 let done: Undo[] = [];
 let shown = 0;
+let generation = 0;
 
 let last: Promise<unknown> = Promise.resolve();
 /** Changes that can be undone, and undoing them, happen one after the other in the order of the key presses. */
@@ -37,8 +38,11 @@ export function sayFinal(said: string): void {
 async function takeBack(undo: Undo): Promise<void> {
   if (!done.includes(undo)) return;
   const all = done;
-  done = done.filter((u) => u !== undo);
+  const remaining = done.filter((u) => u !== undo);
+  done = remaining;
   const result = await undo();
+  // Signing out can discard the entire history while the write is running.
+  if (done !== remaining) return;
   if (result === 'failed') {
     done = all;
     return;
@@ -49,7 +53,9 @@ async function takeBack(undo: Undo): Promise<void> {
 }
 
 export function undoLast(): Promise<void> {
+  const requested = generation;
   return inTurn(async () => {
+    if (requested !== generation) return;
     const newest = done.at(-1);
     if (newest) await takeBack(newest);
     else say('Nothing to undo.');
@@ -57,5 +63,6 @@ export function undoLast(): Promise<void> {
 }
 
 export function forgetUndo(): void {
+  generation++;
   done = [];
 }

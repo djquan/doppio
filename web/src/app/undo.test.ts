@@ -53,6 +53,32 @@ describe('undo', () => {
     await undoLast();
     expect(undone).toEqual(['one']);
   });
+  it.each(['failed', 'done'] as const)('leaves the next account alone when an old undo finishes with %s', async (result) => {
+    change('old');
+    sayUndoable('Waiting.', async () => {
+      await settled();
+      forgetUndo();
+      toasts.set([]);
+      change('new');
+      return result;
+    });
+    await undoLast();
+    expect(said()).toEqual(['new made.']);
+    await undoLast();
+    expect(undone).toEqual(['new']);
+    await undoLast();
+    expect(said()).toEqual(['Nothing to undo.']);
+  });
+
+  it('discards an undo key press queued before signing out', async () => {
+    change('old');
+    const pending = undoLast();
+    forgetUndo();
+    change('new');
+    await pending;
+    expect(undone).toEqual([]);
+    expect(said()).toEqual(['new made.']);
+  });
   it('says so and goes on when something newer was done since', async () => {
     change('one');
     change('two', () => 'changed');

@@ -80,6 +80,7 @@ fun DocRow(
     /** This article is open beside the list. */
     current: Boolean,
     actions: List<RowAction>,
+    match: String?,
     menu: List<RowAction>,
     pictures: ImageLoader,
     onOpen: () -> Unit,
@@ -124,6 +125,7 @@ fun DocRow(
                 .padding(start = 18.dp, top = 11.dp, end = 4.dp),
         ) {
             Column(Modifier.weight(1f)) {
+                if (match != null) Text(match, color = palette.enamel, style = MaterialTheme.typography.labelMedium)
                 Text(
                     doc.title,
                     if (doc.seen) Modifier else Modifier.semantics { contentDescription = "Unseen. ${doc.title}" },

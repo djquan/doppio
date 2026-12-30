@@ -1845,6 +1845,37 @@ class AppTest {
         }
     }
 
+    @Test fun matchingHeadlinesStayTogetherOfflineWithGroupUndoAndReaderNavigation() {
+        size("390x844")
+        start()
+        val title = "How the new train service will change the north coast"
+        val other = "The fisheries reopen"
+        runBlocking {
+            for (source in listOf("Harbor", "Times", "Star")) session.mutations.follow("${server.site.url}/story/$source")
+            session.engine.cycleFully()
+            server.way(Way.REFUSE)
+        }
+        go("Feed")
+        see(title)
+        see("1 of 2 feeds")
+        see("2 of 2 feeds")
+        see(title).performTouchInput { longClick() }
+        tap("Mark both matches as seen")
+        gone(title)
+        gone(title.uppercase())
+        see(other)
+        tap("Undo")
+        see("2 of 2 feeds")
+        tap(title)
+        reading(title)
+        scenario!!.recreate()
+        reading(title)
+        tap("Next article")
+        reading(title.uppercase())
+        tap("Next article")
+        reading(other)
+    }
+
     @Test fun articleFiltersUsePendingTagsAndKeepOfflineNavigationInsideTheResults() {
         size("360x800", 1.25f)
         start()

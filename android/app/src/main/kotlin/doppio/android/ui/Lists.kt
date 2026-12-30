@@ -51,6 +51,7 @@ import doppio.android.api.Document
 import doppio.android.api.Location
 import doppio.android.session.Queue
 import doppio.android.session.Rows
+import doppio.android.session.Story
 import doppio.android.session.listRows
 import doppio.android.session.refresh
 import doppio.android.text.ArticleFilter
@@ -62,6 +63,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val TITLES = mapOf(Location.INBOX to "Inbox", Location.LATER to "Later", Location.ARCHIVE to "Archive", Location.FEED to "Feed")
 
@@ -86,8 +88,12 @@ fun ArticlesScreen(app: AppState, place: Articles) {
     val open = app.navigator.open?.id
 
     val restart: () -> Unit = {
-        listing?.let { session.refresh(queue, it.all, open) }
-        scope.launch { scroll.scrollToItem(0) }
+        listing?.let { found ->
+            scope.launch {
+                withContext(Dispatchers.Default) { session.refresh(queue, found.all, open) }
+                scroll.scrollToItem(0)
+            }
+        }
     }
     LaunchedEffect(app.again) {
         if (app.again != place.visit) return@LaunchedEffect
@@ -140,7 +146,7 @@ fun ArticlesScreen(app: AppState, place: Articles) {
                     else Nothing(app, place, following = !feeds.isNullOrEmpty())
                 } else {
                     val names = remember(feeds) { feeds.orEmpty().associate { it.id to it.name } }
-                    DocList(app, queue, shown, scroll, open, place.visit) { doc ->
+                    DocList(app, queue, shown, listing?.stories.orEmpty(), scroll, open, place.visit) { doc ->
                         when {
                             spec.location != Location.FEED -> doc.site
                             spec.subscription != null -> doc.author.orEmpty()
@@ -179,6 +185,7 @@ private fun DocList(
     app: AppState,
     queue: Queue,
     rows: Rows,
+    stories: Map<String, Story>,
     scroll: LazyListState,
     open: String?,
     visit: String,
@@ -258,10 +265,17 @@ private fun DocList(
             val actions = remember(doc) {
                 rowActions(doc, { to -> app.move(doc, to) }, { mark(listOf(doc), !doc.seen) })
             }
+            val story = stories[doc.id]
             DocRow(
                 doc, origin(doc), doc.id == open, actions,
-                menu = remember(doc, rows) {
+                match = story?.let { "${it.number} of ${it.articles.size} feeds" },
+                menu = remember(doc, rows, story) {
+                    val matches = story?.articles.orEmpty().filterNot { it.seen }
                     actions + listOfNotNull(
+                        if (matches.size > 1) {
+                            val count = if (matches.size == 2) "both" else matches.size.toString()
+                            RowAction(Glyph.CHECKS, "Mark $count matches as seen") { mark(matches, true) }
+                        } else null,
                         RowAction(Glyph.CHECKS, "Select articles") { app.sheet = Sheet.SelectArticles(Articles(queue.spec, visit), setOf(doc.id)) },
                         RowAction(Glyph.UP, "Mark all above as seen") { mark(rows.rows.take(at), true) }.takeIf { rows.hasUnseenAbove(at) },
                         RowAction(Glyph.DOWN, "Mark all below as seen") { mark(rows.rows.drop(at + 1), true) }.takeIf { rows.hasUnseenBelow(at) },

@@ -4,6 +4,7 @@ import { crc32, deflateSync } from 'node:zlib';
 import type { Document, Subscription } from '../../web/src/api/types.ts';
 import { buildLibrary } from '../../web/e2e/support/library.ts';
 import { addMagazine } from '../../web/e2e/support/magazine.ts';
+import { publications, storyFeed } from '../../web/e2e/support/stories.ts';
 
 const library = buildLibrary();
 addMagazine(library);
@@ -67,6 +68,7 @@ ${author ? `<meta name="author" content="${escape(author)}">` : ''}${image ? `<m
     if (kind === 'drawn' && picture) return send('image/png', png(+picture[1]! / 4, +picture[2]! / 4, +picture[3]!));
     if (kind === 'p' && doc) return send('text/html; charset=utf-8', page(doc.title, doc.site_name ?? '', library.contents.get(doc.id)!.html, doc.author, doc.image_url));
     if (kind === 'long') return send('text/html; charset=utf-8', page('A long article', 'Long Reads', long));
+    if (kind === 'story' && name && publications.includes(name)) return send('application/rss+xml', storyFeed(base, name));
     if (kind === 'feed' && sub) {
       return send('application/rss+xml', `<?xml version="1.0"?><rss version="2.0"><channel><title>${escape(sub.title)}</title><link>${base}/home/${sub.id}</link>${feedOf(sub).map(item).join('')}</channel></rss>`);
     }

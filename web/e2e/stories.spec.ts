@@ -2,22 +2,17 @@ import { uuidv7 } from '../src/lib/uuid.ts';
 import { authed, setupAdmin } from './support/api.ts';
 import { startOrigin } from './support/origin.ts';
 import { bodiesStored, expect, installApp, signInThroughTheUi, test } from './support/test.ts';
+import { publications, storyFeed } from './support/stories.ts';
 
 test('matching headlines stay together offline with separate copies, group undo and reader navigation', async ({ page, context, doppio }) => {
   const origin = await startOrigin();
   const account = await setupAdmin(doppio.url, doppio.setupToken);
   const api = authed(doppio.url, account);
-  const title = 'How the new train service will change the north coast';
-  const articles = [['Harbor', title], ['Times', 'The fisheries reopen'], ['Star', title]];
   const ids: string[] = [];
   try {
-    for (const [i, [name, heading]] of articles.entries()) {
+    for (const name of publications) {
       const path = '/' + name + '.xml';
-      const body = `<p>The report from ${name}.</p><p>${'The coast remains quiet just before the arrival of the train. '.repeat(18)}</p>`;
-      origin.publishFeed(path, `<rss version="2.0"><channel><title>${name}</title><link>${origin.url}/</link>
-        <item><title>${heading}</title><link>${origin.url}/${name}/1</link><guid>${name}-story</guid>
-        <pubDate>Mon, 21 Dec 2026 ${12 - i}:00:00 GMT</pubDate><description><![CDATA[${body}]]></description></item>
-      </channel></rss>`);
+      origin.publishFeed(path, storyFeed(origin.url, name));
       const id = uuidv7();
       ids.push(id);
       await api.put('/subscriptions/' + id, { feed_url: origin.url + path });

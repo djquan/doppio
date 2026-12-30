@@ -76,8 +76,8 @@ private fun Session.orderedRows(queue: Queue): Flow<Rows> {
         val latest = if (replaced.isEmpty()) state else queue.rename(replaced)
         val found = queue.rowsFrom(byId, latest, within)
         when {
-            latest.order == null -> queue.start(found.incoming)
-            found.rows.isEmpty() && found.incoming.isNotEmpty() -> queue.add(found.incoming)
+            latest.order == null -> queue.start(spec.inReadingOrder(found.incoming, byId))
+            found.rows.isEmpty() && found.incoming.isNotEmpty() -> queue.add(spec.inReadingOrder(found.incoming, byId))
         }
         found
     }
@@ -87,7 +87,9 @@ internal fun Document.hasDownloadedText(versions: Map<String, Long>) =
     versions[id] == contentId && (kind != DocumentKind.PDF || wordCount > 0)
 
 /** Refresh uses the whole list so clearing the filter can bring back the hidden rows in order. */
-internal data class ListRows(val all: Rows, val visible: Rows = all)
+internal class ListRows(val all: Rows, val visible: Rows, spec: ListSpec) {
+    val stories = if (spec.combinedFeed) storiesById(visible.rows) else emptyMap()
+}
 
 private fun ArticleFilter.includes(d: Document, versions: Map<String, Long>?) =
     (versions == null || d.hasDownloadedText(versions)) && matches(d)
@@ -98,18 +100,18 @@ internal fun Session.listRows(queue: Queue, filter: ArticleFilter, downloadedOnl
         val docs = documentsAt(queue.spec.location).value?.byId.orEmpty()
         val visible = rows.rows.filter { filter.includes(it, versions) }
         val incoming = rows.incoming.filter { id -> docs[id]?.let { filter.includes(it, versions) } == true }
-        return ListRows(rows, Rows(visible, incoming))
+        return ListRows(rows, Rows(visible, incoming), queue.spec)
     }
     if (downloadedOnly) return combine(all, downloadedVersions.filterNotNull(), ::select)
-    if (filter.summary.isEmpty()) return all.map { ListRows(it) }
+    if (filter.summary.isEmpty()) return all.map { ListRows(it, it, queue.spec) }
     return all.map { select(it, null) }
 }
 
 /** Read a list anew. The article that is open stays in it. */
 fun Session.refresh(queue: Queue, rows: Rows, open: String?) {
     val fresh = rows.incoming.toSet() + rows.rows.filter { queue.spec.matches(it) || it.id == open }.map { it.id }
-    val order = documentsAt(queue.spec.location).value?.byId.orEmpty().keys.filter { it in fresh }
-    queue.start(order, open)
+    val byId = documentsAt(queue.spec.location).value?.byId ?: return
+    queue.start(queue.spec.inReadingOrder(byId.keys.filter { it in fresh }, byId), open)
 }
 
 /** What is around an article in the list it was opened from. */

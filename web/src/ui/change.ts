@@ -1,4 +1,4 @@
-import { app } from '../app/session.svelte.ts';
+import { app } from '../app/state.svelte.ts';
 import { toast, type Toast } from '../app/toasts.ts';
 import { Refused, type Mutations } from '../sync/mutations.ts';
 
@@ -17,18 +17,21 @@ function reason(e: unknown): string {
  * device, to an empty string, or to what went wrong in words to show next to what was typed.
  */
 export async function change(write: (m: Mutations) => Promise<unknown>): Promise<string> {
+  const mutations = app.mutations;
+  if (!mutations) return SIGNED_OUT;
   try {
-    if (!app.mutations) return SIGNED_OUT;
-    await write(app.mutations);
-    return '';
+    await write(mutations);
+    return mutations === app.mutations ? '' : SIGNED_OUT;
   } catch (e) {
-    return reason(e);
+    return mutations === app.mutations ? reason(e) : SIGNED_OUT;
   }
 }
 
 /** For a change with no field of its own: says in a message that it was made, or why not. */
 export async function changeAndSay(write: (m: Mutations) => Promise<unknown>, said = '', action?: Toast['action']): Promise<boolean> {
+  const mutations = app.mutations;
   const problem = await change(write);
+  if (mutations !== app.mutations) return false;
   if (problem) toast(problem);
   else if (said) toast(said, action);
   return !problem;

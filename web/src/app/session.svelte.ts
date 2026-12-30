@@ -1,10 +1,10 @@
 import { settle, STATUS, USER, type ApiFailure } from '../api/client.ts';
 import type { User } from '../api/types.ts';
-import { deleteReplica, unsentIn, type Trouble } from '../replica/db.ts';
+import { deleteReplica, unsentIn } from '../replica/db.ts';
 import { closeReplica, openUserReplica, type Replica } from '../replica/replica.ts';
 import { syncContent, sweepImages, DEFAULT_BUDGET, IMAGE_CACHE } from '../sync/content.ts';
-import { createEngine, type Engine, type SyncStatus } from '../sync/engine.ts';
-import { createMutations, type Mutations } from '../sync/mutations.ts';
+import { createEngine, type Engine } from '../sync/engine.ts';
+import { createMutations } from '../sync/mutations.ts';
 import { resetDialogs } from './dialogs.ts';
 import { draftsOf, dropDrafts } from './drafts.ts';
 import { dropFolders, loadFolders } from './folders.ts';
@@ -21,10 +21,11 @@ import {
   startSignOut,
 } from './identity.ts';
 import { go, route } from './router.ts';
+import { app } from './state.svelte.ts';
 import { offerNote, toast, toasts } from './toasts.ts';
 import { forgetUndo } from './undo.ts';
 
-export type Phase = 'boot' | 'unreachable' | 'setup' | 'login' | 'ready';
+export { app, type Phase } from './state.svelte.ts';
 
 const BUDGET_KEY = 'doppio.offlineBudget';
 
@@ -36,22 +37,6 @@ export function setOfflineBudget(n: number): void {
   localStorage.setItem(BUDGET_KEY, String(n));
   app.engine?.kick();
 }
-
-class App {
-  phase = $state<Phase>('boot');
-  user = $state.raw<User | null>(null);
-  replica = $state.raw<Replica | null>(null);
-  engine = $state.raw<Engine | null>(null);
-  mutations = $state.raw<Mutations | null>(null);
-  failure = $state.raw<ApiFailure | null>(null);
-  status = $state.raw<SyncStatus>({ phase: 'idle', pending: 0, lastSyncedAt: null, ready: false });
-  /** Set while the copy on this device cannot be used. */
-  trouble = $state<Trouble | null>(null);
-  /** Set when the session ended while changes were waiting. */
-  signedOut = $state(false);
-}
-
-export const app = new App();
 
 let stopTriggers: (() => void) | null = null;
 let unsubscribeStatus: (() => void) | null = null;
@@ -123,6 +108,7 @@ async function deactivate(): Promise<void> {
   app.engine?.stop();
   if (app.replica) closeReplica(app.replica);
   app.engine = app.replica = app.mutations = null;
+  app.deleted = new Set();
   if (app.user) resetDialogs();
   app.user = app.trouble = null;
   toasts.set([]);

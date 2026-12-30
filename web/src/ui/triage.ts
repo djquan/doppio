@@ -1,11 +1,11 @@
 import type { Document, Highlight, Location } from '../api/types.ts';
-import { app } from '../app/session.svelte.ts';
+import { app } from '../app/state.svelte.ts';
 import { deleteDialog } from '../app/dialogs.ts';
 import { inTurn, sayFinal, sayUndoable } from '../app/undo.ts';
 import { plural } from '../lib/format.ts';
 import { fromKindle } from '../lib/highlight.ts';
-import { store } from '../lib/store.ts';
 import { findDocuments, highlightsOf } from '../replica/queries.ts';
+import type { Replica } from '../replica/replica.ts';
 import type { Mutations, SelectedArticle, SelectionEdit } from '../sync/mutations.ts';
 import type { PinBatch } from '../sync/writes.ts';
 import { change, changeAndSay, SIGNED_OUT } from './change.ts';
@@ -13,28 +13,30 @@ import type { Queue } from './queue.svelte.ts';
 
 const SAID: Record<Location, string> = { archive: 'Archived.', later: 'Saved for later.', inbox: 'Moved to inbox.', feed: 'Moved to feed.' };
 
-/** What was deleted here since the app was opened, so no screen shows it again before the server knows. */
-export const deleted = store<ReadonlySet<string>>(new Set());
+/** An earlier change can still be saving when another tab switches accounts. */
+function inLibrary<T>(cancelled: T, work: (replica: Replica) => Promise<T>): Promise<T> {
+  const replica = app.replica;
+  return inTurn(async () => replica?.open && replica === app.replica ? work(replica) : cancelled);
+}
 
 /** Which of these are still as the change left them? Something newer, from anywhere, is not undone. */
-async function untouched(docs: Document[], left: (d: Document, now: Document) => boolean): Promise<string[]> {
-  const now = await findDocuments(app.replica!.db, docs.map((d) => d.id));
+async function untouched(replica: Replica, docs: Document[], left: (d: Document, now: Document) => boolean): Promise<string[]> {
+  if (replica !== app.replica) return [];
+  const now = await findDocuments(replica.db, docs.map((d) => d.id));
   return now.flatMap((n, i) => (n && left(docs[i]!, n) ? [n.id] : []));
 }
 
-const undoFor = async (ids: string[], write: (m: Mutations) => Promise<unknown>) =>
-  ids.length === 0 ? 'changed' : (await changeAndSay(write)) ? 'done' : 'failed';
+const undoFor = async (replica: Replica, ids: string[], write: (m: Mutations) => Promise<unknown>) =>
+  replica !== app.replica || ids.length === 0 ? 'changed' : (await changeAndSay(write)) ? 'done' : 'failed';
 
 /** Both resolve to whether the change was stored on this device. */
-export const moveArticle = (doc: Document, to: Location): Promise<boolean> => inTurn(() => move(doc, to));
+export const moveArticle = (doc: Document, to: Location): Promise<boolean> => inLibrary(false, (r) => move(r, doc, to));
 /** Marked as seen, an article also leaves the list that kept it because it was opened there. */
-export const markArticles = (docs: Document[], seen: boolean, queue: Queue | null): Promise<boolean> => inTurn(() => mark(docs, seen, queue));
+export const markArticles = (docs: Document[], seen: boolean, queue: Queue | null): Promise<boolean> => inLibrary(false, (r) => mark(r, docs, seen, queue));
 
 /** Undo only the rows this action changed. A tag someone already had stays put. */
 export function editArticles(docs: Document[], edit: SelectionEdit): Promise<string> {
-  const replica = app.replica;
-  return inTurn(async () => {
-    if (!replica || replica !== app.replica) return SIGNED_OUT;
+  return inLibrary(SIGNED_OUT, async (replica) => {
     let changed: SelectedArticle[] = [];
     const problem = await change(async (m) => { changed = await m.editSelected(docs, edit); });
     if (replica !== app.replica) return SIGNED_OUT;
@@ -52,9 +54,7 @@ export function editArticles(docs: Document[], edit: SelectionEdit): Promise<str
 }
 
 export function pinArticles(docs: Document[]): Promise<string> {
-  const replica = app.replica;
-  return inTurn(async () => {
-    if (!replica || replica !== app.replica) return SIGNED_OUT;
+  return inLibrary(SIGNED_OUT, async (replica) => {
     let result: PinBatch | undefined;
     const problem = await change(async (m) => { result = await m.pinSelected(docs.map((d) => d.id)); });
     if (replica !== app.replica) return SIGNED_OUT;
@@ -75,9 +75,7 @@ export function pinArticles(docs: Document[]): Promise<string> {
 }
 
 export function deleteHighlight(id: string, message: string): Promise<string> {
-  const replica = app.replica;
-  return inTurn(async () => {
-    if (!replica || replica !== app.replica) return SIGNED_OUT;
+  return inLibrary(SIGNED_OUT, async (replica) => {
     let removed: Highlight | undefined;
     const problem = await change(async (m) => { removed = await m.deleteHighlight(id); });
     if (replica !== app.replica) return SIGNED_OUT;
@@ -101,41 +99,46 @@ export async function askToDelete(doc: Document, run: () => void): Promise<void>
   if (!replica) return;
   const highlights = await highlightsOf(replica.db, doc.id);
   if (replica !== app.replica) return;
-  deleteDialog.set({ title: doc.title, highlights: highlights.length, fromKindle: fromKindle(doc), run });
+  deleteDialog.set({
+    title: doc.title, highlights: highlights.length, fromKindle: fromKindle(doc),
+    run: () => { if (replica === app.replica) run(); },
+  });
 }
 
 export const deleteArticle = ({ id }: Document): Promise<boolean> =>
-  inTurn(async () => {
-    deleted.update((all) => new Set([...all, id]));
-    if (await changeAndSay((m) => m.deleteDocument(id))) {
+  inLibrary(false, async (replica) => {
+    app.deleted = new Set([...app.deleted, id]);
+    const ok = await changeAndSay((m) => m.deleteDocument(id));
+    if (replica !== app.replica) return false;
+    if (ok) {
       sayFinal('Deleted.');
       return true;
     }
-    deleted.update((all) => new Set([...all].filter((i) => i !== id)));
+    app.deleted = new Set([...app.deleted].filter((i) => i !== id));
     return false;
   });
 
-async function move(doc: Document, to: Location): Promise<boolean> {
+async function move(replica: Replica, doc: Document, to: Location): Promise<boolean> {
   const { id, location, seen } = doc;
-  if (!(await changeAndSay((m) => m.moveDocument(id, to)))) return false;
+  if (!(await changeAndSay((m) => m.moveDocument(id, to))) || replica !== app.replica) return false;
   sayUndoable(SAID[to], async () => {
-    const ids = await untouched([doc], (_, now) => now.location === to);
-    return undoFor(ids, (m) => m.undoMove(ids[0]!, { location, seen }));
+    const ids = await untouched(replica, [doc], (_, now) => now.location === to);
+    return undoFor(replica, ids, (m) => m.undoMove(ids[0]!, { location, seen }));
   });
   return true;
 }
 
-async function mark(docs: Document[], seen: boolean, queue: Queue | null): Promise<boolean> {
+async function mark(replica: Replica, docs: Document[], seen: boolean, queue: Queue | null): Promise<boolean> {
   const marked = docs.filter((d) => d.seen !== seen);
   if (!marked.length) return true;
   const all = marked.map((d) => d.id);
-  if (!(await changeAndSay((m) => m.setSeen(all, seen)))) return false;
+  if (!(await changeAndSay((m) => m.setSeen(all, seen))) || replica !== app.replica) return false;
   const opened = queue?.opened;
   if (seen) queue?.release(docs.map((d) => d.id));
   const what = all.length === 1 ? 'Marked' : `Marked ${plural(all.length, 'item')}`;
   sayUndoable(`${what} as ${seen ? 'seen' : 'unseen'}.`, async () => {
-    const ids = await untouched(marked, (was, now) => now.seen === seen && now.location === was.location);
-    const result = await undoFor(ids, (m) => m.setSeen(ids, !seen));
+    const ids = await untouched(replica, marked, (was, now) => now.seen === seen && now.location === was.location);
+    const result = await undoFor(replica, ids, (m) => m.setSeen(ids, !seen));
     if (result === 'done' && queue && opened) queue.opened = new Set([...queue.opened, ...opened]);
     return result;
   });

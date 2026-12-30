@@ -23,7 +23,6 @@
   import { age, siteOf } from '../lib/format.ts';
   import { fromKindle } from '../lib/highlight.ts';
   import { continueReading, findDocuments, offlineStatus } from '../replica/queries.ts';
-  import { deleted } from './triage.ts';
   import Choices from './Choices.svelte';
   import ScreenHead from './ScreenHead.svelte';
 
@@ -54,10 +53,9 @@
   const open = $derived(at.current.name === 'read' ? hrefFor(at.current) : '');
   const link = (href: string) => ({ href, 'aria-current': href === open ? ('true' as const) : undefined });
 
-  const removed = fromStore(deleted);
   /** The server may not know of a deletion yet. A highlight from elsewhere can bring an article back. */
   const gone = live(
-    () => removed.current,
+    () => app.deleted,
     async (r, ids) => {
       const back = new Set((await findDocuments(r.db, [...ids])).flatMap((d) => (d ? [d.id] : [])));
       return new Set([...ids].filter((id) => !back.has(id)));

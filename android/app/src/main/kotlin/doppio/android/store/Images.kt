@@ -1,5 +1,9 @@
 package doppio.android.store
 
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.system.ErrnoException
+import android.system.Os
 import android.util.Log
 import doppio.android.api.API_PREFIX
 import doppio.android.api.Api
@@ -40,7 +44,8 @@ class Images(private val folder: File, private val api: Api) {
         if (path in refused) return Got.REFUSED
         return when (val reply = api.image(path)) {
             is Reply.Ok -> try {
-                fileFor(path).replaceWith(reply.data)
+                if (reply.data.isEmpty()) return Got.NO_ANSWER
+                fileFor(path).stage(reply.data) { commit -> synchronized(this) { commit() } }
                 Got.STORED
             } catch (e: IOException) {
                 Log.w("Doppio", "a picture was not kept", e)
@@ -57,6 +62,31 @@ class Images(private val folder: File, private val api: Api) {
 
     /** The image from this device, or from the server if it is not here yet. */
     suspend fun open(path: String): File? = if (keep(path) == Got.STORED) fileFor(path) else null
+
+    private fun File.inode(): Long? = try {
+        Os.stat(path).st_ino
+    } catch (_: ErrnoException) {
+        null
+    }
+
+    /** Reject a partial page. A concurrent retry may have already replaced the damaged copy. */
+    internal suspend fun page(path: String): Bitmap? {
+        refused.remove(path)
+        val file = open(path) ?: return null
+        val inode = file.inode()
+        return try {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(file))
+        } catch (e: ImageDecoder.DecodeException) {
+            val damaged = e.error == ImageDecoder.DecodeException.SOURCE_INCOMPLETE ||
+                e.error == ImageDecoder.DecodeException.SOURCE_MALFORMED_DATA
+            if (damaged && inode != null) synchronized(this) {
+                if (file.inode() == inode) file.delete()
+            }
+            null
+        } catch (_: IOException) {
+            null
+        }
+    }
 
     fun sweep(used: Set<String>) = folder.keepOnly(used.map { fileFor(it).name }.toSet())
 }

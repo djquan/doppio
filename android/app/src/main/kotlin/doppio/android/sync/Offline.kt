@@ -90,6 +90,13 @@ class Offline(
         paths
     }
 
+    suspend fun openPage(path: String) = withContext(Dispatchers.IO) {
+        val cached = images.has(path)
+        val bitmap = images.page(path)
+        if (cached != images.has(path)) mediaRevision.update { it + 1 }
+        bitmap
+    }
+
     suspend fun retryMedia(pin: PinnedArticle): Boolean = withContext(Dispatchers.IO) {
         val paths = bestEffort {
             if (pin.pages) {

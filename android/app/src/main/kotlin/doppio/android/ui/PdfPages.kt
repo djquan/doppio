@@ -1,6 +1,5 @@
 package doppio.android.ui
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
@@ -40,8 +39,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import doppio.android.api.Document
 import doppio.android.session.Session
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /** Inspect the printed page without moving the text reader or its bookmark. */
 @Composable
@@ -57,9 +54,7 @@ fun PdfPages(session: Session, doc: Document, close: () -> Unit) = key(doc.id, d
         val pages = paths ?: session.offline.pageImages(doc.id, doc.contentId)
         if (pages.isNotEmpty()) paths = pages
         val path = pages.getOrNull(selected)
-        if (path != null) page = withContext(Dispatchers.IO) {
-            session.images.open(path)?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }
-        }
+        if (path != null) page = session.offline.openPage(path)?.asImageBitmap()
         loading = false
     }
     Column(Modifier.fillMaxHeight(0.93f).fillMaxWidth()) {

@@ -2092,6 +2092,41 @@ class AppTest {
         gone(COFFEE)
     }
 
+    @Test fun aDamagedPinnedPageCanBeRepairedWithoutFetchingItsNeighbor() {
+        size("390x844")
+        start { server.giveFiles() }
+        val (paths, original) = runBlocking {
+            session.engine.cycleFully()
+            val scan = session.db.documents().all().single { it.title == "scan" }
+            session.mutations.pinOffline(scan.id, true, pages = true)
+            session.engine.cycleFully()
+            server.way(Way.REFUSE)
+            val paths = session.db.pins().pageImages(scan.id, scan.contentId)
+            val file = session.images.open(paths.last())!!
+            val bytes = file.readBytes()
+            file.writeBytes(bytes.copyOf(12))
+            paths to bytes
+        }
+        tapTitle("scan")
+        until("the scan is ready") { "This PDF is a scan." in notice() }
+        tap("More actions")
+        tap("View PDF pages")
+        see("PDF page 1 of 2")
+        tap("Next PDF page")
+        see("Retry download")
+        assertTrue(runBlocking { session.offline.pinnedDownloads().first().isEmpty() })
+        val before = server.requests().size
+        server.way(Way.OPEN)
+        tap("Retry download")
+        see("PDF page 2 of 2")
+        server.way(Way.REFUSE)
+        assertEquals(listOf("GET ${paths.last()}"), server.requests().drop(before).filter { "/images/" in it })
+        assertTrue(runBlocking { original.contentEquals(session.images.open(paths.last())!!.readBytes()) })
+        assertEquals(1, runBlocking { session.offline.pinnedDownloads().first().size })
+        tap("Previous PDF page")
+        see("PDF page 1 of 2")
+    }
+
     @Test fun aPinnedScanCanOpenEveryPageWithoutTheServer() {
         size("390x844", 1f)
         start { server.giveFiles() }

@@ -16,7 +16,7 @@ class App {
   /** Hide deleted articles from search while the server still knows about them. */
   deleted = $state.raw<ReadonlySet<string>>(new Set());
   failure = $state.raw<ApiFailure | null>(null);
-  status = $state.raw<SyncStatus>({ phase: 'idle', pending: 0, lastSyncedAt: null, ready: false });
+  status = $state.raw<SyncStatus>({ phase: 'idle', pending: 0, storageFull: false, lastSyncedAt: null, ready: false });
   /** Set while the copy on this device cannot be used. */
   trouble = $state<Trouble | null>(null);
   /** Set when the session ended while changes were waiting. */

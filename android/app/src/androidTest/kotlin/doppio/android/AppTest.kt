@@ -82,6 +82,7 @@ import doppio.android.sync.Phase
 import doppio.android.sync.RecoveredHighlight
 import doppio.android.sync.TagChange
 import doppio.android.sync.Writes
+import doppio.android.text.Limit
 import doppio.android.text.byPlace
 import doppio.android.text.readRecoveryFile
 import doppio.android.text.reviewOf
@@ -636,6 +637,33 @@ class AppTest {
         val marks = groups.flatMap { it.jsonObject.getValue("highlights").jsonArray }
         assertEquals(expected.map { it.quote }.sorted(), marks.map { it.jsonObject.getValue("quote").jsonPrimitive.content }.sorted())
         assertEquals(expected.map { it.note }.sorted(), marks.map { it.jsonObject.getValue("note").jsonPrimitive.content }.sorted())
+    }
+
+    @Test fun aFullLibraryWarnsDuringSyncAndRetriesFromTheLastCompletePage() {
+        start()
+        val warning = "Free up space on this device to resume sync."
+        runBlocking {
+            session.engine.cycleFully()
+            val mark = session.library().second.values.first()
+            val cursor = session.db.meta().get(doppio.android.store.Library.CURSOR)!!
+            val note = "沖".repeat(Limit.NOTE.max)
+            val before = session.maxPages(1)
+            try {
+                val edit = PatchHighlight(System.currentTimeMillis(), note = note, noteWas = mark.note.orEmpty())
+                Op.PatchMark(mark.id, edit).send(session.api).data
+                session.sync()
+                assertEquals(cursor, session.db.meta().get(doppio.android.store.Library.CURSOR))
+                assertEquals(mark.note, session.db.highlights().get(mark.id)!!.note)
+                assertTrue(session.queued().isEmpty())
+                see(warning)
+            } finally {
+                session.maxPages(before + 10_000)
+            }
+            session.sync()
+            gone(warning)
+            assertEquals(note, session.db.highlights().get(mark.id)!!.note)
+            assertTrue(session.db.meta().get(doppio.android.store.Library.CURSOR)!!.toLong() > cursor.toLong())
+        }
     }
 
     private fun recoverMissingUpload() {

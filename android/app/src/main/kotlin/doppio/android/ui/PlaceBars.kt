@@ -126,6 +126,7 @@ fun PlacesRail(app: AppState) {
  * not worth a line, which would push everything above it up for a moment.
  */
 private fun SyncStatus.words(): Pair<String, String>? = when {
+    storageFull && phase != Phase.SIGNED_OUT -> "Free up space on this device to resume sync." to "Free up space to sync"
     phase == Phase.OFFLINE -> "Offline. Changes are kept here." to "Offline"
     pending > 0 && phase == Phase.RETRYING -> "${plural(pending, "change")} to send" to "$pending to send"
     else -> null

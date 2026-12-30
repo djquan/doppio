@@ -102,6 +102,39 @@ class SyncTest {
     private suspend fun elsewhere(op: Op) = op.send(me.api).data
     private fun soon() = System.currentTimeMillis() + 1
 
+    @Test fun aFullDatabaseKeepsTheLastSavedNoteAndItsPendingRequestUntilTheDraftCanBeRetried() = test {
+        val id = me.save("/long").id
+        app.engine.cycleFully()
+        val mark = app.mutations.mark(id, "initial")
+        app.engine.cycleFully()
+        server.way(Way.REFUSE)
+        app.mutations.editNote(mark, "initial", "saved on the phone")
+        val pending = app.queued()
+        assertTrue(pending.isNotEmpty())
+        val draft = Draft(mark, "saved on the phone", "沖".repeat(Limit.NOTE.max))
+        app.drafts.hold(draft)
+
+        val cursor = app.db.meta().get(Library.CURSOR)
+        val before = app.maxPages(1)
+        try {
+            assertTrue(before > 1)
+            assertNull(app.drafts.store(draft, app.triage, app.messages))
+            assertEquals("saved on the phone", highlightHere(mark)!!.note)
+            assertEquals(pending, app.queued())
+            assertEquals(cursor, app.db.meta().get(Library.CURSOR))
+            assertEquals(draft, app.drafts.of(mark))
+            assertTrue(messages().toString(), messages().any { "no room left" in it })
+        } finally {
+            app.maxPages(before + 10_000)
+        }
+        assertEquals(draft.to, app.drafts.store(draft, app.triage, app.messages))
+        assertNull(app.drafts.of(mark))
+        server.way(Way.OPEN)
+        app.sync()
+        assertSynced()
+        assertEquals(draft.to, me.library().second.getValue(mark).note)
+    }
+
     @Test fun offlineEditsFlushTheWriteAheadLogBeforeReportingSuccess() = test {
         suspend fun assertDurable() {
             // Android can route a standalone PRAGMA through a reader in its own pool.

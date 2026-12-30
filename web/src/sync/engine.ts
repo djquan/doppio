@@ -14,6 +14,7 @@ import { addNote, adoptExisting, applyServer, finishEntry, forgetIfUnmarked, ren
 export interface SyncStatus {
   phase: 'idle' | 'syncing' | 'offline' | 'retrying' | 'signed-out';
   pending: number;
+  storageFull: boolean;
   lastSyncedAt: number | null;
   /** The first full download has finished. */
   ready: boolean;
@@ -57,7 +58,7 @@ export function createEngine(deps: EngineDeps): Engine {
   const halt = new AbortController();
   const request = withTimeout(deps.fetch, deps.patience, halt.signal);
   const api = createApi(request, deps.base);
-  const status = store<SyncStatus>({ phase: 'idle', pending: 0, lastSyncedAt: null, ready: false });
+  const status = store<SyncStatus>({ phase: 'idle', pending: 0, storageFull: false, lastSyncedAt: null, ready: false });
 
   let running: Promise<void> | null = null;
   let again = false;
@@ -446,7 +447,7 @@ export function createEngine(deps: EngineDeps): Engine {
       // Another tab leaves what it queued meanwhile to this one.
       if (status.get().pending > 0) again = true;
     }
-    status.update((s) => ({ ...s, phase: sent === 'done' ? 'idle' : 'retrying', lastSyncedAt: Date.now(), ready: true }));
+    status.update((s) => ({ ...s, phase: sent === 'done' ? 'idle' : 'retrying', lastSyncedAt: Date.now(), ready: true, storageFull: false }));
     recheckUnfetched();
     await deps.afterSync?.(api, r);
   }
@@ -485,8 +486,9 @@ export function createEngine(deps: EngineDeps): Engine {
             await leader(() => once(force));
           } catch (e) {
             if (stopped) return;
-            console.error('sync cycle failed', e);
-            status.update((s) => ({ ...s, phase: 'retrying' }));
+            const full = e instanceof DOMException && e.name === 'QuotaExceededError';
+            if (!full) console.error('sync cycle failed', e);
+            status.update((s) => ({ ...s, phase: 'retrying', storageFull: s.storageFull || full }));
             scheduleRetry(undefined);
           }
         } while (again && !stopped);

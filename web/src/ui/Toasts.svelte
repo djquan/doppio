@@ -1,11 +1,22 @@
 <script lang="ts">
   import { fromStore } from 'svelte/store';
   import { dismiss, toasts } from '../app/toasts.ts';
+  import { app } from '../app/state.svelte.ts';
 
   const list = fromStore(toasts);
+  let dismissed = $state(false);
+  $effect(() => {
+    if (!app.engine || !app.status.storageFull) dismissed = false;
+  });
 </script>
 
 <div class="toasts" role="status" aria-live="polite">
+  {#if app.engine && app.status.storageFull && !app.signedOut && !dismissed}
+    <div class="toast">
+      <span>Free up space on this device to resume sync.</span>
+      <button type="button" class="btn quiet small" onclick={() => (dismissed = true)}>Dismiss</button>
+    </div>
+  {/if}
   {#each list.current as t (t.id)}
     <div class="toast">
       <span>{t.text}</span>

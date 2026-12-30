@@ -1,5 +1,6 @@
 package doppio.android
 
+import androidx.room3.withWriteTransaction
 import androidx.test.platform.app.InstrumentationRegistry
 import doppio.android.api.AcceptInvite
 import doppio.android.api.Api
@@ -172,6 +173,14 @@ suspend fun Session.library() = Library(
     db.highlights().all().associateBy { it.id },
     db.subscriptions().get(db.subscriptions().ids()).associateBy { it.id },
 )
+
+// Limit only this library's SQLite writer. Leave the rest of the device's storage alone.
+suspend fun Session.maxPages(limit: Long) = db.withWriteTransaction {
+    usePrepared("PRAGMA max_page_count = $limit") {
+        check(it.step())
+        it.getLong(0)
+    }
+}
 
 suspend fun Session.queued() = db.outbox().all().map { it.op }
 

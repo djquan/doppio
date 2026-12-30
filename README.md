@@ -59,6 +59,8 @@ The [Compose example](deploy/compose.yaml) uses an existing image. Adjust the ho
 
 Open the web app over HTTPS on your phone and install it from the browser. In **Settings > Reading > Offline**, choose how many articles to keep on this device. The default is 200. In the web or Android reader, choose **More actions > Pin text offline** to keep an article even after archiving it. Pins are extra and stay on this device. In **Settings > Reading**, check which pinned texts have downloaded and see storage use. The browser estimates space for the whole site. Android counts downloaded text for this account. Give the app time to sync before going offline. You can read downloaded articles, search locally, and edit highlights without a connection.
 
+If Doppio asks you to free up space to resume sync, keep the app’s data and make room elsewhere on the device. Doppio retries automatically. If you see a separate warning that a note wasn’t saved, copy the text before leaving the editor.
+
 For a recent unfinished scan, Doppio downloads the bookmarked page and the pages on either side within your automatic limit. To keep a whole PDF on the web or Android, choose **More actions > Save all PDF pages offline**. This includes scans and pages you haven't opened. In **Settings > Reading**, wait for the complete page count before disconnecting. The same list shows missing article images. Select **Retry download** to try again. You can also retry a missing PDF page in the reader. The web reader retries missing pages when the connection returns. Removing the pin lets Doppio reclaim space when the article leaves the offline set.
 
 ## Newsletters

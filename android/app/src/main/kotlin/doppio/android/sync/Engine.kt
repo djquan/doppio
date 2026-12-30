@@ -1,5 +1,6 @@
 package doppio.android.sync
 
+import android.database.sqlite.SQLiteFullException
 import android.os.SystemClock
 import android.util.Log
 import doppio.android.api.Api
@@ -42,6 +43,7 @@ data class SyncStatus(
     val phase: Phase = Phase.IDLE,
     val lastSyncedAt: Long? = null,
     val pending: Int = 0,
+    val storageFull: Boolean = false,
     /** The first full download has finished. */
     val ready: Boolean = false,
 )
@@ -178,12 +180,19 @@ class Engine(
                 attempt = 0
             }
             progress.update {
-                it.copy(phase = if (sent == Outcome.DONE) Phase.IDLE else Phase.RETRYING, lastSyncedAt = System.currentTimeMillis())
+                it.copy(
+                    phase = if (sent == Outcome.DONE) Phase.IDLE else Phase.RETRYING,
+                    lastSyncedAt = System.currentTimeMillis(),
+                    storageFull = false,
+                )
             }
             recheckUnfetched()
             fetchSoon()
         } catch (e: CancellationException) {
             throw e
+        } catch (_: SQLiteFullException) {
+            progress.update { it.copy(storageFull = true) }
+            wait(offline = false, null)
         } catch (e: Exception) {
             Log.e("Doppio", "a round of sync failed", e)
             wait(offline = false, null)

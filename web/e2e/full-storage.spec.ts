@@ -50,6 +50,34 @@ const test = base.extend<{ device: Device }>({
   },
 });
 
+test('a full library reports paused sync and receives the missing article once space returns', async ({ doppio, device }) => {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, user);
+  const save = (title: string) => {
+    const id = uuidv7();
+    return api.put('/documents/' + id, { at: 1, url: 'https://example.org/' + id, html: '<article><p>On a clear day.</p></article>', title });
+  };
+  await save('On this device');
+  await signInThroughTheUi(device.first, doppio, user.username);
+  await installApp(device.first);
+  await expect(device.first.getByRole('link', { name: 'On this device' })).toBeVisible();
+  const { page, freeSpace } = await device.restartFull();
+  await save('Added on the phone');
+  await page.goto(doppio.url);
+  const warning = page.getByText('Free up space on this device to resume sync.');
+  await expect(warning).toBeVisible();
+  await expect(page.getByRole('link', { name: 'On this device' })).toBeVisible();
+  const added = page.getByRole('link', { name: 'Added on the phone' });
+  const show = page.getByRole('button', { name: '1 new item. Show' });
+  await expect(added).toHaveCount(0);
+  await expect(show).toHaveCount(0);
+  await freeSpace();
+  await expect(show).toBeVisible({ timeout: 15_000 });
+  await expect(warning).toHaveCount(0);
+  await show.click();
+  await expect(added).toBeVisible();
+});
+
 test('a full device warns about an unsaved passage and retries it on leaving after space returns', async ({ doppio, device }) => {
   const user = await setupAdmin(doppio.url, doppio.setupToken);
   const api = authed(doppio.url, user);

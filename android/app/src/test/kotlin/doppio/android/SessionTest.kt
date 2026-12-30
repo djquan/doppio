@@ -140,6 +140,21 @@ class QueueTest {
         assertEquals(Neighbours(), queue.neighbours("elsewhere", here::get))
     }
 
+    @Test fun neighborPositionsAreCheckedAgainAfterMovingOrRenamingArticles() {
+        val queue = Queue(feed).apply { start(listOf("a", "b", "c", "d")) }
+        val docs = listOf("a", "b", "c", "d", "e").associateWith { item(it) }.toMutableMap()
+        assertEquals(Neighbours("b", "d"), queue.neighbours("c", docs::get))
+        docs["b"] = item("b", seen = true)
+        assertEquals(Neighbours("a", "d"), queue.neighbours("c", docs::get))
+        queue.add(listOf("d"))
+        assertEquals(Neighbours(null, "a"), queue.neighbours("d", docs::get))
+        queue.rename(mapOf("a" to "e"))
+        assertEquals(Neighbours("d", "c"), queue.neighbours("e", docs::get))
+        queue.start(listOf("c"))
+        assertEquals(Neighbours(), queue.neighbours("e", docs::get))
+        assertEquals(Neighbours(), queue.neighbours("c", docs::get))
+    }
+
     @Test fun followsAnArticleToItsNewId() {
         val queue = Queue(feed).apply { start(listOf("mine", "b", "theirs")); open("mine") }
         queue.rename(mapOf("mine" to "theirs"))

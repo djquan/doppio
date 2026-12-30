@@ -10,6 +10,11 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 
+/** Build once in the session scope. The list and the reader both need the same ordered lookup. */
+internal class ArticleIndex(documents: List<Document>) {
+    val byId = documents.associateBy { it.id }
+}
+
 data class Rows(
     val rows: List<Document>,
     /** Articles that belong here and are not shown yet. */
@@ -62,7 +67,7 @@ private fun Session.orderedRows(queue: Queue): Flow<Rows> {
             else -> null
         }
         val within = { d: Document -> inside == null || d.subscriptionId in inside }
-        val byId = members.associateBy { it.id }
+        val byId = members.byId
         // A duplicate save can replace the last visible article. Resolve it before admitting new arrivals.
         val replaced = db.replacements(state.order.orEmpty().filterNot(byId::containsKey))
         val latest = if (replaced.isEmpty()) state else queue.rename(replaced)
@@ -78,12 +83,12 @@ private fun Session.orderedRows(queue: Queue): Flow<Rows> {
 /** Read a list anew. The article that is open stays in it. */
 fun Session.refresh(queue: Queue, rows: Rows, open: String?) {
     val fresh = rows.incoming.toSet() + rows.rows.filter { queue.spec.matches(it) || it.id == open }.map { it.id }
-    val order = documentsAt(queue.spec.location).value.orEmpty().map { it.id }.filter { it in fresh }
+    val order = documentsAt(queue.spec.location).value?.byId.orEmpty().keys.filter { it in fresh }
     queue.start(order, open)
 }
 
 /** What is around an article in the list it was opened from. */
 fun Session.neighbours(queue: Queue, id: String): Neighbours {
-    val byId = documentsAt(queue.spec.location).value.orEmpty().associateBy { it.id }
+    val byId = documentsAt(queue.spec.location).value?.byId ?: return Neighbours()
     return queue.neighbours(id, byId::get)
 }

@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.core.content.edit
 import doppio.android.api.Api
 import doppio.android.api.Credentials
-import doppio.android.api.Document
 import doppio.android.api.Location
 import doppio.android.api.Subscription
 import doppio.android.api.User
@@ -31,6 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
@@ -91,12 +91,14 @@ class Session(context: Context, signedIn: Account, secret: String, prefs: Prefs)
         all to db.sourcesFor(all)
     }.shareIn(scope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), replay = 1)
 
-    private val documents = Location.entries.associateWith { keep(db.documents().at(it)) }
+    private val documents = Location.entries.associateWith { location ->
+        keep(db.documents().at(location).distinctUntilChanged().map(::ArticleIndex))
+    }
     val feeds: StateFlow<List<Subscription>?> = keep(db.subscriptions().watch())
     val unseen: StateFlow<List<SeenCount>?> = keep(db.documents().unseen())
 
     /** The newest first. Null until they were read. */
-    fun documentsAt(location: Location): StateFlow<List<Document>?> = documents.getValue(location)
+    internal fun documentsAt(location: Location): StateFlow<ArticleIndex?> = documents.getValue(location)
 
     /** The last value stays, so a screen that comes back shows it at once. */
     private fun <T : Any> keep(flow: Flow<T>): StateFlow<T?> = flow.stateIn(scope, SharingStarted.WhileSubscribed(5_000), null)

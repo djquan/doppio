@@ -71,13 +71,32 @@ class Queue(val spec: ListSpec, state: QueueState = QueueState()) {
         current.value = QueueState(order, setOfNotNull(open?.takeIf { it in order }))
     }
 
+    // A step usually starts at the current article or one of its neighbors. Check each ID again
+    // because a refresh, new arrival or duplicate save may have moved the row.
+    @Volatile private var recentPositions = intArrayOf()
+
     /** The nearest article on each side of this one that is still shown. */
     fun neighbours(id: String, find: (String) -> Document?): Neighbours {
-        val order = state.value.order.orEmpty()
-        val at = order.indexOf(id)
+        val snapshot = state.value
+        val order = snapshot.order.orEmpty()
+        val at = recentPositions.firstOrNull { order.getOrNull(it) == id } ?: order.indexOf(id)
         if (at < 0) return Neighbours()
-        fun look(ids: Sequence<String>) = ids.mapNotNull(find).firstOrNull { it.id != id && shows(it) }?.id
-        return Neighbours(look(order.subList(0, at).asReversed().asSequence()), look(order.subList(at + 1, order.size).asSequence()))
+        val positions = intArrayOf(at, -1, -1)
+        fun look(step: Int): String? {
+            var i = at + step
+            while (i in order.indices) {
+                val doc = find(order[i])
+                if (doc != null && doc.id != id && shows(doc, snapshot)) {
+                    positions[if (step < 0) 1 else 2] = i
+                    return doc.id
+                }
+                i += step
+            }
+            return null
+        }
+        val result = Neighbours(look(-1), look(1))
+        recentPositions = positions
+        return result
     }
 }
 

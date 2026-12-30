@@ -1,4 +1,5 @@
 import { test as base, expect, type Locator, type Page } from '@playwright/test';
+import type { OutboxEntry } from '../../src/replica/db.ts';
 import { startFixture, type Fixture } from './fixture.ts';
 import { startMailroom, type Mailroom } from './mail.ts';
 import { startDoppio, type RunningServer } from './server.ts';
@@ -99,20 +100,28 @@ export async function installApp(page: Page) {
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
 }
 
-export const outboxCount = (page: Page) =>
-  page.evaluate(async () => {
+export const outboxCount = (page: Page, type?: OutboxEntry['op']['type']) =>
+  page.evaluate(async (type) => {
     const dbs = (await indexedDB.databases()).filter((d) => d.name!.startsWith('doppio-'));
     return new Promise<number>((ok, fail) => {
       const open = indexedDB.open(dbs[0]!.name!);
       open.onerror = () => fail(open.error);
       open.onsuccess = () => {
-        const req = open.result.transaction('outbox').objectStore('outbox').count();
+        const store = open.result.transaction('outbox').objectStore('outbox');
+        if (type) {
+          const rows: IDBRequest<OutboxEntry[]> = store.getAll();
+          rows.onsuccess = () => ok(rows.result.filter((row) => row.op.type === type).length);
+          rows.onerror = () => fail(rows.error);
+          open.result.close();
+          return;
+        }
+        const req = store.count();
         open.result.close();
         req.onsuccess = () => ok(req.result);
         req.onerror = () => fail(req.error);
       };
     });
-  });
+  }, type);
 
 /** How many article bodies this device holds. */
 export async function bodiesStored(page: Page, id?: string): Promise<number> {

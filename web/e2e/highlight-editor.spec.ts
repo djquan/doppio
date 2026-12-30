@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { uuidv7 } from '../src/lib/uuid.ts';
 import { authed, setupAdmin } from './support/api.ts';
 import type { Fixture } from './support/fixture.ts';
-import { expect, PASSWORD, signInThroughTheUi, test } from './support/test.ts';
+import { expect, installApp, outboxCount, PASSWORD, signInThroughTheUi, test } from './support/test.ts';
 
 const row = (fx: Fixture) => [...fx.library.sim.highlights.values()][0]!;
 const editor = (page: Page) => page.getByRole('dialog', { name: 'Edit highlight' });
@@ -95,6 +95,48 @@ async function savedPassage(page: Page, doppio: { url: string; setupToken: strin
   await expect(page.getByRole('link', { name: /River walk/ }).first()).toBeVisible();
   return { api, id };
 }
+
+test('leaving a busy offline editor and reloading keeps the unsent note exactly once', async ({ page, context, doppio }) => {
+  const { api, id } = await savedPassage(page, doppio);
+  await installApp(page);
+  await page.getByRole('link', { name: /River walk/ }).first().click();
+  await page.locator(`mark[data-hid="${id}"]`).first().click();
+  await context.setOffline(true);
+  // Hold the next replica write behind a real transaction until navigation tears down this page.
+  await page.evaluate(async () => {
+    const { name } = (await indexedDB.databases()).find((d) => d.name?.startsWith('doppio-'))!;
+    await new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open(name!);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const tx = open.result.transaction('outbox', 'readwrite');
+        const until = performance.now() + 15_000;
+        function read() {
+          tx.objectStore('outbox').count().onsuccess = () => {
+            resolve();
+            if (performance.now() < until) read();
+          };
+        }
+        read();
+        open.result.close();
+      };
+    });
+  });
+  const note = 'On the last train 🧭';
+  await noteField(page).fill(note);
+  await editor(page).getByRole('button', { name: 'Done' }).click();
+  await page.goto(doppio.url + '/#/search');
+  await expect(editor(page)).toHaveCount(0);
+  await page.reload();
+  await expect.poll(() => storedNote(page, id)).toBe(note);
+  expect(await outboxCount(page, 'patchHighlight')).toBe(1);
+  expect(await heldDrafts(page)).toEqual([]);
+  await context.setOffline(false);
+  await expect.poll(() => outboxCount(page)).toBe(0);
+  const { highlights } = await api.get('/highlights');
+  expect(highlights).toHaveLength(1);
+  expect(highlights[0].note).toBe(note);
+});
 
 test('closing an unchanged editor in another tab cannot clear a waiting note', async ({ page, context, doppio }) => {
   const { id } = await savedPassage(page, doppio);

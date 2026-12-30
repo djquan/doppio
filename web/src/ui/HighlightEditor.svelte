@@ -134,6 +134,8 @@
     document.addEventListener('visibilitychange', hidden);
     addEventListener('pagehide', leaving);
     return () => {
+      // A route change removes pagehide while an earlier save can still be waiting on IndexedDB.
+      hold();
       document.removeEventListener('visibilitychange', hidden);
       removeEventListener('pagehide', leaving);
       void saveNote().then((ok) => {

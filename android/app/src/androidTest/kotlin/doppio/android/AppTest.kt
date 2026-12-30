@@ -791,6 +791,32 @@ class AppTest {
         onServer("it is gone") { (_, highlights) -> highlights.values.none { it.quote == quote } }
     }
 
+    @Test fun undoingAnOfflineDeletionKeepsTheNoteTypedInTheEditor() {
+        start()
+        tap(COFFEE)
+        val quote = "a barista can read the whole preparation"
+        reading(COFFEE).select(quote)
+        tap("Highlight blue")
+        onServer("the highlight arrived") { (_, highlights) -> highlights.values.any { it.quote == quote } }
+        val original = runBlocking { session.library() }.second.values.single { it.quote == quote }
+        server.way(Way.REFUSE)
+        until("the saved highlight is painted") { page().number("document.querySelectorAll('mark[data-ink=blue]').length") > 0 }
+        page().string("[...document.querySelectorAll('mark')].find(m => m.textContent === ${WireJson.encodeToString(quote)}).click(), 'ok'")
+        type("Note", "Look at the streams.")
+        tap("Delete")
+        see("Highlight deleted.")
+        tap("Undo")
+        see("Undone.")
+        val restored = runBlocking { session.library() }.second.values.single { it.quote == quote }
+        assertTrue(restored.id != original.id)
+        assertEquals(original.copy(id = restored.id, note = "Look at the streams."), restored)
+        server.way(Way.OPEN)
+        runBlocking { session.sync() }
+        onServer("only the restored highlight remains") { (_, highlights) ->
+            highlights.values.filter { it.quote == quote } == listOf(restored)
+        }
+    }
+
     @Test fun everythingWorksOfflineAndIsSentLater() {
         start()
         runBlocking { eventually("the articles are stored") { session.offline.stored() >= 5 } }

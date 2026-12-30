@@ -14,6 +14,7 @@ import doppio.android.api.PatchHighlight
 import doppio.android.api.SearchHit
 import doppio.android.api.Subscribe
 import doppio.android.api.SubscriptionKind
+import doppio.android.session.Draft
 import doppio.android.session.ListSpec
 import doppio.android.session.Prefs
 import doppio.android.session.Queue
@@ -130,6 +131,43 @@ class SyncTest {
         val later = withTimeout(10_000) { app.rowsOf(queue).first { it.incoming.isNotEmpty() } }
         assertEquals(first.rows.map { it.id }, later.rows.map { it.id })
         assertEquals(listOf(next.id), later.incoming)
+    }
+
+    @Test fun undoKeepsTheReviewAndBothNotesWhenAnotherDeviceEditedTheHighlight() = test {
+        val id = me.save("/long").id
+        app.sync()
+        val mark = app.mutations.mark(id, "initial")
+        app.mutations.markReviewed(mark)
+        app.sync()
+        elsewhere(Op.PatchMark(mark, PatchHighlight(at = soon(), note = "theirs", noteWas = "initial")))
+        app.sync()
+        val latest = requireNotNull(highlightHere(mark))
+        assertEquals("theirs", latest.note)
+        assertTrue(latest.reviewedAt != null)
+        assertNull(app.triage.removeHighlight(mark, "Deleted.", Draft(mark, "initial", "mine")))
+        app.sync()
+        assertTrue(me.library().second.isEmpty())
+        app.messages.undoLast()
+        app.sync()
+        val restored = me.library().second.values.single()
+        assertTrue(mark != restored.id)
+        assertEquals(latest.copy(id = restored.id, note = "theirs\n\nmine"), restored)
+        assertSynced()
+    }
+
+    @Test fun undoCannotBringBackAHighlightAfterDeletingItsArticle() = test {
+        val id = me.save("/long").id
+        app.sync()
+        val mark = app.mutations.mark(id, "note")
+        app.sync()
+        server.way(Way.REFUSE)
+        val removed = requireNotNull(app.mutations.deleteHighlight(mark))
+        app.mutations.deleteDocument(id)
+        assertFalse(app.mutations.undoDeleteHighlight(removed))
+        assertTrue(app.library().second.isEmpty())
+        server.way(Way.OPEN)
+        app.sync()
+        assertSynced()
     }
 
     @Test fun showsAMoveAtOnceAndSendsItLater() = test {

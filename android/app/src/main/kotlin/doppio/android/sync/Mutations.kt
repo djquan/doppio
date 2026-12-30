@@ -4,6 +4,7 @@ import androidx.room3.withWriteTransaction
 import doppio.android.api.Anchor
 import doppio.android.api.ContentState
 import doppio.android.api.CreateHighlight
+import doppio.android.api.Highlight
 import doppio.android.api.Ink
 import doppio.android.api.Location
 import doppio.android.api.MarkSeen
@@ -133,7 +134,9 @@ class Mutations(private val db: Library, private val writes: Writes, private val
     /** The person looked at it in the review. */
     suspend fun markReviewed(id: String) = run(reviewPatch(id, now()))
 
-    suspend fun deleteHighlight(id: String) = run(Op.DeleteMark(id))
+    suspend fun deleteHighlight(id: String) = writes.removeHighlight(id, now())?.also { afterWrite() }
+
+    suspend fun undoDeleteHighlight(mark: Highlight) = writes.restoreHighlight(mark, now()).also { if (it) afterWrite() }
 
     /** The feed names itself. A site's label for its feed is often just "Atom". */
     suspend fun follow(feedUrl: String): String {

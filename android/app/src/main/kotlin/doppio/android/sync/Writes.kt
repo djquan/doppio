@@ -35,6 +35,25 @@ class Writes(private val db: Library) {
         if (asked.isNotEmpty()) db.withWriteTransaction { queue(asked, now) }
     }
 
+    suspend fun removeHighlight(id: String, now: Long): Highlight? = db.withWriteTransaction {
+        val mark = db.highlights().get(db.currentId(id)) ?: return@withWriteTransaction null
+        queue(listOf(Op.DeleteMark(mark.id)), now)
+        mark
+    }
+
+    /** A deleted id cannot be used again. Its article may have been replaced since the deletion. */
+    suspend fun restoreHighlight(mark: Highlight, now: Long): Boolean = db.withWriteTransaction {
+        if (mark.source != "doppio" || db.highlights().get(db.currentId(mark.id)) != null) return@withWriteTransaction false
+        val parent = db.documents().get(db.currentId(mark.documentId)) ?: return@withWriteTransaction false
+        val id = uuidv7(now)
+        val ops = buildList {
+            add(createOf(mark.copy(id = id, documentId = parent.id)))
+            mark.reviewedAt?.let { add(reviewPatch(id, it)) }
+        }
+        queue(ops, now)
+        true
+    }
+
     /**
      * Queue an edit of a note, unless it changes nothing. Returns the note as stored, merged with one
      * that arrived since `was`, or null if the highlight is gone.

@@ -39,6 +39,7 @@ import doppio.android.sync.TagChange
 import doppio.android.text.Limit
 import doppio.android.text.asText
 import doppio.android.text.tooLong
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /** What copying a highlight puts on the clipboard. */
@@ -61,7 +62,8 @@ private class Note(private val session: Session, highlight: Highlight) {
     private var from = held?.from ?: highlight.note
     var text by mutableStateOf(held?.to ?: highlight.note)
         private set
-    private var deleted = false
+    var deleting by mutableStateOf(false)
+        private set
 
     fun type(to: String) {
         text = to
@@ -76,13 +78,17 @@ private class Note(private val session: Session, highlight: Highlight) {
         text = to
     }
 
-    fun delete() {
-        deleted = true
-        session.drafts.drop(id)
+    suspend fun delete(): String? {
+        val draft = if (text == from) null else Draft(id, from, text)
+        if (draft != null) tooLong(Limit.NOTE, draft.to)?.let { return it }
+        deleting = true
+        val problem = session.triage.removeHighlight(id, "Highlight deleted.", draft)
+        if (problem == null) session.drafts.drop(id) else deleting = false
+        return problem
     }
 
     fun store() {
-        if (deleted || text == from) return
+        if (deleting || text == from) return
         val draft = Draft(id, from, text)
         session.scope.launch {
             val stored = session.drafts.store(draft, session.triage, session.messages)
@@ -118,6 +124,7 @@ private fun Editor(session: Session, app: AppState, highlight: Highlight, focusN
                 note.text, note::type, Modifier.fillMaxWidth().focusRequester(focus), label = { Text("Note") },
                 placeholder = { Text("Why this matters") }, minLines = 3, maxLines = 10,
                 keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
+                readOnly = note.deleting,
             )
             (tooLong(Limit.NOTE, note.text) ?: problem)?.let { Problem(it) }
             TagEditor(session, highlight.tags, tagsIn(lists)) { tags ->
@@ -127,14 +134,13 @@ private fun Editor(session: Session, app: AppState, highlight: Highlight, focusN
                 Button(onClose) { Text("Done") }
                 OutlinedButton({ scope.launch { clipboard.setClipEntry(highlight.copy(note = note.text).toCopy().toClipEntry()) } }) { Text("Copy") }
                 OutlinedButton({
-                    scope.launch {
-                        problem = session.triage.change { deleteHighlight(id) }
-                        if (problem != null) return@launch
-                        note.delete()
-                        session.messages.say("Highlight deleted.")
-                        onClose()
+                    // Room can remove this editor before the delete transaction returns.
+                    session.scope.launch(Dispatchers.Main.immediate) {
+                        if (note.deleting) return@launch
+                        problem = note.delete()
+                        if (problem == null) onClose()
                     }
-                }) { Text("Delete") }
+                }, enabled = !note.deleting) { Text("Delete") }
             }
         }
     }

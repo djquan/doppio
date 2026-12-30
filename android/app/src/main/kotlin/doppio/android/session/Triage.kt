@@ -3,11 +3,13 @@ package doppio.android.session
 import android.database.sqlite.SQLiteFullException
 import android.util.Log
 import doppio.android.api.Document
+import doppio.android.api.Highlight
 import doppio.android.api.Location
 import doppio.android.store.Library
 import doppio.android.store.currentId
 import doppio.android.sync.Mutations
 import doppio.android.sync.Refused
+import doppio.android.text.mergeNote
 import doppio.android.text.plural
 import kotlinx.coroutines.CancellationException
 
@@ -51,6 +53,27 @@ class Triage(private val db: Library, private val mutations: Mutations, private 
             undo(ids) { undoMove(ids.single(), location, seen) }
         }
         true
+    }
+
+    suspend fun removeHighlight(id: String, message: String, draft: Draft? = null): String? = messages.inTurn {
+        var removed: Highlight? = null
+        val problem = change { removed = deleteHighlight(id) }
+        if (problem != null) return@inTurn problem
+        val mark = removed
+        if (mark == null || mark.source != "doppio") {
+            messages.sayFinal(message)
+        } else {
+            val saved = if (draft == null) mark else mark.copy(note = mergeNote(mark.note, draft.from, draft.to))
+            messages.sayUndoable(message) {
+                var restored = false
+                when {
+                    !changeAndSay { restored = undoDeleteHighlight(saved) } -> Undone.FAILED
+                    restored -> Undone.DONE
+                    else -> Undone.CHANGED
+                }
+            }
+        }
+        null
     }
 
     /** Nothing brings a deleted article back, so the person is asked first. */

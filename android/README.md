@@ -12,6 +12,8 @@ After the first sync, you can read downloaded articles, search the local library
 
 In **Search**, choose **Articles** or **Highlights** to search only those items. **All** searches both. Without a connection, the app reads short batches from this device and stops after 40 matches. Highlight searches include notes and tags. Article searches include titles, excerpts, tags, author and site names, and the full text of downloaded articles.
 
+If you delete a Doppio highlight by mistake, tap **Undo** or press **Z** before closing the app. This works offline and keeps the note you were typing. Deleting an article or an imported Kindle highlight is permanent.
+
 In **Highlights**, tap **Export highlights** to save Markdown or JSON with the Android file picker. Choose a tag before exporting to save just those highlights. The file includes notes and tags, even changes waiting to sync. Keep it private. Leave **Include original links** off unless you want to share the source addresses too.
 
 In a downloaded article, open **More actions > Find in article** to look for words in the text. The arrows move between matches. On a keyboard, press **F** to open Find, **Enter** or **Shift+Enter** to move between matches, and **Escape** to close it. The search stays on the device. It needs a WebView that supports CSS highlights.

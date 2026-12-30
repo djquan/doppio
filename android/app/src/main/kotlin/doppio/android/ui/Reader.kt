@@ -209,7 +209,7 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
             }
         }
     }
-    val hear by rememberUpdatedState { event: PageEvent ->
+    val hear by rememberUpdatedState<(PageEvent) -> Unit> { event ->
         when (event) {
             PageEvent.Ready -> ready = true
             is PageEvent.Started -> {
@@ -229,7 +229,9 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
             }
             is PageEvent.Take -> when {
                 event.made != null && event.note -> app.sheet = Sheet.EditHighlight(event.made, note = true)
-                event.made != null -> session.scope.launch { session.triage.changeAndSay("Highlight removed.") { deleteHighlight(event.made) } }
+                event.made != null -> session.scope.launch {
+                    session.triage.removeHighlight(event.made, "Highlight removed.")?.let { session.messages.say(it) }
+                }
                 event.picked != null -> highlight(event.picked, reading.ink, event.note)
                 else -> session.messages.say("Select some text first, or press ↓ to pick a paragraph.")
             }

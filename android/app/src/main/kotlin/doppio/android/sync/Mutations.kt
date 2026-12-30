@@ -123,6 +123,9 @@ class Mutations(private val db: Library, private val writes: Writes, private val
 
     suspend fun undoMove(id: String, location: Location, seen: Boolean?) = run(Op.PatchDoc(id, PatchDocument(now(), location, seen)))
 
+    internal suspend fun editSelected(selection: List<SelectedArticle>, edit: SelectionEdit, undo: Boolean = false) =
+        writes.editSelection(selection, edit, undo, now()).also { if (it.isNotEmpty()) afterWrite() }
+
     suspend fun setSeen(ids: List<String>, seen: Boolean) {
         val at = now()
         run(ids.chunked(SEEN_CHUNK).map { Op.SetSeen(MarkSeen(it, seen, at)) })

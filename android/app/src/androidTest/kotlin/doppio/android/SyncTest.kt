@@ -41,6 +41,8 @@ import doppio.android.sync.Op
 import doppio.android.sync.Phase
 import doppio.android.sync.RecoveredHighlight
 import doppio.android.sync.Refused
+import doppio.android.sync.SelectedArticle
+import doppio.android.sync.SelectionEdit
 import doppio.android.sync.TagChange
 import doppio.android.sync.Writes
 import doppio.android.text.HighlightFilter
@@ -214,6 +216,61 @@ class SyncTest {
         assertEquals(Location.INBOX, me.api.document(id).data.location)
         app.sync()
         assertEquals(Location.ARCHIVE, me.api.document(id).data.location)
+        assertSynced()
+    }
+
+    @Test fun aFullTagListRejectsTheWholeSelectionAndUndoKeepsOtherDevicesChanges() = test {
+        val ids = listOf(me.save("/a").id, me.save("/b").id, me.save("/c").id)
+        val (first, full, tagged) = ids
+        val tags = List(50) { "tag-$it" }
+        elsewhere(Op.PatchDoc(full, PatchDocument(soon(), tags = tags)))
+        elsewhere(Op.PatchDoc(tagged, PatchDocument(soon(), tags = listOf("route"))))
+        app.sync()
+        server.way(Way.REFUSE)
+        val docs = ids.map { documentHere(it)!! }
+        val queue = Queue(ListSpec(Location.INBOX))
+        val edit = SelectionEdit.AddTag("route")
+        assertEquals("There can be at most 50 tags.", app.triage.editArticles(docs, edit, queue))
+        assertTrue(app.queued().isEmpty())
+        assertEquals(docs, ids.map { documentHere(it) })
+        assertNull(app.triage.editArticles(listOf(docs.first(), docs.last()), edit, queue))
+        assertEquals(1, app.queued().size)
+        assertEquals(listOf("route"), documentHere(first)!!.tags)
+        server.way(Way.OPEN)
+        elsewhere(Op.PatchDoc(first, PatchDocument(soon(), tags = listOf("other"))))
+        app.sync()
+        assertEquals(listOf("other", "route"), documentHere(first)!!.tags)
+        app.messages.undoLast()
+        app.sync()
+        assertEquals(listOf("other"), documentHere(first)!!.tags)
+        assertEquals(listOf("route"), documentHere(tagged)!!.tags)
+        assertEquals(tags, documentHere(full)!!.tags)
+        assertSynced()
+    }
+
+    @Test fun undoOnlyTouchesArticlesStillAsTheSelectionLeftThem() = test {
+        val ids = listOf(me.save("/left").id, me.save("/right").id)
+        app.sync()
+        val original = ids.map { documentHere(it)!! }
+        val queue = Queue(ListSpec(Location.INBOX))
+        val chosen = original.map(::SelectedArticle)
+        server.way(Way.REFUSE)
+        val changed = app.mutations.editSelected(chosen + chosen, SelectionEdit.Seen(true))
+        assertEquals(2, changed.size)
+        assertEquals(1, app.queued().size)
+        assertTrue(app.queued().single() is Op.SetSeen)
+        app.mutations.editSelected(changed, SelectionEdit.Seen(true), undo = true)
+        assertEquals(original, ids.map { documentHere(it) })
+        assertNull(app.triage.editArticles(original, SelectionEdit.Archive, queue))
+        server.way(Way.OPEN)
+        app.sync()
+        elsewhere(Op.PatchDoc(ids.first(), PatchDocument(soon(), location = Location.LATER)))
+        app.sync()
+        app.messages.undoLast()
+        app.sync()
+        assertEquals(Location.LATER, documentHere(ids.first())!!.location)
+        assertEquals(original.last().location, documentHere(ids.last())!!.location)
+        assertEquals(original.last().seen, documentHere(ids.last())!!.seen)
         assertSynced()
     }
 

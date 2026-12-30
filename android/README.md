@@ -29,6 +29,8 @@ To remove a pin, tap the title and choose **More actions > Remove offline pin**.
 
 Use **Filter articles** at the top of a list to find words in the title, author, excerpt or tags. You can narrow results by publication, type, reading time, date, reading progress and downloaded text. Filters work offline and include pending edits. Next and Previous stay within the results.
 
+Long-press an article and tap **Select articles** to edit up to 100 results together. Tap **Choose action** to archive them, mark them seen or unseen, or add one tag. Changes are kept on this device until they can sync. **Undo** leaves existing tags and articles moved elsewhere alone.
+
 For a shortcut, tap the download icon at the top of a list and choose **Show downloaded text only**. The list and the reader's navigation buttons skip missing downloads, older copies, and PDFs without text. Tap **Clear filter** to see the full list again.
 
 In **Search**, select **All** or **Articles** and leave the search field empty. Look for unfinished downloads under **Continue reading** and other pins under **Pinned offline**. A pinned article already in **Continue reading** has a label there. After both devices sync, opening an article takes you to the last passage you read. If the text has changed, Doppio uses your reading percentage instead.

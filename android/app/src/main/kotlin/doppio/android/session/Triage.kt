@@ -11,6 +11,8 @@ import doppio.android.store.currentId
 import doppio.android.sync.Mutations
 import doppio.android.sync.RecoveredHighlight
 import doppio.android.sync.Refused
+import doppio.android.sync.SelectedArticle
+import doppio.android.sync.SelectionEdit
 import doppio.android.text.mergeNote
 import doppio.android.text.plural
 import doppio.android.text.valid
@@ -56,6 +58,35 @@ class Triage(private val db: Library, private val mutations: Mutations, private 
             undo(ids) { undoMove(ids.single(), location, seen) }
         }
         true
+    }
+
+    internal suspend fun editArticles(docs: List<Document>, edit: SelectionEdit, queue: Queue): String? = messages.inTurn {
+        var changed = emptyList<SelectedArticle>()
+        val problem = change { changed = editSelected(docs.map(::SelectedArticle), edit) }
+        if (problem != null) return@inTurn problem
+        if (changed.isEmpty()) return@inTurn when (edit) {
+            is SelectionEdit.AddTag -> "No articles need this tag."
+            else -> "No articles need this change."
+        }
+        val count = plural(changed.size, "article")
+        val said = when (edit) {
+            SelectionEdit.Archive -> "Archived $count."
+            is SelectionEdit.AddTag -> "Tagged $count."
+            is SelectionEdit.Seen -> "Marked $count as ${if (edit.seen) "seen" else "unseen"}."
+        }
+        val released = if (edit is SelectionEdit.Seen && edit.seen) queue.release(changed.map { it.id }) else emptySet()
+        messages.sayUndoable(said) {
+            var undone = emptyList<SelectedArticle>()
+            when {
+                !changeAndSay { undone = editSelected(changed, edit, undo = true) } -> Undone.FAILED
+                undone.isEmpty() -> Undone.CHANGED
+                else -> {
+                    if (released.isNotEmpty()) queue.reopen(undone.map { it.id }.filter { it in released })
+                    Undone.DONE
+                }
+            }
+        }
+        null
     }
 
     internal suspend fun recoverDraft(draft: Draft): String? = change {

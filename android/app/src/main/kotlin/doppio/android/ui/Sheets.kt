@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -101,6 +102,7 @@ sealed interface Sheet {
     @Serializable data object More : Sheet
     @Serializable data object PickFeed : Sheet
     @Serializable data class OfflinePins(val place: Articles, val changes: Map<String, Boolean> = emptyMap()) : Sheet
+    @Serializable data class SelectArticles(val place: Articles, val ids: Set<String>) : Sheet
     @Serializable data class EditFeed(val id: String, val title: String? = null, val folder: String? = null) : Sheet
     @Serializable data class EditHighlight(val id: String, val note: Boolean = false) : Sheet
     @Serializable data class DocumentActions(val id: String) : Sheet
@@ -138,6 +140,7 @@ fun Sheets(app: AppState) {
             Sheet.More -> SheetColumn { for (to in MORE) Option(to.glyph, to.label, chosen = to.isHere(app.navigator.main)) { close(); app.choose(to) } }
             Sheet.PickFeed -> FeedPicker(app, close)
             is Sheet.OfflinePins -> OfflinePins(app.session, open, { app.sheet = open.copy(changes = it) }, close)
+            is Sheet.SelectArticles -> SelectArticles(app.session, open, { app.sheet = open.copy(ids = it) }, close)
             is Sheet.EditFeed -> FeedForm(app, open, close)
             is Sheet.EditHighlight -> HighlightEditor(app, open, close)
             is Sheet.DocumentActions -> DocumentActions(app, open.id, close)
@@ -159,7 +162,7 @@ fun Sheets(app: AppState) {
 
 @Composable
 fun SheetColumn(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
-    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp), content = content)
+    Column(modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(bottom = 16.dp), content = content)
 
 @Composable
 internal fun SheetForm(title: String, content: @Composable ColumnScope.() -> Unit) =
@@ -291,7 +294,7 @@ fun tagsIn(lists: List<String>): List<String> =
     lists.flatMap { WireJson.decodeFromString<List<String>>(it) }.distinct().sorted()
 
 private val SPACES = Regex("""\s+""")
-private fun tagIn(text: String) = text.trim().lowercase(Locale.ROOT).replace(SPACES, "-")
+internal fun tagIn(text: String) = text.trim().lowercase(Locale.ROOT).replace(SPACES, "-")
 
 /** Each change is stored at once. `onChange` returns why it was not, in words for the person. */
 @OptIn(ExperimentalLayoutApi::class)

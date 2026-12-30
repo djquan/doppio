@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedTextField
@@ -15,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import doppio.android.api.DocumentKind
 import doppio.android.session.Queue
@@ -33,9 +36,21 @@ internal fun FilterArticles(queue: Queue, close: () -> Unit) {
     var date by rememberSaveable { mutableStateOf(current.filter.date) }
     var unfinished by rememberSaveable { mutableStateOf(current.filter.unfinished) }
     var downloaded by rememberSaveable { mutableStateOf(current.downloadedOnly) }
+    fun apply() {
+        queue.filter(ArticleFilter(words.trim(), publication.trim(), kind, length, date, unfinished), downloaded)
+        close()
+    }
+    val options = KeyboardOptions(imeAction = ImeAction.Search)
+    val actions = KeyboardActions(onSearch = { apply() })
     SheetForm("Filter articles") {
-        OutlinedTextField(words, { words = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Words in title, author, excerpt or tags") })
-        OutlinedTextField(publication, { publication = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Publication") })
+        OutlinedTextField(
+            words, { words = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Words in title, author, excerpt or tags") },
+            keyboardOptions = options, keyboardActions = actions,
+        )
+        OutlinedTextField(
+            publication, { publication = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Publication") },
+            keyboardOptions = options, keyboardActions = actions,
+        )
         FilterChoices("Type", DocumentKind.entries, kind, { it.label }) { kind = it }
         FilterChoices("Reading time", ReadingLength.entries, length, { it.label }) { length = it }
         FilterChoices("Published or added", DateWindow.entries, date, { it.label }) { date = it }
@@ -53,10 +68,7 @@ internal fun FilterArticles(queue: Queue, close: () -> Unit) {
                 unfinished = false
                 downloaded = false
             }) { Text("Reset") }
-            Button({
-                queue.filter(ArticleFilter(words.trim(), publication.trim(), kind, length, date, unfinished), downloaded)
-                close()
-            }) { Text("Apply filters") }
+            Button(::apply) { Text("Apply filters") }
         }
     }
 }

@@ -38,6 +38,20 @@ class Writes(private val db: Library) {
         if (asked.isNotEmpty()) db.withWriteTransaction { queue(asked, now) }
     }
 
+    internal suspend fun editSelection(
+        selection: List<SelectedArticle>,
+        edit: SelectionEdit,
+        undo: Boolean,
+        now: Long,
+    ): List<SelectedArticle> = db.withWriteTransaction {
+        if (selection.size > MAX_SELECTION) throw Refused("Choose up to $MAX_SELECTION articles at a time.")
+        if (selection.isEmpty()) return@withWriteTransaction emptyList()
+        val selected = selection.associateBy { db.currentId(it.id) }
+        val plan = edit.plan(selected, db.documents().get(selected.keys), undo, now)
+        if (plan.ops.isNotEmpty()) queue(plan.ops, now)
+        plan.changed
+    }
+
     /** A recovered copy stays available until the person clears it. Concurrent restores can only add it once. */
     suspend fun restoreRecovered(article: String, key: String, now: Long): Boolean = db.withWriteTransaction {
         require(key.startsWith(Library.RECOVERED))

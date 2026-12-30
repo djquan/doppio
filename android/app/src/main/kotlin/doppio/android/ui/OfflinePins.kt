@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import doppio.android.api.ContentState
+import doppio.android.api.Document
 import doppio.android.session.Session
 import doppio.android.session.rowsOf
 import doppio.android.text.site
@@ -34,6 +35,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+
+@Composable
+internal fun ArticleChoice(doc: Document, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = change).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked, null, Modifier.padding(end = 14.dp))
+        Column {
+            Text(doc.title.ifBlank { "Untitled article" }, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (doc.site.isNotEmpty()) Quiet(doc.site)
+        }
+    }
+}
 
 @Composable
 internal fun OfflinePins(session: Session, sheet: Sheet.OfflinePins, change: (Map<String, Boolean>) -> Unit, close: () -> Unit) {
@@ -71,17 +87,8 @@ internal fun OfflinePins(session: Session, sheet: Sheet.OfflinePins, change: (Ma
             }
             items(docs, key = { it.id }) { doc ->
                 val checked = changes[doc.id] ?: (doc.id in pins)
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled = !busy, role = Role.Checkbox) { keep ->
-                        change(if (keep == (doc.id in pins)) changes - doc.id else changes + (doc.id to keep))
-                    }.padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(checked, null, Modifier.padding(end = 14.dp))
-                    Column {
-                        Text(doc.title.ifBlank { "Untitled article" }, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if (doc.site.isNotEmpty()) Quiet(doc.site)
-                    }
+                ArticleChoice(doc, checked, enabled = !busy) { keep ->
+                    change(if (keep == (doc.id in pins)) changes - doc.id else changes + (doc.id to keep))
                 }
             }
         }

@@ -262,6 +262,7 @@ private fun DocList(
                 doc, origin(doc), doc.id == open, actions,
                 menu = remember(doc, rows) {
                     actions + listOfNotNull(
+                        RowAction(Glyph.CHECKS, "Select articles") { app.sheet = Sheet.SelectArticles(Articles(queue.spec, visit), setOf(doc.id)) },
                         RowAction(Glyph.UP, "Mark all above as seen") { mark(rows.rows.take(at), true) }.takeIf { rows.hasUnseenAbove(at) },
                         RowAction(Glyph.DOWN, "Mark all below as seen") { mark(rows.rows.drop(at + 1), true) }.takeIf { rows.hasUnseenBelow(at) },
                         doc.url?.let { RowAction(Glyph.OPEN, "Open original") { app.browse(it) } },

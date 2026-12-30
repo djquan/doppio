@@ -45,6 +45,7 @@ import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
@@ -1788,6 +1789,60 @@ class AppTest {
         choose("All")
         see("Basket size").touch()
         reading(COFFEE)
+    }
+
+    @Test fun aFilteredOfflineSelectionCanBeTaggedArchivedAndUndoneWithoutTouchingHiddenArticles() {
+        size("360x800", 1.25f)
+        start()
+        val (first, middle, last) = runBlocking {
+            session.engine.cycleFully()
+            server.way(Way.REFUSE)
+            val docs = session.db.documents().at(Location.INBOX).first().take(3)
+            for (doc in listOf(docs.first(), docs.last())) {
+                session.mutations.setDocumentTags(doc.id, TagChange(doc.tags, doc.tags + "train trip"))
+            }
+            docs
+        }
+        tap("Filter articles")
+        val words = "Words in title, author, excerpt or tags"
+        type(words, "train trip")
+        compose.onNode(hasSetTextAction() and hasText(words)).performImeAction()
+        gone(middle.title)
+        fun choose() {
+            see(first.title).performTouchInput { longClick() }
+            tap("Select articles")
+            see("1 selected")
+            tap("Select all")
+            see("2 selected")
+            gone(middle.title)
+            tap("Choose action")
+        }
+        choose()
+        type("New tag", "seaside")
+        tap("Add tag")
+        see("Tagged 2 articles.")
+        fun local() = runBlocking { session.db.documents().get(listOf(first.id, middle.id, last.id)).associateBy { it.id } }
+        assertEquals(setOf(first.id, last.id), local().values.filter { "seaside" in it.tags }.map { it.id }.toSet())
+        choose()
+        tap("Archive")
+        see("Archived 2 articles.")
+        gone(last.title)
+        assertEquals(listOf(middle.id), local().values.filter { it.location == Location.INBOX }.map { it.id })
+        tap("Undo")
+        see(last.title)
+        tap("Clear filter")
+        see(middle.title)
+        assertEquals(middle, local()[middle.id])
+        for (doc in listOf(first, last)) {
+            assertEquals(doc.copy(tags = doc.tags + "train trip" + "seaside"), local()[doc.id])
+        }
+        server.way(Way.OPEN)
+        runBlocking { session.engine.cycleFully() }
+        onServer("the two articles and their original seen states survived reconnect") { (docs) ->
+            listOf(first, last).all { doc ->
+                docs[doc.id]?.let { "seaside" in it.tags && it.location == Location.INBOX && it.seen == doc.seen } == true
+            } && docs[middle.id] == middle
+        }
     }
 
     @Test fun articleFiltersUsePendingTagsAndKeepOfflineNavigationInsideTheResults() {

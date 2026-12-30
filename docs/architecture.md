@@ -393,6 +393,8 @@ Highlight filters live in the web URL fragment or the Android navigation state. 
 
 Android reads highlights, article titles and subscription names together in Room. A change to any of the three refreshes the list and an open export sheet. The Android file picker holds the selected snapshot until the destination is chosen.
 
+Both apps find related passages in the whole local collection. A tag must occur on highlights from at least two different documents. Each other document contributes one passage, ranked by how many exact tags it shares with the starting passage. Newer highlights win ties, then the higher ID. Both clients retain at most five candidates. Following a link uses the highlight ID and leaves the original filters in place.
+
 Android chooses the review from highlight IDs, article IDs and the two timestamps. In the same Room read transaction it loads the full highlights and articles for that selection. If only articles change, it refreshes the selected sources without repeating the schedule calculation. Both clients use the same ordering rules for the review.
 
 The daily review offers up to five highlights, one at a time. The app picks them from its replica, so a review works without a connection, and the server only keeps `reviewed_at`.

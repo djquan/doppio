@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import doppio.android.api.Highlight
@@ -53,13 +54,17 @@ import doppio.android.text.fromKindle
 import doppio.android.text.location
 import doppio.android.text.origin
 import doppio.android.text.plural
+import doppio.android.text.relatedHighlights
+import doppio.android.text.sharedTags
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-internal class Collected(val all: List<Highlight>, val count: Int, val tags: List<String>, val groups: List<HighlightGroup>)
+internal class Collected(val all: List<Highlight>, val count: Int, val tags: List<String>, val groups: List<HighlightGroup>) {
+    val shared = sharedTags(all)
+}
 
 /** By article, the one that was highlighted last first, and in each in the order of the text. */
 private fun HighlightSources.collect(shown: List<Highlight>): Collected {
@@ -121,7 +126,7 @@ fun HighlightsScreen(app: AppState, place: Highlights) {
             here.count > 0 -> LazyColumn(Modifier.fillMaxSize()) {
                 for (group in here.groups) {
                     item(group.id) { GroupHead(app, group) { app.navigator.read(group.id) } }
-                    items(group.highlights, key = { it.id }) { HighlightCard(app, it, onTag = show) }
+                    items(group.highlights, key = { it.id }) { HighlightCard(app, it, it.tags.any(here.shared::contains), onTag = show) }
                 }
                 item { BottomRoom() }
             }
@@ -156,7 +161,7 @@ private fun GroupHead(app: AppState, group: HighlightGroup, onOpen: () -> Unit) 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HighlightCard(app: AppState, highlight: Highlight, onTag: (String) -> Unit) {
+private fun HighlightCard(app: AppState, highlight: Highlight, related: Boolean, onTag: (String) -> Unit) {
     val palette = LocalPalette.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -175,8 +180,34 @@ private fun HighlightCard(app: AppState, highlight: Highlight, onTag: (String) -
                 Quiet(highlight.location.ifEmpty { age(highlight.highlightedAt) })
                 for (tag in highlight.tags) SuggestionChip({ onTag(tag) }, { Text(tag) })
             }
+            if (related) GlyphButton(Glyph.RELATED, "Related highlights", { app.sheet = Sheet.RelatedHighlights(highlight.id) }, size = 20.dp)
             GlyphButton(Glyph.NOTE, "Edit highlight", { app.sheet = Sheet.EditHighlight(highlight.id) }, size = 20.dp)
             GlyphButton(Glyph.COPY, "Copy", { scope.launch { clipboard.setClipEntry(highlight.toCopy().toClipEntry()) } }, size = 20.dp)
+        }
+    }
+}
+
+@Composable
+internal fun RelatedHighlights(app: AppState, id: String) {
+    val found by remember(app.session, id) {
+        app.session.highlightsAndArticles.map { snapshot ->
+            relatedHighlights(snapshot.marks, id).map { it to snapshot.documents[it.mark.documentId]?.title }
+        }.flowOn(Dispatchers.Default)
+    }.collectAsStateWithLifecycle(null)
+    SheetForm("Related highlights") {
+        Quiet("From other articles and books in your library")
+        val rows = found ?: return@SheetForm
+        if (rows.isEmpty()) Quiet("No other passages share these tags.")
+        for ((match, title) in rows) {
+            val mark = match.mark
+            Column(Modifier.fillMaxWidth().clickable {
+                app.sheet = null
+                app.readHighlight(mark.documentId, mark.id)
+            }.padding(vertical = 8.dp)) {
+                Text(title ?: "Untitled", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(mark.quote.ifEmpty { mark.note }, fontFamily = Literata, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Quiet("Tagged ${match.shared.joinToString()}")
+            }
         }
     }
 }

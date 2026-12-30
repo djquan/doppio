@@ -1,8 +1,41 @@
 package doppio.android.text
 
 import doppio.android.api.Document
+import doppio.android.api.Highlight
 import doppio.android.store.DownloadedArticle
 import java.text.Normalizer
+
+internal fun sharedTags(marks: List<Highlight>): Set<String> {
+    val first = mutableMapOf<String, String>()
+    return buildSet {
+        for (h in marks) for (tag in h.tags) {
+            if (first.getOrPut(tag) { h.documentId } != h.documentId) add(tag)
+        }
+    }
+}
+
+internal data class RelatedHighlight(val mark: Highlight, val shared: List<String>)
+
+/** The replica supplies newest first, so only a stronger match can replace one already shown. */
+internal fun relatedHighlights(marks: List<Highlight>, id: String): List<RelatedHighlight> {
+    val source = marks.firstOrNull { it.id == id } ?: return emptyList()
+    val tags = source.tags.toSet()
+    val best = mutableListOf<RelatedHighlight>()
+    for (mark in marks) {
+        if (mark.documentId == source.documentId || mark.tags.isEmpty()) continue
+        val shared = mark.tags.filter { it in tags }
+        if (shared.isEmpty()) continue
+        val previous = best.indexOfFirst { it.mark.documentId == mark.documentId }
+        if (previous >= 0) {
+            if (best[previous].shared.size >= shared.size) continue
+            best.removeAt(previous)
+        }
+        val before = best.indexOfFirst { it.shared.size < shared.size }
+        best.add(if (before < 0) best.size else before, RelatedHighlight(mark, shared))
+        if (best.size > 5) best.removeAt(5)
+    }
+    return best
+}
 
 data class RelatedArticle(val id: String, val title: String, val reason: String)
 

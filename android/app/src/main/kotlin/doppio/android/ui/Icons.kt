@@ -23,6 +23,7 @@ enum class Glyph(private val path: String) {
     HIGHLIGHTS("m14.5 4.5 5 5-8 8H6.5v-5ZM6.5 20.5h11"),
     SEARCH("M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13ZM15.5 15.5l5 5"),
     FILTER("M3 5h18M6 12h12M10 19h4"),
+    RELATED("M9 15l6-6M7.5 11l-2 2a4 4 0 0 0 5.5 5.5l2-2M11 7.5l2-2a4 4 0 0 1 5.5 5.5l-2 2"),
     SETTINGS("M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5"),
     PLUS("M12 5v14M5 12h14"),
     CHECK("m5 12.5 4.5 4.5L19 7.5"),

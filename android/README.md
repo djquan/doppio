@@ -45,6 +45,8 @@ If you delete a Doppio highlight by mistake, tap **Undo** or press **Z** before 
 
 In **Highlights**, tap **Filter highlights** to combine words in the passage, note or tags with a publication or author, color and date highlighted. Tap a selected color or date again to remove it. You can narrow these results to one tag.
 
+When a tag connects passages from different articles or books, tap the link icon for **Related highlights**. Tap a passage to see it in context. Back returns to your filtered list.
+
 Tap **Export highlights** to save the matching passages as Markdown or JSON with the Android file picker. To export one article in reading order, open it and choose **More actions > Export highlights**.
 
 Keep the file private. It includes notes and tags, even changes waiting to sync. Leave **Include original links** off unless you want to share the source addresses too.

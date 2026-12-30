@@ -1970,6 +1970,45 @@ class AppTest {
         gone("Pinned on this device")
     }
 
+    @Test fun relatedHighlightsOpenTheExactOfflinePassageAndBackKeepsTheFilter() {
+        size("390x844")
+        start { server.forgetHighlights() }
+        val long = "A long article"
+        val quote = "Paragraph 82 of a long article."
+        until("both articles are on this phone") {
+            runBlocking {
+                val docs = session.db.documents().all().filter { it.title == long || it.title == COFFEE }
+                docs.size == 2 && docs.all { session.db.contents().get(it.id) != null }
+            }
+        }
+        server.way(Way.REFUSE)
+        val id = runBlocking {
+            val docs = session.db.documents().all()
+            suspend fun mark(title: String, text: String, tags: List<String>): String {
+                val doc = docs.single { it.title == title }
+                val id = session.mutations.createHighlight(doc.id, text, null, Ink.GREEN)
+                session.mutations.editHighlight(id, tags = TagChange(emptyList(), tags))
+                return id
+            }
+            mark(COFFEE, "a barista can read the whole preparation", listOf("notes", "coffee"))
+            mark(long, quote, listOf("notes"))
+        }
+        go("Highlights")
+        tap("coffee")
+        see("1 highlight")
+        tap("Related highlights")
+        see("Tagged notes")
+        tap(long)
+        val page = reading(long)
+        until("the exact related passage is on screen") {
+            page.string("document.querySelector('mark[data-hid=\"$id\"]')?.textContent ?? ''") == quote &&
+                page.number("document.querySelector('mark[data-hid=\"$id\"]').getBoundingClientRect().top / innerHeight") in 0.0..0.99
+        }
+        device.pressBack()
+        see("1 highlight")
+        see("a barista can read the whole preparation")
+    }
+
     @Test fun relatedReadingUsesOfflineTagsAndBackReturnsToTheOriginalDownload() {
         size("390x844")
         start()

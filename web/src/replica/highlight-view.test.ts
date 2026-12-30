@@ -2,12 +2,34 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { makeDoc, makeHighlight } from '../testing/factories.ts';
 import { countIdb } from '../testing/idb-count.ts';
 import { closeReplica, openUserReplica, type Replica } from './replica.ts';
-import { highlightView } from './highlight-view.ts';
+import { highlightView, relatedView, sharedTags } from './highlight-view.ts';
 
 const start = new Date(2026, 11, 29).getTime();
 let r: Replica;
 beforeEach(async () => { r = await openUserReplica(crypto.randomUUID()); });
 afterEach(() => closeReplica(r));
+
+it('finds other articles by shared tags, takes their strongest passage and reads at most five titles', async () => {
+  const seed = makeHighlight({ document_id: 'start', tags: ['ideas', 'walks', 'private'] });
+  const sibling = makeHighlight({ document_id: 'start', tags: ['private'] });
+  const best = makeHighlight({ document_id: 'a', tags: ['ideas', 'walks'], highlighted_at: 1 });
+  const rows = [seed, sibling, best];
+  for (const [i, id] of [...'abcdefgh'].entries()) {
+    await r.db.put('documents', makeDoc({ id, title: 'Article ' + id }));
+    rows.push(makeHighlight({ document_id: id, tags: ['walks'], highlighted_at: i + 2 }));
+  }
+  expect(sharedTags(rows)).toEqual(new Set(['ideas', 'walks']));
+  for (const mark of rows) await r.db.put('highlights', mark);
+  const counts = await countIdb(async () => {
+    const items = await relatedView(r.db, seed.id);
+    expect(items.map((item) => item.title)).toEqual(['Article a', 'Article h', 'Article g', 'Article f', 'Article e']);
+    expect(items[0]?.mark).toEqual(best);
+    expect(items[0]?.shared).toEqual(['ideas', 'walks']);
+  });
+  expect(counts.read.documents).toBe(5);
+  await r.db.delete('highlights', seed.id);
+  expect(await relatedView(r.db, seed.id)).toEqual([]);
+});
 
 it('matches the date of the highlight, its color, words and tags before looking up publications', async () => {
   const article = makeDoc({ subscription_id: 'morning', published_at: 1 });

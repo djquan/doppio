@@ -16,10 +16,11 @@
   import { age, plural, siteOf } from '../lib/format.ts';
   import { asText, byPlace, fromKindle, locationOf } from '../lib/highlight.ts';
   import { reviewOf } from '../lib/review.ts';
-  import { highlightView } from '../replica/highlight-view.ts';
+  import { highlightView, sharedTags } from '../replica/highlight-view.ts';
   import { describeHighlights, type HighlightFilter } from '../lib/highlight-filters.ts';
   import { same } from '../lib/same.ts';
   import FilterHighlights from './FilterHighlights.svelte';
+  import RelatedHighlights from './RelatedHighlights.svelte';
   import ScreenHead from './ScreenHead.svelte';
   import Icon from './Icon.svelte';
   import ExportHighlights from './ExportHighlights.svelte';
@@ -47,6 +48,8 @@
   const due = $derived(review.list.length - review.done);
   const tags = $derived([...new Set(found.value.highlights.flatMap((h) => h.tags))].sort((a, b) => a.localeCompare(b)));
   const filtered = $derived(found.value.filtered);
+  const shared = $derived(sharedTags(found.value.highlights));
+  let related = $state.raw<{ id: string; from: DOMRect }>();
 
   /** Newest article group first, then passages in reading order inside it. */
   function group(marks: Highlight[], docs: Map<string, Document>, room: number) {
@@ -119,6 +122,10 @@
   {/key}
 {/if}
 
+{#if related}
+  <RelatedHighlights {...related} onclose={() => (related = undefined)} />
+{/if}
+
 {#if summary}
   <div class="summary">
     <span>{summary}</span>
@@ -152,6 +159,10 @@
             <p class="foot">
               <span class="num">{locationOf(h) || age(h.highlighted_at)}</span>
               {#each h.tags as t (t)}<a class="tag" href={tagged(t)}>{t}</a>{/each}
+              {#if h.tags.some((t) => shared.has(t))}
+                <button type="button" class="btn quiet small" aria-label="Related highlights" aria-haspopup="dialog"
+                  onclick={(event) => (related = { id: h.id, from: event.currentTarget.getBoundingClientRect() })}>Related</button>
+              {/if}
               <button type="button" class="btn quiet small" onclick={() => copy(h)}>Copy</button>
             </p>
           </li>
@@ -207,7 +218,7 @@
   .note { font-size: 0.95rem; color: var(--steel); white-space: pre-wrap; }
   .foot { display: flex; gap: 0.7rem; align-items: center; font-size: 0.82rem; color: var(--steel); flex-wrap: wrap; }
   .tag { text-decoration: none; background: var(--enamel-soft); padding: 0.1rem 0.55rem; border-radius: 1rem; }
-  .foot .btn { margin-left: auto; }
+  .foot .btn:first-of-type { margin-left: auto; }
   @media (pointer: coarse) {
     .filters a { min-height: 2.75rem; border-radius: 1.4rem; }
     h2 a { display: block; position: relative; z-index: 1; padding-block: 0.7rem; margin-block: -0.7rem; }

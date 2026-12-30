@@ -45,6 +45,7 @@ The [Compose example](deploy/compose.yaml) uses an existing image. Adjust the ho
 - In the web or Android reader, choose **More actions > Related articles** to see up to five other downloads. Shared tags come first, followed by the same author, feed or publication. Use Back to return to the article you started from.
 - In the web or Android reader’s text view, press <kbd>F</kbd> or choose **More actions > Find in article**. Use the arrow buttons, <kbd>Enter</kbd> or <kbd>Shift</kbd>+<kbd>Enter</kbd> to step through matches, even offline. Press <kbd>Escape</kbd> to close.
 - Open **Highlights** to find a passage by tag or review up to five highlights for the day. Choose **Filter highlights** to combine words in the passage, note or tags with a publication or author, color and date highlighted. Filters work offline and apply to exports. Press <kbd>?</kbd> to see keyboard shortcuts.
+- Choose **Related highlights** on a tagged passage to see up to five other articles or books with matching highlight tags, even outside the current filters. Open a match to jump to the passage. Download the article first if you plan to read it offline.
 - On the web or Android, open **Highlights** and choose **Export** to save your highlights, notes and tags as Markdown or JSON. Choose a tag first to export just that group. In the reader, choose **More actions > Export highlights** to save one article in reading order. The file uses the copy on this device, even offline. Original links are optional because some grant access to private pages.
 
 <p align="center">

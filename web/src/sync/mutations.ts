@@ -1,10 +1,10 @@
-import type { Document, HighlightColor, Anchor, Location } from '../api/types.ts';
+import type { Document, Highlight, HighlightColor, Anchor, Location } from '../api/types.ts';
 import { badTags, clip, MAX, tooLong } from '../lib/limits.ts';
 import { tagPatch, type TagChange } from '../lib/tags.ts';
 import { uuidv7 } from '../lib/uuid.ts';
 import type { Replica } from '../replica/replica.ts';
 import type { Op } from './ops.ts';
-import { editSelection, enqueue, enqueueNote, enqueueSave, pinOffline, reviewPatch, type PinStatus } from './writes.ts';
+import { editSelection, enqueue, enqueueNote, enqueueSave, pinOffline, removeHighlight, restoreHighlight, reviewPatch, type PinStatus } from './writes.ts';
 
 const SEEN_CHUNK = 1000;
 
@@ -49,7 +49,8 @@ export interface Mutations {
   editNote(id: string, from: string, to: string): Promise<string>;
   /** The person looked at it in the review. */
   markReviewed(id: string): Promise<void>;
-  deleteHighlight(id: string): Promise<void>;
+  deleteHighlight(id: string): Promise<Highlight | undefined>;
+  undoDeleteHighlight(mark: Highlight): Promise<boolean>;
   /** The feed names itself. A site's label for its feed is often just "Atom". */
   follow(feedUrl: string): Promise<string>;
   editSubscription(id: string, patch: { title?: string; folder?: string }): Promise<void>;
@@ -133,7 +134,16 @@ export function createMutations(r: Replica, afterWrite: () => void, now: () => n
       return stored;
     },
     markReviewed: (id) => run([reviewPatch(id, now())]),
-    deleteHighlight: (id) => run([{ type: 'deleteHighlight', id }]),
+    async deleteHighlight(id) {
+      const mark = await removeHighlight(r, id);
+      if (mark) afterWrite();
+      return mark;
+    },
+    async undoDeleteHighlight(mark) {
+      const restored = await restoreHighlight(r, mark, uuidv7(now()));
+      if (restored) afterWrite();
+      return restored;
+    },
     async follow(feedUrl) {
       const id = uuidv7(now());
       await run([

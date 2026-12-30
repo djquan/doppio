@@ -295,6 +295,33 @@ const createOf = ({ id, document_id, quote, anchor, note, color, tags, highlight
 
 export const reviewPatch = (id: string, at: number): Op => ({ type: 'patchHighlight', id, body: { reviewed_at: at, at } });
 
+/** Snapshot the last committed note in the same transaction that removes it. */
+export async function removeHighlight(r: Replica, id: string): Promise<Highlight | undefined> {
+  const result = await inTx(r.db, async (tx) => {
+    const real = await currentIdIn(tx, id);
+    const mark = await tx.objectStore('highlights').get(real);
+    if (!mark) return;
+    return { mark, scopes: await queue(tx, [{ type: 'deleteHighlight', id: real }]) };
+  });
+  if (result) r.bus.emit([...result.scopes]);
+  return result?.mark;
+}
+
+/** Deleted IDs stay tombstoned. Refuse to bring a missing article back with the highlight. */
+export async function restoreHighlight(r: Replica, mark: Highlight, id: string): Promise<boolean> {
+  if (mark.source !== 'doppio') return false;
+  const scopes = await inTx(r.db, async (tx) => {
+    const doc = await currentIdIn(tx, mark.document_id);
+    if (!await tx.objectStore('documents').getKey(doc)) return;
+    if (await tx.objectStore('highlights').getKey(await currentIdIn(tx, mark.id))) return;
+    const ops = [createOf({ ...mark, document_id: doc, id })];
+    if (mark.reviewed_at != null) ops.push(reviewPatch(id, mark.reviewed_at));
+    return queue(tx, ops);
+  });
+  if (scopes) r.bus.emit([...scopes]);
+  return !!scopes;
+}
+
 /**
  * Make this highlight again as this device shows it. The create replaces the queued edits, which
  * the row already holds. Only a patch can carry the review time.

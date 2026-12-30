@@ -24,7 +24,7 @@
   import { keepPlace, type Surface } from '../reader/place.svelte.ts';
   import { change, changeAndSay } from './change.ts';
   import { neighbours, type Neighbours, type Queue } from './queue.svelte.ts';
-  import { askToDelete, deleteArticle, markArticles, moveArticle } from './triage.ts';
+  import { askToDelete, deleteArticle, deleteHighlight, markArticles, moveArticle } from './triage.ts';
   import BookHighlights from './BookHighlights.svelte';
   import Appearance from './Appearance.svelte';
   import Contents from './Contents.svelte';
@@ -445,7 +445,8 @@
       return s && s.start === picked.span.start && s.end === picked.span.end;
     });
     if (same && !withNote) {
-      await changeAndSay((m) => m.deleteHighlight(same.id), 'Highlight removed.');
+      const problem = await deleteHighlight(same.id, 'Highlight removed.');
+      if (problem) toast(problem);
       return;
     }
     if (same) return openEditor(same.id);

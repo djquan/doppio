@@ -12,6 +12,7 @@
   import { asText } from '../lib/highlight.ts';
   import { tooLong } from '../lib/limits.ts';
   import { change } from './change.ts';
+  import { deleteHighlight } from './triage.ts';
   import { pressOutside } from './outside.ts';
   import { layout } from '../app/layout.svelte.ts';
   import Icon from './Icon.svelte';
@@ -109,10 +110,10 @@
   }
 
   async function remove() {
-    failed = await change((m) => m.deleteHighlight(id));
+    if (!await saveNote()) return;
+    failed = await deleteHighlight(id, 'Highlight deleted.');
     if (failed) return;
     deleted = true;
-    toast('Highlight deleted.');
     root?.close();
   }
 

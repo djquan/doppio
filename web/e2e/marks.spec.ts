@@ -67,6 +67,37 @@ test('a highlight that another device changes is shown as it is now', async ({ p
   await expect(mark).toHaveCount(0);
 });
 
+test('undoing a highlight deletion offline keeps the last note and review when it syncs', async ({ page, doppio }) => {
+  const api = authed(doppio.url, await setupAdmin(doppio.url, doppio.setupToken));
+  const doc = uuidv7();
+  const id = uuidv7();
+  const html = '<article><p>🌳 Walk across the <em>old</em> bridge at sunset.</p></article>';
+  await api.put(`/documents/${doc}`, { url: 'https://example.com/bridge', html, at: 1 });
+  const original = await api.put(`/highlights/${id}`, {
+    document_id: doc, quote: 'across the old bridge', color: 'blue', tags: ['walk'], note: 'Sunset', at: 2,
+  });
+  await api.patch(`/highlights/${id}`, { at: 3, reviewed_at: 3 });
+  await signInThroughTheUi(page, doppio, 'dan');
+  await page.goto(`${doppio.url}/#/read/${doc}`);
+  const pieces = page.locator('.body mark[data-ink="blue"]');
+  await expect(pieces).toHaveCount(3);
+  await page.context().setOffline(true);
+  await pieces.first().click();
+  const editor = page.getByRole('dialog', { name: 'Edit highlight' });
+  await editor.locator('textarea').fill('Moonrise 🌙');
+  await editor.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(pieces).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click({ timeout: 4000 });
+  await expect(pieces).toHaveText(['across the ', 'old', ' bridge']);
+  const replacement = await pieces.first().getAttribute('data-hid');
+  expect(replacement).not.toBe(id);
+  await page.context().setOffline(false);
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect.poll(async () => (await api.get('/highlights')).highlights).toEqual([
+    { ...original, id: replacement, note: 'Moonrise 🌙', reviewed_at: 3 },
+  ]);
+});
+
 test('a color change from another device keeps keyboard focus and the selected words', async ({ page, doppio }) => {
   const api = authed(doppio.url, await setupAdmin(doppio.url, doppio.setupToken));
   const doc = uuidv7();

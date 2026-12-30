@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { uuidv7 } from '../lib/uuid.ts';
 import { closeReplica, openUserReplica, type Replica } from '../replica/replica.ts';
-import { makeDoc } from '../testing/factories.ts';
+import { makeDoc, makeHighlight } from '../testing/factories.ts';
 import { createMutations, type Mutations } from './mutations.ts';
 import { adoptExisting, applyServer } from './writes.ts';
 
@@ -15,6 +15,32 @@ beforeEach(async () => {
 afterEach(() => closeReplica(replica));
 
 const read = (id: string) => replica.db.get('documents', id);
+
+it('undoing a highlight deletion never brings back a missing article', async () => {
+  const document = makeDoc();
+  const highlight = makeHighlight({ document_id: document.id, note: 'My note' });
+  await applyServer(replica, [{ type: 'document', document }, { type: 'highlight', highlight }]);
+  const removed = await actions.deleteHighlight(highlight.id);
+  expect(removed).toEqual(highlight);
+  await actions.deleteDocument(document.id);
+  expect(await actions.undoDeleteHighlight(removed!)).toBe(false);
+  expect(await replica.db.count('highlights')).toBe(0);
+  expect((await replica.db.getAll('outbox')).map((entry) => entry.op.type)).toEqual(['deleteHighlight', 'deleteDocument']);
+});
+
+it('undo uses the surviving article when a temporary save has since been adopted', async () => {
+  const document = makeDoc();
+  const real = makeDoc();
+  const highlight = makeHighlight({ document_id: document.id, reviewed_at: 25 });
+  await applyServer(replica, [{ type: 'document', document }, { type: 'highlight', highlight }]);
+  await actions.editNote(highlight.id, '', 'Last thought');
+  const removed = await actions.deleteHighlight(highlight.id);
+  await adoptExisting(replica, null, document.id, { type: 'document', document: real });
+  expect(await actions.undoDeleteHighlight(removed!)).toBe(true);
+  const [restored] = await replica.db.getAll('highlights');
+  expect(restored!.id).not.toBe(highlight.id);
+  expect(restored).toEqual({ ...highlight, id: restored!.id, document_id: real.id, note: 'Last thought' });
+});
 
 it('refuses the whole selection when one article has no room for a new tag', async () => {
   const docs = [makeDoc(), makeDoc({ tags: Array.from({ length: 50 }, (_, i) => 'tag' + i) })];

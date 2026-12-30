@@ -1,4 +1,4 @@
-import type { Document, Location } from '../api/types.ts';
+import type { Document, Highlight, Location } from '../api/types.ts';
 import { app } from '../app/session.svelte.ts';
 import { deleteDialog } from '../app/dialogs.ts';
 import { inTurn, sayFinal, sayUndoable } from '../app/undo.ts';
@@ -46,6 +46,27 @@ export function editArticles(docs: Document[], edit: SelectionEdit): Promise<str
       const ok = await changeAndSay(async (m) => { undone = (await m.editSelected(changed, edit, true)).length; });
       return !ok ? 'failed' : undone ? 'done' : 'changed';
     });
+    return '';
+  });
+}
+
+export function deleteHighlight(id: string, message: string): Promise<string> {
+  const replica = app.replica;
+  return inTurn(async () => {
+    if (!replica || replica !== app.replica) return SIGNED_OUT;
+    let removed: Highlight | undefined;
+    const problem = await change(async (m) => { removed = await m.deleteHighlight(id); });
+    if (replica !== app.replica) return SIGNED_OUT;
+    if (problem) return problem;
+    const mark = removed;
+    if (mark?.source === 'doppio') {
+      sayUndoable(message, async () => {
+        if (replica !== app.replica) return 'changed';
+        let restored = false;
+        const ok = await changeAndSay(async (m) => { restored = await m.undoDeleteHighlight(mark); });
+        return !ok ? 'failed' : restored ? 'done' : 'changed';
+      });
+    } else sayFinal(message);
     return '';
   });
 }

@@ -1,4 +1,22 @@
 [
+  {
+    "name": "overdue first, then due today, then ordinary rotation without future reviews",
+    "start": "2026-03-09T00:00",
+    "highlights": [["ordinary", "a", 1, null], ["today", "b", 2, "2026-03-08T23:45", 1], ["later", "c", 3, "2026-03-06T12:30", 7], ["week", "d", 4, "2026-03-02T23:00", 7], ["overdue", "e", 5, "2026-03-06T02:00", 1]],
+    "goal": 3, "list": ["overdue", "week", "today"], "done": 0, "more": 1
+  },
+  {
+    "name": "a scheduled highlight stays in today's completed review and waits through extra reviews",
+    "start": "2026-11-01T00:00",
+    "highlights": [["done", "a", 1, "2026-11-01T00:05", 30], ["later", "b", 2, "2026-10-31T23:00", 7], ["now", "c", 3, "2026-10-02T16:30", 30], ["ordinary", "d", 4, null]],
+    "goal": 10, "list": ["done", "now", "ordinary"], "done": 1, "more": 0
+  },
+  {
+    "name": "all remaining passages have future review dates",
+    "start": "2026-11-02T00:00",
+    "highlights": [["later", "a", 1, "2026-11-01T09:00", 30], ["later2", "b", 2, "2026-10-31T23:00", 7]],
+    "goal": 5, "list": [], "done": 0, "more": 0
+  },
   { "name": "nothing to look at", "highlights": [], "goal": 5, "list": [], "done": 0, "more": 0 },
   {
     "name": "what was not seen for the longest comes first, and making a highlight counts as seeing it",

@@ -168,13 +168,14 @@ class SyncTest {
         val id = me.save("/long").id
         app.sync()
         val mark = app.mutations.mark(id, "initial")
-        app.mutations.markReviewed(mark)
+        app.mutations.markReviewed(mark, 7)
         app.sync()
         elsewhere(Op.PatchMark(mark, PatchHighlight(at = soon(), note = "theirs", noteWas = "initial")))
         app.sync()
         val latest = requireNotNull(highlightHere(mark))
         assertEquals("theirs", latest.note)
         assertTrue(latest.reviewedAt != null)
+        assertEquals(7, latest.reviewIntervalDays)
         assertNull(app.triage.removeHighlight(mark, "Deleted.", Draft(mark, "initial", "mine")))
         app.sync()
         assertTrue(me.library().second.isEmpty())
@@ -478,11 +479,12 @@ class SyncTest {
         server.backUp()
         val new = app.mutations.saveUrl(server.site.url + "/newer")
         val marks = listOf(kept, app.mutations.mark(old, "one"), app.mutations.mark(new, "two"))
-        for (id in marks) app.mutations.markReviewed(id)
+        for (id in marks) app.mutations.markReviewed(id, 30)
         app.sync()
         val before = me.library().second
         assertEquals(marks.toSet(), before.keys)
         assertTrue(before.values.all { it.reviewedAt != null })
+        assertTrue(before.values.all { it.reviewIntervalDays == 30 })
         server.restore()
         assertEquals(setOf(kept), me.library().second.keys)
         repeat(3) { app.sync() }
@@ -497,7 +499,7 @@ class SyncTest {
         val edited = app.mutations.mark(article)
         app.sync()
         server.backUp()
-        for (id in listOf(plain, edited)) app.mutations.markReviewed(id)
+        for (id in listOf(plain, edited)) app.mutations.markReviewed(id, 7)
         app.sync()
         val reviewed = me.library().second
         assertTrue(reviewed.values.all { it.reviewedAt != null })
@@ -509,6 +511,7 @@ class SyncTest {
         val after = me.library().second
         assertEquals("on the train", after.getValue(edited).note)
         assertEquals(reviewed.mapValues { it.value.reviewedAt }, after.mapValues { it.value.reviewedAt })
+        assertTrue(after.values.all { it.reviewIntervalDays == 7 })
         assertSynced()
     }
 
@@ -829,7 +832,7 @@ class SyncTest {
         val mark = app.mutations.mark(id)
         app.sync()
         elsewhere(Op.DeleteMark(mark))
-        app.mutations.markReviewed(mark)
+        app.mutations.markReviewed(mark, 7)
         app.sync()
         assertEquals(emptyList<String>(), messages())
         assertNull(highlightHere(mark))
@@ -959,6 +962,39 @@ class SyncTest {
         app.mutations.pinOffline(scan.id, false)
         assertTrue(app.db.pins().allPages().isEmpty())
         assertSynced()
+    }
+
+    @Test fun versionSevenKeepsPendingNotesAndScannedPagesWhileRereadingReviewIntervals() = test {
+        server.giveFiles()
+        val id = me.save("/long").id
+        app.engine.cycleFully()
+        val scan = app.db.documents().all().single { it.title == "scan" }
+        app.mutations.pinOffline(scan.id, true, pages = true)
+        val mark = app.mutations.mark(id)
+        app.engine.cycleFully()
+        val pages = app.db.pins().pageImages(scan.id, scan.contentId)
+        assertEquals(2, pages.size)
+        val at = soon()
+        elsewhere(Op.PatchMark(mark, PatchHighlight(at, reviewedAt = at, reviewIntervalDays = 7)))
+        server.way(Way.REFUSE)
+        app.mutations.editNote(mark, "", "Waiting for signal")
+        val queued = app.queued()
+        app.close()
+        asInVersion(server.context.getDatabasePath("doppio-${me.user.id}.db"), 7)
+        server.way(Way.OPEN)
+        app = me.session()
+        server.way(Way.REFUSE)
+        assertEquals("0", app.db.meta().get(Library.CURSOR))
+        assertEquals(queued, app.queued())
+        assertEquals(pages, app.db.pins().pageImages(scan.id, scan.contentId))
+        assertTrue(pages.all(app.images::has))
+        assertNull(highlightHere(mark)!!.reviewIntervalDays)
+        server.way(Way.OPEN)
+        app.sync()
+        assertSynced()
+        val after = highlightHere(mark)!!
+        assertEquals("Waiting for signal", after.note)
+        assertEquals(7, after.reviewIntervalDays)
     }
 
     @Test fun upgradingFromVersionSixPreservesTheBookmarkAndANormalPin() = test {

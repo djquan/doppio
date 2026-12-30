@@ -164,7 +164,7 @@ class Mutations(private val db: Library, private val writes: Writes, private val
     }
 
     /** The person looked at it in the review. */
-    suspend fun markReviewed(id: String) = run(reviewPatch(id, now()))
+    suspend fun markReviewed(id: String, days: Int? = null) = run(reviewPatch(id, now(), days))
 
     suspend fun deleteHighlight(id: String) = writes.removeHighlight(id, now())?.also { afterWrite() }
 

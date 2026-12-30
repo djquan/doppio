@@ -244,7 +244,7 @@ interface Highlights {
     @Query("SELECT * FROM highlights ORDER BY highlightedAt DESC, id DESC")
     suspend fun newestFirst(): List<Highlight>
 
-    @Query("SELECT id, documentId, highlightedAt, reviewedAt FROM highlights")
+    @Query("SELECT id, documentId, highlightedAt, reviewedAt, reviewIntervalDays FROM highlights")
     suspend fun reviewTimes(): List<ReviewTime>
 
     @Query("SELECT tags FROM highlights WHERE tags != '[]'")
@@ -454,6 +454,13 @@ private val PDF_PINS = object : Migration(6, 7) {
     }
 }
 
+private val REVIEW_INTERVALS = object : Migration(7, 8) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("ALTER TABLE highlights ADD COLUMN reviewIntervalDays INTEGER")
+        connection.readAgain()
+    }
+}
+
 private fun SQLiteConnection.readAgain() = execSQL("UPDATE meta SET value = '0' WHERE name = '${Library.CURSOR}'")
 
 /**
@@ -465,7 +472,7 @@ private fun SQLiteConnection.readAgain() = execSQL("UPDATE meta SET value = '0' 
  */
 @Database(
     entities = [Document::class, Highlight::class, Subscription::class, Content::class, Pin::class, PdfPage::class, OutboxEntry::class, Meta::class],
-    version = 7,
+    version = 8,
 )
 @ColumnTypeConverters(Converters::class)
 abstract class Library : RoomDatabase() {
@@ -492,7 +499,7 @@ abstract class Library : RoomDatabase() {
         fun open(context: Context, userId: String): Library =
             Room.databaseBuilder<Library>(context, context.getDatabasePath(nameFor(userId)).path)
                 .setDriver(AndroidSQLiteDriver())
-                .addMigrations(REVIEWS, SUBSCRIPTION_KINDS, TAG_EDITS, OFFLINE_PINS, READING_POSITIONS, PDF_PINS)
+                .addMigrations(REVIEWS, SUBSCRIPTION_KINDS, TAG_EDITS, OFFLINE_PINS, READING_POSITIONS, PDF_PINS, REVIEW_INTERVALS)
                 .setQueryCoroutineContext(Dispatchers.IO)
                 .build()
 

@@ -1270,9 +1270,14 @@ class AppTest {
         startReview()
         see(five[0])
         server.way(Way.REFUSE)
+        tap("Regular rotation")
+        tap("In 7 days")
+        scenario!!.recreate()
+        see("In 7 days")
         for (quote in five.drop(1)) {
             tap("Next")
             see(quote)
+            see("Regular rotation")
         }
         scenario!!.recreate()
         see("5 of 5")
@@ -1281,6 +1286,11 @@ class AppTest {
         server.way(Way.OPEN)
         runBlocking { session.sync() }
         onServer("the review arrived") { it.reviewed() == five }
+        onServer("only the first passage has a scheduled review") { library ->
+            library.second.values.filter { it.reviewIntervalDays != null }.singleOrNull()?.let {
+                it.quote == five.first() && it.reviewIntervalDays == 7
+            } == true
+        }
     }
 
     @Test fun theReviewWorksFromTheKeyboard() {
@@ -2085,7 +2095,10 @@ class AppTest {
         server.resumeOnDesktop()
         val earlier = runBlocking {
             session.engine.cycleFully()
-            val note = session.db.highlights().get(mark)!!.note
+            val reviewed = session.db.highlights().get(mark)!!
+            assertEquals(7, reviewed.reviewIntervalDays)
+            assertTrue(reviewed.reviewedAt != null)
+            val note = reviewed.note
             for (part in listOf("Written on desktop 🖋️", "Written on the phone")) assertEquals(2, note.split(part).size)
             val doc = session.db.documents().get(id)!!
             assertEquals(farthest, doc.progress, 0.00001)

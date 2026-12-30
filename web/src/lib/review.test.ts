@@ -35,9 +35,14 @@ describe('the daily review', () => {
   });
 
   it.each(cases)('$name', (c) => {
-    const all = c.highlights.map(([id, document_id, highlighted_at, reviewed_at]) => makeHighlight({ id, document_id, highlighted_at, reviewed_at } as object));
+    const all = c.highlights.map(([id, document_id, highlighted_at, reviewed, interval]) => {
+      if (typeof id !== 'string' || typeof document_id !== 'string' || typeof highlighted_at !== 'number') throw new Error(c.name);
+      const reviewed_at = typeof reviewed === 'string' ? Date.parse(reviewed) : reviewed ?? null;
+      const review_interval_days = typeof interval === 'number' ? interval : undefined;
+      return makeHighlight({ id, document_id, highlighted_at, reviewed_at, review_interval_days });
+    });
     for (const order of [all, all.toReversed()]) {
-      const { list, done, more } = reviewOf(order, START, c.goal);
+      const { list, done, more } = reviewOf(order, c.start ? Date.parse(c.start) : START, c.goal);
       expect({ list: list.map((h) => h.id), done, more }).toEqual({ list: c.list, done: c.done, more: c.more });
     }
   });

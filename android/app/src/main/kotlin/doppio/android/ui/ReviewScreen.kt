@@ -23,6 +23,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -68,6 +70,8 @@ import doppio.android.text.DAILY
 import doppio.android.text.ago
 import doppio.android.text.origin
 import doppio.android.text.plural
+import doppio.android.text.reviewDate
+import doppio.android.text.scheduledFor
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.delay
@@ -106,6 +110,7 @@ fun ReviewScreen(app: AppState) {
 
     val place = review.list.indexOfFirst { it.id == backAt }.takeIf { it in 0 until review.done } ?: review.done
     val current = review.list.getOrNull(place)
+    var interval by key(current?.id, day) { rememberSaveable { mutableStateOf<Int?>(null) } }
     val goTo = { i: Int -> if (i >= 0) backAt = if (i < review.done) review.list[i].id else null }
     /** The next one is on screen only a moment after this one was stored. */
     var storing by remember { mutableStateOf<Pair<Long, String>?>(null) }
@@ -114,7 +119,8 @@ fun ReviewScreen(app: AppState) {
         if (place < review.done) return@next goTo(place + 1)
         if (storing == day to id) return@next
         storing = day to id
-        session.scope.launch { if (!session.triage.changeAndSay { markReviewed(id) }) storing = null }
+        val days = interval
+        session.scope.launch { if (!session.triage.changeAndSay { markReviewed(id, days) }) storing = null }
     }
     val open = { if (current != null) app.readHighlight(current.documentId, current.id) }
     val edit = { note: Boolean -> if (current != null) app.sheet = Sheet.EditHighlight(current.id, note) }
@@ -134,6 +140,8 @@ fun ReviewScreen(app: AppState) {
                 key(current.id, current.documentId) {
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).widthIn(max = 640.dp)) {
                         Card(current, sources[current.documentId], { open() }) { app.navigator.go(Highlights(it)) }
+                        if (place >= review.done) Interval(interval) { interval = it }
+                        else current.scheduledFor()?.let { Quiet("Scheduled for ${reviewDate(it)}") }
                     }
                 }
                 HorizontalDivider()
@@ -147,9 +155,12 @@ fun ReviewScreen(app: AppState) {
                     Button({ next() }, Modifier.focusRequester(focus)) { Text(if (place == review.list.lastIndex) "Finish" else "Next") }
                 }
             }
-            review.done > 0 -> Finished(review.done, review.more) {
+            review.done > 0 -> Finished(review.done, review.more, review.nextDue) {
                 if (review.more > 0) OutlinedButton({ askedOn = day; asked = review.done + DAILY }) { Text("Review ${minOf(DAILY, review.more)} more") }
                 TextButton({ goTo(review.done - 1) }) { Text("Go back") }
+                TextButton({ app.navigator.go(Highlights()) }) { Text("All highlights") }
+            }
+            review.nextDue != null -> Empty("You’re caught up. Next scheduled review on ${reviewDate(review.nextDue)}.") {
                 TextButton({ app.navigator.go(Highlights()) }) { Text("All highlights") }
             }
             else -> Empty(
@@ -205,11 +216,30 @@ private fun Card(highlight: Highlight, document: Document?, onOpen: () -> Unit, 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Finished(done: Int, more: Int, actions: @Composable () -> Unit) = Column(
+private fun Finished(done: Int, more: Int, nextDue: Long?, actions: @Composable () -> Unit) = Column(
     Modifier.verticalScroll(rememberScrollState()).widthIn(max = 480.dp).padding(horizontal = 18.dp, vertical = 20.dp),
     Arrangement.spacedBy(12.dp),
 ) {
     Text("That was today’s review", Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.titleLarge)
     Quiet("You looked at ${plural(done, "highlight")}. ${if (more > 0) "Others come up tomorrow." else "You have seen everything you kept."}")
+    if (nextDue != null) Quiet("Next scheduled review on ${reviewDate(nextDue)}.")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { actions() }
+}
+
+private val intervals = mapOf(null to "Regular rotation", 1 to "Tomorrow", 7 to "In 7 days", 30 to "In 30 days")
+
+@Composable
+private fun Interval(days: Int?, choose: (Int?) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+        Quiet("Show again")
+        Box {
+            TextButton({ expanded = true }) { Text(intervals.getValue(days)) }
+            DropdownMenu(expanded, { expanded = false }) {
+                for ((value, label) in intervals) {
+                    DropdownMenuItem({ Text(label) }, { expanded = false; choose(value) })
+                }
+            }
+        }
+    }
 }

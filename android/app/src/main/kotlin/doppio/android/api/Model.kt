@@ -101,6 +101,7 @@ interface ReviewEntry {
     val documentId: String
     val highlightedAt: Long
     val reviewedAt: Long?
+    val reviewIntervalDays: Int?
 }
 
 @Serializable
@@ -118,6 +119,7 @@ data class Highlight(
     override val highlightedAt: Long,
     /** When the person last looked at it in a review. */
     override val reviewedAt: Long? = null,
+    override val reviewIntervalDays: Int? = null,
 ) : ReviewEntry
 
 @Serializable
@@ -288,6 +290,7 @@ data class PatchHighlight(
     val tags: List<String>? = null,
     val reviewedAt: Long? = null,
     val tagEdit: TagEdit? = null,
+    val reviewIntervalDays: Int? = null,
 )
 
 @Serializable

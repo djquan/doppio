@@ -39,10 +39,14 @@ export async function desktopReader(url: string, password: string) {
     const editor = page.getByRole('dialog', { name: 'Edit highlight' });
     await editor.locator('textarea').fill('Written on desktop 🖋️');
     await editor.getByRole('button', { name: 'Done' }).click();
+    await page.goto(url + '/#/review');
+    await page.getByLabel('Show again').selectOption({ label: 'In 7 days' });
+    await page.getByRole('button', { name: 'Finish', exact: true }).click();
+    await expect(page.getByText(/Next scheduled review on/)).toBeVisible();
     await page.goto(url + '/#/search');
     await page.reload();
     await expect(page.getByRole('region', { name: 'Continue reading' })).toBeVisible();
-    await expect.poll(() => outboxCount(page, 'patchHighlight')).toBe(1);
+    await expect.poll(() => outboxCount(page, 'patchHighlight')).toBe(2);
     expect(errors).toEqual([]);
     return {
       close: () => browser.close(),

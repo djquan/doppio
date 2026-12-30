@@ -64,7 +64,7 @@ class Writes(private val db: Library) {
         val id = uuidv7(now)
         val ops = buildList {
             add(createOf(mark.copy(id = id, documentId = parent.id)))
-            mark.reviewedAt?.let { add(reviewPatch(id, it)) }
+            mark.reviewedAt?.let { add(reviewPatch(id, it, mark.reviewIntervalDays)) }
         }
         queue(ops, now)
         true
@@ -149,7 +149,7 @@ class Writes(private val db: Library) {
                 offers += OutboxEntry(op = createOf(ours), queuedAt = now, ifDeleted = IfDeleted.STAYS)
             }
             if (ours.reviewedAt != null && ours.reviewedAt > (theirs.reviewedAt ?: -1) && ours.id !in reviewing) {
-                offers += OutboxEntry(op = reviewPatch(ours.id, ours.reviewedAt), queuedAt = now)
+                offers += OutboxEntry(op = reviewPatch(ours.id, ours.reviewedAt, ours.reviewIntervalDays), queuedAt = now)
             }
         }
         return offers
@@ -335,7 +335,7 @@ class Writes(private val db: Library) {
         for (entry in waiting) if ((entry.op as? Op.PatchMark)?.id == h.id) db.outbox().delete(entry.seq)
         val ifDeleted = if (typedOn(h, waiting)) IfDeleted.RETURNS else IfDeleted.STAYS
         db.outbox().put(OutboxEntry(op = createOf(h), queuedAt = now, ifDeleted = ifDeleted))
-        h.reviewedAt?.let { db.outbox().put(OutboxEntry(op = reviewPatch(h.id, it), queuedAt = now)) }
+        h.reviewedAt?.let { db.outbox().put(OutboxEntry(op = reviewPatch(h.id, it, h.reviewIntervalDays), queuedAt = now)) }
     }
 
     private fun deletedDocuments(ops: List<Op>) = ops.mapNotNull { (it as? Op.DeleteDoc)?.id }
@@ -378,7 +378,7 @@ private fun <T> changed(before: Map<String, T>, after: Map<String, T>) = after.f
 
 private fun createOf(h: Highlight) = Op.PutMark(h.id, CreateHighlight(h.documentId, h.quote, h.highlightedAt, h.anchor, h.color, h.note, h.tags))
 
-internal fun reviewPatch(id: String, at: Long) = Op.PatchMark(id, PatchHighlight(at, reviewedAt = at))
+internal fun reviewPatch(id: String, at: Long, days: Int?) = Op.PatchMark(id, PatchHighlight(at, reviewedAt = at, reviewIntervalDays = days))
 
 fun returnOf(book: Document) = Op.PutBook(book.id, ReturnBook(book.title, book.sortAt, book.author, book.tags))
 

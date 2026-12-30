@@ -45,7 +45,6 @@ import doppio.android.session.ListSpec
 import doppio.android.session.Session
 import doppio.android.store.HighlightSources
 import doppio.android.store.highlightSources
-import doppio.android.text.DAILY
 import doppio.android.text.HighlightFilter
 import doppio.android.text.HighlightGroup
 import doppio.android.text.age
@@ -55,6 +54,8 @@ import doppio.android.text.location
 import doppio.android.text.origin
 import doppio.android.text.plural
 import doppio.android.text.relatedHighlights
+import doppio.android.text.reviewDate
+import doppio.android.text.reviewOf
 import doppio.android.text.sharedTags
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -90,19 +91,22 @@ fun HighlightsScreen(app: AppState, place: Highlights) {
     val status by app.session.status.collectAsStateWithLifecycle()
     val day = startOfToday()
     val found by key(app.session, place, day) {
-        remember { app.session.collection(place.tag, place.filter, day) }.collectAsStateWithLifecycle(null)
+        remember {
+            app.session.collection(place.tag, place.filter, day)
+                .map { it to reviewOf(it.all, day) }.flowOn(Dispatchers.Default)
+        }.collectAsStateWithLifecycle(null)
     }
-    val here = found ?: return
-    val done = remember(here, day) { here.all.count { (it.reviewedAt ?: 0) >= day } }
+    val (here, review) = found ?: return
     val show = { tag: String? -> app.navigator.swap(place.copy(tag = tag)) }
     val summary = place.filter.summary
 
     Column(Modifier.fillMaxSize()) {
         Head("Highlights", note = plural(here.count, "highlight")) {
-            val due = minOf(DAILY, here.all.size) - done
+            val due = review.list.size - review.done
             val open = { app.navigator.go(Review) }
             if (due > 0) Button(open, Modifier.padding(end = 12.dp)) { Text("Review $due today") }
-            else if (done > 0) TextButton(open) { Text("Reviewed today") }
+            else if (review.done > 0) TextButton(open) { Text("Reviewed today") }
+            else if (review.nextDue != null) TextButton(open) { Text("Review on ${reviewDate(review.nextDue)}") }
         }
         val canExport = status.ready && here.count > 0
         val export = { app.sheet = Sheet.ExportHighlights(place.tag, filter = place.filter) }

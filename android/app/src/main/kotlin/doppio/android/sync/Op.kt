@@ -178,6 +178,7 @@ sealed interface Op {
         override suspend fun send(api: Api) = api.highlight(Req("PATCH", "/highlights/$id", json(body)))
         override fun effect(rows: Rows) {
             rows.highlights.computeIfPresent(id) { _, h ->
+                val newer = body.reviewedAt != null && body.reviewedAt > (h.reviewedAt ?: -1)
                 h.copy(
                     note = when {
                         body.note == null -> h.note
@@ -186,14 +187,16 @@ sealed interface Op {
                     },
                     color = body.color ?: h.color,
                     tags = applyTags(h.tags, body.tags, body.tagEdit),
-                    reviewedAt = if (body.reviewedAt == null) h.reviewedAt else maxOf(h.reviewedAt ?: 0, body.reviewedAt),
+                    reviewedAt = if (newer) body.reviewedAt else h.reviewedAt,
+                    reviewIntervalDays = if (newer) body.reviewIntervalDays else h.reviewIntervalDays,
                 )
             }
         }
         override fun rewrite(from: String, to: String) = if (id == from) copy(id = to) else this
 
         /** Nobody asked for their review to be kept either. */
-        override val goneIsDone get() = body.reviewedAt != null && body == PatchHighlight(at = body.at, reviewedAt = body.reviewedAt)
+        override val goneIsDone get() = body.reviewedAt != null &&
+            body == PatchHighlight(at = body.at, reviewedAt = body.reviewedAt, reviewIntervalDays = body.reviewIntervalDays)
     }
 
     @Serializable

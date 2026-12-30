@@ -225,20 +225,21 @@ export const join = (code: string, username: string, password: string) =>
 
 /** How many changes would be lost by signing out now. */
 export async function pendingCount(): Promise<number> {
-  if (!app.user || !app.replica) return 0;
-  return (await app.replica.db.count('outbox')) + draftsOf(app.user.id).length;
+  const replica = app.replica;
+  if (!replica?.open) return 0;
+  return (await replica.db.count('outbox')) + draftsOf(replica.userId).length;
 }
 
-/** Changes that wait in a local copy this version cannot open. */
-export async function unsentHere(): Promise<number> {
-  const user = cachedUser();
-  return user ? (await unsentIn(user.id)) : 0;
-}
+export type ResetWarning = Awaited<ReturnType<typeof unsentIn>>;
 
-/** Give up a local copy that a newer version made. What is being typed is kept apart and stays. */
-export async function startOver(): Promise<void> {
-  const user = cachedUser();
-  if (user) await deleteReplica(user.id);
+/** Only discard the copy and changes the person saw. Drafts live separately and stay. */
+export async function startOver(confirmed?: ResetWarning): Promise<ResetWarning | undefined> {
+  const userId = app.user?.id;
+  if (!userId || (confirmed && confirmed.userId !== userId)) return;
+  const current = await unsentIn(userId);
+  if (app.trouble !== 'newer' || app.user?.id !== userId || cachedUser()?.id !== userId) return;
+  if (confirmed?.stamp !== current.stamp) return current;
+  if (current.stamp) await deleteReplica(userId);
   location.reload();
 }
 

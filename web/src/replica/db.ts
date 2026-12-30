@@ -237,15 +237,21 @@ export async function imagesInUse(): Promise<Set<string>> {
   return used;
 }
 
-/** How many changes only exist in this copy, including on older versions. */
-export async function unsentIn(userId: string): Promise<number> {
+/** Identify the work at risk without keeping the text of anyone's edits in the warning. */
+export async function unsentIn(userId: string) {
   const db = await openExisting(dbNameFor(userId));
-  if (!db) return 0;
+  if (!db) return { userId, count: 0, stamp: '' };
   try {
-    if (!db.objectStoreNames.contains('outbox')) return 0;
-    if (!db.objectStoreNames.contains('recovered')) return await db.count('outbox');
-    const tx = db.transaction(['outbox', 'recovered']);
-    return (await tx.objectStore('outbox').count()) + (await tx.objectStore('recovered').count());
+    const copies = db.objectStoreNames.contains('recovered');
+    if (!copies && db.version >= 12) throw new Error('Cannot inspect recovered highlights');
+    const tx = db.transaction(copies ? ['outbox', 'recovered'] : ['outbox']);
+    const [entries, keys] = await Promise.all([
+      tx.objectStore('outbox').getAll(),
+      copies ? tx.objectStore('recovered').getAllKeys() : [],
+      tx.done,
+    ]);
+    const stamp = JSON.stringify([db.version, entries.map(({ seq, rev }) => [seq, rev]), keys]);
+    return { userId, count: entries.length + keys.length, stamp };
   } finally {
     db.close();
   }

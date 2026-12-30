@@ -141,6 +141,43 @@ test('an app that is older than its library can start over, and says what that l
   await expect(page.getByText('example.org')).toHaveCount(0);
 });
 
+test('starting over asks again if a different tab recovered a highlight after the warning', async ({ page, context, doppio }) => {
+  await setupThroughTheUi(page, doppio);
+  await openWithLaterVersion(page, doppio.url);
+  await page.getByRole('button', { name: 'Use this version instead' }).click();
+  await expect(page.getByText('Everything made here has reached the server.')).toBeVisible();
+
+  const other = await context.newPage();
+  await other.goto(`${doppio.url}/icon.svg`);
+  const [name] = await replicaNames(other);
+  if (!name) throw new Error('Expected a library');
+  const recover = (quote: string) => other.evaluate(({ name, quote }) => new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open(name);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const tx = request.result.transaction('recovered', 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      const store = tx.objectStore('recovered');
+      store.clear();
+      store.add({ title: 'Fog', quote, note: '', tags: [], color: 'green' });
+      request.result.close();
+    };
+  }), { name, quote });
+  const reset = page.getByRole('button', { name: 'Delete this copy and download again' });
+  await recover('First passage');
+  await reset.click();
+  await expect(page.getByText('1 change made here never reached the server and will be lost.')).toBeVisible();
+  await recover('A different passage');
+  await reset.click();
+  await expect(page.getByText('The local copy changed. Check the warning again.')).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Use this version instead' }).click();
+  await expect(page.getByText('1 change made here never reached the server and will be lost.')).toBeVisible();
+  await reset.click();
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+});
+
 test('checking for unsent changes after another tab removed the library still lets it open', async ({ page, doppio }) => {
   await setupThroughTheUi(page, doppio);
   await openWithLaterVersion(page, doppio.url);

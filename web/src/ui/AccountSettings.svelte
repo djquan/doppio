@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { settle } from '../api/client.ts';
   import type { ApiToken } from '../api/types.ts';
+  import { cachedUser } from '../app/identity.ts';
   import { live } from '../app/live.svelte.ts';
   import { app, logout, pendingCount } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
@@ -62,7 +63,13 @@
   onMount(() => void loadTokens());
   $effect(() => {
     void app.status;
-    void pendingCount().then((n) => (pending = n));
+    let active = true;
+    void pendingCount().then((n) => {
+      if (active) pending = n;
+    }).catch(() => {
+      if (active) toast('Could not check for unsent changes.');
+    });
+    return () => { active = false; };
   });
 
   async function changePassword(e: SubmitEvent) {
@@ -121,10 +128,22 @@
   }
 
   async function signOut() {
+    const replica = app.replica;
+    if (!replica?.open) return;
     const warnedOf = pending;
-    const copies = recovered.value.length;
-    pending = await pendingCount();
-    if (pending > warnedOf || (await app.replica!.db.count('recovered')) > copies) return;
+    const copies = new Set(recovered.value);
+    try {
+      const [changes, keys] = await Promise.all([pendingCount(), replica.db.getAllKeys('recovered')]);
+      if (!replica.open || app.replica !== replica || cachedUser()?.id !== replica.userId || !confirmOut) return;
+      pending = changes;
+      if (pending > warnedOf || keys.some((key) => !copies.has(key))) {
+        replica.bus.emit(['recovered']);
+        return;
+      }
+    } catch {
+      toast('Could not check for unsent changes. You are still signed in.');
+      return;
+    }
     const { serverReached } = await logout();
     if (!serverReached) toast('Signed out on this device. The server could not be reached, so Doppio will tell it as soon as it answers.');
   }

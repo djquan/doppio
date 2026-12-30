@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { startOver, unsentHere } from '../app/session.svelte.ts';
+  import { startOver, type ResetWarning } from '../app/session.svelte.ts';
   import { plural } from '../lib/format.ts';
   import type { Trouble } from '../replica/db.ts';
 
@@ -14,8 +14,25 @@
     closed: ['The browser closed your library', 'This tab no longer saves what you do. Copy anything you are typing, then reload.'],
   };
 
-  /** Changes that starting over would lose. Set once the person asked for it. */
-  let unsent = $state<number | null>(null);
+  let warning = $state.raw<ResetWarning>();
+  let checking = $state(false);
+  let problem = $state('');
+
+  async function checkCopy() {
+    if (checking) return;
+    checking = true;
+    problem = '';
+    try {
+      const current = await startOver(warning);
+      if (warning && current) problem = 'The local copy changed. Check the warning again.';
+      warning = current;
+    } catch {
+      warning = undefined;
+      problem = 'Could not check this copy. Close other Doppio tabs and try again.';
+    } finally {
+      checking = false;
+    }
+  }
 </script>
 
 <div class={['trouble', over && 'over']} role="alert">
@@ -23,14 +40,15 @@
   <p class="hint">{says[trouble][1]}</p>
   <button class="btn primary" type="button" onclick={() => location.reload()}>{over ? 'Reload' : 'Try again'}</button>
   {#if trouble === 'newer'}
-    {#if unsent === null}
-      <button class="btn quiet" type="button" onclick={async () => (unsent = await unsentHere())}>Use this version instead</button>
+    {#if problem}<p class="problem">{problem}</p>{/if}
+    {#if !warning}
+      <button class="btn quiet" type="button" disabled={checking} onclick={checkCopy}>Use this version instead</button>
     {:else}
       <p class="hint">
         This deletes the copy on this device and downloads your library from the server again.
-        {unsent > 0 ? `${plural(unsent, 'change')} made here never reached the server and will be lost.` : 'Everything made here has reached the server.'}
+        {warning.count > 0 ? `${plural(warning.count, 'change')} made here never reached the server and will be lost.` : 'Everything made here has reached the server.'}
       </p>
-      <button class="btn" type="button" onclick={() => void startOver()}>Delete this copy and download again</button>
+      <button class="btn" type="button" disabled={checking} onclick={checkCopy}>Delete this copy and download again</button>
     {/if}
   {/if}
 </div>

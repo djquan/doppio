@@ -5,7 +5,7 @@ import { dbNameFor, deleteReplica, imagesInUse, openReplica, unsentIn, VERSION }
 
 it('checking for unsent changes leaves a missing library alone', async () => {
   const user = crypto.randomUUID();
-  expect(await unsentIn(user)).toBe(0);
+  expect((await unsentIn(user)).count).toBe(0);
   expect((await indexedDB.databases()).map((db) => db.name)).not.toContain(dbNameFor(user));
 });
 
@@ -14,10 +14,10 @@ it('counts recovered highlights before deleting a local copy even when its outbo
   const db = await openReplica(user);
   await db.add('recovered', { quote: 'rain', title: 'Clouds', note: '', color: 'green', tags: [] });
   db.close();
-  expect(await unsentIn(user)).toBe(1);
-  expect(await unsentIn(crypto.randomUUID())).toBe(0);
+  expect((await unsentIn(user)).count).toBe(1);
+  expect((await unsentIn(crypto.randomUUID())).count).toBe(0);
   await deleteReplica(user);
-  expect(await unsentIn(user)).toBe(0);
+  expect((await unsentIn(user)).count).toBe(0);
 });
 
 it('an empty database left by an earlier check can be scanned and opened', async () => {
@@ -33,8 +33,13 @@ it('an empty database left by an earlier check can be scanned and opened', async
 it('checking a newer library counts its changes without upgrading or deleting it', async () => {
   const user = crypto.randomUUID();
   const db = await openReplica(user, undefined, VERSION + 1);
-  await db.add('outbox', { op: { type: 'deleteHighlight', id: 'h' }, rev: 0 });
-  expect(await unsentIn(user)).toBe(1);
+  const op = { type: 'deleteHighlight', id: 'h' } as const;
+  const seq = await db.add('outbox', { op, rev: 0 });
+  const first = await unsentIn(user);
+  expect(first.count).toBe(1);
+  expect(await unsentIn(user)).toEqual(first);
+  await db.put('outbox', { op, seq, rev: 1 });
+  expect((await unsentIn(user)).stamp).not.toBe(first.stamp);
   expect(await db.count('outbox')).toBe(1);
   db.close();
   await deleteReplica(user);

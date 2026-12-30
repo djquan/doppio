@@ -294,7 +294,7 @@ private fun ReadingSettings(app: AppState) {
             app.prefs.change { it.copy(budget = budget) }
             app.session.engine.kick()
         }
-        Quiet("Doppio keeps Later, Inbox and the newest unseen feed items, with their images when available. Pinned text and articles with pending highlights stay on this device outside this limit.")
+        Quiet("Doppio keeps up to five recent unfinished reads from any device first, then Later, Inbox and unseen feed items, with images when available. Pinned text and articles with pending highlights stay on this device outside this limit.")
         downloads?.let {
             val size = android.text.format.Formatter.formatShortFileSize(LocalContext.current, it.bytes)
             Quiet("${plural(it.versions.size, "article is", "articles are")} stored now. Downloaded text uses $size.")

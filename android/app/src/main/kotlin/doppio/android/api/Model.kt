@@ -54,9 +54,12 @@ enum class Ink {
 }
 
 @Serializable
+data class ReadingPosition(val contentId: Long, val offset: Int)
+
+@Serializable
 @Entity(
     tableName = "documents",
-    indices = [Index("location", "sortAt"), Index("subscriptionId", "sortAt")],
+    indices = [Index("location", "sortAt"), Index("subscriptionId", "sortAt"), Index("progressAt")],
 )
 data class Document(
     @PrimaryKey val id: String,
@@ -78,6 +81,8 @@ data class Document(
     val progress: Double,
     val tags: List<String>,
     val sortAt: Long,
+    val progressAt: Long? = null,
+    val readingPosition: ReadingPosition? = null,
 )
 
 /** `start` and `end` count UTF-16 units of the canonical text, as `String` indices do. */
@@ -251,6 +256,7 @@ data class PatchDocument(
     val progress: Double? = null,
     val tags: List<String>? = null,
     val tagEdit: TagEdit? = null,
+    val readingPosition: ReadingPosition? = null,
 )
 
 @Serializable

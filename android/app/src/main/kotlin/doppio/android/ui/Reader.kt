@@ -160,7 +160,7 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
 
     var line by rememberSaveable(doc.id, stateSaver = LineSaver) { mutableStateOf(null) }
     var pages by remember { mutableIntStateOf(0) }
-    val begin = remember(doc.id, pages) { Start(place.highlight.takeIf { line == null }, line, doc.progress) }
+    val begin = remember(doc.id, pages) { Start(place.highlight.takeIf { line == null }, line, doc.progress, doc.readingPosition) }
     var scroll by remember(doc.id) { mutableStateOf(PageEvent.Scroll(0.0, tucked = false, past = false)) }
     var picked by remember(doc.id) { mutableStateOf<Picked?>(null) }
     var unplaced by remember(doc.id) { mutableStateOf(emptySet<String>()) }
@@ -171,10 +171,13 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
     var matches by remember(doc.id, pages) { mutableStateOf(PageEvent.Matches(0, 0)) }
     val latest = remember(doc.id) { mutableStateOf(doc) }
     SideEffect { latest.value = doc }
-    val progress = remember(doc.id) { Progress(latest::value) { session.triage.change { setProgress(doc.id, it) } } }
+    val progress = remember(doc.id) {
+        Progress(latest::value) { part, position ->
+            session.triage.changeAndSay { setProgress(doc.id, part, position) }
+        }
+    }
     LaunchedEffect(progress, started) {
         if (started) snapshotFlow { scroll.progress }.collectLatest {
-            progress.scrolledTo(it)
             delay(1_500)
             progress.save()
         }
@@ -218,10 +221,14 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
                 started = true
             }
             is PageEvent.Matches -> matches = event
-            is PageEvent.Scroll -> scroll = event
+            is PageEvent.Scroll -> {
+                event.readingContentId?.let { progress.scrolledTo(event.progress, it) }
+                scroll = event
+            }
             is PageEvent.At -> {
                 line = event.line
                 event.progress?.let(progress::at)
+                event.position?.let { progress.passage(it, event.length) }
             }
             is PageEvent.Selection -> {
                 if (event.picked != taken) taken = null

@@ -6,7 +6,7 @@ Doppio runs on Android 15 and later, including foldables. It uses the [same API]
 
 After the first sync, you can read downloads, search your library, edit highlights, and review passages offline. Doppio sends your changes when the server is reachable again.
 
-Doppio downloads articles from Later first, then Inbox, then the newest unseen feed items. Set the limit in **Settings > Reading > Articles kept on this device**. Doppio also keeps articles you opened in the past day and articles with pending highlight changes.
+Doppio downloads up to five recent unfinished reads from any device first, including items in Archive. It uses the remaining space for Later, Inbox, then the newest unseen feed items. Set the limit in **Settings > Reading > Articles kept on this device**. Doppio also keeps articles you opened in the past day and articles with pending highlight changes.
 
 ### Keep individual articles
 
@@ -25,7 +25,7 @@ To remove a pin, tap the title and choose **More actions > Remove offline pin**.
 
 Tap the download icon at the top of a list and choose **Show downloaded text only**. The list and the reader's navigation buttons skip missing downloads, older copies, and PDFs without text. Tap **Clear filter** to see the full list again.
 
-In **Search**, select **All** or **Articles** and leave the search field empty. Look for unfinished downloads under **Continue reading** and other pins under **Pinned offline**. A pinned article already in **Continue reading** has a label there.
+In **Search**, select **All** or **Articles** and leave the search field empty. Look for unfinished downloads under **Continue reading** and other pins under **Pinned offline**. A pinned article already in **Continue reading** has a label there. After both devices sync, opening an article takes you to the last passage you read. If the text has changed, Doppio uses your reading percentage instead.
 
 In the reader, choose **More actions > Related articles** to find other downloads by tag, author, feed, or publication. Press Back to return to the previous article.
 

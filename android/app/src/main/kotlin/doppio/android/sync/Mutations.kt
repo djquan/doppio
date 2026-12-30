@@ -11,6 +11,7 @@ import doppio.android.api.MarkSeen
 import doppio.android.api.PatchDocument
 import doppio.android.api.PatchHighlight
 import doppio.android.api.PatchSubscription
+import doppio.android.api.ReadingPosition
 import doppio.android.api.SaveDocument
 import doppio.android.api.Subscribe
 import doppio.android.api.TagEdit
@@ -125,7 +126,8 @@ class Mutations(private val db: Library, private val writes: Writes, private val
         run(ids.chunked(SEEN_CHUNK).map { Op.SetSeen(MarkSeen(it, seen, at)) })
     }
 
-    suspend fun setProgress(id: String, progress: Double) = run(Op.PatchDoc(id, PatchDocument(now(), progress = progress)))
+    suspend fun setProgress(id: String, progress: Double, position: ReadingPosition? = null) =
+        run(Op.PatchDoc(id, PatchDocument(now(), progress = progress, readingPosition = position)))
 
     suspend fun setDocumentTags(id: String, change: TagChange) {
         accept(badTags(change.tags))

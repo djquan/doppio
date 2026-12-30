@@ -68,8 +68,10 @@ import doppio.android.api.Change
 import doppio.android.api.Ink
 import doppio.android.api.Location
 import doppio.android.api.Login
+import doppio.android.api.PatchDocument
 import doppio.android.api.PatchHighlight
 import doppio.android.api.PatchSubscription
+import doppio.android.api.ReadingPosition
 import doppio.android.api.Req
 import doppio.android.api.WireJson
 import doppio.android.session.Draft
@@ -1931,6 +1933,43 @@ class AppTest {
         reading(COFFEE)
         device.pressBack()
         see("Inbox")
+    }
+
+    @Test fun aPassageReadOnAnotherDeviceOpensOfflineAndReadingOnUpdatesBothCopies() {
+        start()
+        see("A long article")
+        val doc = runBlocking {
+            session.engine.cycleFully()
+            val row = session.db.documents().all().single { it.title == "A long article" }
+            val edit = PatchDocument(System.currentTimeMillis(), progress = 0.15, readingPosition = ReadingPosition(row.contentId, 8500))
+            Op.PatchDoc(row.id, edit).send(session.api).data
+            session.engine.cycleFully()
+            session.db.documents().get(row.id)!!
+        }
+        assertEquals(8500, doc.readingPosition!!.offset)
+        server.way(Way.REFUSE)
+        go("Search")
+        see("Continue reading")
+        see("A long article").touch()
+        val page = reading("A long article")
+        until("the phone restores the passage rather than fifteen percent") { kotlin.math.abs(page.eyeOffset() - 8500) < 150 }
+        device.pressBack()
+        see("Continue reading")
+        assertEquals(doc.progressAt, runBlocking { session.db.documents().get(doc.id)!!.progressAt })
+        see("A long article").touch()
+        val reopened = reading("A long article")
+        until("the passage is still there") { kotlin.math.abs(reopened.eyeOffset() - 8500) < 150 }
+        reopened.string("scrollBy(0, 2800), 'ok'")
+        until("the new line is stored while offline") {
+            runBlocking { (session.db.documents().get(doc.id)?.readingPosition?.offset ?: 0) > 8600 }
+        }
+        server.way(Way.OPEN)
+        runBlocking {
+            session.sync()
+            val there = session.api.document(doc.id).data
+            assertTrue(there.readingPosition!!.offset > 8600)
+            assertEquals(there.readingPosition, session.db.documents().get(doc.id)!!.readingPosition)
+        }
     }
 
     @Test fun emptySearchReopensAnUnfinishedDownloadAtItsLineOffline() {

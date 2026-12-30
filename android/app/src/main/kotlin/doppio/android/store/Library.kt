@@ -20,6 +20,7 @@ import doppio.android.api.Anchor
 import doppio.android.api.Document
 import doppio.android.api.Highlight
 import doppio.android.api.Location
+import doppio.android.api.ReadingPosition
 import doppio.android.api.Subscription
 import doppio.android.api.WireJson
 import doppio.android.sync.Op
@@ -121,6 +122,8 @@ class Converters {
     @ColumnTypeConverter fun tags(value: String): List<String> = WireJson.decodeFromString(value)
     @ColumnTypeConverter fun anchor(value: Anchor?): String? = value?.let { WireJson.encodeToString(it) }
     @ColumnTypeConverter fun anchor(value: String?): Anchor? = value?.let { WireJson.decodeFromString(it) }
+    @ColumnTypeConverter fun position(value: ReadingPosition?): String? = value?.let { WireJson.encodeToString(it) }
+    @ColumnTypeConverter fun position(value: String?): ReadingPosition? = value?.let { WireJson.decodeFromString(it) }
     @ColumnTypeConverter fun op(value: Op): String = WireJson.encodeToString(Op.serializer(), value)
     @ColumnTypeConverter fun op(value: String): Op = WireJson.decodeFromString(Op.serializer(), value)
 }
@@ -159,6 +162,13 @@ interface Documents {
            ORDER BY sortAt DESC, id DESC LIMIT :limit""",
     )
     suspend fun offlineAt(location: Location, limit: Int): List<OfflineArticle>
+
+    @Query(
+        """SELECT id, contentId FROM documents
+           WHERE progressAt > 0 AND progress > 0.02 AND progress < 0.97 AND contentState != 'NONE'
+           ORDER BY progressAt DESC, id ASC LIMIT 5""",
+    )
+    suspend fun recentReading(): List<OfflineArticle>
 
     @Query("SELECT id FROM documents")
     suspend fun ids(): List<String>
@@ -259,8 +269,9 @@ interface Contents {
     @Query(
         """SELECT d.id, c.contentId, d.title, d.progress
            FROM content c JOIN documents d ON d.id = c.documentId
-           WHERE c.openedAt > 0 AND d.progress > 0.02 AND d.progress < 0.97
-           ORDER BY c.openedAt DESC, d.id DESC LIMIT 5""",
+           WHERE (c.openedAt > 0 OR d.progressAt > 0) AND d.progress > 0.02 AND d.progress < 0.97
+           AND d.contentId = c.contentId AND d.contentState != 'NONE'
+           ORDER BY d.progressAt DESC, CASE WHEN d.progressAt IS NULL THEN c.openedAt END DESC, d.id ASC LIMIT 5""",
     )
     fun unfinished(): Flow<List<UnfinishedArticle>>
 
@@ -379,6 +390,15 @@ private val OFFLINE_PINS = object : Migration(4, 5) {
     }
 }
 
+private val READING_POSITIONS = object : Migration(5, 6) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("ALTER TABLE documents ADD COLUMN progressAt INTEGER")
+        connection.execSQL("ALTER TABLE documents ADD COLUMN readingPosition TEXT")
+        connection.execSQL("CREATE INDEX index_documents_progressAt ON documents(progressAt)")
+        connection.readAgain()
+    }
+}
+
 private fun SQLiteConnection.readAgain() = execSQL("UPDATE meta SET value = '0' WHERE name = '${Library.CURSOR}'")
 
 /**
@@ -390,7 +410,7 @@ private fun SQLiteConnection.readAgain() = execSQL("UPDATE meta SET value = '0' 
  */
 @Database(
     entities = [Document::class, Highlight::class, Subscription::class, Content::class, Pin::class, OutboxEntry::class, Meta::class],
-    version = 5,
+    version = 6,
 )
 @ColumnTypeConverters(Converters::class)
 abstract class Library : RoomDatabase() {
@@ -417,7 +437,7 @@ abstract class Library : RoomDatabase() {
         fun open(context: Context, userId: String): Library =
             Room.databaseBuilder<Library>(context, context.getDatabasePath(nameFor(userId)).path)
                 .setDriver(AndroidSQLiteDriver())
-                .addMigrations(REVIEWS, SUBSCRIPTION_KINDS, TAG_EDITS, OFFLINE_PINS)
+                .addMigrations(REVIEWS, SUBSCRIPTION_KINDS, TAG_EDITS, OFFLINE_PINS, READING_POSITIONS)
                 .setQueryCoroutineContext(Dispatchers.IO)
                 .build()
 
@@ -429,10 +449,15 @@ abstract class Library : RoomDatabase() {
 
 /** Read only enough rows to fill the offline budget, in the same order as the lists on screen. */
 suspend fun Library.wantedOffline(budget: Int): List<OfflineArticle> = withReadTransaction {
-    pins().wanted() + buildList {
+    val pinned = pins().wanted()
+    if (budget <= 0) return@withReadTransaction pinned
+    val recent = documents().recentReading().filterNot { it in pinned }.take(budget)
+    pinned + buildList {
+        addAll(recent)
         for (location in listOf(Location.LATER, Location.INBOX, Location.FEED)) {
             if (size >= budget) break
-            addAll(documents().offlineAt(location, budget - size))
+            val left = budget - size
+            addAll(documents().offlineAt(location, left + recent.size).filterNot { it in recent }.take(left))
         }
     }
 }

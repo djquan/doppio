@@ -84,10 +84,13 @@ sealed interface Op {
         override suspend fun send(api: Api) = api.document(Req("PATCH", "/documents/$id", json(body)))
         override fun effect(rows: Rows) {
             rows.documents.computeIfPresent(id) { _, d ->
+                val progress = body.progress?.takeIf { body.readingPosition == null || body.readingPosition.contentId == d.contentId }
                 d.copy(
                     location = body.location ?: d.location,
                     seen = body.seen ?: d.seen,
-                    progress = body.progress ?: d.progress,
+                    progress = progress ?: d.progress,
+                    progressAt = if (progress == null) d.progressAt else body.at.takeIf { progress > 0 },
+                    readingPosition = if (progress == null) d.readingPosition else body.readingPosition,
                     tags = applyTags(d.tags, body.tags, body.tagEdit),
                 )
             }
@@ -97,7 +100,8 @@ sealed interface Op {
         /** A person never asked for their place to be kept, so nobody misses it. */
         override val goneIsDone get() = isProgressOnly
 
-        val isProgressOnly get() = body == PatchDocument(at = body.at, progress = body.progress) && body.progress != null
+        val isProgressOnly get() = body.progress != null &&
+            body == PatchDocument(at = body.at, progress = body.progress, readingPosition = body.readingPosition)
     }
 
     @Serializable

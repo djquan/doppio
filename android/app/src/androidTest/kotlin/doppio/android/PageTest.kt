@@ -6,6 +6,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import doppio.android.api.Anchor
 import doppio.android.api.Ink
+import doppio.android.api.ReadingPosition
 import doppio.android.api.WireJson
 import doppio.android.session.Session
 import doppio.android.sync.Body
@@ -210,6 +211,25 @@ class PageTest {
     }
 
     private fun topOf(paragraph: Int) = page.number("document.querySelectorAll('#body p')[$paragraph].getBoundingClientRect().top")
+
+    @Test fun anArticleUsesOnlyTheMatchingPassageAndDoesNotReportRestorationAsReading() {
+        val words = (1..100).map { "Paragraph $it 🧭 along the river to the mountains and back." }
+        val html = words.joinToString("") { "<p>$it</p>" }
+        val offset = words.take(58).sumOf { it.length }
+        val start = Start(progress = 0.24, position = ReadingPosition(1, offset))
+        begin(html, start = start)
+        assertEquals(0.0, topOf(58) - page.number("innerHeight") / 3, 3.0)
+        until("the reader has settled") { last<PageEvent.Scroll>() != null }
+        assertNull(last<PageEvent.Scroll>()!!.readingContentId)
+        page.ask("scrollBy(0, 600)")
+        until("a scroll updates the passage") { (last<PageEvent.At>()?.position?.offset ?: 0) > offset }
+        assertEquals(1L, last<PageEvent.At>()!!.position!!.contentId)
+        assertEquals(words.sumOf { it.length }, last<PageEvent.At>()!!.length)
+        begin(html, start = start, contentId = 2)
+        assertEquals(0.24, page.number("scrollY / (document.documentElement.scrollHeight - innerHeight)"), 0.02)
+        begin(html, start = start.copy(position = ReadingPosition(1, 1_000_000)))
+        assertEquals(0.24, page.number("scrollY / (document.documentElement.scrollHeight - innerHeight)"), 0.02)
+    }
 
     @Test fun keepsTheLineWhenItsWidthChanges() {
         val html = (1..80).joinToString("") { "<p>Paragraph $it of a long text, with enough in it that it runs over more than a single line on any phone there is.</p>" }

@@ -2,6 +2,7 @@ package doppio.android
 
 import doppio.android.api.Document
 import doppio.android.api.DocumentKind
+import doppio.android.api.ReadingPosition
 import doppio.android.ui.Progress
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
@@ -16,7 +17,10 @@ class ProgressTest {
 
     private fun opened(document: Document): Progress {
         row = document
-        return Progress(::row) { stored += it }
+        return Progress(::row) { part, _ ->
+            stored += part
+            true
+        }
     }
 
     private fun Progress.scrollAndSave(part: Double) = runBlocking { scrolledTo(part); save() }
@@ -58,16 +62,35 @@ class ProgressTest {
         assertEquals("the scrolling does not count, and a minute of reading does", listOf(0.005), stored)
     }
 
+    @Test fun anEarlierPassageKeepsTheFurthestPercentageAndRetriesAfterStorageFailure() = runBlocking {
+        val here = ReadingPosition(row.contentId, 250)
+        row = row.copy(progress = 0.6, readingPosition = here.copy(offset = 600))
+        val attempts = mutableListOf<Pair<Double, ReadingPosition?>>()
+        val progress = Progress(::row) { part, position ->
+            attempts += part to position
+            attempts.size > 1
+        }
+        progress.scrolledTo(0.25)
+        progress.passage(here, 1000)
+        repeat(3) { progress.save() }
+        assertEquals(listOf(0.6 to here, 0.6 to here), attempts)
+        progress.scrolledTo(0.8)
+        row = row.copy(contentId = row.contentId + 1)
+        progress.save()
+        assertEquals("reading the old copy cannot move a new one", 2, attempts.size)
+    }
+
     @Test fun whatWasNotStoredIsTriedAgain() = runBlocking {
         row = document()
         val storing = CompletableDeferred<Unit>()
         var hangs = true
-        val progress = Progress(::row) {
+        val progress = Progress(::row) { part, _ ->
             if (hangs) {
                 storing.complete(Unit)
                 CompletableDeferred<Unit>().await()
             }
-            stored += it
+            stored += part
+            true
         }
         progress.scrolledTo(1.0)
         val save = launch { progress.save() }

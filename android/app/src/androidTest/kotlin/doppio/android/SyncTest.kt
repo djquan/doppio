@@ -11,6 +11,7 @@ import doppio.android.api.Ink
 import doppio.android.api.Location
 import doppio.android.api.PatchDocument
 import doppio.android.api.PatchHighlight
+import doppio.android.api.ReadingPosition
 import doppio.android.api.SearchHit
 import doppio.android.api.Subscribe
 import doppio.android.api.SubscriptionKind
@@ -622,6 +623,42 @@ class SyncTest {
         assertSynced()
     }
 
+    @Test fun readingElsewhereBringsAnArchivedArticleToThisDeviceBeforeGoingOffline() = test {
+        val id = me.save("/long", Location.ARCHIVE).id
+        eventually("download ready") { me.library().first[id]?.contentState == ContentState.READY }
+        elsewhere(Op.PatchDoc(id, PatchDocument(soon(), progress = 0.45)))
+        app.engine.cycleFully()
+        server.way(Way.REFUSE)
+        assertEquals(listOf(id), app.offline.unfinished().first().map { it.id })
+        assertEquals(listOf(id), app.db.wantedOffline(1).map { it.id })
+        assertTrue(app.db.wantedOffline(0).isEmpty())
+        assertTrue(app.offline.open(documentHere(id)!!) is Body.Ready)
+        assertTrue(app.queued().isEmpty())
+    }
+
+    @Test fun aQueuedBookmarkSurvivesReopeningAndYieldsToNewerReadingElsewhere() = test {
+        val id = me.save("/long").id
+        eventually("download ready") { me.library().first[id]?.contentState == ContentState.READY }
+        app.engine.cycleFully()
+        val contentId = documentHere(id)!!.contentId
+        val here = ReadingPosition(contentId, 100)
+        val later = ReadingPosition(contentId, 150)
+        server.way(Way.REFUSE)
+        app.mutations.setProgress(id, 0.25, ReadingPosition(contentId, 50))
+        app.mutations.setProgress(id, 0.35, here)
+        assertEquals(1, app.queued().size)
+        app.close()
+        server.way(Way.OPEN)
+        app = me.session()
+        assertEquals(here, documentHere(id)!!.readingPosition)
+        assertEquals(here, (app.queued().single() as Op.PatchDoc).body.readingPosition)
+        elsewhere(Op.PatchDoc(id, PatchDocument(soon(), progress = 0.55, readingPosition = later)))
+        app.sync()
+        assertSynced()
+        assertEquals(later, documentHere(id)!!.readingPosition)
+        assertEquals(0.55, documentHere(id)!!.progress, 0.0)
+    }
+
     @Test fun foldsProgressIntoOneRequest() = test {
         val id = me.save("/long").id
         app.sync()
@@ -860,6 +897,31 @@ class SyncTest {
         assertSynced()
         assertEquals("on the train", me.library().second.getValue(mark).note)
         assertEquals(listOf(id), app.db.pins().ids())
+    }
+
+    @Test fun upgradingFromVersionFiveKeepsPinsProgressAndPendingNotes() = test {
+        val id = me.save("/long").id
+        eventually("download ready") { me.library().first[id]?.contentState == ContentState.READY }
+        app.engine.cycleFully()
+        server.way(Way.REFUSE)
+        app.mutations.pinOffline(id, true)
+        app.mutations.setProgress(id, 0.45)
+        val mark = app.mutations.mark(id, "read on the train")
+        val queued = app.queued()
+        app.close()
+        asInVersion(server.context.getDatabasePath("doppio-${me.user.id}.db"), 5)
+        server.way(Way.OPEN)
+        app = me.session()
+        server.way(Way.REFUSE)
+        assertEquals("0", app.db.meta().get(Library.CURSOR))
+        assertEquals(listOf(id), app.db.pins().ids())
+        assertEquals(queued, app.queued())
+        assertTrue(app.offline.open(documentHere(id)!!) is Body.Ready)
+        server.way(Way.OPEN)
+        app.sync()
+        assertSynced()
+        assertEquals("read on the train", me.library().second.getValue(mark).note)
+        assertEquals(0.45, me.library().first.getValue(id).progress, 0.0)
     }
 
     /** Puts the library in the tables of an earlier version, as its schema file has them, and leaves out what they have no room for. */

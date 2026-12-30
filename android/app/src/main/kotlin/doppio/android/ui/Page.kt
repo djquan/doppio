@@ -12,6 +12,7 @@ import androidx.webkit.WebViewFeature
 import doppio.android.R
 import doppio.android.api.Anchor
 import doppio.android.api.Ink
+import doppio.android.api.ReadingPosition
 import doppio.android.api.WireJson
 import doppio.android.store.IMAGES
 import doppio.android.store.Images
@@ -46,7 +47,12 @@ data class Look(val theme: String, val size: String, val width: String, val font
 data class Line(val offset: Int, val below: Float)
 
 @Serializable
-data class Start(val highlight: String? = null, val line: Line? = null, val progress: Double = 0.0)
+data class Start(
+    val highlight: String? = null,
+    val line: Line? = null,
+    val progress: Double = 0.0,
+    val position: ReadingPosition? = null,
+)
 
 /** What the page shows. `reader/reader.ts` reads it. */
 @Serializable
@@ -76,9 +82,19 @@ sealed interface PageEvent {
     @Serializable @SerialName("ready") data object Ready : PageEvent
     @Serializable @SerialName("started") data class Started(val progress: Double? = null, val searchable: Boolean = false) : PageEvent
     @Serializable @SerialName("matches") data class Matches(val position: Int, val total: Int) : PageEvent
-    @Serializable @SerialName("scroll") data class Scroll(val progress: Double, val tucked: Boolean, val past: Boolean) : PageEvent
+    @Serializable @SerialName("scroll") data class Scroll(
+        val progress: Double,
+        val tucked: Boolean,
+        val past: Boolean,
+        val readingContentId: Long? = null,
+    ) : PageEvent
     /** `progress` is only known in a book. */
-    @Serializable @SerialName("line") data class At(val line: Line? = null, val progress: Double? = null) : PageEvent
+    @Serializable @SerialName("line") data class At(
+        val line: Line? = null,
+        val progress: Double? = null,
+        val position: ReadingPosition? = null,
+        val length: Int = 0,
+    ) : PageEvent
     @Serializable @SerialName("selection") data class Selection(val picked: Picked? = null) : PageEvent
     /** To highlight the selection or the paragraph the keyboard is at. `made` is a highlight that is there already. */
     @Serializable @SerialName("take") data class Take(val picked: Picked? = null, val note: Boolean, val made: String? = null) : PageEvent

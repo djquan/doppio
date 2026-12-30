@@ -1,4 +1,4 @@
-import type { Anchor, HighlightColor } from '../../web/src/api/types.ts';
+import type { Anchor, HighlightColor, ReadingPosition } from '../../web/src/api/types.ts';
 import { anchorFor, blocksOf, blockSpan, paintMarks, rangeAt, spanOfRange, textNodesOf, type Placement, type Span } from '../../web/src/reader/anchor.ts';
 import { resolveIn } from '../../web/src/reader/quotes.ts';
 import { indexArticle } from '../../web/src/reader/find.ts';
@@ -20,7 +20,7 @@ interface State {
   archivable: boolean;
   look: { theme: string; size: string; width: string; font_scale: number; top: number; bottom: number };
   /** Where to start: at a highlight, at the line that was read last, or as far down as the person got. */
-  start: { highlight: string | null; line: Line | null; progress: number };
+  start: { highlight: string | null; line: Line | null; progress: number; position: ReadingPosition | null };
 }
 
 /** A place in the text, and how far below the reading line it was drawn, in CSS pixels. */
@@ -38,6 +38,7 @@ const page = document.documentElement;
 
 let state: State | null = null;
 let drawn = '';
+let drawnContentId: number | null = null;
 let started = false;
 let blocks: Element[] = [];
 let line: Line | null = null;
@@ -85,6 +86,7 @@ async function show(next: State): Promise<void> {
     if (state !== next) return;
     body.innerHTML = html;
     drawn = key;
+    drawnContentId = next.body!.content_id;
     block = null;
     blocks = blocksOf(body);
     length = body.textContent!.length;
@@ -141,6 +143,7 @@ function jump(id: string): boolean {
 function begin(at: State['start']): void {
   const led = lead(at);
   noteLine();
+  if (led) put = scrollY;
   const here = placeInBook();
   // The person may have scrolled before the fonts were here. That is a move, and not where the book opened.
   tell('started', { progress: here === null || led ? here : 0, searchable: !!(length && CSS.highlights) });
@@ -157,7 +160,10 @@ function lead(at: State['start']): boolean {
     return true;
   }
   if (state!.book || at.progress <= 0.02 || at.progress >= 0.97) return false;
-  scrollTo(0, at.progress * lowest());
+  if (at.position && at.position.content_id === drawnContentId && at.position.offset >= 0 && at.position.offset < length) {
+    line = { offset: at.position.offset, below: 0 };
+    goToLine();
+  } else scrollTo(0, at.progress * lowest());
   return true;
 }
 
@@ -313,6 +319,7 @@ let turn = 0;
 let last = 0;
 let tucked = false;
 let due = false;
+const readingArticle = () => !state!.book && !preview && !detour && !isResized() && isMoved() ? drawnContentId : null;
 function report(): void {
   due = false;
   if ((scrollY - last) * (last - turn) < 0) turn = last;
@@ -322,7 +329,10 @@ function report(): void {
   // While every line moves, the note is elsewhere until the page went back to it.
   if (detour && !isResized() && Math.abs(detour.note.getBoundingClientRect().top) > 2 * innerHeight) endDetour();
   if (preview && !isResized() && Math.abs(scrollY - preview.top) > 2) preview = null;
-  tell('scroll', { progress: preview?.progress ?? detour?.progress ?? scrolledTo(), tucked, past: title.getBoundingClientRect().bottom < state!.look.top });
+  tell('scroll', {
+    progress: preview?.progress ?? detour?.progress ?? scrolledTo(), tucked,
+    past: title.getBoundingClientRect().bottom < state!.look.top, reading_content_id: readingArticle(),
+  });
 }
 let still: ReturnType<typeof setTimeout> | undefined;
 addEventListener('scroll', () => {
@@ -332,8 +342,10 @@ addEventListener('scroll', () => {
   clearTimeout(still);
   still = setTimeout(() => {
     if (preview) return;
+    const content_id = readingArticle();
     noteLine();
-    tell('line', { line: detour ? detour.line : line, progress: placeInBook() });
+    const position = line && content_id ? { content_id, offset: line.offset } : null;
+    tell('line', { line: detour ? detour.line : line, progress: placeInBook(), position, length });
   }, 120);
 }, { passive: true });
 

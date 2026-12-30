@@ -15,7 +15,7 @@
   import { onMount, tick } from 'svelte';
   import { settle } from '../api/client.ts';
   import { live } from '../app/live.svelte.ts';
-  import { searchOnDevice } from '../app/local-search.ts';
+  import { localSearch } from '../app/local-search.ts';
   import { layout } from '../app/layout.svelte.ts';
   import { fromStore } from 'svelte/store';
   import { go, hrefFor, route } from '../app/router.ts';
@@ -31,6 +31,7 @@
   // svelte-ignore state_referenced_locally
   let text = $state(q);
   const replica = app.replica!;
+  const device = localSearch(replica);
   const last = recent.get(replica);
   // svelte-ignore state_referenced_locally
   const known = last?.q === q && last.scope === scope ? last : null;
@@ -112,7 +113,7 @@
     const showStored = async (from: Exclude<Source, 'online'>) => {
       if (!stored) {
         scan = new AbortController();
-        stored = searchOnDevice(replica, query, filter, scan.signal);
+        stored = device.find(query, filter, scan.signal);
       }
       const found = await stored;
       if (current()) show(found, from);
@@ -161,6 +162,7 @@
     return () => {
       clearTimeout(timer);
       scan?.abort();
+      device.close();
       turn += 1;
     };
   });

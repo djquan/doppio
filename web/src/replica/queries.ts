@@ -261,8 +261,11 @@ export async function highlightsAndArticles(
 
 export const allSubscriptions = (db: Db): Promise<Subscription[]> => db.getAll('subscriptions');
 
-export async function searchLocal(db: Db, query: string, scope: SearchScope | undefined, current: () => boolean): Promise<SearchHit[]> {
-  const documents = scope === 'highlights' ? [] : batches(db, 'documents', current);
+export async function searchLocal(
+  db: Db, query: string, scope: SearchScope | undefined, current: () => boolean,
+  articles: AsyncIterable<Document[]> = batches(db, 'documents', current),
+): Promise<SearchHit[]> {
+  const documents = scope === 'highlights' ? [] : articles;
   const highlights = scope === 'articles' ? [] : batches(db, 'highlights', current);
   const bodies = scope === 'highlights' ? undefined : (skip: Set<string>) => downloaded(db, skip, current);
   const hits = await scanLocal(documents, highlights, query, 40, bodies);

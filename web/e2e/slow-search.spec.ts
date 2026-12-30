@@ -26,11 +26,49 @@ test('an offline restart can find a passage beyond the excerpt without visiting 
   await expect(page.locator('.hits b')).toHaveText(['café', 'terrace']);
   await expect(page.locator('.offline')).toContainText('downloaded text');
   expect(workers.some((url) => url.includes('search.worker'))).toBe(true);
+  const loaded = workers.length;
   const input = page.getByRole('searchbox');
   await input.fill('secretpath');
   await input.press('Enter');
   await expect(page.getByText('Nothing matches secretpath.')).toBeVisible();
+  expect(workers).toHaveLength(loaded);
+  await input.fill('keeper');
+  await input.press('Enter');
+  await expect(page.locator('.hits a')).toContainText(title);
+  expect(workers).toHaveLength(loaded);
+  await page.goto(doppio.url + '/#/inbox');
+  await expect(page.locator('.row a.open')).toBeVisible();
+  await expect.poll(() => page.workers().filter((w) => w.url().includes('search.worker')).length).toBe(0);
   expect(external).toEqual([]);
+});
+
+test('a repeated offline search sees a tag saved in another tab without starting another worker', async ({ page, doppio, context }) => {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, user);
+  const id = uuidv7();
+  await api.put('/documents/' + id, { title: 'Marsh journal', url: 'https://example.org/marsh', html: '<article><p>A heron at dusk.</p></article>', at: 1 });
+  await signInThroughTheUi(page, doppio, user.username);
+  await installApp(page);
+  await expect.poll(() => bodiesStored(page, id)).toBe(1);
+  const tab = await context.newPage();
+  await tab.goto(doppio.url + '/#/read/' + id);
+  await expect(tab.locator('.body')).toContainText('A heron');
+  await context.setOffline(true);
+  const workers: string[] = [];
+  page.on('worker', (w) => workers.push(w.url()));
+  await page.goto(doppio.url + '/#/search?q=estuary');
+  await expect(page.getByText('Nothing matches estuary.')).toBeVisible();
+  const byline = tab.locator('.byline');
+  await byline.getByRole('button', { name: 'Add a tag' }).click();
+  const field = byline.getByRole('combobox', { name: 'Add a tag' });
+  await field.fill('estuary');
+  await field.press('Enter');
+  await expect(byline.getByRole('button', { name: 'Remove tag estuary' })).toBeVisible();
+  const search = page.getByRole('searchbox');
+  await search.fill('estuar');
+  await search.press('Enter');
+  await expect(page.locator('.hits a')).toContainText('Marsh journal');
+  expect(workers.filter((url) => url.includes('search.worker'))).toHaveLength(1);
 });
 
 test('a new sign-in never shows search results saved by the previous session', async ({ page, doppio }) => {

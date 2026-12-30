@@ -6,6 +6,7 @@ import { makeDoc, makeHighlight } from '../testing/factories.ts';
 import { dbNameFor, openReplica, replacedBy, type Db } from './db.ts';
 import { closeReplica, openUserReplica, type Replica } from './replica.ts';
 import { relatedArticles } from './related.ts';
+import { searchDocuments } from './search-documents.ts';
 import { batches, continueReading, downloadedOrder, downloadedVersions, findDocuments, highlightsAndArticles, locationReader, offlineStatus, searchLocal, unseenCounts, wantedOffline } from './queries.ts';
 
 let db: Db;
@@ -199,6 +200,54 @@ it('returns a full page of common matches without copying hundreds of other arti
   });
   expect(read.documents).toBeLessThanOrEqual(128);
   expect(read.highlights ?? 0).toBe(0);
+});
+
+it('reuses complete offline searches only until another tab edits or deletes an article', async () => {
+  const first = makeDoc({ title: 'Northern island' });
+  await applyServer(replica, [{ type: 'document', document: first }]);
+  const source = searchDocuments();
+  const find = (db: Db, q: string) => searchLocal(db, q, 'articles', () => true, source(db));
+  expect(await find(db, 'island')).toHaveLength(1);
+  const work = await countIdb(async () => expect(await find(db, 'north')).toHaveLength(1));
+  expect(work.read.documents ?? 0).toBe(0);
+  const tab = await openUserReplica(replica.userId);
+  const other = await openUserReplica(crypto.randomUUID());
+  try {
+    await applyServer(other, [{ type: 'document', document: makeDoc({ title: 'Quiet valley' }) }]);
+    expect(await find(other.db, 'island')).toEqual([]);
+    expect(await find(db, 'island')).toHaveLength(1);
+    await applyServer(tab, [{ type: 'document', document: { ...first, title: 'Southern beach' } }]);
+    expect(await find(db, 'island')).toEqual([]);
+    expect(await find(db, 'south')).toHaveLength(1);
+    await applyServer(tab, [{ type: 'document_deleted', id: first.id }]);
+    expect(await find(db, 'beach')).toEqual([]);
+  } finally {
+    closeReplica(other);
+    closeReplica(tab);
+  }
+});
+
+it('still searches metadata larger than the cache without retaining it for the next query', async () => {
+  const docs = Array.from({ length: 81 }, (_, i) => makeDoc({ id: String(i), title: 'Field notes', excerpt: 'x'.repeat(100_000) }));
+  await applyServer(replica, docs.map((document) => ({ type: 'document', document })));
+  const source = searchDocuments();
+  const find = (words: string) => searchLocal(db, words, 'articles', () => true, source(db));
+  expect(await find('island')).toEqual([]);
+  const work = await countIdb(async () => expect(await find('field')).toHaveLength(40));
+  expect(work.read.documents).toBe(64);
+});
+
+it('never reuses a partial scan or a scan that raced a write', async () => {
+  const docs = Array.from({ length: 100 }, (_, index) => makeDoc({ id: String(index).padStart(3, '0'), title: 'Island ' + index }));
+  await applyServer(replica, docs.map((document) => ({ type: 'document', document })));
+  const source = searchDocuments();
+  expect(await searchLocal(db, 'island', 'articles', () => true, source(db))).toHaveLength(40);
+  const scan = source(db);
+  expect((await scan.next()).value).toHaveLength(64);
+  await applyServer(replica, [{ type: 'document', document: { ...docs[0]!, title: 'Meadow' } }]);
+  expect((await scan.next()).value).toHaveLength(36);
+  expect((await scan.next()).done).toBe(true);
+  expect(await searchLocal(db, 'meadow', 'articles', () => true, source(db))).toHaveLength(1);
 });
 
 it('reads each document once across batches and stops after a search is abandoned', async () => {

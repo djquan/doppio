@@ -18,9 +18,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -47,7 +50,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -63,7 +65,9 @@ import doppio.android.api.WireJson
 import doppio.android.api.status
 import doppio.android.session.Accounts
 import doppio.android.text.LOCKOUT_MINUTES
+import doppio.android.text.PASSWORD_MAX
 import doppio.android.text.PASSWORD_MIN
+import doppio.android.text.newPasswordProblem
 import doppio.android.text.ServerAddress
 import doppio.android.text.serverAddress
 import kotlinx.coroutines.launch
@@ -177,7 +181,7 @@ private fun ServerForm(known: String, onFound: (ServerAddress, setup: Boolean) -
 @Composable
 private fun AccountForm(accounts: Accounts, server: HttpUrl, form: SignInAs, invite: String, again: String? = null) {
     var username by rememberSaveable { mutableStateOf(again.orEmpty()) }
-    var password by remember { mutableStateOf("") }
+    val input = remember(form, server, again) { TextFieldState() }
     var code by rememberSaveable(form) { mutableStateOf(if (form == SignInAs.JOIN) invite else "") }
     var problem by remember(form) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -186,10 +190,11 @@ private fun AccountForm(accounts: Accounts, server: HttpUrl, form: SignInAs, inv
     fun submit() {
         val name = username.trim()
         if (busy) return
+        val password = input.text.toString()
         problem = when {
             form != SignInAs.LOGIN && code.isBlank() -> if (form == SignInAs.SETUP) "Enter the setup token." else "Enter the invite code."
             name.isEmpty() || password.isEmpty() -> "Enter a username and a password."
-            form != SignInAs.LOGIN && password.length < PASSWORD_MIN -> "The password needs at least $PASSWORD_MIN characters."
+            form != SignInAs.LOGIN -> newPasswordProblem(password)
             else -> null
         }
         if (problem != null) return
@@ -218,17 +223,30 @@ private fun AccountForm(accounts: Accounts, server: HttpUrl, form: SignInAs, inv
         Modifier.fillMaxWidth().semantics { contentType = if (form == SignInAs.LOGIN) ContentType.Username else ContentType.NewUsername },
         label = { Text("Username") }, singleLine = true, keyboardOptions = exactText().copy(imeAction = ImeAction.Next),
     )
-    OutlinedTextField(
-        password, { password = it },
-        Modifier.fillMaxWidth().semantics { contentType = if (form == SignInAs.LOGIN) ContentType.Password else ContentType.NewPassword },
-        label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-        supportingText = if (form == SignInAs.LOGIN) null else { { Text("At least $PASSWORD_MIN characters.") } },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
-        keyboardActions = KeyboardActions(onGo = { submit() }),
+    PasswordField(
+        "Password", input, if (form == SignInAs.LOGIN) ContentType.Password else ContentType.NewPassword, ImeAction.Go,
+        hint = if (form == SignInAs.LOGIN) null else "$PASSWORD_MIN to $PASSWORD_MAX characters.",
+        submit = ::submit,
     )
     problem?.let { Problem(it) }
     Button(::submit, Modifier.fillMaxWidth(), enabled = !busy) { Text(if (busy) "Working" else form.action) }
 }
+
+@Composable
+internal fun PasswordField(
+    label: String,
+    state: TextFieldState,
+    type: ContentType,
+    action: ImeAction,
+    hint: String? = null,
+    submit: (() -> Unit)? = null,
+) = OutlinedSecureTextField(
+    state, Modifier.fillMaxWidth().semantics { contentType = type }, label = { Text(label) },
+    textObfuscationMode = TextObfuscationMode.Hidden,
+    supportingText = if (hint == null) null else { { Text(hint) } },
+    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = action, autoCorrectEnabled = false),
+    onKeyboardAction = { default -> if (submit != null) submit() else default() },
+)
 
 /** The token stopped working. The library stays open behind this, and nothing in it is lost. */
 @Composable

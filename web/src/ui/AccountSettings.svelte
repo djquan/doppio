@@ -6,7 +6,7 @@
   import { live } from '../app/live.svelte.ts';
   import { app, logout, pendingCount } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
-  import { PASSWORD_MIN } from '../lib/limits.ts';
+  import { newPasswordProblem, PASSWORD_MAX, PASSWORD_MIN } from '../lib/limits.ts';
   import { ago } from '../lib/format.ts';
   import RecoverySettings from './RecoverySettings.svelte';
 
@@ -49,8 +49,10 @@
 
   async function changePassword(e: SubmitEvent) {
     e.preventDefault();
+    if (pwBusy) return;
+    pwProblem = newPasswordProblem(next);
+    if (pwProblem) return;
     pwBusy = true;
-    pwProblem = '';
     const res = await settle<undefined>(api().PUT('/api/v1/me/password', { body: { current_password: current, new_password: next } }));
     pwBusy = false;
     if (!res.ok) {
@@ -137,7 +139,7 @@
     <label class="field"><span>New password</span><input class="input" type="password" bind:value={next} required minlength={PASSWORD_MIN} autocomplete="new-password" /></label>
     <button class="btn" type="submit" disabled={pwBusy}>Change password</button>
   </form>
-  <p class="hint">A new password needs at least {PASSWORD_MIN} characters.</p>
+  <p class="hint">Choose a new password with {PASSWORD_MIN} to {PASSWORD_MAX} characters.</p>
   {#if pwProblem}<p class="problem" role="alert">{pwProblem}</p>{/if}
 </section>
 

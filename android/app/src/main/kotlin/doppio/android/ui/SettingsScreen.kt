@@ -23,7 +23,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -52,14 +53,12 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import doppio.android.api.ApiToken
@@ -81,7 +80,7 @@ import doppio.android.session.TextSize
 import doppio.android.session.Theme
 import doppio.android.text.OpmlTooLarge
 import doppio.android.text.readOpml
-import doppio.android.text.PASSWORD_MIN
+import doppio.android.text.newPasswordProblem
 import doppio.android.text.address
 import doppio.android.text.ago
 import doppio.android.text.byFolder
@@ -334,38 +333,35 @@ private fun AccountSettings(app: AppState) {
 
 @Composable
 private fun Password(app: AppState) = Section("Password") {
-    var current by remember { mutableStateOf("") }
-    var next by remember { mutableStateOf("") }
+    val current = remember { TextFieldState() }
+    val next = remember { TextFieldState() }
     var problem by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     fun change() {
-        problem = "A new password needs at least $PASSWORD_MIN characters.".takeIf { next.length < PASSWORD_MIN }
-        if (problem != null || busy) return
+        if (busy || current.text.isEmpty()) return
+        val password = next.text.toString()
+        problem = newPasswordProblem(password)
+        if (problem != null) return
+        val request = ChangePassword(current.text.toString(), password)
         busy = true
         scope.launch {
-            val reply = app.session.api.tell(Req("PUT", "/me/password", WireJson.encodeToString(ChangePassword(current, next))))
+            val reply = app.session.api.tell(Req("PUT", "/me/password", WireJson.encodeToString(request)))
             busy = false
             if (reply is Reply.Failed) {
                 problem = if (reply.failure.status == 403) "The current password is not right." else reply.failure.words("You are offline.")
                 return@launch
             }
-            current = ""
-            next = ""
+            current.clearText()
+            next.clearText()
             app.session.messages.say("Password changed.")
         }
     }
-    PasswordField("Current password", current, ContentType.Password, ImeAction.Next) { current = it }
-    PasswordField("New password", next, ContentType.NewPassword, ImeAction.Done) { next = it }
+    PasswordField("Current password", current, ContentType.Password, ImeAction.Next)
+    PasswordField("New password", next, ContentType.NewPassword, ImeAction.Done)
     problem?.let { Problem(it) }
-    OutlinedButton(::change, enabled = !busy && current.isNotEmpty()) { Text("Change password") }
+    OutlinedButton(::change, enabled = !busy && current.text.isNotEmpty()) { Text("Change password") }
 }
-
-@Composable
-private fun PasswordField(label: String, value: String, type: ContentType, action: ImeAction, onChange: (String) -> Unit) = OutlinedTextField(
-    value, onChange, Modifier.fillMaxWidth().semantics { contentType = type }, label = { Text(label) }, singleLine = true,
-    visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = action),
-)
 
 @Composable
 private fun Tokens(app: AppState) = Section("API tokens") {

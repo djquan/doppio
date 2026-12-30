@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import type { ApiFailure } from '../api/client.ts';
   import { join, login, setup } from '../app/session.svelte.ts';
-  import { LOCKOUT_MINUTES, PASSWORD_MIN } from '../lib/limits.ts';
+  import { LOCKOUT_MINUTES, newPasswordProblem, PASSWORD_MAX, PASSWORD_MIN } from '../lib/limits.ts';
   import Brand from './Brand.svelte';
 
   let { mode, code = '', inline = false }: { mode: 'login' | 'setup' | 'join'; code?: string; inline?: boolean } = $props();
@@ -13,7 +13,7 @@
   // svelte-ignore state_referenced_locally
   let invite = $state(code);
   let busy = $state(false);
-  let failure = $state<ApiFailure | null>(null);
+  let problem = $state('');
 
   let box = $state<HTMLElement>();
   /** Someone whose session ended has to sign in, so the dialog opens again if the browser closes it. */
@@ -35,10 +35,13 @@
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
+    if (busy) return;
+    problem = mode === 'login' ? '' : newPasswordProblem(password);
+    if (problem) return;
     busy = true;
-    failure = null;
-    failure =
+    const failure =
       mode === 'login' ? await login(username, password) : mode === 'setup' ? await setup(token, username, password) : await join(invite, username, password);
+    if (failure) problem = say(failure);
     busy = false;
   }
 </script>
@@ -63,9 +66,9 @@
     {/if}
     <label class="field"><span>Username</span><input class="input" bind:value={username} required autocomplete="username" autocapitalize="off" spellcheck="false" /></label>
     <label class="field"><span>Password</span><input class="input" type="password" bind:value={password} required minlength={mode === 'login' ? undefined : PASSWORD_MIN} autocomplete={mode === 'login' ? 'current-password' : 'new-password'} /></label>
-    {#if mode !== 'login'}<p class="hint">At least {PASSWORD_MIN} characters.</p>{/if}
+    {#if mode !== 'login'}<p class="hint">{PASSWORD_MIN} to {PASSWORD_MAX} characters.</p>{/if}
 
-    {#if failure}<p class="problem" role="alert">{say(failure)}</p>{/if}
+    {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
     <button class="btn primary" type="submit" disabled={busy}>{busy ? 'Working' : copy[mode].action}</button>
 
     {#if !inline}

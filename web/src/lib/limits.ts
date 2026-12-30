@@ -2,6 +2,7 @@
 export const MAX = { note: 20_000, quote: 20_000, tag: 64, tags: 50, saveTitle: 500, feedName: 200, folder: 200 } as const;
 export const OPML_BYTES = 5 * 1024 * 1024;
 export const PASSWORD_MIN = 10;
+export const PASSWORD_MAX = 256;
 export const LOCKOUT_MINUTES = 15;
 
 /** The server counts code points. `length` counts an emoji as two. */
@@ -9,6 +10,12 @@ export function countChars(text: string): number {
   let n = 0;
   for (const _ of text) n++;
   return n;
+}
+
+export function newPasswordProblem(text: string): string {
+  const count = countChars(text);
+  return count < PASSWORD_MIN || count > PASSWORD_MAX
+    ? `Use ${PASSWORD_MIN} to ${PASSWORD_MAX} characters for the new password.` : '';
 }
 
 export const clip = (text: string, max: number): string => (text.length <= max ? text : [...text].slice(0, max).join(''));

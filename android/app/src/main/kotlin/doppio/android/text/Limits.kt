@@ -15,10 +15,14 @@ enum class Limit(val max: Int, val subject: String) {
 
 const val MAX_TAGS = 50
 const val PASSWORD_MIN = 10
+const val PASSWORD_MAX = 256
 const val LOCKOUT_MINUTES = 15
 
 /** The server counts code points. `length` counts an emoji as two. */
 fun countChars(text: String): Int = text.codePointCount(0, text.length)
+
+fun newPasswordProblem(text: String): String? =
+    "Use $PASSWORD_MIN to $PASSWORD_MAX characters for the new password.".takeUnless { countChars(text) in PASSWORD_MIN..PASSWORD_MAX }
 
 fun clip(text: String, limit: Limit): String =
     if (countChars(text) <= limit.max) text else text.substring(0, text.offsetByCodePoints(0, limit.max))

@@ -2,11 +2,43 @@ import { expect, PASSWORD, signInThroughTheUi, setupThroughTheUi, submitSignIn, 
 
 test('the password hint names the length the server asks for', async ({ page, doppio }) => {
   await page.goto(doppio.url);
-  await expect(page.getByText('At least 10 characters.')).toBeVisible();
+  await expect(page.getByText('10 to 256 characters.')).toBeVisible();
   await expect(page.getByLabel('Password')).toHaveAttribute('minlength', '10');
   await setupThroughTheUi(page, doppio);
   await page.goto(`${doppio.url}/#/settings/account`);
   await expect(page.getByLabel('New password')).toHaveAttribute('minlength', '10');
+});
+
+test('setup and password changes count emoji once and check both limits before sending', async ({ page, doppio }) => {
+  const requests: string[] = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/v1/setup' || path === '/api/v1/me/password') requests.push(path);
+  });
+  await page.goto(doppio.url);
+  await page.getByLabel('Setup token').fill(doppio.setupToken);
+  await page.getByLabel('Username').fill('river');
+  await page.getByLabel('Password').fill('🌊'.repeat(9));
+  await page.getByRole('button', { name: 'Create the first account' }).click();
+  await expect(page.getByRole('alert')).toHaveText('Use 10 to 256 characters for the new password.');
+  expect(requests).toEqual([]);
+  await page.getByLabel('Password').fill('🌊'.repeat(10));
+  await page.getByRole('button', { name: 'Create the first account' }).click();
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+  await page.goto(doppio.url + '/#/settings/account');
+  const current = page.getByLabel('Current password');
+  const next = page.getByLabel('New password');
+  await current.fill('🌊'.repeat(10));
+  await next.fill('a'.repeat(257));
+  await page.getByRole('button', { name: 'Change password' }).click();
+  await expect(page.getByRole('alert')).toHaveText('Use 10 to 256 characters for the new password.');
+  expect(requests).toEqual(['/api/v1/setup']);
+  await next.fill('🌊'.repeat(256));
+  await page.getByRole('button', { name: 'Change password' }).click();
+  await expect(page.getByText('Password changed.')).toBeVisible();
+  await expect(current).toHaveValue('');
+  await expect(next).toHaveValue('');
+  expect(requests).toEqual(['/api/v1/setup', '/api/v1/me/password']);
 });
 
 test('after too many wrong passwords the wait is given in minutes that are true', async ({ page, doppio }) => {

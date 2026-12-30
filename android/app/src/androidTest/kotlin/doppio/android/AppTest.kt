@@ -273,6 +273,45 @@ class AppTest {
     /** The app only goes on while the test waits by `until`. */
     private fun onServer(what: String, met: (Library) -> Boolean) = until(what) { met(runBlocking { server.libraryOf(session.token) }) }
 
+    @Test fun switchingBetweenSignInAndJoinClearsThePassword() {
+        server.seed()
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        type("Server address", server.url)
+        tap("Continue")
+        fun emptyPassword() {
+            val field = compose.onNode(hasSetTextAction() and hasText("Password")).fetchSemanticsNode()
+            assertTrue("the password must be entered for this form", field.config[SemanticsProperties.EditableText].isEmpty())
+        }
+        type("Password", PASSWORD)
+        tap("Have an invite code? Join with it")
+        see("Invite code")
+        emptyPassword()
+        type("Password", "a new choice")
+        tap("Already have an account? Sign in")
+        gone("Invite code")
+        emptyPassword()
+    }
+
+    @Test fun changingAPasswordCountsCodePointsAndClearsTheFieldsAfterSuccess() {
+        start()
+        go("Settings")
+        tap("Account")
+        type("Current password", PASSWORD)
+        type("New password", "🌊".repeat(9))
+        tap("Change password")
+        see("Use 10 to 256 characters for the new password.")
+        type("New password", "a".repeat(257))
+        tap("Change password")
+        see("Use 10 to 256 characters for the new password.")
+        type("New password", "🌊".repeat(10))
+        tap("Change password")
+        see("Password changed.")
+        for (label in listOf("Current password", "New password")) {
+            val field = compose.onNode(hasSetTextAction() and hasText(label)).fetchSemanticsNode()
+            assertTrue(field.config[SemanticsProperties.EditableText].isEmpty())
+        }
+    }
+
     @Test fun signsInThroughTheScreens() {
         server.seed()
         scenario = ActivityScenario.launch(MainActivity::class.java)

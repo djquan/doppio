@@ -242,7 +242,7 @@ interface Highlights {
     fun of(documentId: String): Flow<List<Highlight>>
 
     @Query("SELECT * FROM highlights ORDER BY highlightedAt DESC, id DESC")
-    fun newestFirst(): Flow<List<Highlight>>
+    suspend fun newestFirst(): List<Highlight>
 
     @Query("SELECT id, documentId, highlightedAt, reviewedAt FROM highlights")
     suspend fun reviewTimes(): List<ReviewTime>

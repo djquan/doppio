@@ -389,7 +389,9 @@ Android also scans in batches of 512 up to 40 hits. It looks for each word anywh
 
 The web app reads highlights and their article titles from one IndexedDB transaction, so a duplicate save cannot move a passage between the two reads. Daily review looks up titles only for today's list. Highlights loads titles in growing batches as the reader scrolls. A publication filter checks all candidate articles and their subscription names in the same transaction. Export takes a fresh snapshot of every matching group, including those off screen.
 
-Web highlight filters live in the URL fragment. A tag matches exactly. Every search word must occur somewhere in the passage, note or tags. Publication matches the feed name, site or author. Date windows include today and start at local midnight, using the date the highlight was made.
+Highlight filters live in the web URL fragment or the Android navigation state. A tag matches exactly. Every search word must occur somewhere in the passage, note or tags. Publication matches the feed name, site or author. Date windows include today and start at local midnight, using the date the highlight was made.
+
+Android reads highlights, article titles and subscription names together in Room. A change to any of the three refreshes the list and an open export sheet. The Android file picker holds the selected snapshot until the destination is chosen.
 
 Android chooses the review from highlight IDs, article IDs and the two timestamps. In the same Room read transaction it loads the full highlights and articles for that selection. If only articles change, it refreshes the selected sources without repeating the schedule calculation. Both clients use the same ordering rules for the review.
 

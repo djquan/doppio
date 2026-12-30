@@ -77,6 +77,7 @@ import doppio.android.session.Theme
 import doppio.android.store.Library
 import doppio.android.store.currentId
 import doppio.android.sync.TagChange
+import doppio.android.text.HighlightFilter
 import doppio.android.text.Limit
 import doppio.android.text.PageAddress
 import doppio.android.text.address
@@ -106,7 +107,12 @@ sealed interface Sheet {
     @Serializable data class DeleteDocument(val id: String) : Sheet
     @Serializable data class DocumentTags(val id: String) : Sheet
     @Serializable data class Marks(val document: String, val unplaced: Set<String>) : Sheet
-    @Serializable data class ExportHighlights(val tag: String? = null, val document: String? = null) : Sheet
+    @Serializable data class FilterHighlights(val place: Highlights) : Sheet
+    @Serializable data class ExportHighlights(
+        val tag: String? = null,
+        val document: String? = null,
+        val filter: HighlightFilter = HighlightFilter(),
+    ) : Sheet
     @Serializable data object Appearance : Sheet
     @Serializable data object SignOut : Sheet
 }
@@ -137,6 +143,10 @@ fun Sheets(app: AppState) {
             is Sheet.DocumentTags -> DocumentTags(app, open.id)
             is Sheet.Marks -> Marks(app, open.document, open.unplaced, onGo = close)
             is Sheet.ExportHighlights -> ExportForm(app.session, open, close)
+            is Sheet.FilterHighlights -> FilterHighlights(open.place) {
+                app.navigator.swap(open.place.copy(filter = it))
+                close()
+            }
             Sheet.Appearance -> Appearance(app)
             Sheet.SignOut -> SignOutForm(app, close)
         }

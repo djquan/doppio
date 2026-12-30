@@ -9,6 +9,7 @@ import androidx.navigation3.runtime.NavKey
 import doppio.android.api.Location
 import doppio.android.session.ListSpec
 import doppio.android.session.StoredJson
+import doppio.android.text.HighlightFilter
 import doppio.android.text.uuidv7
 import kotlinx.serialization.Serializable
 
@@ -23,7 +24,7 @@ data class Articles(val list: ListSpec, val visit: String) : Place
 data class Read(val id: String, val highlight: String? = null, val visit: String? = null) : Place
 
 @Serializable
-data class Highlights(val tag: String? = null) : Place
+data class Highlights(val tag: String? = null, val filter: HighlightFilter = HighlightFilter()) : Place
 
 @Serializable
 data object Review : Place

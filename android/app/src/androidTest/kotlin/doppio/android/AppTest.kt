@@ -568,6 +568,42 @@ class AppTest {
         assertEquals(expected.map { it.note }, exported.map { it.jsonObject.getValue("note").jsonPrimitive.content })
     }
 
+    @Test fun filteringHighlightsOfflineExportsOnlyTheMatchingPendingNote() {
+        size("360x800", 1.25f)
+        start()
+        runBlocking { eventually("all highlights arrived") { session.status.value.ready } }
+        server.way(Way.REFUSE)
+        val note = "Café on the train"
+        val expected = runBlocking {
+            val mark = session.db.highlights().all().first { it.color == Ink.BLUE && "ideas" in it.tags }
+            session.mutations.editNote(mark.id, mark.note, note)
+            mark
+        }
+        go("Highlights")
+        tap("Filter highlights")
+        type("Words in passage, note or tags", "CAFE train ideas")
+        tap("Yellow")
+        tap("Last 7 days")
+        tap("Apply filters")
+        see("No highlights match these filters.")
+        assertTrue(!shows("Export highlights"))
+        tap("Filter highlights")
+        tap("Blue")
+        tap("Apply filters")
+        see("1 highlight")
+        see(note)
+        tap("ideas")
+        tap("Export highlights")
+        see("1 highlight tagged ideas")
+        tap("JSON")
+        val group = savedJson().single().jsonObject
+        val exported = group.getValue("highlights").jsonArray.single().jsonObject
+        assertEquals(expected.quote, exported.getValue("quote").jsonPrimitive.content)
+        assertEquals(note, exported.getValue("note").jsonPrimitive.content)
+        tap("Clear filters")
+        gone("1 highlight")
+    }
+
     @Test fun savesOnlyTheSelectedHighlightsToAFileOffline() {
         size("360x800", 1.25f)
         start()

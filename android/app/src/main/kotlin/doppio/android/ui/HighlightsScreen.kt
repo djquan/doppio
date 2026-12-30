@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -37,12 +38,14 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import doppio.android.api.Document
 import doppio.android.api.Highlight
 import doppio.android.api.Location
 import doppio.android.session.ListSpec
 import doppio.android.session.Session
+import doppio.android.store.HighlightSources
+import doppio.android.store.highlightSources
 import doppio.android.text.DAILY
+import doppio.android.text.HighlightFilter
 import doppio.android.text.HighlightGroup
 import doppio.android.text.age
 import doppio.android.text.byPlace
@@ -52,7 +55,6 @@ import doppio.android.text.origin
 import doppio.android.text.plural
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -60,32 +62,35 @@ import kotlinx.coroutines.launch
 internal class Collected(val all: List<Highlight>, val count: Int, val tags: List<String>, val groups: List<HighlightGroup>)
 
 /** By article, the one that was highlighted last first, and in each in the order of the text. */
-private fun collect(all: List<Highlight>, documents: Map<String, Document>, tag: String?): Collected {
-    val shown = if (tag == null) all else all.filter { tag in it.tags }
+private fun HighlightSources.collect(shown: List<Highlight>): Collected {
     // The newest highlight comes first, so its article does too.
     val groups = shown.groupBy { it.documentId }.map { (id, marks) ->
         HighlightGroup(documents[id], id, marks.sortedWith(byPlace))
     }
-    return Collected(all, shown.size, all.flatMap { it.tags }.distinct().sorted(), groups)
+    return Collected(marks, shown.size, marks.flatMap { it.tags }.distinct().sorted(), groups)
 }
 
-internal fun Session.collection(tag: String?): Flow<Collected> =
-    highlightsAndArticles.map { (all, documents) -> collect(all, documents, tag) }.flowOn(Dispatchers.Default)
+internal fun Session.collection(tag: String?, filter: HighlightFilter, day: Long): Flow<Collected> =
+    highlightsAndArticles.map {
+        it.collect(filter.select(it.marks, it.documents, it.feeds, day, tag))
+    }.flowOn(Dispatchers.Default)
 
 internal fun Session.articleCollection(id: String): Flow<Collected> =
-    combine(db.documents().watch(id), db.highlights().of(id)) { doc, marks ->
-        if (doc == null) collect(emptyList(), emptyMap(), null)
-        else collect(marks, mapOf(id to doc), null)
+    db.highlightSources(id).map {
+        it.collect(if (id in it.documents) it.marks else emptyList())
     }.flowOn(Dispatchers.Default)
 
 @Composable
 fun HighlightsScreen(app: AppState, place: Highlights) {
     val status by app.session.status.collectAsStateWithLifecycle()
-    val found by remember(app.session, place.tag) { app.session.collection(place.tag) }.collectAsStateWithLifecycle(null)
-    val here = found ?: return
     val day = startOfToday()
+    val found by key(app.session, place, day) {
+        remember { app.session.collection(place.tag, place.filter, day) }.collectAsStateWithLifecycle(null)
+    }
+    val here = found ?: return
     val done = remember(here, day) { here.all.count { (it.reviewedAt ?: 0) >= day } }
-    val show = { tag: String? -> app.navigator.swap(Highlights(tag)) }
+    val show = { tag: String? -> app.navigator.swap(place.copy(tag = tag)) }
+    val summary = place.filter.summary
 
     Column(Modifier.fillMaxSize()) {
         Head("Highlights", note = plural(here.count, "highlight")) {
@@ -95,17 +100,22 @@ fun HighlightsScreen(app: AppState, place: Highlights) {
             else if (done > 0) TextButton(open) { Text("Reviewed today") }
         }
         val canExport = status.ready && here.count > 0
-        val export = { app.sheet = Sheet.ExportHighlights(place.tag) }
-        if (here.tags.isNotEmpty()) {
+        val export = { app.sheet = Sheet.ExportHighlights(place.tag, filter = place.filter) }
+        if (here.all.isNotEmpty() || summary.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), Arrangement.spacedBy(8.dp)) {
-                    FilterChip(place.tag == null, { show(null) }, { Text("All") })
+                    if (here.tags.isNotEmpty() || place.tag != null) FilterChip(place.tag == null, { show(null) }, { Text("All") })
                     for (tag in here.tags) FilterChip(tag == place.tag, { show(tag) }, { Text(tag) })
                 }
+                GlyphButton(Glyph.FILTER, "Filter highlights", { app.sheet = Sheet.FilterHighlights(place) })
                 if (canExport) GlyphButton(Glyph.DOWNLOAD, "Export highlights", export)
             }
-        } else if (canExport) {
-            TextButton(export, Modifier.padding(horizontal = 10.dp)) { Text("Export highlights") }
+        }
+        if (summary.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(summary, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                TextButton({ app.navigator.swap(place.copy(filter = HighlightFilter())) }) { Text("Clear filters") }
+            }
         }
         when {
             here.count > 0 -> LazyColumn(Modifier.fillMaxSize()) {
@@ -114,6 +124,9 @@ fun HighlightsScreen(app: AppState, place: Highlights) {
                     items(group.highlights, key = { it.id }) { HighlightCard(app, it, onTag = show) }
                 }
                 item { BottomRoom() }
+            }
+            summary.isNotEmpty() -> Empty("No highlights match these filters.") {
+                OutlinedButton({ app.navigator.swap(Highlights()) }) { Text("Show all highlights") }
             }
             place.tag != null -> Empty("No highlights are tagged ${place.tag}.") {
                 OutlinedButton({ show(null) }) { Text("Show all highlights") }

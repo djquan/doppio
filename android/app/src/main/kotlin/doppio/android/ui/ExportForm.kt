@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -78,9 +79,12 @@ internal fun highlightPicker(session: Session, close: () -> Unit = {}): (String,
 @Composable
 fun ExportForm(session: Session, selection: Sheet.ExportHighlights, close: () -> Unit) {
     val pick = highlightPicker(session, close)
-    val collected by remember(session, selection) {
-        selection.document?.let(session::articleCollection) ?: session.collection(selection.tag)
-    }.collectAsStateWithLifecycle(null)
+    val day = startOfToday()
+    val collected by key(session, selection, day) {
+        remember {
+            selection.document?.let(session::articleCollection) ?: session.collection(selection.tag, selection.filter, day)
+        }.collectAsStateWithLifecycle(null)
+    }
     val status by session.status.collectAsStateWithLifecycle()
     val here = collected
     var links by rememberSaveable(selection) { mutableStateOf(false) }
@@ -96,6 +100,7 @@ fun ExportForm(session: Session, selection: Sheet.ExportHighlights, close: () ->
             return@SheetForm
         }
         Text(plural(here.count, "highlight") + (selection.tag?.let { " tagged $it" } ?: ""))
+        selection.filter.summary.takeIf { it.isNotEmpty() }?.let { Quiet(it) }
         if (selection.document != null && here.count > 0) {
             val title = here.groups.single().document?.title.orEmpty().ifBlank { "Untitled article" }
             Text("From $title")

@@ -11,6 +11,7 @@ import doppio.android.api.Ink
 import doppio.android.api.Location
 import doppio.android.api.PatchDocument
 import doppio.android.api.PatchHighlight
+import doppio.android.api.PatchSubscription
 import doppio.android.api.ReadingPosition
 import doppio.android.api.SearchHit
 import doppio.android.api.Subscribe
@@ -42,11 +43,13 @@ import doppio.android.sync.RecoveredHighlight
 import doppio.android.sync.Refused
 import doppio.android.sync.TagChange
 import doppio.android.sync.Writes
+import doppio.android.text.HighlightFilter
 import doppio.android.text.Limit
 import doppio.android.text.address
 import doppio.android.text.byPlace
 import doppio.android.text.location
 import doppio.android.text.uuidv7
+import doppio.android.ui.collection
 import java.io.File
 import kotlin.random.Random
 import kotlinx.coroutines.async
@@ -1087,6 +1090,31 @@ class SyncTest {
         assertEquals(template, highlightHere(first))
         assertEquals(id, documentHere(id)?.id)
         assertEquals("201", app.db.meta().get(Library.CURSOR))
+    }
+
+    @Test fun aSubscriptionRenameRefreshesFilteredHighlightsWithoutAnEditToThePassage() = test {
+        val feed = app.mutations.follow(server.site.feeds.first().url)
+        app.sync()
+        val article = app.library().first.values.first { it.subscriptionId == feed }
+        val mark = app.mutations.mark(article.id)
+        app.sync()
+        val filter = HighlightFilter(publication = "Harbour News")
+        val result = app.collection(null, filter, System.currentTimeMillis())
+        var changed = false
+        val found = withTimeout(15_000) {
+            result.first { view ->
+                if (!changed) {
+                    assertEquals(0, view.count)
+                    changed = true
+                    elsewhere(Op.PatchFeed(feed, PatchSubscription(title = "Harbour News")))
+                    app.sync()
+                    false
+                } else view.count > 0
+            }
+        }
+        assertEquals(mark, found.groups.single().highlights.single().id)
+        assertEquals(article.id, found.groups.single().document?.id)
+        assertSynced()
     }
 
     @Test fun offlineSearchReachesTheLastBatchAndLooksUpTitlesOutsideIt() = test {

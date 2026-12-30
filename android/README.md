@@ -43,7 +43,9 @@ In a downloaded article, choose **More actions > Find in article**. Tap the arro
 
 If you delete a Doppio highlight by mistake, tap **Undo** or press **Z** before closing the app. Undo keeps the note you were typing. Deleting an article or an imported Kindle highlight is permanent.
 
-In **Highlights**, tap **Export highlights** to save Markdown or JSON with the Android file picker. To export one tag, choose it first. To export one article in reading order, open it and choose **More actions > Export highlights**.
+In **Highlights**, tap **Filter highlights** to combine words in the passage, note or tags with a publication or author, color and date highlighted. Tap a selected color or date again to remove it. You can narrow these results to one tag.
+
+Tap **Export highlights** to save the matching passages as Markdown or JSON with the Android file picker. To export one article in reading order, open it and choose **More actions > Export highlights**.
 
 Keep the file private. It includes notes and tags, even changes waiting to sync. Leave **Include original links** off unless you want to share the source addresses too.
 

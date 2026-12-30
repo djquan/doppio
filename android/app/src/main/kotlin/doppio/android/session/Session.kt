@@ -12,7 +12,7 @@ import doppio.android.store.Images
 import doppio.android.store.Library
 import doppio.android.store.SeenCount
 import doppio.android.store.Texts
-import doppio.android.store.sourcesFor
+import doppio.android.store.highlightSources
 import doppio.android.sync.Engine
 import doppio.android.sync.Mutations
 import doppio.android.sync.Notice
@@ -89,9 +89,8 @@ class Session(context: Context, signedIn: Account, secret: String, prefs: Prefs)
     }
 
     // Release the full collection once the highlights list and its export sheet close.
-    val highlightsAndArticles = db.highlights().newestFirst().map { all ->
-        all to db.sourcesFor(all)
-    }.shareIn(scope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), replay = 1)
+    internal val highlightsAndArticles = db.highlightSources()
+        .shareIn(scope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), replay = 1)
 
     private val documents = Location.entries.associateWith { location ->
         keep(db.documents().at(location).distinctUntilChanged().map(::ArticleIndex))

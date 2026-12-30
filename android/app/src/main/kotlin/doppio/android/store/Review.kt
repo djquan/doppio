@@ -21,6 +21,25 @@ data class ReviewTime(
 internal suspend fun Library.sourcesFor(marks: List<Highlight>): Map<String, Document> =
     marks.map { it.documentId }.distinct().chunked(500).flatMap { documents().get(it) }.associateBy { it.id }
 
+internal class HighlightSources(
+    val marks: List<Highlight>,
+    val documents: Map<String, Document>,
+    val feeds: Map<String, String>,
+)
+
+/** A duplicate save may move a highlight to a different article while an export is open. */
+internal fun Library.highlightSources(document: String? = null): Flow<HighlightSources> = flow {
+    invalidationTracker.createFlow("highlights", "documents", "subscriptions").collect {
+        emit(withReadTransaction {
+            val marks = if (document == null) highlights().newestFirst() else highlights().onDocuments(listOf(document))
+            val docs = sourcesFor(marks)
+            val feedIds = if (document == null) docs.values.mapNotNull { it.subscriptionId }.distinct() else emptyList()
+            val feeds = feedIds.chunked(500).flatMap { subscriptions().get(it) }.associate { it.id to it.title }
+            HighlightSources(marks, docs, feeds)
+        })
+    }
+}.flowOn(Dispatchers.Default)
+
 private suspend fun Library.selectReview(day: Long, goal: Int): Review<Highlight> {
     val order = reviewOf(highlights().reviewTimes(), day, goal)
     val marks = order.list.map { it.id }.chunked(500).flatMap { highlights().get(it) }.associateBy { it.id }

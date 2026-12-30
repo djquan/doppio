@@ -50,6 +50,34 @@ const test = base.extend<{ device: Device }>({
   },
 });
 
+test('a full device warns about an unsaved passage and retries it on leaving after space returns', async ({ doppio, device }) => {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, user);
+  const id = uuidv7();
+  const path = '/documents/' + id;
+  const html = '<article>' + '<p>Above the town the path turned east.</p>'.repeat(100) + '</article>';
+  await api.put(path, { at: 1, url: 'https://example.org/walk', html });
+  await api.patch(path, { at: 2, seen: true });
+  await signInThroughTheUi(device.first, doppio, user.username);
+  await installApp(device.first);
+  await expect.poll(() => bodiesStored(device.first, id)).toBe(1);
+  const { page, freeSpace } = await device.restartFull();
+  await page.context().setOffline(true);
+  await page.goto(doppio.url + '/#/read/' + id);
+  await expect(page.locator('.body p')).toHaveCount(100);
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    scrollTo(0, (document.documentElement.scrollHeight - innerHeight) / 2);
+  });
+  await expect(page.getByText(/There is no room left on this device/)).toBeVisible();
+  expect((await api.get(path)).progress).toBe(0);
+  await freeSpace();
+  await page.goto(doppio.url + '/#/search');
+  await expect(page.getByRole('region', { name: 'Continue reading' })).toContainText('50%');
+  await page.context().setOffline(false);
+  await expect.poll(async () => (await api.get(path)).reading_position?.offset ?? 0).toBeGreaterThan(0);
+});
+
 test('a full device can read a new article and recover a note on a saved one', async ({ doppio, device }) => {
   const user = await setupAdmin(doppio.url, doppio.setupToken);
   const api = authed(doppio.url, user);

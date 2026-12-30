@@ -287,7 +287,7 @@
     },
     save: (progress, position) => {
       const read = d!.id;
-      void change((m) => m.setProgress(read, progress, position));
+      return changeAndSay((m) => m.setProgress(read, progress, position));
     },
   });
   $effect(() => {

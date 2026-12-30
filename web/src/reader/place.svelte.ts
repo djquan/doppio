@@ -31,7 +31,7 @@ interface Reading {
   layout: () => string;
   /** Go to the highlight that the article was opened for, if there is one. */
   toHighlight: () => Promise<boolean>;
-  save: (progress: number, position?: ReadingPosition) => void;
+  save: (progress: number, position?: ReadingPosition) => Promise<boolean>;
 }
 
 /** Below the bar at the top. */
@@ -73,6 +73,7 @@ export function keepPlace(on: Reading) {
   /** What was saved last. In a book it starts as the place where the book opened. */
   let saved = -1;
   let savedOffset: number | null = null;
+  let writing: { progress: number; offset: number | null } | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** A person followed a link to a note at the end, and may want to go back to where it was. */
   let detour = $state.raw<{ link: HTMLElement; top: number; note: Element } | null>(null);
@@ -182,23 +183,30 @@ export function keepPlace(on: Reading) {
     clearTimeout(timer);
     timer = setTimeout(save, 1500);
   }
-  function save() {
+  async function save() {
     const doc = on.doc();
     if (!doc || !opened || detour || furthest === 0 || doc.content_id !== on.contentId()) return;
     const rounded = Math.round((byText() ? now() : furthest) * 1e5) / 1e5;
     // Another device may have read on since this one was looked at, so a book counts from `saved`.
-    const [before, done] = byText() ? [saved, 1] : [Math.max(saved, doc.progress), 0.98];
-    const advanced = rounded !== before && rounded !== doc.progress && (byText() || rounded > before) &&
+    const last = writing?.progress ?? saved;
+    const previousOffset = writing ? writing.offset : savedOffset;
+    const [before, done] = byText() ? [last, 1] : [Math.max(last, doc.progress), 0.98];
+    const advanced = rounded !== before && (writing || rounded !== doc.progress) && (byText() || rounded > before) &&
       (Math.abs(rounded - before) >= stepOf(doc) || rounded >= done);
     const position = !byText() && offset !== null && offset >= 0 && offset < on.length() && doc.content_id > 0
       ? { content_id: doc.content_id, offset } : undefined;
     // In an unfinished article, returning to an earlier paragraph moves the bookmark only.
-    const reread = position && savedOffset !== null && before === saved && before < 0.97 &&
-      Math.abs(position.offset - savedOffset) >= stepOf(doc) * on.length();
+    const reread = position && previousOffset !== null && before === last && before < 0.97 &&
+      Math.abs(position.offset - previousOffset) >= stepOf(doc) * on.length();
     if (!advanced && !reread) return;
-    saved = advanced ? rounded : before;
-    savedOffset = offset;
-    on.save(saved, position);
+    // Leaving and hiding the tab can both fire during a write. Only a committed write counts.
+    const attempt = { progress: advanced ? rounded : before, offset };
+    writing = attempt;
+    if (await on.save(attempt.progress, position)) {
+      saved = attempt.progress;
+      savedOffset = attempt.offset;
+    }
+    if (writing === attempt) writing = undefined;
   }
   onMount(() => {
     scrollTo(0, 0);

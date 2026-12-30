@@ -875,6 +875,11 @@ export interface components {
             /** Format: int64 */
             position?: number | null;
             quote: string;
+            /**
+             * Format: int64
+             * @description Calendar days from the last review until this highlight is due again.
+             */
+            review_interval_days?: number | null;
             reviewed_at?: number | null;
             source: components["schemas"]["HighlightSource"];
             tags: string[];
@@ -1025,6 +1030,12 @@ export interface components {
             note?: string | null;
             /** @description The note this edit started from. If it changed meanwhile, both texts are kept. */
             note_was?: string | null;
+            /**
+             * Format: int64
+             * @description With reviewed_at, wait this many calendar days before showing it again.
+             *     Omit on a new review to return to the regular rotation.
+             */
+            review_interval_days?: number | null;
             reviewed_at?: number | null;
             tag_edit?: components["schemas"]["TagEdit"] | null;
             tags?: string[] | null;

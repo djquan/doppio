@@ -793,6 +793,14 @@
           "quote": {
             "type": "string"
           },
+          "review_interval_days": {
+            "description": "Calendar days from the last review until this highlight is due again.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "reviewed_at": {
             "oneOf": [
               {
@@ -1322,6 +1330,16 @@
             "description": "The note this edit started from. If it changed meanwhile, both texts are kept.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "review_interval_days": {
+            "description": "With reviewed_at, wait this many calendar days before showing it again.\nOmit on a new review to return to the regular rotation.",
+            "format": "int64",
+            "maximum": 365,
+            "minimum": 1,
+            "type": [
+              "integer",
               "null"
             ]
           },

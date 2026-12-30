@@ -23,6 +23,7 @@ const SHIPPED: &[&str] = &[
     "13a7d29def5ae6e7adfe8bd9cad9eaf08c6b7b3c5663c21cdfd3cb7008caee4a",
     "9f35cb21661a89839b9e94785d2b4341ec83a308e61892f77fbd4b66fedc42c3",
     "cf6710ec74199156a4b1a6080b9719099e6401812b21dfcf5ea47ce924c5a99c",
+    "f0cdd4c86efa01284c7c32896651e35b3d1445c484a42bb6eb79b68b507ff5c7",
 ];
 
 struct Dir(PathBuf);
@@ -399,8 +400,9 @@ fn article_recovery_reads_every_shipped_schema_without_migrating_the_snapshot() 
     use uuid::Uuid;
 
     let id = Uuid::now_v7();
+    let user = Uuid::now_v7().to_string();
     let library = LIBRARY
-        .replace("'u'", &format!("'{}'", Uuid::now_v7()))
+        .replace("'u'", &format!("'{user}'"))
         .replace("'d'", &format!("'{id}'"))
         .replace("'h'", &format!("'{}'", Uuid::now_v7()));
     for version in 1..=MIGRATIONS.len() {
@@ -411,6 +413,19 @@ fn article_recovery_reads_every_shipped_schema_without_migrating_the_snapshot() 
         lock(&store.inner.writer)
             .execute_batch(&library)
             .expect("an article with a note");
+        if version >= 13 {
+            let mut db = lock(&store.inner.writer);
+            let mut tx = WriteTx::new(db.transaction().expect("start a review"));
+            let rev = tx.bump(&user).expect("revision for the review");
+            tx.conn()
+                .execute(
+                    "UPDATE highlights SET reviewed_at = 123, review_interval_days = 7, rev = ?2
+                     WHERE user_id = ?1",
+                    rusqlite::params![user, rev.get()],
+                )
+                .expect("schedule the next review in the fixture");
+            tx.into_inner().commit().expect("commit the review");
+        }
         drop(store);
         let backups = dir.backups();
         back_up_daily(&dir.database(), &backups, 0).expect("a daily snapshot");
@@ -426,7 +441,8 @@ fn article_recovery_reads_every_shipped_schema_without_migrating_the_snapshot() 
         let marks: Vec<crate::api::types::Highlight> =
             serde_json::from_slice(&json).expect("highlight records");
         assert_eq!(marks[0].note, "a note");
-        assert_eq!(marks[0].reviewed_at, None);
+        assert_eq!(marks[0].reviewed_at, (version >= 13).then_some(123));
+        assert_eq!(marks[0].review_interval_days, (version >= 13).then_some(7));
         assert_eq!(
             std::fs::read_to_string(to.join("article.txt")).expect("text only"),
             "portafilter"

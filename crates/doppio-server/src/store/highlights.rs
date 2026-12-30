@@ -15,7 +15,7 @@ use crate::error::{Error, Result};
 /// The columns `highlight_from_row` reads, in order.
 pub(super) const HIGHLIGHT_COLUMNS: &str = "h.id, h.document_id, h.source, h.quote, h.note, \
      h.color, h.tags, h.content_id, h.anchor_start, h.anchor_end, h.anchor_prefix, \
-     h.anchor_suffix, h.position, h.highlighted_at, h.reviewed_at";
+     h.anchor_suffix, h.position, h.highlighted_at, h.reviewed_at, h.review_interval_days";
 
 pub(super) fn highlight_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Highlight> {
     let content_id: Option<i64> = row.get(7)?;
@@ -43,6 +43,7 @@ pub(super) fn highlight_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Hi
         position: row.get(12)?,
         highlighted_at: row.get(13)?,
         reviewed_at: row.get(14)?,
+        review_interval_days: row.get(15)?,
     })
 }
 
@@ -288,6 +289,7 @@ pub struct HighlightChange {
     pub color: Option<HighlightColor>,
     pub tags: Option<TagChange>,
     pub reviewed_at: Option<Millis>,
+    pub review_interval_days: Option<i64>,
     pub at: Millis,
 }
 
@@ -327,6 +329,43 @@ pub(super) fn merge_note(stored: &str, was: &str, new: &str) -> String {
         Some(theirs) if !was.is_empty() => join(theirs, new),
         _ => join(stored, new),
     }
+}
+
+/// The same request can return after the server clock has caught up. Keep its
+/// original timestamp until the normal latest-review check rejects it.
+fn new_review(
+    db: &Connection,
+    user: &str,
+    id: &str,
+    previous: Option<Millis>,
+    offered: Option<Millis>,
+) -> Result<Option<Millis>> {
+    let Some(raw) = offered.filter(|&t| Some(t) > previous) else {
+        return Ok(None);
+    };
+    let at = validate::clamp_at(raw);
+    let retry = if raw > at {
+        db.execute(
+            "INSERT INTO early_reviews (user_id, highlight_id, client_at)
+             VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
+            params![user, id, raw],
+        )? == 0
+    } else {
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM early_reviews
+             WHERE user_id = ?1 AND highlight_id = ?2 AND client_at = ?3)",
+            params![user, id, raw],
+            |row| row.get(0),
+        )?
+    };
+    if retry || Some(at) <= previous {
+        return Ok(None);
+    }
+    db.execute(
+        "DELETE FROM early_reviews WHERE user_id = ?1 AND highlight_id = ?2 AND client_at <= ?3",
+        params![user, id, at],
+    )?;
+    Ok(Some(at))
 }
 
 /// Applies `change` to one of the user's highlights, each field by its own clock.
@@ -382,13 +421,15 @@ pub fn change_highlight(
             at,
         )?;
     }
-    let reviewed_now = reviewed_at.max(change.reviewed_at);
-    changed |= reviewed_now != reviewed_at;
+    let review = new_review(tx.conn(), &user, &id_text, reviewed_at, change.reviewed_at)?;
+    changed |= review.is_some();
     if changed {
         let rev = tx.bump(&user)?.get();
         tx.conn().execute(
             "UPDATE highlights SET note = ?2, note_at = ?3, color = ?4, color_at = ?5,
-                tags = ?6, tags_at = ?7, reviewed_at = ?8, rev = ?9 WHERE id = ?1 AND user_id = ?10",
+                tags = ?6, tags_at = ?7, reviewed_at = coalesce(?8, reviewed_at), rev = ?9,
+                review_interval_days = CASE WHEN ?8 IS NULL THEN review_interval_days ELSE ?11 END
+             WHERE id = ?1 AND user_id = ?10",
             params![
                 id_text,
                 note,
@@ -397,9 +438,10 @@ pub fn change_highlight(
                 color_at,
                 tags_json(&tags),
                 tags_at,
-                reviewed_now,
+                review,
                 rev,
-                user
+                user,
+                change.review_interval_days,
             ],
         )?;
     }
@@ -433,6 +475,7 @@ pub fn annotate_highlight(
         color: None,
         tags: (tags != had).then_some(TagChange::Replace(tags)),
         reviewed_at: None,
+        review_interval_days: None,
         at: now.max(tags_at + 1),
     };
     let highlight = change_highlight(tx, user_id, id, change)?;

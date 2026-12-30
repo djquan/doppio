@@ -277,12 +277,88 @@ async fn a_review_only_moves_forward_and_leaves_the_words_and_their_clocks_alone
 }
 
 #[tokio::test]
+async fn a_review_interval_stays_with_the_review_that_won() {
+    let w = world().await;
+    let path = format!("/highlights/{}", Uuid::now_v7());
+    let t = now_ms() - 20_000;
+    w.alice.put(&path, &create(&w, "fox", None)).await;
+    let change = json!({"at": t, "reviewed_at": t, "review_interval_days": 7});
+    let chosen = w.alice.patch(&path, &change).await;
+    assert_eq!(chosen.status, StatusCode::OK);
+    assert_eq!(chosen.json["review_interval_days"], 7);
+    let cursor = w.alice.get("/sync").await.json["cursor"].as_i64().unwrap();
+    for other in [
+        change,
+        json!({"at": t + 1, "reviewed_at": t - 1, "review_interval_days": 30}),
+        json!({"at": t + 1, "reviewed_at": t}),
+    ] {
+        assert_eq!(w.alice.patch(&path, &other).await.json, chosen.json);
+    }
+    let changes = format!("/sync?cursor={cursor}");
+    assert_eq!(w.alice.get(&changes).await.json["changes"], json!([]));
+    let edit = json!({"at": now_ms(), "note": "the quick brown fox"});
+    let updated = w.alice.patch(&path, &edit).await;
+    assert_eq!(updated.json["review_interval_days"], 7);
+    assert_eq!(
+        w.alice.get(&changes).await.json["changes"][0]["highlight"],
+        updated.json
+    );
+
+    let legacy = json!({"at": t + 1000, "reviewed_at": t + 1000});
+    let latest = w.alice.patch(&path, &legacy).await;
+    assert_eq!(latest.json["reviewed_at"], t + 1000);
+    assert!(latest.json.get("review_interval_days").is_none());
+}
+
+#[tokio::test]
+async fn a_review_retry_from_a_fast_clock_cannot_postpone_a_highlight_again() {
+    let w = world().await;
+    let path = format!("/highlights/{}", Uuid::now_v7());
+    w.alice.put(&path, &create(&w, "fox", None)).await;
+    let ahead = now_ms() + 86_400_000;
+    let review = json!({"at": ahead, "reviewed_at": ahead, "review_interval_days": 7});
+    let first = w.alice.patch(&path, &review).await;
+    let cursor = w.alice.get("/sync").await.json["cursor"].as_i64().unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    assert_eq!(w.alice.patch(&path, &review).await.json, first.json);
+    let changes = format!("/sync?cursor={cursor}");
+    assert_eq!(w.alice.get(&changes).await.json["changes"], json!([]));
+    let next = json!({"at": now_ms(), "reviewed_at": now_ms(), "review_interval_days": 1});
+    let newest = w.alice.patch(&path, &next).await;
+    assert_eq!(newest.json["review_interval_days"], 1);
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    assert_eq!(w.alice.patch(&path, &review).await.json, newest.json);
+}
+
+#[tokio::test]
+async fn an_invalid_review_interval_cannot_change_the_highlight() {
+    let w = world().await;
+    let path = format!("/highlights/{}", Uuid::now_v7());
+    w.alice.put(&path, &create(&w, "fox", None)).await;
+    let t = now_ms();
+    for invalid in [
+        json!({"at": t, "review_interval_days": 1}),
+        json!({"at": t, "reviewed_at": t, "review_interval_days": 0}),
+        json!({"at": t, "reviewed_at": t, "review_interval_days": 366}),
+    ] {
+        assert_eq!(
+            w.alice.patch(&path, &invalid).await.status,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(
+        w.alice.get("/highlights").await.json["highlights"][0]["reviewed_at"],
+        json!(null)
+    );
+}
+
+#[tokio::test]
 async fn nobody_reviews_the_highlights_of_someone_else() {
     let w = world().await;
     let bob = w.server.member(&w.alice, "bob").await;
     let path = format!("/highlights/{}", Uuid::now_v7());
     w.alice.put(&path, &create(&w, "fox", None)).await;
-    let review = json!({"reviewed_at": now_ms(), "at": now_ms()});
+    let review = json!({"reviewed_at": now_ms(), "review_interval_days": 7, "at": now_ms()});
     let attempt = bob.patch(&path, &review).await;
     assert_eq!(attempt.status, StatusCode::NOT_FOUND);
     let kept = w.alice.get("/highlights").await;

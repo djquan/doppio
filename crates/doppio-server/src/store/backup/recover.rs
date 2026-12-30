@@ -111,12 +111,13 @@ fn recover_highlights(
     id: Uuid,
     dir: &Path,
 ) -> Result<usize> {
-    // Snapshots from before daily review lack the final column.
-    let columns = if version < 5 {
-        HIGHLIGHT_COLUMNS.replace("h.reviewed_at", "NULL")
-    } else {
-        HIGHLIGHT_COLUMNS.to_owned()
-    };
+    let mut columns = HIGHLIGHT_COLUMNS.to_owned();
+    if version < 5 {
+        columns = columns.replace("h.reviewed_at", "NULL");
+    }
+    if version < 13 {
+        columns = columns.replace("h.review_interval_days", "NULL");
+    }
     let mut stmt = db.prepare(&format!(
         "SELECT {columns} FROM highlights h
          WHERE h.user_id = ?1 AND h.document_id = ?2 AND h.deleted_at IS NULL

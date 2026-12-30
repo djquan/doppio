@@ -368,6 +368,9 @@ pub struct Highlight {
     pub highlighted_at: Millis,
     /// When the person last looked at it in a review.
     pub reviewed_at: Option<Millis>,
+    /// Calendar days from the last review until this highlight is due again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review_interval_days: Option<i64>,
 }
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
@@ -412,6 +415,10 @@ pub struct PatchHighlightRequest {
     pub tag_edit: Option<TagEdit>,
     /// When the person looked at it in a review. The latest one is kept.
     pub reviewed_at: Option<Millis>,
+    /// With reviewed_at, wait this many calendar days before showing it again.
+    /// Omit on a new review to return to the regular rotation.
+    #[schema(minimum = 1, maximum = 365)]
+    pub review_interval_days: Option<i64>,
     /// When the person acted. A highlight edited later than this keeps its values.
     pub at: Millis,
 }

@@ -11,7 +11,7 @@ use super::types::*;
 use super::validate;
 use crate::app::AppState;
 use crate::auth::Auth;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::store::{self, HighlightChange, HighlightFilter, NewHighlight};
 
 /// One edit of a note is bounded, but merging adds edits up. A device that makes a highlight again
@@ -126,12 +126,20 @@ async fn patch_highlight(
     if let Some(note) = &request.note {
         validate::text_at_most("the note", note, validate::MAX_NOTE_CHARS)?;
     }
+    if let Some(days) = request.review_interval_days
+        && (request.reviewed_at.is_none() || !(1..=365).contains(&days))
+    {
+        return Err(Error::invalid(
+            "A review interval needs a review time and must be between 1 and 365 days.",
+        ));
+    }
     let change = HighlightChange {
         note: request.note,
         note_was: request.note_was,
         color: request.color,
         tags: store::TagChange::from_request(request.tags, request.tag_edit)?,
-        reviewed_at: request.reviewed_at.map(validate::clamp_at),
+        reviewed_at: request.reviewed_at,
+        review_interval_days: request.review_interval_days,
         at: validate::clamp_at(request.at),
     };
     let user = auth.user.id;

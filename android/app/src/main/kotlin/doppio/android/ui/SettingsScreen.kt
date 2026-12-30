@@ -269,6 +269,8 @@ private val BUDGETS = listOf(50, 100, 200, 500)
 
 @Composable
 private fun ReadingSettings(app: AppState) {
+    val scope = rememberCoroutineScope()
+    var retrying by remember { mutableStateOf<String?>(null) }
     val reading by app.prefs.reading.collectAsStateWithLifecycle()
     val downloads by remember(app.session) { app.session.offline.downloads() }.collectAsStateWithLifecycle(null)
     Section("Theme") { Choices(Theme.entries, reading.theme, { it.label }) { theme -> app.prefs.change { it.copy(theme = theme) } } }
@@ -304,11 +306,30 @@ private fun ReadingSettings(app: AppState) {
         if (saved.pins.isNotEmpty()) Section("Pinned on this device") {
             for (pin in saved.pins) {
                 TextButton({ app.navigator.read(pin.id) }) { Text(pin.title.ifBlank { "Untitled article" }) }
-                Quiet(when (saved.versions[pin.id]) {
-                    null -> "Waiting for text"
-                    pin.contentId -> "Text saved"
-                    else -> "Earlier copy saved"
+                val media = saved.media.getValue(pin.id)
+                val current = saved.versions[pin.id] == pin.contentId
+                Quiet(when {
+                    !current && pin.id in saved.versions -> "Earlier copy saved"
+                    pin.pages && (!current || media.total == 0) -> "Waiting for PDF pages"
+                    !current -> "Waiting for text"
+                    pin.pages && media.complete -> if (media.total == 1) "PDF page saved" else "All ${media.total} PDF pages saved"
+                    pin.pages -> "${media.stored} of ${plural(media.total, "PDF page", "PDF pages")} saved"
+                    media.total == 0 -> "Text saved"
+                    media.complete -> "Text and images saved"
+                    else -> "Text saved. ${media.stored} of ${plural(media.total, "image", "images")} saved"
                 })
+                if (current && (pin.pages || media.total > 0) && !media.complete) {
+                    TextButton({
+                        retrying = pin.id
+                        scope.launch {
+                            try {
+                                if (!app.session.offline.retryMedia(pin)) app.session.messages.say("Some images are still missing. Check your connection and available space.")
+                            } finally {
+                                retrying = null
+                            }
+                        }
+                    }, enabled = retrying == null) { Text(if (retrying == pin.id) "Retrying…" else "Retry download") }
+                }
             }
         }
     }

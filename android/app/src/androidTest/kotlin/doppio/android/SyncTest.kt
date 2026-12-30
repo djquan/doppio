@@ -899,6 +899,56 @@ class SyncTest {
         assertEquals(listOf(id), app.db.pins().ids())
     }
 
+    @Test fun aMissingScanPageIsRetriedAndUnpinningRemovesThePageList() = test {
+        server.giveFiles()
+        app.engine.cycleFully()
+        val scan = app.db.documents().all().single { it.title == "scan" }
+        server.way(Way.REFUSE)
+        app.mutations.pinOffline(scan.id, true, pages = true)
+        assertTrue(app.offline.pinnedDownloads().first().isEmpty())
+        assertTrue(app.queued().isEmpty())
+        server.way(Way.OPEN)
+        app.engine.cycleFully()
+        val pin = app.offline.pinnedDownloads().first().single()
+        val paths = app.db.pins().pageImages(scan.id, scan.contentId)
+        assertTrue(pin.pages)
+        assertEquals(2, paths.size)
+        assertTrue(paths.all(app.images::has))
+        server.way(Way.REFUSE)
+        assertTrue(app.images.open(paths.last())!!.delete())
+        assertEquals(1, app.offline.downloads().first().media.getValue(pin.id).stored)
+        assertTrue(app.offline.pinnedDownloads().first().isEmpty())
+        assertFalse(app.offline.retryMedia(pin))
+        server.way(Way.OPEN)
+        assertTrue(app.offline.retryMedia(pin))
+        assertTrue(app.offline.downloads().first().media.getValue(pin.id).complete)
+        app.mutations.pinOffline(scan.id, false)
+        assertTrue(app.db.pins().allPages().isEmpty())
+        assertSynced()
+    }
+
+    @Test fun upgradingFromVersionSixPreservesTheBookmarkAndANormalPin() = test {
+        val id = me.save("/long").id
+        eventually("download ready") { me.library().first[id]?.contentState == ContentState.READY }
+        app.engine.cycleFully()
+        server.way(Way.REFUSE)
+        app.mutations.pinOffline(id, true)
+        val position = ReadingPosition(documentHere(id)!!.contentId, 2077)
+        app.mutations.setProgress(id, 0.23, position)
+        val queued = app.queued()
+        app.close()
+        asInVersion(server.context.getDatabasePath("doppio-${me.user.id}.db"), 6)
+        server.way(Way.OPEN)
+        app = me.session()
+        assertEquals("0", app.db.meta().get(Library.CURSOR))
+        assertEquals(listOf(id), app.db.pins().ids())
+        assertEquals(queued, app.queued())
+        assertEquals(position, documentHere(id)!!.readingPosition)
+        app.sync()
+        assertSynced()
+        assertEquals(position, me.library().first.getValue(id).readingPosition)
+    }
+
     @Test fun upgradingFromVersionFiveKeepsPinsProgressAndPendingNotes() = test {
         val id = me.save("/long").id
         eventually("download ready") { me.library().first[id]?.contentState == ContentState.READY }
@@ -930,6 +980,7 @@ class SyncTest {
         val schema = assets.open("doppio.android.store.Library/$version.json").use { Json.parseToJsonElement(it.reader().readText()) }.jsonObject["database"]!!.jsonObject
         fun JsonObject.text(name: String) = getValue(name).jsonPrimitive.content
         SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            if (version < 7) db.execSQL("DROP TABLE IF EXISTS pdf_pages")
             if (version < 5) db.execSQL("DROP TABLE IF EXISTS pins")
             for (table in schema["entities"]!!.jsonArray.map { it.jsonObject }) {
                 val name = table.text("tableName")

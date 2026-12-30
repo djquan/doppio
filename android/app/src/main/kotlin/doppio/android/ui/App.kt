@@ -172,10 +172,14 @@ class AppState(
         takeOut(document) { session.triage.delete(document).also { if (!it) deleted -= document.id } }
     }
 
-    fun pinOffline(id: String, keep: Boolean) {
+    fun pinOffline(id: String, keep: Boolean, pages: Boolean = false) {
         session.scope.launch {
-            val message = if (keep) "Pinned on this device." else "Offline pin removed."
-            session.triage.changeAndSay(message) { this.pinOffline(id, keep) }
+            val message = when {
+                pages -> "PDF pinned. Check page downloads in Reading settings."
+                keep -> "Pinned on this device."
+                else -> "Offline pin removed."
+            }
+            session.triage.changeAndSay(message) { this.pinOffline(id, keep, pages) }
         }
     }
 

@@ -1,11 +1,15 @@
 package doppio.android.store
 
 import android.content.Context
+import androidx.room3.ColumnInfo
 import androidx.room3.ColumnTypeConverter
 import androidx.room3.ColumnTypeConverters
 import androidx.room3.Dao
 import androidx.room3.Database
 import androidx.room3.Entity
+import androidx.room3.ForeignKey
+import androidx.room3.Insert
+import androidx.room3.OnConflictStrategy
 import androidx.room3.PrimaryKey
 import androidx.room3.Query
 import androidx.room3.Room
@@ -74,15 +78,25 @@ data class DownloadedArticle(
 )
 
 @Entity(tableName = "pins")
-data class Pin(@PrimaryKey val id: String)
+data class Pin(@PrimaryKey val id: String, @ColumnInfo(defaultValue = "0") val pages: Boolean = false)
 
-data class PinnedArticle(val id: String, val title: String, val contentId: Long)
+data class PinnedArticle(val id: String, val title: String, val contentId: Long, val pages: Boolean, val scan: Boolean)
+
+data class PinStatus(val pinned: Boolean, val pages: Boolean)
+
+/** One row per page keeps even a long scan under Android's per-row read limit. */
+@Entity(
+    tableName = "pdf_pages",
+    primaryKeys = ["documentId", "number"],
+    foreignKeys = [ForeignKey(entity = Pin::class, parentColumns = ["id"], childColumns = ["documentId"], onDelete = ForeignKey.CASCADE)],
+)
+data class PdfPage(val documentId: String, val number: Int, val contentId: Long, val imageUrl: String)
 
 @Dao
 interface Pins {
     @Upsert suspend fun put(pin: Pin)
 
-    @Upsert suspend fun put(pins: List<Pin>)
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun addTextPins(pins: List<Pin>)
 
     @Query("DELETE FROM pins WHERE id IN (:ids)")
     suspend fun delete(ids: Collection<String>)
@@ -93,20 +107,48 @@ interface Pins {
     @Query("SELECT id FROM pins")
     fun watchIds(): Flow<List<String>>
 
-    @Query("SELECT EXISTS(SELECT 1 FROM pins WHERE id = :id)")
-    fun watch(id: String): Flow<Boolean>
+    @Query("SELECT EXISTS(SELECT 1 FROM pins WHERE id = :id) AS pinned, EXISTS(SELECT 1 FROM pins WHERE id = :id AND pages) AS pages")
+    fun watch(id: String): Flow<PinStatus>
 
-    @Query("INSERT OR IGNORE INTO pins (id) SELECT :real FROM pins WHERE id = :temporary")
+    @Query("SELECT EXISTS(SELECT 1 FROM pins WHERE id = :id AND pages)")
+    suspend fun includesPages(id: String): Boolean
+
+    @Query("SELECT imageUrl FROM pdf_pages WHERE documentId = :id AND contentId = :contentId ORDER BY number")
+    suspend fun pageImages(id: String, contentId: Long): List<String>
+
+    @Query("DELETE FROM pdf_pages WHERE documentId = :id")
+    suspend fun clearPages(id: String)
+
+    @Upsert suspend fun putPages(rows: List<PdfPage>)
+
+    @Query(
+        """SELECT d.id, d.contentId FROM documents d JOIN pins p USING(id)
+           WHERE p.pages AND d.kind = 'PDF' AND d.contentState = 'READY'
+           AND NOT EXISTS(SELECT 1 FROM pdf_pages WHERE documentId = d.id AND contentId = d.contentId)""",
+    )
+    suspend fun missingPages(): List<OfflineArticle>
+
+    @Query("SELECT * FROM pdf_pages ORDER BY documentId, number")
+    suspend fun allPages(): List<PdfPage>
+
+    @Query("SELECT c.* FROM pins p JOIN content c ON p.id = c.documentId WHERE NOT p.pages")
+    suspend fun texts(): List<Content>
+
+    @Query("INSERT OR IGNORE INTO pins (id, pages) SELECT :real, pages FROM pins WHERE id = :temporary")
     suspend fun adopt(temporary: String, real: String)
 
     @Query("SELECT id, contentId FROM documents JOIN pins USING(id) WHERE contentState != 'NONE' ORDER BY id")
     suspend fun wanted(): List<OfflineArticle>
 
-    @Query("SELECT id, title, contentId FROM documents JOIN pins USING(id) ORDER BY title, id")
+    @Query(
+        """SELECT d.id, d.title, d.contentId, p.pages, (d.kind = 'PDF' AND d.wordCount = 0) AS scan
+           FROM documents d JOIN pins p USING(id) ORDER BY title, id""",
+    )
     fun watchAll(): Flow<List<PinnedArticle>>
 
     @Query(
-        """SELECT d.id, d.title, d.contentId FROM pins p JOIN documents d ON d.id = p.id
+        """SELECT d.id, d.title, d.contentId, p.pages, (d.kind = 'PDF' AND d.wordCount = 0) AS scan
+           FROM pins p JOIN documents d ON d.id = p.id
            JOIN content c ON c.documentId = d.id AND c.contentId = d.contentId
            ORDER BY d.title COLLATE NOCASE, d.id""",
     )
@@ -399,6 +441,19 @@ private val READING_POSITIONS = object : Migration(5, 6) {
     }
 }
 
+private val PDF_PINS = object : Migration(6, 7) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("ALTER TABLE pins ADD COLUMN pages INTEGER NOT NULL DEFAULT 0")
+        connection.execSQL(
+            """CREATE TABLE pdf_pages (
+                documentId TEXT NOT NULL, number INTEGER NOT NULL, contentId INTEGER NOT NULL, imageUrl TEXT NOT NULL,
+                PRIMARY KEY(documentId, number), FOREIGN KEY(documentId) REFERENCES pins(id) ON DELETE CASCADE
+            )""",
+        )
+        connection.readAgain()
+    }
+}
+
 private fun SQLiteConnection.readAgain() = execSQL("UPDATE meta SET value = '0' WHERE name = '${Library.CURSOR}'")
 
 /**
@@ -409,8 +464,8 @@ private fun SQLiteConnection.readAgain() = execSQL("UPDATE meta SET value = '0' 
  * app ask for the whole library again.
  */
 @Database(
-    entities = [Document::class, Highlight::class, Subscription::class, Content::class, Pin::class, OutboxEntry::class, Meta::class],
-    version = 6,
+    entities = [Document::class, Highlight::class, Subscription::class, Content::class, Pin::class, PdfPage::class, OutboxEntry::class, Meta::class],
+    version = 7,
 )
 @ColumnTypeConverters(Converters::class)
 abstract class Library : RoomDatabase() {
@@ -437,7 +492,7 @@ abstract class Library : RoomDatabase() {
         fun open(context: Context, userId: String): Library =
             Room.databaseBuilder<Library>(context, context.getDatabasePath(nameFor(userId)).path)
                 .setDriver(AndroidSQLiteDriver())
-                .addMigrations(REVIEWS, SUBSCRIPTION_KINDS, TAG_EDITS, OFFLINE_PINS, READING_POSITIONS)
+                .addMigrations(REVIEWS, SUBSCRIPTION_KINDS, TAG_EDITS, OFFLINE_PINS, READING_POSITIONS, PDF_PINS)
                 .setQueryCoroutineContext(Dispatchers.IO)
                 .build()
 

@@ -4,6 +4,7 @@ import androidx.room3.withWriteTransaction
 import doppio.android.api.Anchor
 import doppio.android.api.ContentState
 import doppio.android.api.CreateHighlight
+import doppio.android.api.DocumentKind
 import doppio.android.api.Highlight
 import doppio.android.api.Ink
 import doppio.android.api.Location
@@ -75,13 +76,14 @@ class Mutations(private val db: Library, private val writes: Writes, private val
         }
     }
 
-    suspend fun pinOffline(id: String, keep: Boolean) {
+    suspend fun pinOffline(id: String, keep: Boolean, pages: Boolean = false) {
         db.withWriteTransaction {
             val current = db.currentId(id)
             if (keep) {
                 val doc = db.documents().get(current) ?: throw Refused("This article was deleted.")
                 if (doc.contentState == ContentState.NONE) throw Refused("This article has no text to download.")
-                db.pins().put(Pin(current))
+                if (pages && doc.kind != DocumentKind.PDF) throw Refused("Only PDFs have pages to download.")
+                if (pages) db.pins().put(Pin(current, true)) else db.pins().addTextPins(listOf(Pin(current)))
             } else {
                 db.pins().delete(listOf(current))
             }
@@ -96,7 +98,7 @@ class Mutations(private val db: Library, private val writes: Writes, private val
             for (ids in changes.keys.chunked(500)) {
                 if (db.documents().pinnable(ids) != ids.size) throw Refused("This list changed. Reopen offline pins and try again.")
                 val (add, remove) = ids.partition { changes.getValue(it) }
-                if (add.isNotEmpty()) db.pins().put(add.map(::Pin))
+                if (add.isNotEmpty()) db.pins().addTextPins(add.map { Pin(it) })
                 if (remove.isNotEmpty()) db.pins().delete(remove)
             }
         }

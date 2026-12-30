@@ -64,6 +64,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import doppio.android.DoppioApp
 import doppio.android.api.ContentState
 import doppio.android.api.Document
+import doppio.android.api.DocumentKind
 import doppio.android.api.Location
 import doppio.android.api.WireJson
 import doppio.android.session.Action
@@ -385,6 +386,12 @@ private fun DocumentActions(app: AppState, id: String, onClose: () -> Unit) {
     val marked by remember(id) { app.session.db.highlights().hasAny(id) }.collectAsStateWithLifecycle(false)
     val doc = watched ?: return
     var related by rememberSaveable(id) { mutableStateOf(false) }
+    var pages by rememberSaveable(id) { mutableStateOf(false) }
+    val pdf = doc.kind == DocumentKind.PDF && doc.contentState == ContentState.READY
+    if (pages && pdf) {
+        PdfPages(app.session, doc, onClose)
+        return
+    }
     var recover by rememberSaveable(id) { mutableStateOf(false) }
     if (recover && !doc.fromKindle) {
         RecoverySheet(app.session, doc, onClose)
@@ -420,9 +427,13 @@ private fun DocumentActions(app: AppState, id: String, onClose: () -> Unit) {
             val copies by remember(app.session) { app.session.db.meta().hasLike(Library.RECOVERED + "%") }.collectAsStateWithLifecycle(false)
             if (copies) Option(Glyph.HIGHLIGHTS, "Recovered highlights") { recover = true }
         }
-        pinned?.let { keep ->
-            if (keep || doc.contentState != ContentState.NONE) {
-                Option(Glyph.DOWNLOAD, if (keep) "Remove offline pin" else "Pin text offline") { onClose(); app.pinOffline(id, !keep) }
+        if (pdf) Option(Glyph.LIST, "View PDF pages") { pages = true }
+        pinned?.let { pin ->
+            if (pdf && !pin.pages) {
+                Option(Glyph.DOWNLOAD, "Save all PDF pages offline") { onClose(); app.pinOffline(id, true, pages = true) }
+            }
+            if (pin.pinned || (doc.contentState != ContentState.NONE && (!pdf || doc.wordCount > 0))) {
+                Option(Glyph.DOWNLOAD, if (pin.pinned) "Remove offline pin" else "Pin text offline") { onClose(); app.pinOffline(id, !pin.pinned) }
             }
         }
         if (!doc.fromKindle) Option(if (doc.seen) Glyph.UNSEEN else Glyph.CHECK, if (doc.seen) "Mark as unseen" else "Mark as seen") { onClose(); app.toggleSeen(doc) }

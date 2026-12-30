@@ -12,6 +12,7 @@ import doppio.android.store.Content
 import doppio.android.store.Images
 import doppio.android.store.Library
 import doppio.android.store.OfflineArticle
+import doppio.android.store.PdfPage
 import doppio.android.store.PinnedArticle
 import doppio.android.store.Texts
 import doppio.android.store.UnfinishedArticle
@@ -26,6 +27,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
@@ -35,7 +38,11 @@ import kotlinx.coroutines.withContext
 
 data class ContentPlan(val fetch: List<String>, val evict: List<String>)
 
-data class Downloads(val versions: Map<String, Long>, val bytes: Long, val pins: List<PinnedArticle>)
+data class MediaCount(val stored: Int, val total: Int) {
+    val complete get() = total > 0 && stored == total
+}
+
+data class Downloads(val versions: Map<String, Long>, val bytes: Long, val pins: List<PinnedArticle>, val media: Map<String, MediaCount>)
 
 /** The wanted list already fits the offline budget. */
 fun planContent(wanted: List<OfflineArticle>, cached: Map<String, Long?>, protected: Set<String>): ContentPlan {
@@ -64,6 +71,38 @@ class Offline(
     private val images: Images,
     private val budget: () -> Int,
 ) {
+    private val mediaRevision = MutableStateFlow(0L)
+
+    /** Page descriptions are committed together. A late answer must not restore a removed pin. */
+    suspend fun pageImages(id: String, contentId: Long): List<String> = withContext(Dispatchers.IO) {
+        val saved = bestEffort { db.pins().pageImages(id, contentId) }.orEmpty()
+        if (saved.isNotEmpty()) return@withContext saved
+        val result = (api.pages(id) as? Reply.Ok)?.data ?: return@withContext emptyList()
+        if (result.contentId != contentId) return@withContext emptyList()
+        val paths = result.pages.map { it.imageUrl }
+        bestEffort {
+            db.withWriteTransaction {
+                if (!db.pins().includesPages(id) || db.documents().get(id)?.contentId != contentId) return@withWriteTransaction
+                db.pins().clearPages(id)
+                db.pins().putPages(paths.mapIndexed { index, path -> PdfPage(id, index, contentId, path) })
+            }
+        }
+        paths
+    }
+
+    suspend fun retryMedia(pin: PinnedArticle): Boolean = withContext(Dispatchers.IO) {
+        val paths = bestEffort {
+            if (pin.pages) {
+                pageImages(pin.id, pin.contentId)
+                db.pins().pageImages(pin.id, pin.contentId)
+            } else db.contents().get(pin.id)?.takeIf { it.contentId == pin.contentId }?.images
+        }.orEmpty()
+        images.retry(paths)
+        keepImages(paths)
+        mediaRevision.update { it + 1 }
+        paths.isNotEmpty() && paths.all(images::has)
+    }
+
     /** The text of an article, from this device when it has it, otherwise from the server. */
     suspend fun open(document: Document): Body = withContext(Dispatchers.IO) { read(document) }
 
@@ -142,10 +181,15 @@ class Offline(
             evict(plan.evict.filterNot { it in fallback })
         }
         val kept = db.contents().all()
-        val used = kept.flatMap { it.images }.toSet()
+        for (pdf in db.pins().missingPages()) pageImages(pdf.id, pdf.contentId)
+        val pins = db.pins().ids().toHashSet()
+        val used = db.pins().allPages().mapTo(linkedSetOf()) { it.imageUrl }
+        for (copy in kept) if (copy.documentId in pins) used.addAll(copy.images)
+        for (copy in kept) used.addAll(copy.images)
         texts.sweep(kept)
         images.sweep(used)
         keepImages(used)
+        mediaRevision.update { it + 1 }
     }
 
     suspend fun stored(): Int = db.contents().count()
@@ -158,11 +202,23 @@ class Offline(
         rows.filter { texts.fileFor(it.id, it.contentId).isFile }
     }.flowOn(Dispatchers.IO)
 
-    fun pinnedDownloads(): Flow<List<PinnedArticle>> = db.pins().downloaded().map { rows ->
-        rows.filter { texts.fileFor(it.id, it.contentId).isFile }
+    fun pinnedDownloads(): Flow<List<PinnedArticle>> = combine(db.pins().downloaded(), mediaRevision) { rows, _ ->
+        val scans = mediaCounts(rows.filter { it.scan && it.pages })
+        rows.filter { texts.fileFor(it.id, it.contentId).isFile && (!it.scan || scans[it.id]?.complete == true) }
     }.flowOn(Dispatchers.IO)
 
-    fun downloads(): Flow<Downloads> = combine(db.contents().watch(), db.pins().watchAll().distinctUntilChanged()) { rows, pins ->
+    private suspend fun mediaCounts(pins: List<PinnedArticle>): Map<String, MediaCount> {
+        val pages = if (pins.any { it.pages }) db.pins().allPages().groupBy { it.documentId } else emptyMap()
+        val articles = if (pins.any { !it.pages }) db.pins().texts().associateBy { it.documentId } else emptyMap()
+        return pins.associate { pin ->
+            val paths = if (pin.pages) {
+                pages[pin.id].orEmpty().mapNotNull { if (it.contentId == pin.contentId) it.imageUrl else null }
+            } else articles[pin.id]?.takeIf { it.contentId == pin.contentId }?.images.orEmpty()
+            pin.id to MediaCount(paths.count(images::has), paths.size)
+        }
+    }
+
+    fun downloads(): Flow<Downloads> = combine(db.contents().watch(), db.pins().watchAll().distinctUntilChanged(), mediaRevision) { rows, pins, _ ->
         val versions = mutableMapOf<String, Long>()
         var bytes = 0L
         for (row in rows) {
@@ -172,7 +228,7 @@ class Offline(
             versions[row.id] = row.contentId
             bytes += size
         }
-        Downloads(versions, bytes, pins)
+        Downloads(versions, bytes, pins, mediaCounts(pins))
     }.flowOn(Dispatchers.IO)
 
     /** A reader can open an article or queue a highlight while the downloads are in flight. */

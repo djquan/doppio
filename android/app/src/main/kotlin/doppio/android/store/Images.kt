@@ -26,7 +26,11 @@ class Images(private val folder: File, private val api: Api) {
         return File(folder, hash.toHexString())
     }
 
-    fun has(path: String) = fileFor(path).exists()
+    fun has(path: String) = fileFor(path).length() > 0
+
+    fun retry(paths: Collection<String>) {
+        refused.removeAll(paths.toSet())
+    }
 
     enum class Got { STORED, REFUSED, NO_ANSWER }
 

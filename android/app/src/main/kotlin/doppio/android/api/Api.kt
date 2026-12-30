@@ -189,6 +189,16 @@ class Api(
             WireJson.decodeFromString(DocumentContent.serializer(), text).takeIf { it.documentId == id }
         }
     }
+    suspend fun pages(id: String): Reply<DocumentPages> {
+        if (!id.isUuid()) return Reply.Failed(Failure.Unreachable())
+        return run(Req("GET", "/documents/$id/pages")) { _, _, text ->
+            WireJson.decodeFromString(DocumentPages.serializer(), text).takeIf { result ->
+                result.documentId == id && result.pages.isNotEmpty() &&
+                    result.pages.all { it.imageUrl.startsWith("$API_PREFIX/images/") }
+            }
+        }
+    }
+
     suspend fun refetch(id: String) = call(Req("POST", "/documents/$id/refetch"), Document.serializer())
     suspend fun subscriptions() = get("/subscriptions", ListSerializer(Subscription.serializer()))
     suspend fun sync(cursor: Long, limit: Int) = get("/sync?cursor=$cursor&limit=$limit", SyncPage.serializer())

@@ -174,6 +174,12 @@ data class Status(val version: String, val setupRequired: Boolean)
 data class DocumentContent(val documentId: String, val contentId: Long, val html: String)
 
 @Serializable
+data class PdfImage(val imageUrl: String)
+
+@Serializable
+data class DocumentPages(val documentId: String, val contentId: Long, val pages: List<PdfImage>)
+
+@Serializable
 data class HighlightPage(val highlights: List<Highlight>, val next: String? = null)
 
 @Serializable

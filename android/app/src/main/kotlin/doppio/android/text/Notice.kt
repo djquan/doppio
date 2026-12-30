@@ -17,7 +17,7 @@ private val NOT_HERE = Notice(
 
 /**
  * What to say above an article. `body` is null while it is on its way. The words are those of
- * web/src/reader/notice.ts, except about the pages of a PDF, which only the web app shows.
+ * web/src/reader/notice.ts, with directions to the page viewer on Android.
  */
 fun noticeFor(document: Document, body: Body?, offline: Boolean): Notice? {
     val fromFeed = document.source == DocumentSource.FEED
@@ -51,7 +51,7 @@ fun noticeFor(document: Document, body: Body?, offline: Boolean): Notice? {
             here -> null
             document.kind == DocumentKind.PDF && body is Body.Ready -> Notice(
                 "This PDF is a scan. It has pictures of its pages and no text, so there is nothing to highlight or to search for.",
-                "To see the pages, open Doppio in a browser.",
+                "Choose More actions, then View PDF pages. To keep them on this device, choose Save all PDF pages offline.",
             )
             else -> unknown ?: Notice("The server has no text for this article.", failed = !fromMail)
         }

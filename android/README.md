@@ -19,6 +19,10 @@ To pin a group before you go offline, follow these steps.
 3. Tap **Save pins**. This leaves read status unchanged. If you're offline, downloads resume when you reconnect.
 4. Open **Settings > Reading > Pinned on this device**. Wait for **Text saved** beside each title. **Waiting for text** means there's no local copy yet. **Earlier copy saved** means you can still read the previous version.
 
+If pictures are missing, tap **Retry download** under the title.
+
+For a PDF, choose **More actions > Save all PDF pages offline**. Wait for the full page count in **Settings > Reading**. This also works for scans with no text. Choose **More actions > View PDF pages** to browse the printed pages. Pinch or double-tap to zoom. Close the viewer to return to your place in the text. Select passages and make highlights in the text view.
+
 To remove a pin, tap the title and choose **More actions > Remove offline pin**. To remove several pins from one list, tap the download icon above the list. Uncheck the articles and tap **Save pins**.
 
 ### Read downloaded articles
@@ -59,7 +63,7 @@ To move recovered passages to Android, use the recovery files or Chrome's `pendi
 
 ### Use other devices
 
-Use the web app to upload PDFs and EPUBs, view original PDF pages, or connect a newsletter mailbox. Connect Kindle in the [Chrome extension](../README.md#kindle-highlights). Android shows extracted text, newsletter articles, and highlights and notes from Kindle books.
+Use the web app to upload PDFs and EPUBs or connect a newsletter mailbox. Connect Kindle in the [Chrome extension](../README.md#kindle-highlights). Android shows extracted text, newsletter articles, and highlights and notes from Kindle books.
 
 ## How the app fits together
 

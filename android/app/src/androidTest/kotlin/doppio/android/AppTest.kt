@@ -1876,6 +1876,40 @@ class AppTest {
         gone(COFFEE)
     }
 
+    @Test fun aPinnedScanCanOpenEveryPageWithoutTheServer() {
+        size("390x844", 1f)
+        start { server.giveFiles() }
+        tapTitle("scan")
+        until("the scan is ready") { "This PDF is a scan." in notice() }
+        server.way(Way.REFUSE)
+        tap("More actions")
+        tap("Save all PDF pages offline")
+        see("PDF pinned. Check page downloads in Reading settings.")
+        device.pressBack()
+        go("Settings")
+        tap("Reading")
+        see("Waiting for PDF pages").performScrollTo()
+        server.way(Way.OPEN)
+        runBlocking { session.engine.cycleFully() }
+        see("All 2 PDF pages saved").performScrollTo()
+        server.way(Way.REFUSE)
+        see("scan").touch()
+        until("the scan opened") { "This PDF is a scan." in notice() }
+        tap("More actions")
+        tap("View PDF pages")
+        see("PDF page 1 of 2")
+        tap("Next PDF page")
+        see("PDF page 2 of 2")
+        tap("Previous PDF page")
+        see("PDF page 1 of 2")
+        tap("Close PDF pages")
+        tap("More actions")
+        tap("Remove offline pin")
+        see("Offline pin removed.")
+        device.pressBack()
+        gone("Pinned on this device")
+    }
+
     @Test fun aPinnedArticleOpensFromReadingSettingsOffline() {
         size("390x844", 1f)
         start()

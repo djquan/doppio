@@ -1,4 +1,5 @@
-import { draftOf, draftsOf, releaseDraft, type Draft, type HeldDraft } from '../app/drafts.ts';
+import { draftKey, draftOf, draftsOf, holdDraft, releaseDraft, resumeDraft, type Draft, type HeldDraft } from '../app/drafts.ts';
+import { same } from '../lib/same.ts';
 import { app } from '../app/session.svelte.ts';
 import { offerNote } from '../app/toasts.ts';
 import { HighlightGone } from '../sync/mutations.ts';
@@ -55,15 +56,19 @@ export async function setAside(user: string, draft: HeldDraft, { problem, gone }
 /** Store the notes that were still waiting when the app was last closed. */
 export async function storeDrafts(user: string): Promise<void> {
   for (const draft of draftsOf(user)) {
-    if ('damaged' in draft) {
-      await setAside(user, draft, { problem: 'This device could not read the draft.', gone: true });
-      continue;
-    }
-    const outcome = await storeNote(user, draft);
-    // An open editor may have replaced it meanwhile.
-    const current = draftOf(user, draft.id);
-    if (current?.from !== draft.from || current.to !== draft.to) continue;
-    if (outcome.problem) await setAside(user, draft, outcome);
-    else releaseDraft(user, draft);
+    await resumeDraft(user, draft, async () => {
+      if ('damaged' in draft) return setAside(user, draft, { problem: 'This device could not read the draft.', gone: true });
+      const outcome = await storeNote(user, draft);
+      if (!same(draftOf(user, draftKey(draft)), draft)) return;
+      if (!outcome.problem) return releaseDraft(user, draft);
+      if (draft.writer && !outcome.gone && app.replica?.userId === user && app.replica.open && !draftOf(user, draft.id)) {
+        const { writer, ...editable } = draft;
+        if (holdDraft(user, editable)) {
+          releaseDraft(user, draft);
+          return setAside(user, editable, outcome);
+        }
+      }
+      await setAside(user, draft, outcome);
+    });
   }
 }

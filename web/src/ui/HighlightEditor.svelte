@@ -3,7 +3,7 @@
   import { innerHeight, innerWidth } from 'svelte/reactivity/window';
   import type { Highlight, HighlightColor } from '../api/types.ts';
   import { COLORS } from '../api/types.ts';
-  import { draftOf, holdDraft, releaseDraft, type Draft } from '../app/drafts.ts';
+  import { draftKey, draftOf, holdDraft, releaseDraft, startWriting, type Draft } from '../app/drafts.ts';
   import { live } from '../app/live.svelte.ts';
   import { allTags } from '../replica/queries.ts';
   import { rememberInk } from '../app/prefs.ts';
@@ -32,6 +32,8 @@
   // svelte-ignore state_referenced_locally
   const { id } = highlight;
   const user = app.user!.id;
+  const owner = app.replica!;
+  const writing = startWriting();
   let tagging = $state(false);
   const tags = live(() => tagging, async (r, on) => (on ? allTags(r.db) : []), [] as string[]);
   /** What was typed here before and could not be stored. */
@@ -58,7 +60,8 @@
 
   /** Two texts that were merged may be longer than one may be typed. */
   const over = () => (note === from ? '' : tooLong('note', note));
-  const problem = $derived(over() || failed);
+  let unprotected = $state(false);
+  const problem = $derived([over() || failed, unprotected && 'Could not keep a draft on this device. Copy your note before leaving.'].filter(Boolean).join(' '));
   const KEPT_BOTH = 'This note was also changed on another device. Both texts are kept.';
 
   // Follow the note while nothing was typed.
@@ -73,14 +76,28 @@
   });
 
   /** Hold what is not stored yet, where a page that closes cannot lose it. */
-  function hold() {
+  function hold(typing = false) {
+    if (!owner.open || app.replica !== owner) return;
+    unprotected = false;
     if (deleted || note === from) {
       if (ownDraft) releaseDraft(user, ownDraft);
       ownDraft = null;
     } else {
-      ownDraft = draft();
-      holdDraft(user, ownDraft);
+      const next = draft();
+      if (typing && writing) next.writer = writing.writer;
+      if (!holdDraft(user, next)) {
+        unprotected = true;
+        return;
+      }
+      if (ownDraft && draftKey(ownDraft) !== draftKey(next)) releaseDraft(user, ownDraft);
+      ownDraft = next;
     }
+  }
+
+  function typeNote(text: string) {
+    note = text;
+    failed = '';
+    if (writing) hold(true);
   }
 
   let saving: Promise<boolean> = Promise.resolve(true);
@@ -105,7 +122,7 @@
           else from = typed;
         }
       }
-      hold();
+      hold(ok);
       return ok;
     });
     return saving;
@@ -134,7 +151,7 @@
     root!.showModal();
     (focusNote ? area : root!.querySelector<HTMLElement>(':checked'))?.focus();
     const leaving = () => {
-      hold();
+      hold(!over());
       void saveNote();
     };
     const hidden = () => void (document.visibilityState === 'hidden' && leaving());
@@ -142,13 +159,13 @@
     addEventListener('pagehide', leaving);
     return () => {
       // A route change removes pagehide while an earlier save can still be waiting on IndexedDB.
-      hold();
+      hold(!over());
       document.removeEventListener('visibilitychange', hidden);
       removeEventListener('pagehide', leaving);
       void saveNote().then((ok) => {
-        if (!ok && ownDraft) void setAside(user, ownDraft, { problem: over() || failed, gone });
+        if (!ok) void setAside(user, unprotected ? draft() : ownDraft ?? draft(), { problem: over() || failed, gone });
         else if (keptBoth) toast(KEPT_BOTH);
-      });
+      }).finally(() => writing?.finish());
     };
   });
 
@@ -195,7 +212,7 @@
     </div>
     <label class="field">
       <span>Note</span>
-      <textarea class="input" bind:this={area} bind:value={note} onblur={saveNote} oninput={() => (failed = '')} placeholder="Why this matters"></textarea>
+      <textarea class="input" bind:this={area} value={note} onblur={saveNote} oninput={(event) => typeNote(event.currentTarget.value)} placeholder="Why this matters"></textarea>
     </label>
     {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
     {#if keptBoth}<p class="hint" role="status">{KEPT_BOTH}</p>{/if}

@@ -58,6 +58,20 @@ it('a draft is covered only in the same session and with the same starting note 
   expect(coversSignOut(warning, await signOutWarning(replica))).toBe(false);
 });
 
+it('two editors of the same note require confirmation of both revisions', async () => {
+  const first = { id: 'h', writer: 'one', from: '', to: 'a' };
+  const second = { ...first, writer: 'two', to: 'b' };
+  holdDraft(replica.userId, first);
+  holdDraft(replica.userId, second);
+  const warning = await signOutWarning(replica);
+  expect(warning.pending).toBe(2);
+  expect(warning.drafts.size).toBe(2);
+  holdDraft(replica.userId, { ...first, to: 'aa' });
+  expect(coversSignOut(warning, await signOutWarning(replica))).toBe(false);
+  for (const draft of warning.drafts.values()) releaseDraft(replica.userId, draft);
+  expect(draftsOf(replica.userId)).toEqual([{ ...first, to: 'aa' }]);
+});
+
 it('a malformed draft cannot hide a good note or silently escape sign-out confirmation', async () => {
   const user = replica.userId;
   const key = `doppio.draft.${user}.h`;

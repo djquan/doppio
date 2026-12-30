@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test';
 import { uuidv7 } from '../src/lib/uuid.ts';
 import { authed, setupAdmin } from './support/api.ts';
 import type { Fixture } from './support/fixture.ts';
-import { expect, installApp, outboxCount, PASSWORD, signInThroughTheUi, test } from './support/test.ts';
+import { expect, installApp, outboxCount, signInThroughTheUi, test } from './support/test.ts';
 
 const row = (fx: Fixture) => [...fx.library.sim.highlights.values()][0]!;
 const editor = (page: Page) => page.getByRole('dialog', { name: 'Edit highlight' });
@@ -189,6 +189,29 @@ test('a half typed note survives going back', async ({ page, fx }) => {
   await expect.poll(() => row(fx).value.note).toBe('typed and then left');
 });
 
+test('a full draft store warns while typing and still allows an ordinary note save', async ({ page, doppio }) => {
+  const { api, id } = await savedPassage(page, doppio);
+  await page.getByRole('link', { name: /River walk/ }).first().click();
+  await page.locator(`mark[data-hid="${id}"]`).first().click();
+  await noteField(page).fill('Before quota');
+  await page.evaluate(() => {
+    for (let size = 1 << 20, i = 0; size >= 1; ) {
+      try {
+        localStorage.setItem(`padding${i++}`, 'x'.repeat(size));
+      } catch (e) {
+        if (!(e instanceof DOMException && e.name === 'QuotaExceededError')) throw e;
+        size >>= 1;
+      }
+    }
+  });
+  const latest = 'After quota, with more words than will fit into the remaining storage.';
+  await noteField(page).fill(latest);
+  await expect(editor(page).getByRole('alert')).toContainText('Copy your note before leaving');
+  await editor(page).getByRole('button', { name: 'Done' }).click();
+  await expect.poll(async () => (await api.get('/highlights')).highlights[0]?.note).toBe(latest);
+  expect(await heldDrafts(page)).toEqual([]);
+});
+
 test('a damaged draft stays local and another waiting note still syncs', async ({ page, doppio }) => {
   const { api, id, user } = await savedPassage(page, doppio);
   await page.evaluate(({ userId, id, other }) => {
@@ -320,21 +343,32 @@ test('two texts that are too long together can still be read and closed', async 
   await expect(editor(page)).toHaveCount(0);
 });
 
-test('a half typed note survives signing out in another window', async ({ page, context, fx }) => {
-  await openEditor(page, fx);
-  await noteField(page).fill('in the middle of a');
-  const other = await context.newPage();
-  await other.goto(`${fx.url}/#/settings/account`);
-  await other.getByRole('button', { name: 'Sign out' }).click();
-  await other.getByRole('button', { name: 'Sign out' }).last().click();
-  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
-  await expect.poll(() => heldDrafts(page)).toHaveLength(1);
-  await page.getByLabel('Username').fill('dan');
-  await page.getByLabel('Password').fill(PASSWORD);
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect.poll(() => row(fx).value.note).toBe('in the middle of a');
-  expect(await heldDrafts(page)).toEqual([]);
-});
+for (const discard of [false, true]) {
+  test(`signing out in another window must ask before ${discard ? 'discarding' : 'keeping'} an active note`, async ({ page, context, doppio }) => {
+    const { api, id, user } = await savedPassage(page, doppio);
+    await page.getByRole('link', { name: /River walk/ }).first().click();
+    await page.locator(`mark[data-hid="${id}"]`).first().click();
+    await noteField(page).fill('in the middle of a');
+    const other = await context.newPage();
+    await other.goto(`${doppio.url}/#/settings/account`);
+    await other.getByRole('button', { name: 'Sign out' }).click();
+    await expect(other.getByText('1 change has not been sent yet.')).toBeVisible();
+    expect((await api.get('/highlights')).highlights[0].note).toBe('');
+    if (!discard) {
+      await other.getByRole('button', { name: 'Stay signed in' }).click();
+      await expect(noteField(page)).toHaveValue('in the middle of a');
+      await editor(page).getByRole('button', { name: 'Done' }).click();
+      await expect.poll(async () => (await api.get('/highlights')).highlights[0].note).toBe('in the middle of a');
+    } else {
+      await other.getByRole('button', { name: 'Discard and sign out' }).click();
+      await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+      await signInThroughTheUi(page, doppio, user.username);
+      await expect(page.getByRole('link', { name: /River walk/ }).first()).toBeVisible();
+      expect((await api.get('/highlights')).highlights[0].note).toBe('');
+    }
+    expect(await heldDrafts(page)).toEqual([]);
+  });
+}
 
 test('Tab stays inside the editor, and Escape closes it and returns to the highlight', async ({ page, fx }) => {
   await openEditor(page, fx);

@@ -1,6 +1,6 @@
 import { localWork, type LocalWork } from '../replica/db.ts';
 import type { Replica } from '../replica/replica.ts';
-import { draftsOf } from './drafts.ts';
+import { draftKey, draftsOf } from './drafts.ts';
 import { same } from '../lib/same.ts';
 
 export async function signOutWarning(replica: Replica) {
@@ -15,7 +15,7 @@ export function warningFor(replica: Replica, { version, revisions, keys }: Local
     pending: revisions.length + drafts.length,
     revisions: new Map(revisions),
     recovered: new Set(keys),
-    drafts: new Map(drafts.map((draft) => [draft.id, draft])),
+    drafts: new Map(drafts.map((draft) => [draftKey(draft), draft])),
   };
 }
 

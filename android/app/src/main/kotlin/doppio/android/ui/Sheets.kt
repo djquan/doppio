@@ -32,7 +32,8 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -113,7 +114,11 @@ sealed interface Sheet {
 @Composable
 fun Sheets(app: AppState) {
     val open = app.sheet ?: return
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = open !is Sheet.PickFeed && open !is Sheet.Marks)
+    val state = if (open is Sheet.PickFeed || open is Sheet.Marks) {
+        rememberBottomSheetState(initialValue = SheetValue.Hidden)
+    } else {
+        rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
+    }
     val scope = rememberCoroutineScope()
     val close: () -> Unit = {
         scope.launch { state.hide() }.invokeOnCompletion { if (app.sheet == open) app.sheet = null }

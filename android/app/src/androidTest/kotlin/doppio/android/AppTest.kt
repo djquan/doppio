@@ -72,6 +72,7 @@ import doppio.android.session.Reading
 import doppio.android.sync.Op
 import doppio.android.sync.Phase
 import doppio.android.sync.TagChange
+import doppio.android.text.byPlace
 import doppio.android.text.reviewOf
 import doppio.android.text.name
 import doppio.android.ui.Page
@@ -474,6 +475,35 @@ class AppTest {
         gone("Sign out instead")
         assertTrue("it is another token", session.account.tokenId != own)
         onServer("what was changed meanwhile is there") { (documents) -> documents.values.single { it.title == COFFEE }.location == Location.ARCHIVE }
+    }
+
+    @Test fun theReaderExportsOnlyThisArticlesHighlightsWithPendingNotes() {
+        size("390x844")
+        start()
+        tap(COFFEE)
+        reading(COFFEE)
+        runBlocking { session.engine.cycleFully() }
+        server.way(Way.REFUSE)
+        val expected = runBlocking {
+            val docs = session.db.documents().all()
+            val id = docs.single { it.title == COFFEE }.id
+            val other = docs.single { it.title == SLOW }.id
+            session.mutations.createHighlight(other, "Elsewhere", null, Ink.PINK, "Personal note")
+            session.mutations.createHighlight(id, "A passage without offsets", null, Ink.PINK, "Remember the grind")
+            val marks = session.db.highlights().of(id).first()
+            assertTrue(marks.any { it.note == "Remember the grind" })
+            marks.sortedWith(byPlace)
+        }
+        tap("More actions")
+        tap("Export highlights")
+        see("From $COFFEE")
+        tap("JSON")
+        val group = savedJson().single().jsonObject
+        assertTrue("url" !in group)
+        assertEquals(COFFEE, group.getValue("title").jsonPrimitive.content)
+        val exported = group.getValue("highlights").jsonArray
+        assertEquals(expected.map { it.quote }, exported.map { it.jsonObject.getValue("quote").jsonPrimitive.content })
+        assertEquals(expected.map { it.note }, exported.map { it.jsonObject.getValue("note").jsonPrimitive.content })
     }
 
     @Test fun savesOnlyTheSelectedHighlightsToAFileOffline() {

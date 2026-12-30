@@ -102,7 +102,7 @@ sealed interface Sheet {
     @Serializable data class DeleteDocument(val id: String) : Sheet
     @Serializable data class DocumentTags(val id: String) : Sheet
     @Serializable data class Marks(val document: String, val unplaced: Set<String>) : Sheet
-    @Serializable data class ExportHighlights(val tag: String?) : Sheet
+    @Serializable data class ExportHighlights(val tag: String? = null, val document: String? = null) : Sheet
     @Serializable data object Appearance : Sheet
     @Serializable data object SignOut : Sheet
 }
@@ -127,7 +127,7 @@ fun Sheets(app: AppState) {
             is Sheet.DeleteDocument -> DeleteForm(app, open.id, close)
             is Sheet.DocumentTags -> DocumentTags(app, open.id)
             is Sheet.Marks -> Marks(app, open.document, open.unplaced, onGo = close)
-            is Sheet.ExportHighlights -> ExportForm(app.session, open.tag, close)
+            is Sheet.ExportHighlights -> ExportForm(app.session, open, close)
             Sheet.Appearance -> Appearance(app)
             Sheet.SignOut -> SignOutForm(app, close)
         }
@@ -367,6 +367,7 @@ fun <T> Choices(options: List<T>, value: T, label: (T) -> String, modifier: Modi
 private fun DocumentActions(app: AppState, id: String, onClose: () -> Unit) {
     val watched by remember(id) { app.session.db.documents().watch(id) }.collectAsStateWithLifecycle(null)
     val pinned by remember(id) { app.session.db.pins().watch(id) }.collectAsStateWithLifecycle(null)
+    val marked by remember(id) { app.session.db.highlights().hasAny(id) }.collectAsStateWithLifecycle(false)
     val doc = watched ?: return
     var related by rememberSaveable(id) { mutableStateOf(false) }
     var recover by rememberSaveable(id) { mutableStateOf(false) }
@@ -399,6 +400,7 @@ private fun DocumentActions(app: AppState, id: String, onClose: () -> Unit) {
     SheetColumn {
         app.findInArticle?.let { find -> Option(Glyph.SEARCH, "Find in article") { onClose(); find() } }
         Option(Glyph.LIST, "Related articles") { related = true }
+        if (marked) Option(Glyph.DOWNLOAD, "Export highlights") { app.sheet = Sheet.ExportHighlights(document = id) }
         if (!doc.fromKindle) {
             val copies by remember(app.session) { app.session.db.meta().hasLike(Library.RECOVERED + "%") }.collectAsStateWithLifecycle(false)
             if (copies) Option(Glyph.HIGHLIGHTS, "Recovered highlights") { recover = true }

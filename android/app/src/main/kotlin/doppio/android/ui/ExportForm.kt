@@ -76,12 +76,14 @@ internal fun highlightPicker(session: Session, close: () -> Unit = {}): (String,
 }
 
 @Composable
-fun ExportForm(session: Session, tag: String?, close: () -> Unit) {
+fun ExportForm(session: Session, selection: Sheet.ExportHighlights, close: () -> Unit) {
     val pick = highlightPicker(session, close)
-    val collected by remember(session, tag) { session.collection(tag) }.collectAsStateWithLifecycle(null)
+    val collected by remember(session, selection) {
+        selection.document?.let(session::articleCollection) ?: session.collection(selection.tag)
+    }.collectAsStateWithLifecycle(null)
     val status by session.status.collectAsStateWithLifecycle()
     val here = collected
-    var links by rememberSaveable { mutableStateOf(false) }
+    var links by rememberSaveable(selection) { mutableStateOf(false) }
 
     fun choose(format: ExportFormat) {
         if (here == null || here.count == 0 || !status.ready) return
@@ -93,7 +95,11 @@ fun ExportForm(session: Session, tag: String?, close: () -> Unit) {
             Quiet("Waiting for your library.")
             return@SheetForm
         }
-        Text(plural(here.count, "highlight") + if (tag == null) "" else " tagged $tag")
+        Text(plural(here.count, "highlight") + (selection.tag?.let { " tagged $it" } ?: ""))
+        if (selection.document != null && here.count > 0) {
+            val title = here.groups.single().document?.title.orEmpty().ifBlank { "Untitled article" }
+            Text("From $title")
+        }
         Quiet("Includes notes and tags on this device. Keep the file private.")
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(links, role = Role.Checkbox) { links = it }, verticalAlignment = Alignment.CenterVertically) {
             Checkbox(links, null)

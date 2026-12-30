@@ -52,6 +52,7 @@ import doppio.android.text.plural
 import doppio.android.text.reviewOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -70,6 +71,12 @@ private fun collect(all: List<Highlight>, documents: Map<String, Document>, tag:
 
 internal fun Session.collection(tag: String?): Flow<Collected> =
     highlightsAndArticles.map { (all, documents) -> collect(all, documents, tag) }.flowOn(Dispatchers.Default)
+
+internal fun Session.articleCollection(id: String): Flow<Collected> =
+    combine(db.documents().watch(id), db.highlights().of(id)) { doc, marks ->
+        if (doc == null) collect(emptyList(), emptyMap(), null)
+        else collect(marks, mapOf(id to doc), null)
+    }.flowOn(Dispatchers.Default)
 
 @Composable
 fun HighlightsScreen(app: AppState, place: Highlights) {

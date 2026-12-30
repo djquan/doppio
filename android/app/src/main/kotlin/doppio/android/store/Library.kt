@@ -175,6 +175,9 @@ interface Documents {
 
 @Dao
 interface Highlights {
+    @Query("SELECT EXISTS(SELECT 1 FROM highlights WHERE documentId = :documentId)")
+    fun hasAny(documentId: String): Flow<Boolean>
+
     @Query("SELECT * FROM highlights WHERE documentId = :documentId ORDER BY highlightedAt, id")
     fun of(documentId: String): Flow<List<Highlight>>
 

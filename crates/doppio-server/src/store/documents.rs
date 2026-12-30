@@ -248,6 +248,8 @@ struct Clocks {
     progress_at: Millis,
     content_id: i64,
     position_offset: Option<i32>,
+    position_since: Option<Millis>,
+    article: bool,
     tags: Vec<String>,
     tags_at: Millis,
 }
@@ -256,7 +258,8 @@ fn clocks(conn: &Connection, user_id: &str, id: &str) -> Result<Option<Clocks>> 
     Ok(conn
         .prepare_cached(
             "SELECT location, location_at, seen, seen_at, progress, progress_at, tags, tags_at,
-                    content_id, CASE WHEN position_content_id = content_id THEN position_offset END
+                    content_id, CASE WHEN position_content_id = content_id THEN position_offset END,
+                    position_since, kind = 'article'
              FROM documents WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
         )?
         .query_row(params![id, user_id], |row| {
@@ -271,9 +274,53 @@ fn clocks(conn: &Connection, user_id: &str, id: &str) -> Result<Option<Clocks>> 
                 tags_at: row.get(7)?,
                 content_id: row.get(8)?,
                 position_offset: row.get(9)?,
+                position_since: row.get(10)?,
+                article: row.get(11)?,
             })
         })
         .optional()?)
+}
+
+impl Clocks {
+    fn read_to(&mut self, change: &DocumentChange) -> bool {
+        let Some(progress) = change.progress else {
+            return false;
+        };
+        let position = change.reading_position;
+        if position.is_some_and(|p| p.content_id != self.content_id) {
+            return false;
+        }
+        // The most recent passage can be earlier than the furthest point reached offline.
+        // A percentage alone, a reset, or a new body starts a separate reading.
+        let precise = self.article && position.is_some() && progress > 0.0;
+        let continuing = precise && self.position_offset.is_some() && self.progress > 0.0;
+        let since = self
+            .position_since
+            .filter(|_| continuing)
+            .unwrap_or(self.progress_at);
+        if change.at <= self.progress_at {
+            if !continuing || change.at <= since {
+                return false;
+            }
+            let offset = position.map(|p| p.offset);
+            let tie = change.at == self.progress_at && offset > self.position_offset;
+            if tie {
+                self.position_offset = offset;
+            }
+            let further = progress > self.progress;
+            self.progress = self.progress.max(progress);
+            return further || tie;
+        }
+        self.progress = if continuing {
+            self.progress.max(progress)
+        } else {
+            progress
+        };
+        self.progress_at = change.at;
+        self.position_offset = position.map(|p| p.offset);
+        self.position_since = precise.then_some(since);
+        true
+    }
 }
 
 /// A field takes a value only from a write newer than its clock. Repeating a write, or
@@ -312,19 +359,7 @@ pub fn change_document(
         at,
     );
     changed |= last_writer_wins(&mut state.seen, &mut state.seen_at, change.seen, at);
-    if change
-        .reading_position
-        .is_none_or(|place| place.content_id == state.content_id)
-        && last_writer_wins(
-            &mut state.progress,
-            &mut state.progress_at,
-            change.progress,
-            at,
-        )
-    {
-        state.position_offset = change.reading_position.map(|place| place.offset);
-        changed = true;
-    }
+    changed |= state.read_to(&change);
     if let Some(edit) = change.tags {
         changed |= edit.apply(
             tx,
@@ -392,7 +427,8 @@ fn write_clocks(tx: &mut WriteTx<'_>, user: &str, id: &str, state: &Clocks) -> R
         .prepare_cached(
             "UPDATE documents SET location = ?2, location_at = ?3, seen = ?4, seen_at = ?5,
             progress = ?6, progress_at = ?7, tags = ?8, tags_at = ?9, rev = ?10,
-            position_content_id = CASE WHEN ?12 IS NOT NULL THEN content_id END, position_offset = ?12
+            position_content_id = CASE WHEN ?12 IS NOT NULL THEN content_id END, position_offset = ?12,
+            position_since = ?13
          WHERE id = ?1 AND user_id = ?11",
         )?
         .execute(params![
@@ -407,7 +443,8 @@ fn write_clocks(tx: &mut WriteTx<'_>, user: &str, id: &str, state: &Clocks) -> R
             state.tags_at,
             rev,
             user,
-            state.position_offset
+            state.position_offset,
+            state.position_since
         ])?;
     Ok(())
 }

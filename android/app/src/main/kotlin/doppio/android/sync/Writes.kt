@@ -4,6 +4,7 @@ import androidx.room3.withWriteTransaction
 import doppio.android.api.Change
 import doppio.android.api.CreateHighlight
 import doppio.android.api.Document
+import doppio.android.api.DocumentKind
 import doppio.android.api.Highlight
 import doppio.android.api.Ink
 import doppio.android.api.PatchHighlight
@@ -270,15 +271,20 @@ class Writes(private val db: Library) {
         val after = before.copy()
         for (op in ops) {
             op.effect(after)
-            val last = db.outbox().last()
-            val lastOp = last?.op
-            if (op is Op.PatchDoc && lastOp is Op.PatchDoc && op.id == lastOp.id && op.isProgressOnly && lastOp.isProgressOnly) {
-                db.outbox().edit(last, op)
-            } else {
-                db.outbox().put(OutboxEntry(op = op, queuedAt = now))
-            }
+            if (op is Op.PatchDoc && op.isProgressOnly && foldLast(op, after)) continue
+            db.outbox().put(OutboxEntry(op = op, queuedAt = now))
         }
         persist(before, after)
+    }
+
+    private suspend fun foldLast(op: Op.PatchDoc, rows: Rows): Boolean {
+        val last = db.outbox().last() ?: return false
+        val previous = last.op as? Op.PatchDoc ?: return false
+        if (op.id != previous.id || !previous.isProgressOnly) return false
+        val article = rows.documents[op.id]?.kind == DocumentKind.ARTICLE
+        val body = previous.body.foldProgress(op.body, article) ?: return false
+        db.outbox().edit(last, op.copy(body = body))
+        return true
     }
 
     /** The same request, aimed at the real rows if it names ones that were replaced. */

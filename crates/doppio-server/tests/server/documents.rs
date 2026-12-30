@@ -354,6 +354,57 @@ async fn a_reading_position_follows_progress_across_devices_and_only_for_its_rea
 }
 
 #[tokio::test]
+async fn offline_readers_keep_the_furthest_percentage_and_the_latest_passage_in_either_order() {
+    let w = world().await;
+    let at = now_ms() - 1000;
+    for (i, id) in seed_feed_docs(&w, 2, false).await.into_iter().enumerate() {
+        let path = format!("/documents/{id}");
+        let doc = w.alice.get(&path).await.json;
+        let read = |progress: f64, offset: i64, time: i64| json!({"progress": progress, "reading_position": {"content_id": doc["content_id"], "offset": offset}, "at": time});
+        let ahead = read(0.8, 18, at);
+        let earlier = read(0.3, 5, at + 10);
+        let order = if i == 0 {
+            [&ahead, &earlier]
+        } else {
+            [&earlier, &ahead]
+        };
+        w.alice.patch(&path, order[0]).await;
+        let cursor = changes_after(&w.alice, 0).await["cursor"].as_i64().unwrap();
+        let combined = w.alice.patch(&path, order[1]).await.json;
+        assert_eq!(combined["progress"], 0.8);
+        assert_eq!(combined["progress_at"], at + 10);
+        assert_eq!(combined["reading_position"]["offset"], 5);
+        let synced = changes_after(&w.alice, cursor).await;
+        assert_eq!(synced["changes"][0]["document"], combined);
+        let cursor = synced["cursor"].as_i64().unwrap();
+        for patch in order {
+            assert_eq!(w.alice.patch(&path, patch).await.json, combined);
+        }
+        assert_eq!(changes_after(&w.alice, cursor).await["changes"], json!([]));
+
+        // A percentage-only client can still reset progress. An old retry cannot undo the reset.
+        w.alice
+            .patch(&path, &json!({"progress": 0, "at": at + 20}))
+            .await;
+        let fresh = w.alice.patch(&path, &read(0.2, 4, at + 30)).await.json;
+        assert_eq!(fresh["progress"], 0.2);
+        assert_eq!(w.alice.patch(&path, &ahead).await.json, fresh);
+
+        let left = read(0.6, 9, at + 40);
+        let right = read(0.5, 15, at + 40);
+        let order = if i == 0 {
+            [&left, &right]
+        } else {
+            [&right, &left]
+        };
+        w.alice.patch(&path, order[0]).await;
+        let tied = w.alice.patch(&path, order[1]).await.json;
+        assert_eq!(tied["progress"], 0.6);
+        assert_eq!(tied["reading_position"]["offset"], 15);
+    }
+}
+
+#[tokio::test]
 async fn a_position_from_another_body_cannot_change_the_reading_place() {
     let w = world().await;
     let id = seed_feed_docs(&w, 1, false).await[0];

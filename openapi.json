@@ -1256,7 +1256,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ReadingPosition",
-                "description": "Send with progress. A different content_id leaves both fields unchanged.\nSending progress alone clears the precise position."
+                "description": "Send with progress. A different content_id leaves both fields unchanged.\nPrecise article reads keep the latest position and the highest positive percentage.\nSending progress alone clears the precise position and starts a new reading."
               },
               {
                 "type": "null"

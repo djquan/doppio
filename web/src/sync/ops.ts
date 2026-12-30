@@ -91,15 +91,30 @@ function blankDocument(id: string, body: SaveDocumentRequest): Document {
   };
 }
 
+/** A reset or a different body must reach the server separately from the next bookmark. */
+export function foldProgress(previous: PatchDocumentRequest, next: PatchDocumentRequest, article: boolean) {
+  if (!previous.reading_position && !next.reading_position) return next;
+  if (!article || !previous.progress || !next.progress || !next.reading_position ||
+      previous.reading_position?.content_id !== next.reading_position.content_id) return;
+  const latest = previous.at > next.at || (previous.at === next.at && previous.reading_position.offset > next.reading_position.offset)
+    ? previous : next;
+  return { ...latest, progress: Math.max(previous.progress, next.progress) };
+}
+
+function reading(doc: Document, patch: PatchDocumentRequest) {
+  if (patch.progress == null || (patch.reading_position && patch.reading_position.content_id !== doc.content_id)) return {};
+  const latest = foldProgress({
+    at: doc.progress_at ?? 0, progress: doc.progress, reading_position: doc.reading_position,
+  }, patch, doc.kind === 'article') ?? patch;
+  return { progress: latest.progress ?? doc.progress, progress_at: latest.progress ? latest.at : undefined, reading_position: latest.reading_position ?? undefined };
+}
+
 function patchedDocument(doc: Document, patch: PatchDocumentRequest): Document {
-  const progress = patch.progress != null && (!patch.reading_position || patch.reading_position.content_id === doc.content_id)
-    ? { progress: patch.progress, progress_at: patch.progress ? patch.at : undefined, reading_position: patch.reading_position ?? undefined }
-    : {};
   return {
     ...doc,
     location: patch.location ?? doc.location,
     seen: patch.seen ?? doc.seen,
-    ...progress,
+    ...reading(doc, patch),
     tags: applyTags(doc.tags, patch),
   };
 }

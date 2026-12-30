@@ -8,7 +8,7 @@ import { currentId, RECENT_DOCUMENTS, REFETCH, replacedBy, type Db, type OutboxE
 import type { Scope } from '../replica/events.ts';
 import { lookupChanged, lookupFor } from '../replica/lookup.ts';
 import type { Replica } from '../replica/replica.ts';
-import { effectOf, isProgressOnly, reapply, rewriteOp, touchesOf, type Op } from './ops.ts';
+import { effectOf, foldProgress, isProgressOnly, reapply, rewriteOp, touchesOf, type Op } from './ops.ts';
 import { applyChange, cloneRows, keyOf, type Key, type Rows } from './rows.ts';
 
 const STORES = ['documents', 'highlights', 'subscriptions', 'content', 'contentInfo', 'outbox', 'meta', 'counts', 'lookup', 'pins', 'recovered'] as const;
@@ -236,10 +236,13 @@ async function applyAndQueue(tx: Tx, before: Rows, ops: Op[]): Promise<Set<Scope
     effectOf(after, op);
     const last = isProgressOnly(op) ? (await outbox.openCursor(null, 'prev'))?.value : undefined;
     if (last && isProgressOnly(op) && isProgressOnly(last.op) && last.op.id === op.id) {
-      await outbox.put({ ...last, op: { ...last.op, body: { ...last.op.body, ...op.body } }, rev: last.rev + 1 });
-    } else {
-      await outbox.add({ op, rev: 0 });
+      const body = foldProgress(last.op.body, op.body, after.documents.get(op.id)?.kind === 'article');
+      if (body) {
+        await outbox.put({ ...last, op: { ...op, body }, rev: last.rev + 1 });
+        continue;
+      }
     }
+    await outbox.add({ op, rev: 0 });
   }
   const scopes = await persist(tx, before, after);
   scopes.add('outbox');

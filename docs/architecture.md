@@ -105,7 +105,9 @@ The web and Android readers check the stored offsets against the text before usi
 
 ## Reading position
 
-`PATCH /documents/{id}` accepts an optional `reading_position` with `progress`. The position contains the current `content_id` and a nonnegative UTF-16 offset into its canonical text. Both values follow the progress clock. A stale body cannot move the position or its clock, even with a newer timestamp. Other fields in the patch keep their own clocks. A later progress write from an older client clears the offset. When the body changes the server stops returning the old offset. Readers fall back to a fraction for older copies or offsets outside the available text.
+`PATCH /documents/{id}` accepts an optional `reading_position` with `progress`. The position contains the current `content_id` and a nonnegative UTF-16 offset into its canonical text. A stale body cannot move the position or its clock, even with a newer timestamp. Other fields in the patch keep their own clocks. When the body changes the server stops returning the old offset. Readers fall back to a fraction for older copies or offsets outside the available text.
+
+For precise article bookmarks the latest timestamp sets the passage. The higher offset wins a tie. The furthest positive percentage counts even if it reaches the server later from another device. Raising just that percentage advances the sync revision without changing the timestamp. A newer percentage-only write clears the offset. It also starts a new reading, as do zero progress and a replacement body. Schema 12 remembers the last boundary in `position_since` so retrying a bookmark from before a reset cannot raise the percentage again. A device combines adjacent positive bookmarks only within the same article version. It keeps a reset separate from the next bookmark.
 
 Documents with positive progress include `progress_at`, the timestamp accepted by the server for that field. Changing a tag, changing the location or syncing the same request again leaves it alone. Neither the article text nor the device name is part of a position.
 

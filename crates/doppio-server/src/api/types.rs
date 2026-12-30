@@ -255,7 +255,8 @@ pub struct PatchDocumentRequest {
     pub seen: Option<bool>,
     pub progress: Option<f64>,
     /// Send with progress. A different content_id leaves both fields unchanged.
-    /// Sending progress alone clears the precise position.
+    /// Precise article reads keep the latest position and the highest positive percentage.
+    /// Sending progress alone clears the precise position and starts a new reading.
     pub reading_position: Option<ReadingPosition>,
     pub tags: Option<Vec<String>>,
     /// With `tags`, merge additions and removals into the current list. Omit for a clock-based replacement.

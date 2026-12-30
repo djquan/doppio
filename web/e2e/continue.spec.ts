@@ -65,6 +65,48 @@ test('another device downloads the last passage and opens it offline at a differ
   }
 });
 
+test('two offline screens keep the furthest percentage and open at the later bookmark after reconnecting', async ({ browser, page, doppio }, info) => {
+  const owner = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, owner);
+  const id = uuidv7();
+  const path = '/documents/' + id;
+  const html = '<article>' + Array.from({ length: 100 }, (_, i) =>
+    `<p>Turn ${i} 🧭 ${'A long walk through the hills. '.repeat(10)}</p>`).join('') + '</article>';
+  await api.put(path, { url: 'https://example.org/turn', title: 'The trail', html, at: 1 });
+  await api.patch(path, { seen: true, at: 2 });
+  const other = await browser.newPage({ viewport: { width: info.project.name === 'phone' ? 1280 : 375, height: 720 } });
+  try {
+    for (const [tab, turn] of [[page, 80], [other, 30]] as const) {
+      await signInThroughTheUi(tab, doppio, owner.username);
+      await installApp(tab);
+      await expect.poll(() => bodiesStored(tab, id)).toBe(1);
+      await tab.context().setOffline(true);
+      await tab.goto(doppio.url + '/#/read/' + id);
+      await tab.locator('.body p').filter({ hasText: `Turn ${turn} ` }).evaluate(async (p) => {
+        await document.fonts.ready;
+        scrollBy(0, p.getBoundingClientRect().top - innerHeight / 3 + 12);
+      });
+      await expect.poll(() => outboxCount(tab, 'patchDocument')).toBe(1);
+      await tab.goto(doppio.url + '/#/search');
+      await expect(tab.getByRole('region', { name: 'Continue reading' })).toBeVisible();
+    }
+    const [first, last] = info.project.name === 'phone' ? [page, other] as const : [other, page] as const;
+    for (const tab of [first, last]) {
+      await tab.context().setOffline(false);
+      await expect.poll(() => outboxCount(tab)).toBe(0);
+    }
+    const saved = await api.get(path);
+    expect(saved.progress).toBeGreaterThan(0.75);
+    await last.context().setOffline(true);
+    await last.reload();
+    await last.getByRole('region', { name: 'Continue reading' }).getByRole('link').click();
+    await expect(last.locator('.body p').filter({ hasText: 'Turn 30 ' })).toBeInViewport();
+    expect(await outboxCount(last)).toBe(0);
+  } finally {
+    await other.close();
+  }
+});
+
 test('related reading opens a downloaded article offline and Back returns to the original', async ({ page, doppio, context }) => {
   const owner = await setupAdmin(doppio.url, doppio.setupToken);
   const api = authed(doppio.url, owner);

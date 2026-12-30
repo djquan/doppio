@@ -32,6 +32,18 @@ import kotlinx.serialization.Serializable
 /** The server took a request. `key` names the row it answered with, and `row` is that row if this version can read it. */
 data class Taken(val key: Key? = null, val row: Change? = null)
 
+/** A reset or a different body must reach the server separately from the next bookmark. */
+internal fun PatchDocument.foldProgress(next: PatchDocument, article: Boolean): PatchDocument? {
+    if (readingPosition == null && next.readingPosition == null) return next
+    val first = progress ?: return null
+    val second = next.progress ?: return null
+    val before = readingPosition ?: return null
+    val after = next.readingPosition ?: return null
+    if (!article || first <= 0 || second <= 0 || before.contentId != after.contentId) return null
+    val latest = if (at > next.at || (at == next.at && before.offset > after.offset)) this else next
+    return latest.copy(progress = maxOf(first, second))
+}
+
 /** One API request waiting to be sent. The outbox is an ordered list of these. */
 @Serializable
 sealed interface Op {
@@ -84,13 +96,19 @@ sealed interface Op {
         override suspend fun send(api: Api) = api.document(Req("PATCH", "/documents/$id", json(body)))
         override fun effect(rows: Rows) {
             rows.documents.computeIfPresent(id) { _, d ->
-                val progress = body.progress?.takeIf { body.readingPosition == null || body.readingPosition.contentId == d.contentId }
+                val reading = when {
+                    body.progress == null -> null
+                    body.readingPosition == null -> body
+                    body.readingPosition.contentId != d.contentId -> null
+                    else -> PatchDocument(d.progressAt ?: 0, progress = d.progress, readingPosition = d.readingPosition)
+                        .foldProgress(body, d.kind == DocumentKind.ARTICLE) ?: body
+                }
                 d.copy(
                     location = body.location ?: d.location,
                     seen = body.seen ?: d.seen,
-                    progress = progress ?: d.progress,
-                    progressAt = if (progress == null) d.progressAt else body.at.takeIf { progress > 0 },
-                    readingPosition = if (progress == null) d.readingPosition else body.readingPosition,
+                    progress = reading?.progress ?: d.progress,
+                    progressAt = if (reading == null) d.progressAt else reading.at.takeIf { (reading.progress ?: 0.0) > 0 },
+                    readingPosition = if (reading == null) d.readingPosition else reading.readingPosition,
                     tags = applyTags(d.tags, body.tags, body.tagEdit),
                 )
             }

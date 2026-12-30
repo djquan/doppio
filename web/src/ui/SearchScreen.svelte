@@ -22,7 +22,7 @@
   import { app } from '../app/session.svelte.ts';
   import { age, siteOf } from '../lib/format.ts';
   import { fromKindle } from '../lib/highlight.ts';
-  import { continueReading, findDocuments } from '../replica/queries.ts';
+  import { continueReading, findDocuments, offlineStatus } from '../replica/queries.ts';
   import { deleted } from './triage.ts';
   import Choices from './Choices.svelte';
   import ScreenHead from './ScreenHead.svelte';
@@ -71,6 +71,15 @@
     async (r, show, current) => show ? continueReading(r.db, current) : [],
     [],
   );
+  const saved = live(
+    () => idle,
+    async (r, show) => show ? (await offlineStatus(r.db)).pins.filter((p) => p.current) : [],
+    [],
+  );
+  const pinned = $derived(new Set(saved.value.map((p) => p.id)));
+  const shelf = $derived(saved.value.filter((p) => !unfinished.value.some((d) => d.id === p.id))
+    .sort((a, b) => a.title.localeCompare(b.title)));
+  let shownPins = $state(20);
 
   const idOf = (h: SearchHit) => h.type === 'document' ? `document:${h.document.id}` : `highlight:${h.highlight.id}`;
 
@@ -205,14 +214,31 @@
         <li>
           <a class="hit" {...link(hrefFor({ name: 'read', id: doc.id }))}>
             <span class="title">{doc.title}</span>
-            <span class="meta"><span class="num">{Math.round(doc.progress * 100)}% read</span>{siteOf(doc)}</span>
+            <span class="meta"><span class="num">{Math.round(doc.progress * 100)}% read</span>{siteOf(doc)}{#if pinned.has(doc.id)}<span>Pinned offline</span>{/if}</span>
           </a>
         </li>
       {/each}
     </ul>
   </section>
-{:else if mode === 'idle' && !searching && (!idle || unfinished.ready)}
+{:else if mode === 'idle' && !searching && (!idle || (unfinished.ready && saved.ready && !shelf.length))}
   <p class="empty">Type a few words. Every word has to match, and the last one can be a start of a word.</p>
+{/if}
+{#if idle && unfinished.ready && shelf.length}
+  <section aria-labelledby="pinned-title">
+    <h2 id="pinned-title">Pinned offline</h2>
+    <ul>
+      {#each shelf.slice(0, shownPins) as pin (pin.id)}
+        <li>
+          <a class="hit" {...link(hrefFor({ name: 'read', id: pin.id }))}>
+            <span class="title">{pin.title || 'Untitled article'}</span>
+          </a>
+        </li>
+      {/each}
+    </ul>
+    {#if shelf.length > shownPins}
+      <button type="button" class="btn quiet" onclick={() => (shownPins += 20)}>Show more pins</button>
+    {/if}
+  </section>
 {/if}
 
 <style>

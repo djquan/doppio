@@ -36,11 +36,21 @@ test('a group can be pinned offline and undo leaves the existing pin alone', asy
   await settings();
   await page.reload();
   await expect(page.getByText('Waiting for text')).toHaveCount(3);
+  await page.goto(`${doppio.url}/#/search`);
+  const shelf = page.getByRole('region', { name: 'Pinned offline' });
+  await expect(page.getByRole('searchbox')).toBeVisible();
+  await expect(shelf).toHaveCount(0);
+  await settings();
   await context.setOffline(false);
   await expect(page.getByText('Text saved', { exact: true })).toHaveCount(3);
   await context.setOffline(true);
+  await page.goto(`${doppio.url}/#/search`);
   await page.reload();
-  await page.getByRole('link', { name: 'South', exact: true }).click();
+  await expect(shelf.getByRole('link')).toHaveCount(3, { timeout: 5000 });
+  await page.getByRole('radio', { name: 'Highlights', exact: true }).check();
+  await expect(shelf).toHaveCount(0);
+  await page.getByRole('radio', { name: 'All', exact: true }).check();
+  await shelf.getByRole('link', { name: /South/ }).click();
   await expect(page.locator('.body')).toContainText('The ferry sails every hour.');
 });
 

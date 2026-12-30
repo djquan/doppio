@@ -1336,6 +1336,33 @@ class AppTest {
         reading(COFFEE)
     }
 
+    @Test fun emptySearchOpensPinnedTextOfflineAndHidesItAfterUnpinning() {
+        size("390x844", 1f)
+        start()
+        see(COFFEE).touch()
+        reading(COFFEE)
+        server.way(Way.REFUSE)
+        tap("More actions")
+        tap("Pin text offline")
+        see("Pinned on this device.")
+        device.pressBack()
+        go("Search")
+        see("Pinned offline")
+        val scopes = hasAnyAncestor(hasContentDescription("Search in"))
+        compose.onNode(hasText("Highlights") and scopes).touch()
+        gone("Pinned offline")
+        compose.onNode(hasText("Articles") and scopes).touch()
+        see("Pinned offline")
+        see(COFFEE).touch()
+        reading(COFFEE)
+        tap("More actions")
+        tap("Remove offline pin")
+        see("Offline pin removed.")
+        device.pressBack()
+        gone("Pinned offline")
+        gone(COFFEE)
+    }
+
     @Test fun aPinnedArticleOpensFromReadingSettingsOffline() {
         size("390x844", 1f)
         start()

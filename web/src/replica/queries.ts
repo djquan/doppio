@@ -79,8 +79,9 @@ export async function offlineStatus(db: Db) {
   const pins = await Promise.all(ids.map(async (id) => {
     const [doc, copy] = await Promise.all([tx.objectStore('documents').get(id), info.get(id)]);
     if (!doc) return;
-    const status = !copy ? 'Waiting for text' : copy.content_id === doc.content_id ? 'Text saved' : 'Earlier copy saved';
-    return { id, title: doc.title, status };
+    const current = !!copy && copy.content_id === doc.content_id;
+    const status = !copy ? 'Waiting for text' : current ? 'Text saved' : 'Earlier copy saved';
+    return { id, title: doc.title, status, current };
   }));
   return { stored: await info.count(), pins: pins.filter((p) => p !== undefined) };
 }

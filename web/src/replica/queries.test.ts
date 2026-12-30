@@ -6,7 +6,7 @@ import { makeDoc, makeHighlight } from '../testing/factories.ts';
 import { dbNameFor, openReplica, replacedBy, type Db } from './db.ts';
 import { closeReplica, openUserReplica, type Replica } from './replica.ts';
 import { relatedArticles } from './related.ts';
-import { batches, continueReading, findDocuments, highlightsAndArticles, locationReader, searchLocal, unseenCounts, wantedOffline } from './queries.ts';
+import { batches, continueReading, findDocuments, highlightsAndArticles, locationReader, offlineStatus, searchLocal, unseenCounts, wantedOffline } from './queries.ts';
 
 let db: Db;
 let replica: Replica;
@@ -178,6 +178,22 @@ it('upgrades unseen counts across batches without changing pending edits or coun
   expect(await upgraded.get('meta', 'cursor')).toBe(0);
   expect(await upgraded.getAll('outbox')).toEqual([{ ...pending, seq: 1 }]);
   upgraded.close();
+});
+
+it('distinguishes current pinned downloads from pending and older copies without reading article bodies', async () => {
+  const docs = [makeDoc({ title: 'West' }), makeDoc({ title: 'North' }), makeDoc({ title: 'South' })];
+  await applyServer(replica, docs.map((document) => ({ type: 'document', document })));
+  for (const [i, doc] of docs.entries()) {
+    await db.put('pins', true, doc.id);
+    if (i < 2) await db.put('contentInfo', {
+      document_id: doc.id, content_id: doc.content_id - i, opened_at: 0, images: [], page_images: [],
+    });
+  }
+  const calls = await countIdb(async () => {
+    const { pins } = await offlineStatus(db);
+    expect(pins.filter((p) => p.current).map((p) => p.title)).toEqual(['West']);
+  });
+  expect(calls.read.content).toBeUndefined();
 });
 
 it('reads only the article titles requested for a page while keeping the full highlight count', async () => {

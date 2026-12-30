@@ -162,29 +162,43 @@ fun SearchScreen(app: AppState) {
 @Composable
 private fun ContinueReading(app: AppState) {
     val rows by remember(app.session) { app.session.offline.unfinished() }.collectAsStateWithLifecycle(null)
+    val pins by remember(app.session) { app.session.offline.pinnedDownloads() }.collectAsStateWithLifecycle(null)
     val articles = rows ?: return
-    if (articles.isEmpty()) return Empty(SEARCH_HINT)
-    val palette = LocalPalette.current
+    val downloads = pins ?: return
+    if (articles.isEmpty() && downloads.isEmpty()) return Empty(SEARCH_HINT)
+    val shelf = remember(articles, downloads) { downloads.filterNot { pin -> articles.any { it.id == pin.id } } }
     LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp)) {
-        item {
-            Text(
-                "Continue reading", Modifier.padding(horizontal = 18.dp, vertical = 8.dp).semantics { heading() },
-                style = MaterialTheme.typography.titleMedium,
-            )
-        }
+        if (articles.isNotEmpty()) item { ShelfTitle("Continue reading") }
         items(articles, key = { it.id }) { article ->
-            Column(
-                Modifier.fillMaxWidth().clickable(onClickLabel = "Open") { app.navigator.read(article.id) }
-                    .background(if (app.navigator.open?.id == article.id) palette.enamelSoft else palette.ground)
-                    .padding(horizontal = 18.dp, vertical = 11.dp),
-            ) {
-                Text(article.title, fontWeight = FontWeight.SemiBold)
-                Text("${(article.progress * 100).roundToInt()}% read", color = palette.steel, style = MaterialTheme.typography.bodySmall)
-            }
-            HorizontalDivider(color = palette.rule)
+            val pinned = if (downloads.any { it.id == article.id }) " · Pinned offline" else ""
+            DownloadRow(app, article.id, article.title, "${(article.progress * 100).roundToInt()}% read$pinned")
         }
+        if (shelf.isNotEmpty()) item { ShelfTitle("Pinned offline") }
+        items(shelf, key = { it.id }) { pin -> DownloadRow(app, pin.id, pin.title) }
         item { BottomRoom() }
     }
+}
+
+@Composable
+private fun ShelfTitle(title: String) {
+    Text(
+        title, Modifier.padding(horizontal = 18.dp, vertical = 8.dp).semantics { heading() },
+        style = MaterialTheme.typography.titleMedium,
+    )
+}
+
+@Composable
+private fun DownloadRow(app: AppState, id: String, title: String, detail: String? = null) {
+    val palette = LocalPalette.current
+    Column(
+        Modifier.fillMaxWidth().clickable(onClickLabel = "Open") { app.navigator.read(id) }
+            .background(if (app.navigator.open?.id == id) palette.enamelSoft else palette.ground)
+            .padding(horizontal = 18.dp, vertical = 11.dp),
+    ) {
+        Text(title.ifBlank { "Untitled article" }, fontWeight = FontWeight.SemiBold)
+        if (detail != null) Text(detail, color = palette.steel, style = MaterialTheme.typography.bodySmall)
+    }
+    HorizontalDivider(color = palette.rule)
 }
 
 private const val SEARCH_HINT = "Type a few words. Every word has to match, and the last one can be the start of a word."

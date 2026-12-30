@@ -98,6 +98,13 @@ interface Pins {
 
     @Query("SELECT id, title, contentId FROM documents JOIN pins USING(id) ORDER BY title, id")
     fun watchAll(): Flow<List<PinnedArticle>>
+
+    @Query(
+        """SELECT d.id, d.title, d.contentId FROM pins p JOIN documents d ON d.id = p.id
+           JOIN content c ON c.documentId = d.id AND c.contentId = d.contentId
+           ORDER BY d.title COLLATE NOCASE, d.id""",
+    )
+    fun downloaded(): Flow<List<PinnedArticle>>
 }
 
 data class SavedAddress(val url: String, val location: Location)

@@ -158,6 +158,10 @@ class Offline(
         rows.filter { texts.fileFor(it.id, it.contentId).isFile }
     }.flowOn(Dispatchers.IO)
 
+    fun pinnedDownloads(): Flow<List<PinnedArticle>> = db.pins().downloaded().map { rows ->
+        rows.filter { texts.fileFor(it.id, it.contentId).isFile }
+    }.flowOn(Dispatchers.IO)
+
     fun downloads(): Flow<Downloads> = combine(db.contents().watch(), db.pins().watchAll().distinctUntilChanged()) { rows, pins ->
         val versions = mutableMapOf<String, Long>()
         var bytes = 0L

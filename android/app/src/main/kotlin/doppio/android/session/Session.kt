@@ -56,7 +56,7 @@ class Session(context: Context, signedIn: Account, secret: String, prefs: Prefs)
     val messages = Messages()
     /** Keep the chosen rows across activity recreation, never across accounts or a process restart. */
     internal var pendingExport: ((OutputStream) -> Unit)? = null
-    val drafts = Drafts(context, account.user.id)
+    val drafts = Drafts(context, account.user.id, db)
 
     val pictures = picturesFor(context, account.user.id)
     private val folder = folderFor(context, account.user.id)

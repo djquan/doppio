@@ -1,6 +1,7 @@
 package doppio.android
 
 import android.content.Context
+import androidx.room3.withWriteTransaction
 import doppio.android.api.ApiToken
 import doppio.android.api.Login
 import doppio.android.api.Reply
@@ -16,7 +17,11 @@ import doppio.android.session.StoredJson
 import doppio.android.sync.Phase
 import java.io.File
 import java.security.KeyStore
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.ListSerializer
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
@@ -115,6 +120,51 @@ class AccountsTest {
         assertEquals(SignOutResult.CHANGED, accounts.signOut(agreed))
         assertEquals(sam, accounts.session.value)
         assertEquals("sam", sam.account.user.username)
+    }
+
+    @Test fun signOutWaitsForTheLastWriterAndPreservesItsUnconfirmedEdit() = runBlocking {
+        val article = server.admin().save("/long").id
+        signIn().data
+        val session = accounts.session.value!!
+        session.sync()
+        val agreed = checkNotNull(accounts.signOutWarning(session))
+        server.way(Way.REFUSE)
+        val ready = CompletableDeferred<Unit>()
+        val commit = CompletableDeferred<Unit>()
+        try {
+            val writer = async {
+                session.db.withWriteTransaction {
+                    session.mutations.setProgress(article, 0.42)
+                    ready.complete(Unit)
+                    commit.await()
+                }
+            }
+            ready.await()
+            val leaving = async { accounts.signOut(agreed) }
+            // WAL readers can still see an empty queue until this transaction commits.
+            withTimeoutOrNull(1_000) { accounts.session.first { it == null } }
+            commit.complete(Unit)
+            writer.await()
+            assertEquals(SignOutResult.CHANGED, leaving.await())
+            assertEquals(session, accounts.session.value)
+            assertEquals(1, accounts.unsent())
+            assertEquals(0.42, session.db.documents().get(article)!!.progress, 0.00001)
+        } finally {
+            commit.complete(Unit)
+            server.way(Way.OPEN)
+        }
+    }
+
+    @Test fun anEditorFromASignedOutSessionCannotRecreateADraft() = runBlocking {
+        val article = server.admin().save("/long").id
+        signIn().data
+        val drafts = accounts.session.value!!.drafts
+        assertTrue(accounts.signOut())
+        drafts.hold(Draft(article, "", "Left over from a closed editor"))
+        assertNull(drafts.of(article))
+        signIn().data
+        assertNull(accounts.session.value!!.drafts.of(article))
+        assertEquals(0, accounts.unsent())
     }
 
     @Test fun editsToADraftAndAQueuedRequestNeedFreshConfirmationEvenWhenTheirCountStaysTheSame() = runBlocking {

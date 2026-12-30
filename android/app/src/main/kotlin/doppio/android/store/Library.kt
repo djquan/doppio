@@ -18,6 +18,7 @@ import androidx.room3.Transaction
 import androidx.room3.Upsert
 import androidx.room3.migration.Migration
 import androidx.room3.withReadTransaction
+import androidx.room3.withWriteTransaction
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import androidx.sqlite.execSQL
@@ -30,6 +31,7 @@ import doppio.android.api.ReadingPosition
 import doppio.android.api.Subscription
 import doppio.android.api.WireJson
 import doppio.android.sync.Op
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 
@@ -522,6 +524,20 @@ abstract class Library : RoomDatabase() {
     abstract fun pins(): Pins
     abstract fun outbox(): Outbox
     abstract fun meta(): Metas
+
+    @Volatile internal var signedOut = false
+        private set
+
+    /** The final sign-out check takes the same writer as edits, including sync recovery. */
+    internal suspend fun <T> edit(block: suspend () -> T): T = withWriteTransaction {
+        if (signedOut) throw CancellationException("Signed out")
+        block()
+    }
+
+    /** Called with the writer and draft lock held, after recording deletion on disk. */
+    internal fun stopEditing() {
+        signedOut = true
+    }
 
     companion object {
         const val CURSOR = "cursor"

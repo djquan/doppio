@@ -1,6 +1,5 @@
 package doppio.android.sync
 
-import androidx.room3.withWriteTransaction
 import doppio.android.api.Anchor
 import doppio.android.api.ContentState
 import doppio.android.api.CreateHighlight
@@ -58,7 +57,7 @@ class Mutations(private val db: Library, private val writes: Writes, private val
     suspend fun restoreRecovered(article: String, key: String) = writes.restoreRecovered(article, key, now()).also { if (it) afterWrite() }
 
     /** A file may overlap a previous import or a passage recovered locally during sync. */
-    internal suspend fun keepRecovered(copies: List<RecoveredHighlight>): Int = db.withWriteTransaction {
+    internal suspend fun keepRecovered(copies: List<RecoveredHighlight>): Int = db.edit {
         val known = db.meta().valuesLike(Library.RECOVERED + "%").mapTo(mutableSetOf()) {
             WireJson.decodeFromString<RecoveredHighlight>(it)
         }
@@ -68,7 +67,7 @@ class Mutations(private val db: Library, private val writes: Writes, private val
     }
 
     suspend fun clearRecovered(keys: List<String>) {
-        db.withWriteTransaction {
+        db.edit {
             for (key in keys) {
                 require(key.startsWith(Library.RECOVERED))
                 db.meta().delete(key)
@@ -77,7 +76,7 @@ class Mutations(private val db: Library, private val writes: Writes, private val
     }
 
     suspend fun pinOffline(id: String, keep: Boolean, pages: Boolean = false) {
-        db.withWriteTransaction {
+        db.edit {
             val current = db.currentId(id)
             if (keep) {
                 val doc = db.documents().get(current) ?: throw Refused("This article was deleted.")
@@ -94,7 +93,7 @@ class Mutations(private val db: Library, private val writes: Writes, private val
     /** Change only the boxes the reader touched. A replaced ID must not unpin an older copy. */
     internal suspend fun editPins(changes: Map<String, Boolean>) {
         if (changes.isEmpty()) return
-        db.withWriteTransaction {
+        db.edit {
             for (ids in changes.keys.chunked(500)) {
                 if (db.documents().pinnable(ids) != ids.size) throw Refused("This list changed. Reopen offline pins and try again.")
                 val (add, remove) = ids.partition { changes.getValue(it) }

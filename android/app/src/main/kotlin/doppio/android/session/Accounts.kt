@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteException
 import android.os.Build
 import androidx.core.content.edit
 import androidx.room3.withReadTransaction
+import androidx.room3.withWriteTransaction
 import doppio.android.api.Api
 import doppio.android.api.CreateToken
 import doppio.android.api.CreatedToken
@@ -21,6 +22,7 @@ import doppio.android.store.QueuedRevision
 import doppio.android.text.isUuid
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -133,33 +135,59 @@ class Accounts(private val context: Context, private val prefs: Prefs) {
 
     private fun refused(why: String) = Reply.Failed(Failure.Refused(0, "here", why))
 
-    private suspend fun Session.warning(): SignOutWarning? = try {
-        db.withReadTransaction {
-            SignOutWarning(
-                this@warning,
-                db.outbox().revisions().toSet(),
-                db.meta().namesLike(Library.RECOVERED + "%").toSet(),
-                drafts.all().toSet(),
-            )
+    /** Keep the draft lock until the caller has decided whether to retire this session. */
+    private suspend fun <T> Session.withWarning(check: (SignOutWarning) -> T): T {
+        val edits = db.outbox().revisions().toSet()
+        val copies = db.meta().namesLike(Library.RECOVERED + "%").toSet()
+        return synchronized(drafts) {
+            check(SignOutWarning(this, edits, copies, drafts.all().toSet()))
         }
-    } catch (_: SQLiteException) {
-        null
     }
 
     internal suspend fun signOutWarning(session: Session): SignOutWarning? = turn.withLock {
-        if (current.value === session) session.warning() else null
+        if (current.value !== session) return@withLock null
+        try {
+            session.db.withReadTransaction { session.withWarning { it } }
+        } catch (_: SQLiteException) {
+            null
+        }
     }
 
-    /** A sign-in may have completed while the warning was open or while we waited for the turn. */
+    /** Once deletion is recorded, leaving the settings screen must not interrupt local cleanup. */
     internal suspend fun signOut(agreed: SignOutWarning): SignOutResult = withContext(Dispatchers.IO) {
-        turn.withLock { leave(agreed) }
+        turn.withLock {
+            val result = withContext(NonCancellable) { leave(agreed) }
+            if (result == SignOutResult.COMPLETE && !revoke()) SignOutResult.OFFLINE else result
+        }
     }
 
     private suspend fun leave(agreed: SignOutWarning): SignOutResult {
         val session = current.value ?: return SignOutResult.COMPLETE
-        val warning = session.warning() ?: return SignOutResult.FAILED
-        if (!agreed.covers(warning)) return SignOutResult.CHANGED
-        val account = session.account
+        val result = try {
+            session.db.withWriteTransaction {
+                session.withWarning { warning ->
+                    when {
+                        !agreed.covers(warning) -> SignOutResult.CHANGED
+                        !recordDeletion(session.account) -> SignOutResult.FAILED
+                        else -> {
+                            session.db.stopEditing()
+                            SignOutResult.COMPLETE
+                        }
+                    }
+                }
+            }
+        } catch (_: SQLiteException) {
+            // The preferences are authoritative if SQLite failed while releasing the writer.
+            if (session.db.signedOut) SignOutResult.COMPLETE else SignOutResult.FAILED
+        }
+        if (result != SignOutResult.COMPLETE) return result
+        current.value = null
+        session.close()
+        finishDeleting()
+        return SignOutResult.COMPLETE
+    }
+
+    private fun recordDeletion(account: Account): Boolean {
         val pending = leaving()
         val saved = stored.commitChanges {
             remove(ACCOUNT)
@@ -173,12 +201,8 @@ class Accounts(private val context: Context, private val prefs: Prefs) {
                 remove(DELETING)
                 putString(LEAVING, StoredJson.encodeToString(pending))
             }
-            return SignOutResult.FAILED
         }
-        current.value = null
-        session.close()
-        finishDeleting()
-        return if (revoke()) SignOutResult.COMPLETE else SignOutResult.OFFLINE
+        return saved
     }
 
     /** Also at the next start, if the app was ended in the middle of signing out. */

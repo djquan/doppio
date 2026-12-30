@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.core.content.edit
 import doppio.android.api.Highlight
 import doppio.android.api.Ink
+import doppio.android.store.Library
 import doppio.android.sync.HighlightGone
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -27,7 +28,7 @@ data class Draft(
 }
 
 /** Notes being typed wait here until they are stored, also across a restart. */
-class Drafts(context: Context, userId: String) {
+class Drafts(context: Context, userId: String, private val db: Library) {
     private val prefs = context.getSharedPreferences(nameFor(userId), Context.MODE_PRIVATE)
 
     private fun read(id: String): Draft? {
@@ -40,11 +41,13 @@ class Drafts(context: Context, userId: String) {
 
     fun all(): List<Draft> = prefs.all.keys.mapNotNull(::read)
 
-    @Synchronized fun hold(draft: Draft) = prefs.write(draft.highlight, draft)
+    @Synchronized fun hold(draft: Draft) {
+        if (!db.signedOut) prefs.write(draft.highlight, draft)
+    }
 
     /** Saving or copying an old note can finish after the editor has stored a replacement. */
     @Synchronized fun release(draft: Draft) {
-        if (read(draft.highlight) == draft) prefs.edit { remove(draft.highlight) }
+        if (!db.signedOut && read(draft.highlight) == draft) prefs.edit { remove(draft.highlight) }
     }
 
     /** A deleted passage must have a durable local copy before its draft can go. */

@@ -1,6 +1,5 @@
 package doppio.android.sync
 
-import androidx.room3.withWriteTransaction
 import doppio.android.api.Change
 import doppio.android.api.CreateHighlight
 import doppio.android.api.Document
@@ -35,7 +34,7 @@ data class RecoveredHighlight(val title: String, val quote: String, val note: St
 class Writes(private val db: Library) {
     /** Show the changes now and queue their requests. A crash cannot leave one without the other. */
     suspend fun enqueue(asked: List<Op>, now: Long) {
-        if (asked.isNotEmpty()) db.withWriteTransaction { queue(asked, now) }
+        if (asked.isNotEmpty()) db.edit { queue(asked, now) }
     }
 
     internal suspend fun editSelection(
@@ -43,9 +42,9 @@ class Writes(private val db: Library) {
         edit: SelectionEdit,
         undo: Boolean,
         now: Long,
-    ): List<SelectedArticle> = db.withWriteTransaction {
+    ): List<SelectedArticle> = db.edit {
         if (selection.size > MAX_SELECTION) throw Refused("Choose up to $MAX_SELECTION articles at a time.")
-        if (selection.isEmpty()) return@withWriteTransaction emptyList()
+        if (selection.isEmpty()) return@edit emptyList()
         val selected = selection.associateBy { db.currentId(it.id) }
         val plan = edit.plan(selected, db.documents().get(selected.keys), undo, now)
         if (plan.ops.isNotEmpty()) queue(plan.ops, now)
@@ -53,28 +52,28 @@ class Writes(private val db: Library) {
     }
 
     /** A recovered copy stays available until the person clears it. Concurrent restores can only add it once. */
-    suspend fun restoreRecovered(article: String, key: String, now: Long): Boolean = db.withWriteTransaction {
+    suspend fun restoreRecovered(article: String, key: String, now: Long): Boolean = db.edit {
         require(key.startsWith(Library.RECOVERED))
         val doc = db.documents().get(db.currentId(article))
         if (doc == null || doc.fromKindle) throw Refused("Choose an article that is still in your library.")
         val copy = db.meta().get(key)?.let { WireJson.decodeFromString<RecoveredHighlight>(it) }
         if (copy == null || copy.quote.isBlank()) throw Refused("This local copy is unavailable or has no quote.")
-        if (db.highlights().onDocuments(listOf(doc.id)).any(copy::matches)) return@withWriteTransaction false
+        if (db.highlights().onDocuments(listOf(doc.id)).any(copy::matches)) return@edit false
         val body = CreateHighlight(doc.id, copy.quote, now, null, copy.color, copy.note, copy.tags)
         queue(listOf(Op.PutMark(uuidv7(now), body)), now)
         true
     }
 
-    suspend fun removeHighlight(id: String, now: Long): Highlight? = db.withWriteTransaction {
-        val mark = db.highlights().get(db.currentId(id)) ?: return@withWriteTransaction null
+    suspend fun removeHighlight(id: String, now: Long): Highlight? = db.edit {
+        val mark = db.highlights().get(db.currentId(id)) ?: return@edit null
         queue(listOf(Op.DeleteMark(mark.id)), now)
         mark
     }
 
     /** A deleted id cannot be used again. Its article may have been replaced since the deletion. */
-    suspend fun restoreHighlight(mark: Highlight, now: Long): Boolean = db.withWriteTransaction {
-        if (mark.source != "doppio" || db.highlights().get(db.currentId(mark.id)) != null) return@withWriteTransaction false
-        val parent = db.documents().get(db.currentId(mark.documentId)) ?: return@withWriteTransaction false
+    suspend fun restoreHighlight(mark: Highlight, now: Long): Boolean = db.edit {
+        if (mark.source != "doppio" || db.highlights().get(db.currentId(mark.id)) != null) return@edit false
+        val parent = db.documents().get(db.currentId(mark.documentId)) ?: return@edit false
         val id = uuidv7(now)
         val ops = buildList {
             add(createOf(mark.copy(id = id, documentId = parent.id)))
@@ -88,8 +87,8 @@ class Writes(private val db: Library) {
      * Queue an edit of a note, unless it changes nothing. Returns the note as stored, merged with one
      * that arrived since `was`, or null if the highlight is gone.
      */
-    suspend fun enqueueNote(id: String, was: String, typed: String, now: Long): String? = db.withWriteTransaction {
-        val row = db.highlights().get(db.currentId(id)) ?: return@withWriteTransaction null
+    suspend fun enqueueNote(id: String, was: String, typed: String, now: Long): String? = db.edit {
+        val row = db.highlights().get(db.currentId(id)) ?: return@edit null
         val note = mergeNote(row.note, was, typed)
         if (note != row.note) queue(listOf(Op.PatchMark(row.id, PatchHighlight(at = now, note = typed, noteWas = was))), now)
         note
@@ -99,12 +98,12 @@ class Writes(private val db: Library) {
      * The server has another note than the one this device made the highlight with. Add this one to
      * it, or the edit of it that waits already.
      */
-    suspend fun addNote(id: String, note: String, now: Long) = db.withWriteTransaction {
+    suspend fun addNote(id: String, note: String, now: Long) = db.edit {
         for (entry in db.outbox().all()) {
             val op = entry.op
             if (op !is Op.PatchMark || op.id != id || op.body.note == null) continue
             db.outbox().edit(entry, op.copy(body = op.body.copy(noteWas = "")))
-            return@withWriteTransaction
+            return@edit
         }
         queue(listOf(Op.PatchMark(id, PatchHighlight(at = now, note = note, noteWas = ""))), now)
     }
@@ -113,23 +112,23 @@ class Writes(private val db: Library) {
      * The server does not have this highlight. If a note was typed on it here, queue it as a create.
      * Returns whether it was.
      */
-    suspend fun returnHighlight(id: String, now: Long): Boolean = db.withWriteTransaction {
+    suspend fun returnHighlight(id: String, now: Long): Boolean = db.edit {
         val highlight = db.highlights().get(id)
         val waiting = db.outbox().all()
-        if (highlight == null || !typedOn(highlight, waiting)) return@withWriteTransaction false
+        if (highlight == null || !typedOn(highlight, waiting)) return@edit false
         createAgain(highlight, waiting, now)
         true
     }
 
     /** The server will not take a deleted id again, so this create and everything behind it get a new one. */
-    suspend fun renewHighlight(seq: Long, id: String) = db.withWriteTransaction {
+    suspend fun renewHighlight(seq: Long, id: String) = db.edit {
         val entry = db.outbox().get(seq)
-        val create = entry?.op as? Op.PutMark ?: return@withWriteTransaction
+        val create = entry?.op as? Op.PutMark ?: return@edit
         val old = create.id
         db.outbox().put(entry.copy(op = create.copy(id = id), rev = entry.rev + 1, ifDeleted = null))
         for (other in db.outbox().all()) db.outbox().edit(other, other.op.rewrite(old, id))
         db.replace(old, id)
-        val row = db.highlights().get(old) ?: return@withWriteTransaction
+        val row = db.highlights().get(old) ?: return@edit
         db.highlights().delete(listOf(old))
         db.highlights().put(listOf(row.copy(id = id)))
     }
@@ -137,7 +136,7 @@ class Writes(private val db: Library) {
     enum class Recovery { REVIEWS, RESTORED }
 
     /** Store the cursor with its rows. Return whether there is anything to send back. */
-    suspend fun applyServer(changes: List<Change>, cursor: Long? = null, recovery: Recovery? = null): Boolean = db.withWriteTransaction {
+    suspend fun applyServer(changes: List<Change>, cursor: Long? = null, recovery: Recovery? = null): Boolean = db.edit {
         val offered = takeRows(changes, recovery)
         if (cursor != null) db.meta().put(Meta(Library.CURSOR, cursor.toString()))
         offered
@@ -175,7 +174,7 @@ class Writes(private val db: Library) {
      * was edited meanwhile holds a newer request, so it stays. Returns whether it was unedited.
      */
     suspend fun finish(sent: OutboxEntry, row: Change? = null, refetch: List<Key> = emptyList(), notice: Notice? = null): Boolean =
-        db.withWriteTransaction {
+        db.edit {
             val unedited = db.outbox().get(sent.seq)?.rev == sent.rev
             if (unedited) {
                 db.outbox().delete(sent.seq)
@@ -202,7 +201,7 @@ class Writes(private val db: Library) {
 
     /** A refetch can race a local highlight. Only a sync tombstone proves the article was deleted. */
     suspend fun forgetIfUnmarked(id: String) {
-        db.withWriteTransaction {
+        db.edit {
             if (!db.highlights().anyOn(id)) takeRows(listOf(Change.DocGone(id)), null)
         }
     }
@@ -219,7 +218,7 @@ class Writes(private val db: Library) {
      * edits that still hold the temporary one. A deletion of that row that was asked for before is off,
      * because the person wants it again. This device has dropped its highlights, so they are read anew.
      */
-    suspend fun adoptExisting(finished: OutboxEntry?, tempId: String, real: Key, existing: Change?) = db.withWriteTransaction {
+    suspend fun adoptExisting(finished: OutboxEntry?, tempId: String, real: Key, existing: Change?) = db.edit {
         finished?.let { db.outbox().delete(it.seq) }
         db.replace(tempId, real.id)
         val (undone, waiting) = db.outbox().all().partition { finished != null && it.seq < finished.seq && it.op.deletes(real.id) }
@@ -252,7 +251,7 @@ class Writes(private val db: Library) {
      * they are queued to be made again, and the server knows which ones a person deleted. Returns
      * whether there are any.
      */
-    suspend fun sweepMissing(onServer: Set<Key>, cursor: Long, now: Long): Boolean = db.withWriteTransaction {
+    suspend fun sweepMissing(onServer: Set<Key>, cursor: Long, now: Long): Boolean = db.edit {
         val waiting = db.outbox().all()
         val created = createdBy(waiting)
         val missing = db.highlights().owners().filter { Key(Kind.HIGHLIGHT, it.id) !in onServer && it.id !in created }

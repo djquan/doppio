@@ -1519,6 +1519,25 @@ class AppTest {
         onServer("the deletion arrived") { (documents) -> documents.values.none { it.title == COFFEE } }
     }
 
+    @Test fun offlineSearchShowsTheMatchingTagAndKeepsWholeCharactersAtTheEdgeOfANote() {
+        start()
+        val note = "前🦉" + "木".repeat(69) + "針" + "川".repeat(138) + "🔖後"
+        runBlocking {
+            val article = session.db.documents().all().single { it.title == COFFEE }
+            server.way(Way.REFUSE)
+            val mark = session.mutations.createHighlight(article.id, "The portafilter holds", null, Ink.BLUE, note)
+            session.mutations.editHighlight(mark, tags = TagChange(emptyList(), listOf("windswept")))
+        }
+        go("Search")
+        type("Articles and highlights", "windswept")
+        see("Highlight")
+        until("the preview shows the matching tag") {
+            compose.onAllNodes(hasText("windswept") and hasText("Highlight")).fetchSemanticsNodes().isNotEmpty()
+        }
+        type("windswept", "針")
+        see("…" + note.drop(1).dropLast(1) + "…")
+    }
+
     @Test fun searchFiltersApplyToServerResultsAndOfflineNotes() {
         size("360x800", 1.25f)
         start()

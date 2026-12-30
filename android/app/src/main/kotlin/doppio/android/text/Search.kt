@@ -14,8 +14,10 @@ fun terms(query: String): List<String> = term.findAll(query).take(12).map { it.g
 fun snippet(text: String, terms: List<String>, radius: Int = 70): List<SnippetPart> {
     val any = Regex(terms.joinToString("|") { Regex.escape(it) }, RegexOption.IGNORE_CASE)
     val first = any.find(text)?.range?.first ?: 0
-    val from = maxOf(0, first - radius)
-    val to = minOf(text.length, first + radius * 2)
+    var from = maxOf(0, first - radius)
+    var to = minOf(text.length, first + radius * 2)
+    if (from > 0 && text.getOrNull(from)?.isLowSurrogate() == true) from--
+    if (text.getOrNull(to)?.isLowSurrogate() == true) to++
     return buildList {
         if (from > 0) add(SnippetPart("…", false))
         var last = from
@@ -41,6 +43,21 @@ class LocalSearch(query: String, private val limit: Int = 40) {
 
     private fun all(text: String) = words.all { text.contains(it, ignoreCase = true) }
 
+    private fun preview(vararg fields: String): List<SnippetPart> {
+        var best = ""
+        var score = 0
+        for (field in fields) {
+            if (field.isEmpty()) continue
+            val found = words.count { field.contains(it, ignoreCase = true) }
+            if (found > score) {
+                best = field
+                score = found
+            }
+            if (score == words.size) break
+        }
+        return snippet(best, words)
+    }
+
     private fun metadata(d: Document) = "${d.title} ${d.excerpt} ${d.tags.joinToString(" ")} ${d.siteName.orEmpty()} ${d.author.orEmpty()}"
 
     fun needsText(id: String) = !full && articles.none { it.document.id == id }
@@ -58,7 +75,7 @@ class LocalSearch(query: String, private val limit: Int = 40) {
         for (d in rows) {
             if (full) break
             if (all(metadata(d))) {
-                articles += SearchHit.Doc(d, snippet(if (all(d.title)) d.title else d.excerpt.ifEmpty { d.title }, words))
+                articles += SearchHit.Doc(d, preview(d.title, d.excerpt, d.tags.joinToString(" "), d.siteName.orEmpty(), d.author.orEmpty()))
             }
         }
     }
@@ -73,7 +90,7 @@ class LocalSearch(query: String, private val limit: Int = 40) {
     fun results(documents: List<Document>): List<SearchHit> {
         val titles = documents.associate { it.id to it.title }
         return articles + highlights.map { h ->
-            SearchHit.Mark(h, titles[h.documentId].orEmpty(), snippet(if (all(h.quote)) h.quote else h.note, words))
+            SearchHit.Mark(h, titles[h.documentId].orEmpty(), preview(h.quote, h.note, h.tags.joinToString(" ")))
         }
     }
 }

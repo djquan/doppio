@@ -36,6 +36,11 @@ export function terms(q: string): string[] {
   return result;
 }
 
+function splitsPair(text: string, at: number): boolean {
+  const code = text.charCodeAt(at);
+  return at > 0 && code >= 0xdc00 && code <= 0xdfff;
+}
+
 /** A short run of text around the first match, split so matches can be styled. */
 export function snippet(source: string, ts: string[], radius = 70): SnippetPart[] {
   const text = source.normalize('NFC');
@@ -51,6 +56,8 @@ export function snippet(source: string, ts: string[], radius = 70): SnippetPart[
     const gap = text.lastIndexOf(' ', to);
     to = gap > firstEnd ? gap : Math.max(to, firstEnd);
   }
+  if (splitsPair(text, from)) from--;
+  if (splitsPair(text, to)) to++;
   const parts: SnippetPart[] = [];
   let last = from;
   while (match && match.index < to) {
@@ -84,12 +91,27 @@ export async function scanLocal(documents: Batches<Document>, highlights: Batche
     const text = fold(s.normalize('NFC'));
     return begins.every((begin) => begin.test(text));
   };
+  // Only score fields of actual hits. A tag alone can match without a word in the note.
+  function preview(...fields: string[]) {
+    let best = '';
+    let score = 0;
+    for (const field of fields) {
+      if (!field) continue;
+      const text = fold(field.normalize('NFC'));
+      const found = begins.filter((begin) => begin.test(text)).length;
+      if (found > score) {
+        best = field;
+        score = found;
+      }
+      if (score === begins.length) break;
+    }
+    return snippet(best, ts);
+  }
   const hits: LocalHit[] = [];
   for await (const rows of documents) {
     for (const d of rows) {
       if (!all(metadata(d))) continue;
-      const field = all(d.title) ? d.title : d.excerpt || d.title;
-      hits.push({ type: 'document', document: d, snippet: snippet(field, ts) });
+      hits.push({ type: 'document', document: d, snippet: preview(d.title, d.excerpt, d.tags.join(' '), d.site_name ?? '', d.author ?? '') });
       if (hits.length >= limit) return hits;
     }
   }
@@ -99,7 +121,7 @@ export async function scanLocal(documents: Batches<Document>, highlights: Batche
       hits.push({
         type: 'highlight',
         highlight: h,
-        snippet: snippet(all(h.quote) ? h.quote : h.note, ts),
+        snippet: preview(h.quote, h.note, h.tags.join(' ')),
       });
       if (hits.length >= limit) return hits;
     }
@@ -137,8 +159,10 @@ function searchText(source: string, missing: string[]): SnippetPart[] | undefine
     }
   }
   if (needed.length || first === undefined) return;
-  const from = Math.max(0, first - 96);
-  const to = first + 240;
+  let from = Math.max(0, first - 96);
+  let to = first + 240;
+  if (splitsPair(text, from)) from--;
+  if (splitsPair(text, to)) to++;
   const parts = snippet(text.slice(from, to), missing);
   if (from && parts[0]?.text !== '…') parts.unshift({ text: '…', matched: false });
   if (to < text.length && parts.at(-1)?.text !== '…') parts.push({ text: '…', matched: false });

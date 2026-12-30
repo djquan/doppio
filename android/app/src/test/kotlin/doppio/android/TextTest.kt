@@ -194,6 +194,22 @@ class TextTest {
         assertEquals(listOf(letter.repeat(64)) + List(11) { "milk" }, terms(letter.repeat(10_000) + " milk".repeat(20)))
     }
 
+    @Test fun `a snippet keeps whole Unicode characters at both edges`() {
+        val text = "前🦉" + "木".repeat(69) + "針" + "川".repeat(138) + "🔖後"
+        val parts = snippet(text, terms("針"))
+        assertEquals("…" + text.drop(1).dropLast(1) + "…", parts.joinToString("") { it.text })
+        assertEquals(listOf("針"), parts.filter { it.matched }.map { it.text })
+    }
+
+    @Test fun `a match by author or tag avoids showing unrelated private text`() {
+        val search = LocalSearch("tidal")
+        search.addArticles(listOf(document("1", "A river", "Another topic").copy(author = "Tidal pool")))
+        search.addHighlights(listOf(highlight("a", "1", "A walk", "A personal thought").copy(tags = listOf("tidal"))))
+        val hits = search.results(emptyList())
+        assertEquals(listOf("Tidal pool", "tidal"), hits.map { hit -> hit.snippet.joinToString("") { it.text } })
+        assertEquals(listOf("Tidal", "tidal"), hits.map { hit -> hit.snippet.first { it.matched }.text })
+    }
+
     @Test fun `a snippet marks the match and trims long text`() {
         val parts = snippet("x".repeat(200) + " Needle (1) " + "y".repeat(200), terms("needle (1)"))
         assertEquals(listOf("Needle", "(1)"), parts.filter { it.matched }.map { it.text })

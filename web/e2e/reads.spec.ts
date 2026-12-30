@@ -124,6 +124,27 @@ test('a hidden phone navigation bar waits to count until the reader closes', asy
   await expect(page.getByRole('link', { name: 'Inbox 1 unseen' })).toBeVisible();
 });
 
+test('offline search shows a matching tag and keeps whole characters at the edge of a note', async ({ page, doppio, context }) => {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, user);
+  const doc = uuidv7();
+  const note = '前🦉' + '木'.repeat(69) + '針' + '川'.repeat(138) + '🔖後';
+  await api.put(`/documents/${doc}`, { url: 'https://example.com/shore', title: 'Morning tide', html: '<article><p>By the shore.</p></article>', at: 1 });
+  await api.put(`/highlights/${uuidv7()}`, { document_id: doc, quote: 'the shore', note, tags: ['windswept'], at: 2 });
+  await signInThroughTheUi(page, doppio, user.username);
+  await expect(page.locator('.row a.open')).toBeVisible();
+  await page.goto(doppio.url + '/#/search');
+  const input = page.getByRole('searchbox');
+  await expect(input).toBeVisible();
+  await context.setOffline(true);
+  const preview = page.locator('.hit.mark .snip');
+  await input.fill('wind');
+  await expect(preview).toHaveText('windswept');
+  await input.fill('針');
+  await expect(preview).toHaveText('…' + note.slice(1, -1) + '…');
+  await expect(preview.locator('b')).toHaveText('針');
+});
+
 test('a slow search that goes offline keeps the local answer without scanning twice', async ({ page, doppio }) => {
   const user = await setupAdmin(doppio.url, doppio.setupToken);
   const api = authed(doppio.url, user);

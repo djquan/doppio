@@ -74,6 +74,19 @@ describe('scanLocal', () => {
 });
 
 describe('snippet', () => {
+  it('keeps an entire Unicode character on each edge of a passage without spaces', () => {
+    const text = '前🦉' + '木'.repeat(69) + '針' + '川'.repeat(138) + '🔖後';
+    const parts = snippet(text, terms('針'));
+    expect(parts.map((p) => p.text).join('')).toBe('…' + text.slice(1, -1) + '…');
+    expect(parts.filter((p) => p.matched).map((p) => p.text)).toEqual(['針']);
+  });
+  it('shows the matching tag or author in place of an unrelated excerpt or private note', async () => {
+    const paper = makeDoc({ title: 'A river', author: 'Tidal pool', excerpt: 'Another topic' });
+    const mark = makeHighlight({ quote: 'A walk', note: 'A personal thought', tags: ['tidal'] });
+    const hits = await scanLocal([[paper]], [[mark]], 'tidal');
+    expect(hits.map((hit) => hit.snippet.map((part) => part.text).join(''))).toEqual(['Tidal pool', 'tidal']);
+    expect(hits.map((hit) => hit.snippet.find((part) => part.matched)?.text)).toEqual(['Tidal', 'tidal']);
+  });
   it('marks matches and trims long text with ellipses', () => {
     const text = 'x'.repeat(200) + ' needle ' + 'y'.repeat(200);
     const parts = snippet(text, terms('needle'));

@@ -287,7 +287,7 @@ export class SimServer {
       sort_at: this.clamp(body.at),
     };
     const at = value.sort_at;
-    const row: Row<Document> = { value, rev: 0, clocks: { location: at, seen: at, progress: at, tags: at } };
+    const row: Row<Document> = { value, rev: 0, clocks: { location: at, seen: at, progress: 0, tags: at } };
     this.bump(row);
     this.documents.set(id, row);
     return this.json(201, value);

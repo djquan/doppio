@@ -113,6 +113,8 @@ For precise article bookmarks the latest timestamp sets the passage. The higher 
 
 A reset can arrive after a newer passage has already synced. Schema 16 keeps the percentages that could still count after such a reset in `reading_peaks`. Each new positive report replaces all earlier reports at or below its percentage. Reading forward therefore needs just one row. A late boundary discards reports up to and including its timestamp. The highest remaining percentage counts, and the latest passage stays put. A boundary that changes no visible field leaves a single private marker with a null percentage so that older retries cannot change the document or cause a sync revision. Changing the body or deleting the document clears these rows. When upgrading an existing precise bookmark, the server retains its known percentage at its last reported time.
 
+A new save or upload starts with no reading timestamp. A phone whose clock is behind the uploader can therefore send the first reading. A later explicit reset still blocks older reports. Existing document clocks stay intact because a stored zero can also be a deliberate reset. Kindle imports retain their original clock for detecting untouched tags.
+
 Documents with positive progress include `progress_at`, the timestamp accepted by the server for that field. Changing a tag, changing the location or syncing the same request again leaves it alone. Neither the article text nor the device name is part of a position.
 
 ## Files

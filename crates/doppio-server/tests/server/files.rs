@@ -86,6 +86,25 @@ fn image_addresses(html: &str) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn an_upload_is_not_a_reading_on_a_device_whose_clock_runs_behind() {
+    let server = TestServer::start().await;
+    let alice = server.admin("alice").await;
+    let sent = send(&alice, "paper.pdf", PAPER).await;
+    let path = format!("/documents/{}", id_of(&sent.json));
+    // The upload was at 5 on the desktop. The phone has only just reached 4.
+    let phone = json!({"at": 4, "progress": 0.5});
+    let reading = alice.patch(&path, &phone).await.json;
+    assert_eq!(reading["progress"], 0.5);
+    assert_eq!(reading["progress_at"], 4);
+    let reset = alice
+        .patch(&path, &json!({"at": 5, "progress": 0.0}))
+        .await
+        .json;
+    assert_eq!(reset["progress"], 0.0);
+    assert_eq!(alice.patch(&path, &phone).await.json, reset);
+}
+
+#[tokio::test]
 async fn a_pdf_becomes_an_article_with_pages() {
     let server = TestServer::start().await;
     let alice = server.admin("alice").await;

@@ -1156,6 +1156,27 @@ class SyncTest {
         assertSynced()
     }
 
+    @Test fun aPhoneBehindTheUploadClockKeepsItsFirstOfflinePage() = test {
+        server.giveFiles()
+        app.engine.cycleFully()
+        val scan = app.db.documents().all().single { it.title == "scan" }
+        server.way(Way.REFUSE)
+        val at = scan.sortAt - 5_000
+        val first = Op.PatchDoc(scan.id, PatchDocument(at, progress = 0.5))
+        Writes(app.db).enqueue(listOf(first), at)
+        assertEquals(0.5, documentHere(scan.id)!!.progress, 0.0)
+        assertEquals(listOf(first), app.queued())
+        server.way(Way.OPEN)
+        app.sync()
+        assertSynced()
+        assertEquals(0.5, me.api.document(scan.id).data.progress, 0.0)
+        elsewhere(Op.PatchDoc(scan.id, PatchDocument(at + 1, progress = 0.0)))
+        elsewhere(first)
+        app.sync()
+        assertSynced()
+        assertEquals(0.0, documentHere(scan.id)!!.progress, 0.0)
+    }
+
     @Test fun versionEightKeepsPinnedPagesAndAnOfflineBookmarkWhenPageListsMove() = test {
         server.giveFiles()
         app.engine.cycleFully()

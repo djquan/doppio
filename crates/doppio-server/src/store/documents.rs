@@ -184,12 +184,19 @@ pub struct NewDocument<'a> {
     pub seen: bool,
     pub tags: &'a [String],
     pub sort_at: Millis,
-    /// The time every field clock starts at.
+    /// The initial clock for the location, seen status and tags.
     pub clock: Millis,
 }
 
 pub fn insert_document(tx: &mut WriteTx<'_>, doc: &NewDocument<'_>, now: Millis) -> Result<()> {
     let rev = tx.bump(&doc.user_id.to_string())?.get();
+    // A save does not set a reading place. Kindle imports use the initial clock
+    // to tell whether anyone has edited the book's tags.
+    let progress_at = if doc.source == DocumentSource::Kindle {
+        doc.clock
+    } else {
+        0
+    };
     tx.conn().execute(
         "INSERT INTO documents
            (id, user_id, kind, source, external_id, subscription_id, feed_entry_id, url, title,
@@ -197,7 +204,7 @@ pub fn insert_document(tx: &mut WriteTx<'_>, doc: &NewDocument<'_>, now: Millis)
             content_state, location, location_at, seen, seen_at, progress, progress_at, tags,
             tags_at, sort_at, created_at, rev, own_body)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-                 ?19, ?20, ?19, 0, ?19, ?21, ?19, ?22, ?23, ?24, ?25)",
+                 ?19, ?20, ?19, 0, ?26, ?21, ?19, ?22, ?23, ?24, ?25)",
         params![
             doc.id.to_string(),
             doc.user_id.to_string(),
@@ -224,6 +231,7 @@ pub fn insert_document(tx: &mut WriteTx<'_>, doc: &NewDocument<'_>, now: Millis)
             now,
             rev,
             doc.own_body,
+            progress_at,
         ],
     )?;
     Ok(())

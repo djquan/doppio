@@ -120,6 +120,10 @@ test('the simulator of the sync tests answers as the real server does', async ({
     await ask('DELETE', `/documents/${saved}`);
     await ask('PUT', `/documents/${copy}`, { url: `${site.url}/p/1`, at: start });
     await ask('PUT', `/highlights/${note}`, { document_id: saved, quote: 'q', note: 'x', at: start });
+    // Saving on the desktop sets no reading clock. A slower phone can still read first.
+    await ask('PATCH', `/documents/${copy}`, { progress: 0.5, at: start - 100 });
+    await ask('PATCH', `/documents/${copy}`, { progress: 0, at: start - 50 });
+    await ask('PATCH', `/documents/${copy}`, { progress: 0.5, at: start - 100 });
     // A merged note is as new as the edit that was merged.
     await ask('PATCH', `/highlights/${note}`, { note: 'y', note_was: '', at: start + 20 });
     await ask('PATCH', `/highlights/${note}`, { note: 'z', at: start + 10 });

@@ -35,6 +35,23 @@ test('related reading opens a downloaded article offline and Back returns to the
   await expect(page.locator('.body')).toContainText('Coastal walks with the local walking club');
   await page.goBack();
   await expect(page.locator('.body')).toContainText('River mouth with the local walking club');
+  await expect(related).toHaveCount(0);
+
+  // Both hash changes can arrive after the address has already returned to the original.
+  const original = page.url();
+  await openRelated();
+  const followed = await related.getByRole('link').first().evaluate((link: HTMLAnchorElement) => {
+    const from = location.hash;
+    link.click();
+    const visited = location.hash;
+    location.hash = from;
+    return visited === link.hash && visited !== from;
+  });
+  expect(followed).toBe(true);
+  await expect(page).toHaveURL(original);
+  await expect(related).toHaveCount(0);
+  await more.click();
+  await expect(page.getByRole('button', { name: 'Related articles' })).toBeVisible();
 });
 
 test('Search offers an unfinished article offline and reopens it at the saved position', async ({ page, doppio, context }) => {

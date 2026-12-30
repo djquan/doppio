@@ -22,7 +22,7 @@
     <ul>
       {#each matches.value as { document: doc, reason } (doc.id)}
         <li>
-          <a href={hrefFor({ name: 'read', id: doc.id })}>
+          <a href={hrefFor({ name: 'read', id: doc.id })} onclick={onclose}>
             <span>{doc.title}</span>
             <small>{reason}</small>
           </a>

@@ -10,9 +10,13 @@ import androidx.lifecycle.repeatOnLifecycle
 import doppio.android.session.Accounts
 import doppio.android.session.Background
 import doppio.android.session.Prefs
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class DoppioApp : Application() {
@@ -20,6 +24,8 @@ class DoppioApp : Application() {
         private set
     lateinit var accounts: Accounts
         private set
+
+    private var sendWhileAway: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -41,6 +47,8 @@ class DoppioApp : Application() {
         val process = ProcessLifecycleOwner.get()
         process.lifecycleScope.launch {
             process.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                sendWhileAway?.cancel()
+                sendWhileAway = null
                 launch {
                     accounts.session.collectLatest { session ->
                         session ?: return@collectLatest
@@ -68,7 +76,12 @@ class DoppioApp : Application() {
     /** The app is not on screen any more, and Android may end it without another word. */
     private fun leave() {
         val session = accounts.session.value ?: return
-        if (session.status.value.pending > 0) Background.soon(this)
+        // A note or reading position saved on stop may commit after the activity has disappeared.
+        sendWhileAway = session.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            session.status.map { it.pending > 0 }.distinctUntilChanged().collect { waiting ->
+                if (waiting) Background.soon(this@DoppioApp)
+            }
+        }
         session.queues.save()
     }
 }

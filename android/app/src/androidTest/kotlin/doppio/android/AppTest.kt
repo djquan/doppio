@@ -52,6 +52,8 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -59,6 +61,7 @@ import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
+import androidx.work.WorkManager
 import doppio.android.api.Ink
 import doppio.android.api.Location
 import doppio.android.api.Login
@@ -644,6 +647,29 @@ class AppTest {
             onServer("it is followed") { (_, _, feeds) -> feeds.values.any { it.feedUrl.endsWith("/imported.xml") } }
         } finally {
             device.executeShellCommand("rm $file $large")
+        }
+    }
+
+    @Test fun anEditFinishingAfterTheActivityStopsStillGetsAConnectedSendJob() {
+        start()
+        val work = WorkManager.getInstance(app)
+        fun sends() = work.getWorkInfosForUniqueWork("send").get().filterNot { it.state.isFinished }
+        runBlocking {
+            session.sync()
+            eventually("the library is current") { session.status.value.pending == 0 && session.queued().isEmpty() }
+            server.way(Way.REFUSE)
+            scenario!!.moveToState(Lifecycle.State.CREATED)
+            eventually("the app is in the background") {
+                !ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            }
+            val previous = sends().map { it.id }.toSet()
+            val id = session.library().first.values.first { it.title == COFFEE }.id
+            session.mutations.setProgress(id, 0.61)
+            eventually("the late write has a send job", 10) { sends().any { it.id !in previous } }
+            assertTrue("the change stays queued until the server returns", session.queued().isNotEmpty())
+            server.way(Way.OPEN)
+            session.sync()
+            assertEquals(0.61, server.libraryOf(session.token).first.getValue(id).progress, 0.00001)
         }
     }
 

@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 
@@ -60,8 +61,8 @@ class Queue(val spec: ListSpec, state: QueueState = QueueState()) {
     fun add(ids: List<String>) = current.update { it.copy(order = (ids + it.order.orEmpty()).distinct()) }
 
     /** A saved page that turned out to be here already has another id now. */
-    fun rename(from: String, to: String) = current.update { state ->
-        val now = { id: String -> if (id == from) to else id }
+    fun rename(replacements: Map<String, String>) = current.updateAndGet { state ->
+        val now = { id: String -> replacements[id] ?: id }
         QueueState(state.order?.map(now)?.distinct(), state.opened.map(now).toSet())
     }
 

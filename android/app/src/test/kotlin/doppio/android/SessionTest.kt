@@ -97,7 +97,21 @@ class MessagesTest {
 class QueueTest {
     private val feed = ListSpec(Location.FEED, seen = false)
     private fun item(id: String, seen: Boolean = false, location: Location = Location.FEED) = document(id, location = location, seen = seen)
-    private fun Queue.rows(vararg members: doppio.android.api.Document) = rowsFrom(members.toList(), state.value) { true }
+    private fun Queue.rows(vararg members: doppio.android.api.Document) = rowsFrom(members.associateBy { it.id }, state.value) { true }
+
+    @Test fun theMenuOffersOnlyDirectionsWithOtherUnseenArticles() {
+        val items = List(5) { it.toString() }
+        val queue = Queue(ListSpec(Location.FEED)).apply { start(items) }
+        for (mask in 0 until (1 shl items.size)) {
+            val members = items.mapIndexed { i, id -> item(id, seen = mask and (1 shl i) != 0) }
+            val result = queue.rows(*members.toTypedArray())
+            assertEquals(members.count { !it.seen }, result.unseen)
+            for (at in members.indices) {
+                assertEquals(members.take(at).any { !it.seen }, result.hasUnseenAbove(at))
+                assertEquals(members.drop(at + 1).any { !it.seen }, result.hasUnseenBelow(at))
+            }
+        }
+    }
 
     @Test fun whatArrivesWaitsUntilItIsAskedFor() {
         val queue = Queue(feed).apply { start(listOf("a", "b")) }
@@ -128,7 +142,7 @@ class QueueTest {
 
     @Test fun followsAnArticleToItsNewId() {
         val queue = Queue(feed).apply { start(listOf("mine", "b", "theirs")); open("mine") }
-        queue.rename("mine", "theirs")
+        queue.rename(mapOf("mine" to "theirs"))
         assertEquals(listOf("theirs", "b"), queue.state.value.order)
         assertEquals(setOf("theirs"), queue.state.value.opened)
     }

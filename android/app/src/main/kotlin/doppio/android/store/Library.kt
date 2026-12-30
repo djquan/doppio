@@ -312,6 +312,9 @@ interface Metas {
     @Query("SELECT value FROM meta WHERE name = :name")
     suspend fun get(name: String): String?
 
+    @Query("SELECT * FROM meta WHERE name IN (:names)")
+    suspend fun get(names: List<String>): List<Meta>
+
     @Query("SELECT value FROM meta WHERE name = :name")
     fun watch(name: String): Flow<String?>
 
@@ -426,12 +429,32 @@ suspend fun Library.wantedOffline(budget: Int): List<OfflineArticle> = withReadT
     }
 }
 
-private fun replacedBy(id: String) = "replaced:$id"
+private const val REPLACED = "replaced:"
+private fun replacedBy(id: String) = REPLACED + id
 
 /** A save or a follow that finds the row already there gets another id. This is that id, or the same one. */
 suspend fun Library.currentId(id: String): String {
     var current = id
     while (true) current = meta().get(replacedBy(current)) ?: return current
+}
+
+/** Most articles missing from an open list have simply moved. Follow chains only for actual replacements. */
+internal suspend fun Library.replacements(ids: List<String>): Map<String, String> {
+    if (ids.isEmpty()) return emptyMap()
+    if (ids.size == 1) {
+        val id = ids.single()
+        val now = currentId(id)
+        return if (now == id) emptyMap() else mapOf(id to now)
+    }
+    return withReadTransaction {
+        buildMap {
+            for (chunk in ids.chunked(500)) {
+                for ((key, target) in meta().get(chunk.map(::replacedBy))) {
+                    put(key.removePrefix(REPLACED), currentId(target))
+                }
+            }
+        }
+    }
 }
 
 suspend fun Library.replace(old: String, new: String) {

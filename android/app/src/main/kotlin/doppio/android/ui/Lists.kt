@@ -73,7 +73,7 @@ fun ArticlesScreen(app: AppState, place: Articles) {
     val scope = rememberCoroutineScope()
     val open = app.navigator.open?.id
 
-    val restart = {
+    val restart: () -> Unit = {
         rows?.let { session.refresh(queue, it, open) }
         scope.launch { scroll.scrollToItem(0) }
     }
@@ -159,7 +159,7 @@ private fun DocList(
     origin: (Document) -> String,
 ) {
     val session = app.session
-    val mark = { docs: List<Document>, seen: Boolean -> session.scope.launch { session.triage.mark(docs, seen, queue) } }
+    val mark: (List<Document>, Boolean) -> Unit = { docs, seen -> session.scope.launch { session.triage.mark(docs, seen, queue) } }
 
     var cursor by rememberSaveable { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
@@ -236,8 +236,8 @@ private fun DocList(
                 doc, origin(doc), doc.id == open, actions,
                 menu = remember(doc, rows) {
                     actions + listOfNotNull(
-                        RowAction(Glyph.UP, "Mark all above as seen") { mark(rows.rows.take(at), true) }.takeIf { rows.rows.take(at).any { !it.seen } },
-                        RowAction(Glyph.DOWN, "Mark all below as seen") { mark(rows.rows.drop(at + 1), true) }.takeIf { rows.rows.drop(at + 1).any { !it.seen } },
+                        RowAction(Glyph.UP, "Mark all above as seen") { mark(rows.rows.take(at), true) }.takeIf { rows.hasUnseenAbove(at) },
+                        RowAction(Glyph.DOWN, "Mark all below as seen") { mark(rows.rows.drop(at + 1), true) }.takeIf { rows.hasUnseenBelow(at) },
                         doc.url?.let { RowAction(Glyph.OPEN, "Open original") { app.browse(it) } },
                         doc.subscriptionId?.takeIf { queue.spec.location == Location.FEED && queue.spec.subscription == null }?.let {
                             RowAction(Glyph.FEED, "Only this feed") { app.navigator.go(visiting(FEED.copy(subscription = it))) }

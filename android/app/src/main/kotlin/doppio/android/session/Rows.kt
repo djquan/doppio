@@ -1,7 +1,7 @@
 package doppio.android.session
 
 import doppio.android.api.Document
-import doppio.android.store.currentId
+import doppio.android.store.replacements
 import doppio.android.text.byFolder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -15,15 +15,35 @@ data class Rows(
     /** Articles that belong here and are not shown yet. */
     val incoming: List<String> = emptyList(),
 ) {
-    val unseen = rows.count { !it.seen }
+    val unseen: Int
+    private val firstUnseen: Int
+    private val lastUnseen: Int
+
+    init {
+        var first = rows.size
+        var last = -1
+        var count = 0
+        rows.forEachIndexed { index, doc ->
+            if (!doc.seen) {
+                if (count == 0) first = index
+                last = index
+                count++
+            }
+        }
+        unseen = count
+        firstUnseen = first
+        lastUnseen = last
+    }
+
+    fun hasUnseenAbove(at: Int) = firstUnseen < at
+    fun hasUnseenBelow(at: Int) = lastUnseen > at
 }
 
 /** The articles of a list in the order they had when the person arrived, given all that are at its location. */
-fun Queue.rowsFrom(members: List<Document>, state: QueueState, within: (Document) -> Boolean): Rows {
-    val byId = members.associateBy { it.id }
-    val rows = state.order.orEmpty().mapNotNull(byId::get).filter { shows(it, state) }
+fun Queue.rowsFrom(members: Map<String, Document>, state: QueueState, within: (Document) -> Boolean): Rows {
+    val rows = state.order.orEmpty().mapNotNull(members::get).filter { shows(it, state) }
     val shown = rows.mapTo(HashSet()) { it.id }
-    return Rows(rows, members.filter { it.id !in shown && spec.matches(it) && within(it) }.map { it.id })
+    return Rows(rows, members.values.filter { it.id !in shown && spec.matches(it) && within(it) }.map { it.id })
 }
 
 /** Fills the queue when it has nothing to show yet. */
@@ -42,22 +62,16 @@ private fun Session.orderedRows(queue: Queue): Flow<Rows> {
             else -> null
         }
         val within = { d: Document -> inside == null || d.subscriptionId in inside }
-        val found = queue.rowsFrom(members, state, within)
+        val byId = members.associateBy { it.id }
+        // A duplicate save can replace the last visible article. Resolve it before admitting new arrivals.
+        val replaced = db.replacements(state.order.orEmpty().filterNot(byId::containsKey))
+        val latest = if (replaced.isEmpty()) state else queue.rename(replaced)
+        val found = queue.rowsFrom(byId, latest, within)
         when {
-            state.order == null -> queue.start(found.incoming)
+            latest.order == null -> queue.start(found.incoming)
             found.rows.isEmpty() && found.incoming.isNotEmpty() -> queue.add(found.incoming)
-            else -> renameIn(queue, members, state)
         }
         found
-    }
-}
-
-/** A page that was saved here and turned out to be on the server already goes on under its other id. */
-private suspend fun Session.renameIn(queue: Queue, members: List<Document>, state: QueueState) {
-    val here = members.mapTo(HashSet()) { it.id }
-    for (id in state.order.orEmpty()) if (id !in here) {
-        val now = db.currentId(id)
-        if (now != id) queue.rename(id, now)
     }
 }
 

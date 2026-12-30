@@ -28,6 +28,7 @@ import doppio.android.store.OfflineArticle
 import doppio.android.store.SearchScope
 import doppio.android.store.SeenCount
 import doppio.android.store.currentId
+import doppio.android.store.replace
 import doppio.android.store.searchLocal
 import doppio.android.store.wantedOffline
 import doppio.android.sync.Body
@@ -135,6 +136,28 @@ class SyncTest {
         val later = withTimeout(10_000) { app.rowsOf(queue).first { it.incoming.isNotEmpty() } }
         assertEquals(first.rows.map { it.id }, later.rows.map { it.id })
         assertEquals(listOf(next.id), later.incoming)
+    }
+
+    @Test fun aReplacedLastArticleKeepsItsPlaceAndNewArrivalsWait() = test {
+        val saved = me.save("/p/1")
+        val incoming = me.save("/p/2")
+        app.sync()
+        val old = List(1_201) { uuidv7() }
+        app.db.replace(old.last(), "intermediate")
+        app.db.replace("intermediate", saved.id)
+        app.db.replace(old[500], saved.id)
+        val queue = Queue(ListSpec(Location.INBOX))
+        queue.start(old, old.last())
+        val found = withTimeout(10_000) { app.rowsOf(queue).first { it.rows.isNotEmpty() } }
+        assertEquals(listOf(saved.id), found.rows.map { it.id })
+        assertEquals(listOf(incoming.id), found.incoming)
+        assertEquals(setOf(saved.id), queue.state.value.opened)
+        assertEquals(old.take(500) + saved.id + old.subList(501, old.lastIndex), queue.state.value.order)
+        val single = Queue(ListSpec(Location.INBOX))
+        single.start(listOf(old.last()), old.last())
+        val one = withTimeout(10_000) { app.rowsOf(single).first { it.rows.isNotEmpty() } }
+        assertEquals(found, one)
+        assertEquals(setOf(saved.id), single.state.value.opened)
     }
 
     @Test fun undoKeepsTheReviewAndBothNotesWhenAnotherDeviceEditedTheHighlight() = test {

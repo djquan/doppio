@@ -12,7 +12,25 @@ import org.junit.Test
 
 class RecoveryFileTest {
     private val copy = RecoveredHighlight("A spring", "Clouds over ☕", "Fog", Ink.PINK, listOf("rain"))
-    private fun read(text: String) = text.byteInputStream().readRecoveryFile()
+    private fun read(text: String) = text.byteInputStream().readRecoveryFile().copies
+
+    @Test fun pendingExtensionNotesBecomeLocalCopiesAndDeletionsNeverDo() {
+        val change = """{"quote":"Clouds over ☕","color":"pink","note":"Fog"}"""
+        val removal = """{"quote":"No longer saved","remove":true}"""
+        val expected = listOf(copy.copy(title = "", tags = emptyList()))
+        assertEquals(expected, read("[$change,$removal,$change]"))
+        assertEquals(expected, read("[$removal,$change]"))
+        val error = assertThrows(BadRecoveryFile::class.java) { read("[$removal]") }
+        assertEquals("This file contains only deletions. Nothing was imported.", error.message)
+        for (bad in listOf(
+            WireJson.encodeToString(copy), change.replace("pink", "other"), """{"quote":"Rain"}""",
+            removal.replace("true", "false"), removal.replace("No longer saved", ""),
+            change.dropLast(1) + ""","remove":true}""", change.dropLast(1) + ""","id":"extra"}""",
+        )) {
+            assertThrows(BadRecoveryFile::class.java) { read("[$change,$bad]") }
+            assertThrows(BadRecoveryFile::class.java) { read("[$bad,$change]") }
+        }
+    }
 
     @Test fun aMergedNoteAndTwoSourcesSurviveAnExportAndRepeatedRowsCountOnce() {
         val merged = copy.copy(note = "🍃".repeat(20_001))

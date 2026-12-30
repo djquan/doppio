@@ -5,10 +5,24 @@ import { keepRecovered, readRecoveryFile } from './recovery.ts';
 const copy = { title: 'Water', quote: 'Rain', color: 'pink', note: 'Listen', tags: ['sky'] } as const;
 const read = (rows: unknown) => readRecoveryFile(new Blob([JSON.stringify(rows)]));
 
+it('imports Chrome’s pending notes as local passages and never applies deletions', async () => {
+  const change = { quote: 'Rain', color: 'pink', note: 'Listen' };
+  const removal = { quote: 'No longer saved', remove: true };
+  const expected = { copies: [{ ...change, title: '', tags: [] }], fromExtension: true };
+  expect(await read([change, removal, change])).toEqual(expected);
+  expect(await read([removal, change])).toEqual(expected);
+  expect(await read([removal])).toEqual({ problem: expect.stringContaining('only deletions') });
+  for (const invalid of [copy, { ...change, id: 'extra' }, { ...change, remove: true }, { ...removal, remove: false },
+    { ...removal, quote: '' }, { ...change, title: '' }, { ...change, color: 'other' }, { quote: 'Rain' }]) {
+    expect(await read([change, invalid])).toHaveProperty('problem');
+    expect(await read([invalid, change])).toHaveProperty('problem');
+  }
+});
+
 it('recognizes both clients’ downloads and ignores repeated rows even when field order changes', async () => {
   const merged = { ...copy, note: '🌊'.repeat(20_001) };
   const other = { ...copy, title: 'Clouds' };
-  expect(await read([copy, { tags: copy.tags, note: merged.note, quote: copy.quote, title: copy.title, color: copy.color }, merged, other])).toEqual({ copies: [copy, merged, other] });
+  expect(await read([copy, { tags: copy.tags, note: merged.note, quote: copy.quote, title: copy.title, color: copy.color }, merged, other])).toEqual({ copies: [copy, merged, other], fromExtension: false });
 });
 
 it('rejects the whole recovery file before writing if even one passage is unusable', async () => {

@@ -3,14 +3,13 @@
   import { toast } from '../app/toasts.ts';
   import { download } from '../lib/download.ts';
   import { plural } from '../lib/format.ts';
-  import type { RecoveredHighlight } from '../lib/highlight.ts';
-  import { keepRecovered, readRecoveryFile } from '../replica/recovery.ts';
+  import { keepRecovered, readRecoveryFile, type RecoveryFile } from '../replica/recovery.ts';
   import type { Replica } from '../replica/replica.ts';
 
   let { replica, keys }: { replica: Replica; keys: number[] } = $props();
   let picker: HTMLInputElement;
   let clearing = $state.raw<number[]>();
-  let preview = $state.raw<RecoveredHighlight[]>();
+  let preview = $state.raw<RecoveryFile>();
   let busy = $state(false);
   let problem = $state('');
   let status = $state('');
@@ -27,7 +26,7 @@
     busy = false;
     if (!current()) return;
     if ('problem' in result) problem = result.problem;
-    else preview = result.copies;
+    else preview = result;
   }
 
   async function keep() {
@@ -35,7 +34,7 @@
     busy = true;
     problem = '';
     try {
-      const added = await keepRecovered(replica.db, preview);
+      const added = await keepRecovered(replica.db, preview.copies);
       if (!current()) return;
       if (added) replica.bus.emit(['recovered']);
       status = added ? `Added ${plural(added, 'local copy', 'local copies')}.` : 'These copies are already on this device.';
@@ -76,16 +75,19 @@
     <p>You have {plural(keys.length, 'local copy', 'local copies')} on this device. Open an article and choose <strong>More actions &gt; Recovered highlights</strong> to restore a passage. Upload the file again first if it’s missing.</p>
     <p>Download a private JSON copy before signing out. Check that restored highlights have synced before clearing these copies.</p>
   {:else}
-    <p class="hint">Bring back passages from a recovered highlights JSON file you downloaded from Doppio.</p>
+    <p class="hint">Import recovered highlights or pending changes downloaded from the Chrome extension as JSON.</p>
   {/if}
   <input hidden type="file" accept=".json,application/json" aria-label="Recovery file" bind:this={picker} onchange={choose} />
   {#if preview}
     <div role="status">
-      <p>{plural(preview.length, 'highlight')} for <strong>{app.user?.username}</strong> on this device. Duplicates will be skipped. Nothing goes to the server until you restore a passage to an article.</p>
-      {#each preview.slice(0, 3) as copy}
+      <p>{plural(preview.copies.length, 'highlight')} for <strong>{app.user?.username}</strong> on this device. Duplicates will be skipped. Nothing goes to the server until you restore a passage to an article.</p>
+      {#if preview.fromExtension}
+        <p>Pending deletions are skipped. Chrome may still send your changes. Check the article before restoring a copy.</p>
+      {/if}
+      {#each preview.copies.slice(0, 3) as copy}
         <p class="sample"><strong>{copy.title || 'Untitled'}</strong><br />{copy.quote}</p>
       {/each}
-      {#if preview.length > 3}<p class="hint">And {preview.length - 3} more.</p>{/if}
+      {#if preview.copies.length > 3}<p class="hint">And {preview.copies.length - 3} more.</p>{/if}
     </div>
     <p class="row">
       <button class="btn primary" type="button" disabled={busy} onclick={keep}>Keep on this device</button>

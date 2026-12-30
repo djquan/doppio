@@ -1223,13 +1223,31 @@ test('a note made offline survives closing its tab and reloading the extension',
   expect(await highlights(doppio.url, dan)).toEqual([]);
   const file = options.waitForEvent('download');
   await options.getByRole('button', { name: 'Download pending changes' }).click();
-  expect(JSON.parse(await readFile(await (await file).path(), 'utf8'))).toEqual([
+  const path = await (await file).path();
+  expect(JSON.parse(await readFile(path, 'utf8'))).toEqual([
     { quote: 'made of glass', color: 'yellow', note: 'Saved in the train' },
   ]);
+  const app = await ext.context.newPage();
+  await signInThroughTheUi(app, doppio, dan.username);
+  await app.goto(`${doppio.url}/#/settings/account`);
+  await app.getByLabel('Recovery file').setInputFiles(path);
+  await expect(app.getByText(/Chrome may still send your changes/)).toBeVisible();
+  await app.getByRole('button', { name: 'Keep on this device' }).click();
+  await expect(app.getByText('Added 1 local copy.')).toBeVisible();
+  expect(await highlights(doppio.url, dan)).toEqual([]);
+  await options.bringToFront();
   line.state = 'up';
   await options.getByRole('button', { name: 'Retry now' }).click();
   await expect.poll(async () => (await highlights(doppio.url, dan)).map((h) => [h.quote, h.note])).toEqual([['made of glass', 'Saved in the train']]);
   await expect(options.getByText('1 highlight change waiting to send.')).toHaveCount(0);
+  await app.bringToFront();
+  const [sent] = await highlights(doppio.url, dan);
+  await app.goto(`${doppio.url}/#/read/${sent!.document_id}`);
+  await expect(app.locator('mark[data-ink="yellow"]')).toHaveText('made of glass');
+  await app.locator('.reader').getByRole('button', { name: 'More actions' }).click();
+  await app.getByRole('button', { name: 'Recovered highlights', exact: true }).click();
+  await expect(app.getByText('Already in this article')).toBeVisible();
+  await expect(app.getByRole('button', { name: 'Restore to this article' })).toHaveCount(0);
 });
 
 test('deleting a highlight during replay cannot discard the later offline note', async ({ ext, doppio, site, line, dan }) => {

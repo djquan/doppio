@@ -77,6 +77,8 @@ Click a highlight to edit it or open it in Doppio. A wavy underline means the ch
 
 If you highlight an unsaved page offline with the shortcut, the extension keeps the link and your highlight. After you close the tab, it can save only the link and the highlight. Reopen the page to capture text behind a login. Keep the tab open for any error without the browser confirmation. Removing the extension or clearing its storage erases unsent changes. Use **Download pending changes** first to keep a plain JSON copy of the quotes and notes.
 
+To recover unsent notes, open **Settings > Account > Import recovered highlights** on the web or Android and choose `pending-highlights.json`. Pending deletions are skipped. The file omits page addresses and titles, so choose the article yourself when restoring a passage. Chrome may still send the original changes. Check the article before restoring a copy.
+
 When the extension reports an update, replace the files in the same folder and click reload in `chrome://extensions`. Chrome does not automatically update unpacked extensions.
 
 ## Kindle highlights

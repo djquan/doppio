@@ -686,10 +686,9 @@ class AppTest {
         assertEquals(COFFEE, library.first.getValue(created.documentId).title)
     }
 
-    @Test fun aWebRecoveryFileCanBePreviewedAndKeptOfflineWithoutDuplicates() {
+    private fun withRecoveryDownload(data: String, check: (String) -> Unit) {
         val name = "recovery-${System.currentTimeMillis()}"
         val path = "/sdcard/Download/$name.json"
-        val data = """[{"title":"Morning fog","quote":"Clouds over ☕","color":"green","note":"From the train","tags":["sky"]}]"""
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         try {
             val (output, input) = instrumentation.uiAutomation.executeShellCommandRw("tee $path")
@@ -702,6 +701,32 @@ class AppTest {
             server.way(Way.REFUSE)
             go("Settings")
             tap("Account")
+            check(name)
+        } finally {
+            device.executeShellCommand("rm -f $path")
+        }
+    }
+
+    @Test fun aChromeDownloadImportsOnlyActiveNotesAndLeavesTheQueueEmpty() {
+        val data = """[{"quote":"Older passage","remove":true},{"quote":"Clouds over ☕","color":"green","note":"On the train"}]"""
+        withRecoveryDownload(data) { name ->
+            chooseDownload("Import recovered highlights", name)
+            see("Pending deletions are skipped. Chrome may still send your changes. Check the article before restoring a copy.")
+            see("Clouds over ☕")
+            gone("Older passage")
+            tap("Keep on this device")
+            see("Added 1 local copy.")
+            runBlocking {
+                assertTrue(session.queued().isEmpty())
+                val copy = session.db.meta().like(doppio.android.store.Library.RECOVERED + "%").first().single()
+                assertEquals(RecoveredHighlight("", "Clouds over ☕", "On the train", Ink.GREEN, emptyList()), Json.decodeFromString<RecoveredHighlight>(copy.value))
+            }
+        }
+    }
+
+    @Test fun aWebRecoveryFileCanBePreviewedAndKeptOfflineWithoutDuplicates() {
+        val data = """[{"title":"Morning fog","quote":"Clouds over ☕","color":"green","note":"From the train","tags":["sky"]}]"""
+        withRecoveryDownload(data) { name ->
             val choose = "Import recovered highlights"
             chooseDownload(choose, name)
             see("Morning fog")
@@ -721,8 +746,6 @@ class AppTest {
                 val copy = session.db.meta().like(doppio.android.store.Library.RECOVERED + "%").first().single()
                 assertEquals(Json.parseToJsonElement(data).jsonArray.single(), Json.parseToJsonElement(copy.value))
             }
-        } finally {
-            device.executeShellCommand("rm -f $path")
         }
     }
 

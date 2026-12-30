@@ -23,19 +23,38 @@ function identity({ title, quote, note, color, tags }: RecoveredHighlight): stri
   return JSON.stringify([title, quote, note, color, tags]);
 }
 
-export async function readRecoveryFile(file: Blob): Promise<{ copies: RecoveredHighlight[] } | { problem: string }> {
-  if (file.size > MAX_BYTES) return { problem: 'Choose a recovery file of 5 MB or less.' };
-  const problem = 'Choose the JSON file from Download recovered highlights.';
+export interface RecoveryFile {
+  copies: RecoveredHighlight[];
+  fromExtension: boolean;
+}
+
+// The extension deliberately leaves out page details. Never replay a pending deletion.
+function extensionCopy(row: unknown): RecoveredHighlight | 'deletion' | undefined {
+  if (!row || typeof row !== 'object') return;
+  const fields = Object.keys(row).length;
+  if (fields === 2 && 'remove' in row && row.remove === true && 'quote' in row && text(row.quote, MAX.quote) && row.quote.trim()) return 'deletion';
+  if (fields !== 3 || 'title' in row || 'tags' in row) return;
+  const copy = { ...row, title: '', tags: [] };
+  if (valid(copy)) return copy;
+}
+
+export async function readRecoveryFile(file: Blob): Promise<RecoveryFile | { problem: string }> {
+  if (file.size > MAX_BYTES) return { problem: 'Choose a recovery file of 5 MiB or less.' };
+  const problem = 'Choose a recovered highlights file or a pending changes file from the Chrome extension.';
   try {
     const rows: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()));
     if (!Array.isArray(rows) || !rows.length) return { problem };
     if (rows.length > MAX_COPIES) return { problem: 'Import up to 5,000 highlights at a time.' };
     const unique = new Map<string, RecoveredHighlight>();
+    const fromExtension = !valid(rows[0]);
     for (const [index, row] of rows.entries()) {
-      if (!valid(row)) return { problem: `Check highlight ${index + 1} in the recovery file. Nothing was imported.` };
-      unique.set(identity(row), row);
+      const copy = fromExtension ? extensionCopy(row) : valid(row) ? row : undefined;
+      if (copy === 'deletion') continue;
+      if (!copy) return { problem: `Check highlight ${index + 1} in the recovery file. Nothing was imported.` };
+      unique.set(identity(copy), copy);
     }
-    return { copies: [...unique.values()] };
+    if (!unique.size) return { problem: 'This file contains only deletions. Nothing was imported.' };
+    return { copies: [...unique.values()], fromExtension };
   } catch {
     return { problem };
   }

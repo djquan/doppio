@@ -46,6 +46,31 @@ test('a recovery file stays local until confirmed and one invalid passage reject
   expect((await (await page.request.get(doppio.url + '/api/v1/highlights')).json()).highlights).toEqual([]);
 });
 
+test('pending deletions in a Chrome download never become recovered passages', async ({ page, doppio, context }) => {
+  await setupThroughTheUi(page, doppio);
+  await installApp(page);
+  await page.goto(doppio.url + '/#/settings/account');
+  await context.setOffline(true);
+  const pending = (rows: unknown[]) => page.getByLabel('Recovery file').setInputFiles({
+    name: 'pending-highlights.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(rows)),
+  });
+  const removed = { quote: 'Previously deleted', remove: true };
+  const saved = { quote: 'A new line', note: 'On the train', color: 'green' };
+  await pending([removed]);
+  await expect(page.getByText('This file contains only deletions. Nothing was imported.')).toBeVisible();
+  const keep = page.getByRole('button', { name: 'Keep on this device' });
+  await expect(keep).toHaveCount(0);
+  await pending([removed, saved]);
+  await expect(page.getByText(/Pending deletions are skipped/)).toBeVisible();
+  await expect(page.getByText(removed.quote)).toHaveCount(0);
+  await expect(page.getByText(saved.quote)).toBeVisible();
+  await keep.click();
+  await expect(page.getByText('Added 1 local copy.')).toBeVisible();
+  const file = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download recovered highlights' }).click();
+  expect(JSON.parse(await readFile(await (await file).path(), 'utf8'))).toEqual([{ ...saved, title: '', tags: [] }]);
+});
+
 test('an offline reader can narrow a large recovery file by title, passage, note and tag', async ({ page, doppio, context }) => {
   await setupThroughTheUi(page, doppio);
   await installApp(page);

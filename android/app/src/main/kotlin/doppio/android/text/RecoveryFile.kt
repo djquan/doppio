@@ -1,34 +1,69 @@
 package doppio.android.text
 
+import doppio.android.api.Ink
 import doppio.android.sync.RecoveredHighlight
 import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.CharacterCodingException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromJsonElement
 
 private const val MAX_BYTES = 5 * 1024 * 1024
 private const val MAX_COPIES = 5_000
 
-class BadRecoveryFile(message: String = "Choose the JSON file from Download recovered highlights.") : IOException(message)
+class BadRecoveryFile(message: String = "Choose a recovered highlights file or a pending changes file from the Chrome extension.") : IOException(message)
 
-/** Accept only the five exported fields. The reader chooses a destination article separately. */
-internal fun InputStream.readRecoveryFile(): List<RecoveredHighlight> {
+internal data class RecoveryFile(val copies: List<RecoveredHighlight>, val fromExtension: Boolean)
+
+/** Validate one format for the entire file. The reader chooses a destination article separately. */
+internal fun InputStream.readRecoveryFile(): RecoveryFile {
     val bytes = readNBytes(MAX_BYTES + 1)
     if (bytes.size > MAX_BYTES) throw BadRecoveryFile("Choose a recovery file of 5 MiB or less.")
-    val rows = try {
-        Json.decodeFromString<List<RecoveredHighlight>>(bytes.decodeToString(throwOnInvalidSequence = true).removePrefix("\uFEFF"))
+    val data = try {
+        bytes.decodeToString(throwOnInvalidSequence = true).removePrefix("\uFEFF")
     } catch (_: CharacterCodingException) {
         throw BadRecoveryFile()
-    } catch (_: SerializationException) {
-        throw BadRecoveryFile()
     }
-    if (rows.isEmpty()) throw BadRecoveryFile()
-    if (rows.size > MAX_COPIES) throw BadRecoveryFile("Import up to 5,000 highlights at a time.")
-    for ((i, row) in rows.withIndex()) {
+    val file = try {
+        RecoveryFile(Json.decodeFromString<List<RecoveredHighlight>>(data), fromExtension = false)
+    } catch (_: SerializationException) {
+        try {
+            extensionFile(data)
+        } catch (_: SerializationException) {
+            throw BadRecoveryFile()
+        }
+    }
+    checkSize(file.copies.size)
+    for ((i, row) in file.copies.withIndex()) {
         if (!row.valid()) throw BadRecoveryFile("Check highlight ${i + 1} in the recovery file. Nothing was imported.")
     }
-    return rows.distinct()
+    return file.copy(copies = file.copies.distinct())
+}
+
+private fun checkSize(count: Int) {
+    if (count == 0) throw BadRecoveryFile()
+    if (count > MAX_COPIES) throw BadRecoveryFile("Import up to 5,000 highlights at a time.")
+}
+
+// Chrome deliberately omits page details. A pending deletion is never a passage to restore.
+private fun extensionFile(data: String): RecoveryFile {
+    val changes = Json.decodeFromString<List<Map<String, JsonPrimitive>>>(data)
+    checkSize(changes.size)
+    val copies = changes.mapNotNull { row ->
+        val quote = row["quote"]?.takeIf { it.isString }?.content ?: throw BadRecoveryFile()
+        if (row.size == 2 && row["remove"] == JsonPrimitive(true)) {
+            if (quote.isBlank() || !quote.validText(Limit.QUOTE.max)) throw BadRecoveryFile()
+            return@mapNotNull null
+        }
+        if (row.size != 3) throw BadRecoveryFile()
+        val note = row["note"]?.takeIf { it.isString }?.content ?: throw BadRecoveryFile()
+        val color = Json.decodeFromJsonElement<Ink>(row["color"] ?: throw BadRecoveryFile())
+        RecoveredHighlight("", quote, note, color, emptyList())
+    }
+    if (copies.isEmpty()) throw BadRecoveryFile("This file contains only deletions. Nothing was imported.")
+    return RecoveryFile(copies, fromExtension = true)
 }
 
 private fun String.validText(limit: Int) =

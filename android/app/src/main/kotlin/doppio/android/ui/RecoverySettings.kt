@@ -25,6 +25,7 @@ import doppio.android.store.Library
 import doppio.android.store.Meta
 import doppio.android.sync.RecoveredHighlight
 import doppio.android.text.BadRecoveryFile
+import doppio.android.text.RecoveryFile
 import doppio.android.text.plural
 import doppio.android.text.readRecoveryFile
 import java.io.IOException
@@ -41,7 +42,7 @@ internal fun RecoverySettings(session: Session) {
     val scope = rememberCoroutineScope()
     var clearing by remember(session) { mutableStateOf<List<String>?>(null) }
     var pickingFor by rememberSaveable { mutableStateOf<String?>(null) }
-    var preview by remember(session) { mutableStateOf<List<RecoveredHighlight>?>(null) }
+    var preview by remember(session) { mutableStateOf<RecoveryFile?>(null) }
     var busy by remember(session) { mutableStateOf(false) }
     var problem by remember(session) { mutableStateOf<String?>(null) }
     var result by remember(session) { mutableStateOf<String?>(null) }
@@ -73,11 +74,13 @@ internal fun RecoverySettings(session: Session) {
         pickingFor = null
         if (uri != null && owner == session.account.user.id) read(uri)
     }
-    val chosen = preview
+    val file = preview
     val keys = clearing
     when {
-        chosen != null -> {
+        file != null -> {
+            val chosen = file.copies
             Text("${plural(chosen.size, "highlight")} for ${session.account.user.username} on this device. Duplicates will be skipped. Nothing goes to the server until you restore a passage to an article.")
+            if (file.fromExtension) Quiet("Pending deletions are skipped. Chrome may still send your changes. Check the article before restoring a copy.")
             for (copy in chosen.take(3)) {
                 Text(copy.title.ifBlank { "Untitled" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(copy.quote, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -107,7 +110,7 @@ internal fun RecoverySettings(session: Session) {
         }
         else -> {
             if (copies.isEmpty()) {
-                Quiet("Bring back passages from a recovered highlights JSON file you downloaded from Doppio.")
+                Quiet("Import recovered highlights or pending changes downloaded from the Chrome extension as JSON.")
             } else {
                 DownloadCopies(copies, pick)
                 TextButton({

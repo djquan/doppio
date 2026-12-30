@@ -28,6 +28,7 @@ import doppio.android.text.BadRecoveryFile
 import doppio.android.text.RecoveryFile
 import doppio.android.text.plural
 import doppio.android.text.readRecoveryFile
+import doppio.android.text.recoveryParts
 import java.io.IOException
 import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
@@ -112,7 +113,7 @@ internal fun RecoverySettings(session: Session) {
             if (copies.isEmpty()) {
                 Quiet("Import recovered highlights or pending changes downloaded from the Chrome extension as JSON.")
             } else {
-                DownloadCopies(copies, pick)
+                DownloadCopies(copies, pick) { problem = it }
                 TextButton({
                     problem = null
                     result = null
@@ -138,13 +139,38 @@ internal fun RecoverySettings(session: Session) {
 }
 
 @Composable
-private fun DownloadCopies(copies: List<Meta>, pick: (String, String, (OutputStream) -> Unit) -> Unit) {
+private fun DownloadCopies(copies: List<Meta>, pick: (String, String, (OutputStream) -> Unit) -> Unit, problem: (String?) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var preparing by remember { mutableStateOf(false) }
+    var parts by remember(copies) { mutableStateOf(emptyList<ByteArray>()) }
+    fun save(name: String, data: ByteArray) = pick("$name.json", "application/json") { output -> output.write(data) }
     Quiet("You have ${plural(copies.size, "local copy", "local copies")} on this device. Open an article and choose More actions > Recovered highlights to restore a passage. If the file is missing, upload it again on the web first.")
     Quiet("Signing out deletes these copies. Check that restored highlights have synced before clearing them. Keep the JSON file private.")
-    OutlinedButton({
-        pick("doppio-recovered-highlights.json", "application/json") { output ->
-            val data = copies.map { WireJson.decodeFromString<RecoveredHighlight>(it.value) }
-            output.write(WireJson.encodeToString(data).encodeToByteArray())
+    val name = "doppio-recovered-highlights"
+    if (parts.isNotEmpty()) {
+        Quiet("Save every part. You can import each file separately.")
+        for ((index, part) in parts.withIndex()) {
+            OutlinedButton({ save("$name-part-${index + 1}-of-${parts.size}", part) }) {
+                Text("Download part ${index + 1} of ${parts.size}")
+            }
         }
-    }) { Text("Download recovered highlights") }
+        TextButton({ parts = emptyList() }) { Text("Close downloads") }
+        return
+    }
+    OutlinedButton({
+        preparing = true
+        problem(null)
+        scope.launch {
+            try {
+                val files = withContext(Dispatchers.Default) {
+                    recoveryParts(copies.asSequence().map { WireJson.decodeFromString<RecoveredHighlight>(it.value) })
+                }
+                if (files.size == 1) save(name, files.single()) else parts = files
+            } catch (_: IllegalArgumentException) {
+                problem("Could not prepare the download. Your copies are still on this device.")
+            } finally {
+                preparing = false
+            }
+        }
+    }, enabled = !preparing) { Text(if (preparing) "Preparing download…" else "Download recovered highlights") }
 }

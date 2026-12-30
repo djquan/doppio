@@ -5,6 +5,7 @@ import doppio.android.api.WireJson
 import doppio.android.sync.RecoveredHighlight
 import doppio.android.text.BadRecoveryFile
 import doppio.android.text.readRecoveryFile
+import doppio.android.text.recoveryParts
 import java.io.ByteArrayInputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -13,6 +14,16 @@ import org.junit.Test
 class RecoveryFileTest {
     private val copy = RecoveredHighlight("A spring", "Clouds over ☕", "Fog", Ink.PINK, listOf("rain"))
     private fun read(text: String) = text.byteInputStream().readRecoveryFile().copies
+
+    @Test fun everyDownloadPartFitsTheImporterEvenWithMultibyteTextAndEscapes() {
+        val large = "🌊\n\"".repeat(60_000)
+        for (rows in listOf(List(14) { copy.copy(quote = "$it", note = large) }, List(5_001) { copy.copy(quote = "$it") })) {
+            val parts = recoveryParts(rows.asSequence())
+            assertEquals(2, parts.size)
+            assertEquals(rows, parts.flatMap { it.inputStream().readRecoveryFile().copies })
+        }
+        assertEquals(0, recoveryParts(emptySequence()).size)
+    }
 
     @Test fun pendingExtensionNotesBecomeLocalCopiesAndDeletionsNeverDo() {
         val change = """{"quote":"Clouds over ☕","color":"pink","note":"Fog"}"""

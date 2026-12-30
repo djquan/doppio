@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Page } from '@playwright/test';
 import type { Highlight } from '../src/api/types.ts';
+import { readRecoveryFile } from '../src/replica/recovery.ts';
 import { authed, invite, setupAdmin, type Account } from './support/api.ts';
 import { connect, connected, library, startExtension, type Extension } from './support/extension.ts';
 import { highlighterOn } from './support/highlighter.ts';
@@ -1204,6 +1205,51 @@ test('pressing the button again shows what was changed elsewhere', async ({ ext,
   await expect.poll(on.painted).toEqual({ pink: ['made of glass'] });
   await on.clickOn('made of glass');
   expect((await on.see('textbox', 'Note')).value).toBe('From my phone');
+});
+
+test('large Chrome recovery downloads preserve every pending edit and leave the queue alone', async ({ ext, site, line }) => {
+  const { page, on } = await reading(ext, `${site.url}/kettles`);
+  line.state = 'down';
+  await on.select('made of glass');
+  await on.press('button', 'Note');
+  await on.see('textbox', 'Note');
+  await page.keyboard.type('First');
+  await page.keyboard.press('Escape');
+  await expect.poll(on.says).toContain('Kept in this browser');
+  await page.close();
+  const options = await ext.context.newPage();
+  await options.goto(ext.options);
+  await expect(options.getByText('1 highlight change waiting to send.')).toBeVisible();
+  // Seed a large queue using the actual edit saved by this extension.
+  await options.evaluate(async () => {
+    const storage = chrome.storage.local;
+    const key = (await storage.getKeys()).find((name) => name.startsWith('highlight '))!;
+    const item = (await storage.get(key))[key] as { edit: { slot: string } };
+    const prefix = key.slice(0, -item.edit.slot.length);
+    const notes = Array.from({ length: 68 }, (_, i) => {
+      const slot = crypto.randomUUID();
+      const edit = { ...item.edit, slot, id: crypto.randomUUID(), note: i + '🌊'.repeat(19_500) };
+      return [prefix + slot, { ...item, edit }];
+    });
+    await storage.set(Object.fromEntries(notes));
+  });
+  const count = options.getByText('69 highlight changes waiting to send.');
+  await expect(count).toBeVisible();
+  await options.getByRole('button', { name: 'Download pending changes' }).click();
+  const notes = [];
+  for (const n of [1, 2]) {
+    const file = options.waitForEvent('download');
+    await options.getByRole('button', { name: `Download part ${n} of 2` }).click();
+    const saved = await file;
+    expect(saved.suggestedFilename()).toBe(`pending-highlights-part-${n}-of-2.json`);
+    const parsed = await readRecoveryFile(new Blob([new Uint8Array(await readFile(await saved.path()))]));
+    if ('problem' in parsed) throw new Error(parsed.problem);
+    expect(parsed.fromExtension).toBe(true);
+    notes.push(...parsed.copies.map((copy) => copy.note.split('🌊', 1)[0]));
+  }
+  expect(notes.sort()).toEqual(['First', ...Array.from({ length: 68 }, (_, i) => String(i))].sort());
+  await options.reload();
+  await expect(count).toBeVisible();
 });
 
 test('a note made offline survives closing its tab and reloading the extension', async ({ ext, doppio, site, line, dan }) => {

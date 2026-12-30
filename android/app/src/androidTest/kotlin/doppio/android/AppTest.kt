@@ -80,6 +80,7 @@ import doppio.android.sync.RecoveredHighlight
 import doppio.android.sync.TagChange
 import doppio.android.sync.Writes
 import doppio.android.text.byPlace
+import doppio.android.text.readRecoveryFile
 import doppio.android.text.reviewOf
 import doppio.android.text.name
 import doppio.android.ui.Page
@@ -608,6 +609,30 @@ class AppTest {
             mark?.note == "From the train" && mark.color == Ink.GREEN && mark.anchor != null
         }
         assertEquals(1, runBlocking { app.accounts.unsent() })
+    }
+
+    @Test fun aLargeRecoveryDownloadMakesFilesThatCanEachBeImported() {
+        start()
+        server.way(Way.REFUSE)
+        val rows = List(5_001) { RecoveredHighlight("A lake", "Stone $it", "Fog", Ink.PINK, emptyList()) }
+        runBlocking {
+            assertEquals(5_000, session.mutations.keepRecovered(rows.take(5_000)))
+            assertEquals(1, session.mutations.keepRecovered(rows.takeLast(1)))
+        }
+        go("Settings")
+        tap("Account")
+        fun part(n: Int): List<RecoveredHighlight> {
+            see("Download recovered highlights").performScrollTo().touch()
+            see("Download part $n of 2").performScrollTo().touch()
+            return savedJson().toString().byteInputStream().readRecoveryFile().copies
+        }
+        val last = part(2)
+        assertEquals(1, last.size)
+        gone("Exported your highlights.")
+        val first = part(1)
+        assertEquals(5_000, first.size)
+        assertEquals(rows.toSet(), (first + last).toSet())
+        assertEquals(5_001, runBlocking { session.db.meta().namesLike(doppio.android.store.Library.RECOVERED + "%").size })
     }
 
     @Test fun aRestoreMissingTheUploadKeepsTheOfflineHighlightInAccountSettings() {

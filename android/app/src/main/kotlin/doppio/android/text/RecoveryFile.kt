@@ -1,7 +1,9 @@
 package doppio.android.text
 
 import doppio.android.api.Ink
+import doppio.android.api.WireJson
 import doppio.android.sync.RecoveredHighlight
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.CharacterCodingException
@@ -16,6 +18,28 @@ private const val MAX_COPIES = 5_000
 class BadRecoveryFile(message: String = "Choose a recovered highlights file or a pending changes file from the Chrome extension.") : IOException(message)
 
 internal data class RecoveryFile(val copies: List<RecoveredHighlight>, val fromExtension: Boolean)
+
+/** Keep every part independently importable, counting JSON punctuation and escaped text in UTF-8. */
+internal fun recoveryParts(copies: Sequence<RecoveredHighlight>): List<ByteArray> {
+    val files = mutableListOf<ByteArray>()
+    val part = ByteArrayOutputStream()
+    var count = 0
+    fun finish() {
+        part.write(']'.code)
+        files.add(part.toByteArray())
+        part.reset()
+        count = 0
+    }
+    for (copy in copies) {
+        val row = WireJson.encodeToString(copy).encodeToByteArray()
+        if (count == MAX_COPIES || (count > 0 && part.size() + row.size + 2 > MAX_BYTES)) finish()
+        part.write(if (count == 0) '['.code else ','.code)
+        part.write(row)
+        count++
+    }
+    if (count > 0) finish()
+    return files
+}
 
 /** Validate one format for the entire file. The reader chooses a destination article separately. */
 internal fun InputStream.readRecoveryFile(): RecoveryFile {

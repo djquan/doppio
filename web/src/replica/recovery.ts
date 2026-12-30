@@ -1,10 +1,8 @@
 import { COLORS } from '../api/types.ts';
 import type { RecoveredHighlight } from '../lib/highlight.ts';
 import { MAX, countChars } from '../lib/limits.ts';
+import { RECOVERY_BYTES, RECOVERY_ENTRIES } from '../lib/recoveryParts.ts';
 import type { Db } from './db.ts';
-
-const MAX_BYTES = 5 * 1024 * 1024;
-const MAX_COPIES = 5_000;
 
 function text(value: unknown, max: number): value is string {
   return typeof value === 'string' && !/[\uD800-\uDFFF]/u.test(value) && countChars(value) <= max;
@@ -39,12 +37,12 @@ function extensionCopy(row: unknown): RecoveredHighlight | 'deletion' | undefine
 }
 
 export async function readRecoveryFile(file: Blob): Promise<RecoveryFile | { problem: string }> {
-  if (file.size > MAX_BYTES) return { problem: 'Choose a recovery file of 5 MiB or less.' };
+  if (file.size > RECOVERY_BYTES) return { problem: 'Choose a recovery file of 5 MiB or less.' };
   const problem = 'Choose a recovered highlights file or a pending changes file from the Chrome extension.';
   try {
     const rows: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()));
     if (!Array.isArray(rows) || !rows.length) return { problem };
-    if (rows.length > MAX_COPIES) return { problem: 'Import up to 5,000 highlights at a time.' };
+    if (rows.length > RECOVERY_ENTRIES) return { problem: 'Import up to 5,000 highlights at a time.' };
     const unique = new Map<string, RecoveredHighlight>();
     const fromExtension = !valid(rows[0]);
     for (const [index, row] of rows.entries()) {

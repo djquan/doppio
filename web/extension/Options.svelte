@@ -4,7 +4,7 @@
   import Kindle from './kindle/Kindle.svelte';
   import { tellKindle } from './kindle/messages.ts';
   import { check, connect, connection, disconnect, libraryOf, isOpen, mayReach, serverFrom, type Connection } from './connection.ts';
-  import { download } from '../src/lib/download.ts';
+  import RecoveryDownload from '../src/ui/RecoveryDownload.svelte';
   import { recoveryCopy, waiting } from './outbox.ts';
   import { tell } from './messages.ts';
 
@@ -26,12 +26,6 @@
     void refresh();
     return () => chrome.storage.onChanged.removeListener(refresh);
   });
-
-  async function keepCopy() {
-    if (!to) return;
-    const changes = await recoveryCopy(to);
-    if (changes.length) download(new Blob([JSON.stringify(changes, null, 2)], { type: 'application/json' }), 'pending-highlights.json');
-  }
 
   async function again() {
     if (!to || retrying) return;
@@ -117,7 +111,11 @@
         <p role="status">{count} highlight {count === 1 ? 'change' : 'changes'} waiting to send.</p>
         <p class="hint">Chrome keeps these changes on this device and retries while connected to this account.</p>
         <button type="button" class="btn" disabled={retrying} onclick={again}>{retrying ? 'Retrying…' : 'Retry now'}</button>
-        <button type="button" class="btn" onclick={keepCopy}>Download pending changes</button>
+        {#key to}
+          {const owner = $derived(to)}
+          <RecoveryDownload label="Download pending changes" name="pending-highlights"
+            read={() => recoveryCopy(owner)} current={async () => (await connection())?.token === owner.token} />
+        {/key}
       </section>
     {/if}
     <p>Press the Doppio button in the toolbar, or Alt+Shift+D, to save the page you are on. Doppio gets the page as you see it, also when it is behind a login. Chrome keeps new buttons behind the puzzle piece. Pin it there.</p>

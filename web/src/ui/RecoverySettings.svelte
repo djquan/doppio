@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
-  import { download } from '../lib/download.ts';
+  import RecoveryDownload from './RecoveryDownload.svelte';
   import { plural } from '../lib/format.ts';
   import { keepRecovered, readRecoveryFile, type RecoveryFile } from '../replica/recovery.ts';
   import type { Replica } from '../replica/replica.ts';
@@ -43,16 +43,6 @@
       problem = 'Could not store the highlights. Check the free space on this device and try again.';
     } finally {
       busy = false;
-    }
-  }
-
-  async function downloadRecovered() {
-    try {
-      const rows = await replica.db.getAll('recovered');
-      if (!rows.length || !current()) return;
-      download(new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' }), 'doppio-recovered-highlights.json');
-    } catch {
-      if (current()) toast('Could not download your highlights. The copies are still here.');
     }
   }
 
@@ -107,7 +97,8 @@
   {:else}
     <p class="row">
       {#if keys.length}
-        <button class="btn" type="button" onclick={downloadRecovered}>Download recovered highlights</button>
+        <RecoveryDownload label="Download recovered highlights" name="doppio-recovered-highlights"
+          read={() => replica.db.getAll('recovered')} {current} disabled={busy} />
       {/if}
       <button class="btn" type="button" disabled={busy} onclick={() => picker.click()}>Import recovered highlights</button>
       {#if keys.length}

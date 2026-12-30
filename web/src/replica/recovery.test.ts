@@ -1,9 +1,28 @@
 import { expect, it } from 'vitest';
+import { recoveryParts } from '../lib/recoveryParts.ts';
 import { openReplica } from './db.ts';
 import { keepRecovered, readRecoveryFile } from './recovery.ts';
 
 const copy = { title: 'Water', quote: 'Rain', color: 'pink', note: 'Listen', tags: ['sky'] } as const;
 const read = (rows: unknown) => readRecoveryFile(new Blob([JSON.stringify(rows)]));
+
+it('splits recovery downloads by encoded bytes and entry count without separating a note from its quote', async () => {
+  const notes = Array.from({ length: 14 }, (_, i) => ({ ...copy, quote: String(i), note: '🌊\n"'.repeat(60_000) }));
+  const changes = Array.from({ length: 5_001 }, (_, i) => ({ quote: String(i), color: 'green', note: 'From Chrome' }));
+  for (const rows of [notes, changes]) {
+    const parts = recoveryParts(rows);
+    expect(parts).toHaveLength(2);
+    const restored = [];
+    for (const part of parts) {
+      expect(part.size).toBeLessThanOrEqual(5 * 1024 * 1024);
+      const file = await readRecoveryFile(part);
+      if ('problem' in file) throw new Error(file.problem);
+      restored.push(...file.copies);
+    }
+    expect(restored).toEqual(rows.map((row) => ({ title: '', tags: [], ...row })));
+  }
+  expect(recoveryParts([])).toEqual([]);
+});
 
 it('imports Chrome’s pending notes as local passages and never applies deletions', async () => {
   const change = { quote: 'Rain', color: 'pink', note: 'Listen' };

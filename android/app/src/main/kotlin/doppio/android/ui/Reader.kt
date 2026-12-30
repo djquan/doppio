@@ -248,6 +248,7 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
             is PageEvent.Unplaced -> unplaced = event.ids
             PageEvent.Feed -> feed?.let { app.navigator.go(visiting(FEED.copy(subscription = it.id))) } ?: Unit
             PageEvent.Tags -> app.sheet = Sheet.DocumentTags(doc.id)
+            is PageEvent.ImageFailed -> session.scope.launch { session.offline.checkImage(doc.id, event.path) }
             PageEvent.Refetch -> app.refetch(doc)
             PageEvent.Original -> doc.url?.let(app::browse) ?: Unit
             PageEvent.Archive -> app.move(doc, Location.ARCHIVE)

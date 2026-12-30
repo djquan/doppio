@@ -35,6 +35,26 @@ const tell = (type: string, rest: object = {}) => native.postMessage(JSON.string
 const el = (id: string) => document.getElementById(id)!;
 const [title, byline, tags, notice, body, end, back] = ['title', 'byline', 'tags', 'notice', 'body', 'end', 'back'].map(el) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
 const page = document.documentElement;
+const missing = new Set<HTMLImageElement>();
+const pictures = el('images');
+
+body.addEventListener('error', ({ target }) => {
+  if (!(target instanceof HTMLImageElement)) return;
+  const path = target.getAttribute('src');
+  if (!path?.startsWith('/api/v1/images/')) return;
+  missing.add(target);
+  pictures.hidden = false;
+  tell('imageFailed', { path });
+}, true);
+
+function retryImages() {
+  for (const image of missing) image.src = image.src;
+  missing.clear();
+  pictures.hidden = true;
+}
+
+el('retry-images').onclick = retryImages;
+window.addEventListener('online', retryImages);
 
 let state: State | null = null;
 let drawn = '';
@@ -84,6 +104,8 @@ async function show(next: State): Promise<void> {
   if (key && key !== drawn) {
     const html = await (await fetch(`/article/${key}`)).text();
     if (state !== next) return;
+    missing.clear();
+    pictures.hidden = true;
     body.innerHTML = html;
     drawn = key;
     drawnContentId = next.body!.content_id;

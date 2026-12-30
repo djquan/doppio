@@ -67,6 +67,13 @@ ${author ? `<meta name="author" content="${escape(author)}">` : ''}${image ? `<m
     const sub = subs.find((s) => `${s.id}.xml` === name);
     if (kind === 'drawn' && picture) return send('image/png', png(+picture[1]! / 4, +picture[2]! / 4, +picture[3]!));
     if (kind === 'p' && doc) return send('text/html; charset=utf-8', page(doc.title, doc.site_name ?? '', library.contents.get(doc.id)!.html, doc.author, doc.image_url));
+    if (kind === 'coast') return send('text/html; charset=utf-8', page('Evening coast', 'Harbor', [
+      '<p>We waited in the harbor as the light began to fade and the tide turned.</p>',
+      '<img src="/drawn/720x360-26.png" alt="Cliffs">',
+      '<img src="/drawn/768x384-41.png" alt="Boats">',
+      '<p>After the last boat disappeared, we walked back along the wall. The fishermen were stowing their ropes away on deck. A heron stood still in the shallows, looking into the last pools of water.</p>',
+      '<p>From the top of the hill the morning path was visible across the whole headland. We packed our bags for the walk back to town and took one final look at the sea.</p>',
+    ].join('')));
     if (kind === 'long') return send('text/html; charset=utf-8', page('A long article', 'Long Reads', long));
     if (kind === 'story' && name && publications.includes(name)) return send('application/rss+xml', storyFeed(base, name));
     if (kind === 'feed' && sub) {

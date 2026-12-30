@@ -100,6 +100,14 @@ class Offline(
         paths
     }
 
+    suspend fun checkImage(id: String, path: String) = withContext(Dispatchers.IO) {
+        if (!images.has(path)) return@withContext
+        val copy = bestEffort { db.contents().get(id) }
+        if (copy == null || path !in copy.images) return@withContext
+        images.checkFile(path)
+        if (!images.has(path)) mediaRevision.update { it + 1 }
+    }
+
     suspend fun openPage(path: String) = withContext(Dispatchers.IO) {
         val cached = images.has(path)
         val bitmap = images.page(path)

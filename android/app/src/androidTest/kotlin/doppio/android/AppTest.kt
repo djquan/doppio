@@ -2212,6 +2212,54 @@ class AppTest {
         onServer("going back to the first page is shared") { it.first[id]?.progress == 0.0 }
     }
 
+    @Test fun aDamagedArticleImageCanBeRetriedWithoutReloadingTextOrOtherImages() {
+        size("390x844")
+        start()
+        runBlocking {
+            val id = session.mutations.saveUrl("${server.site.url}/coast", location = Location.LATER)
+            eventually("both images arrived") {
+                session.engine.cycleFully()
+                val copy = session.db.contents().get(id)
+                copy != null && copy.images.size == 2 && copy.images.all(session.images::has)
+            }
+        }
+        go("Later")
+        see("Evening coast")
+        val (docId, paths, original) = runBlocking {
+            val doc = session.db.documents().all().single { it.title == "Evening coast" }
+            session.mutations.pinOffline(doc.id, true)
+            session.engine.cycleFully()
+            val paths = session.db.contents().get(doc.id)!!.images
+            assertEquals(2, paths.size)
+            val file = session.images.open(paths.last())!!
+            val original = file.readBytes()
+            server.way(Way.REFUSE)
+            file.writeBytes(original.copyOf(12))
+            Triple(doc.id, paths, original)
+        }
+        tapTitle("Evening coast")
+        val page = reading("Evening coast")
+        val text = page.string("document.getElementById('body').textContent")
+        fun width(alt: String) = page.number("document.querySelector('#body img[alt=\"$alt\"]').naturalWidth")
+        until("the broken image is discarded and retry is offered") {
+            !session.images.has(paths.last()) && page.string("document.getElementById('images')?.innerText ?? ''").contains("Retry images")
+        }
+        assertEquals(180.0, width("Cliffs"), 0.0)
+        assertEquals(0.0, width("Boats"), 0.0)
+        val before = server.requests().size
+        server.way(Way.OPEN)
+        page.string("document.querySelector('#images button').click(), 'ok'")
+        until("the reader shows the repaired image") { width("Boats") == 192.0 }
+        assertEquals(text, page.string("document.getElementById('body').textContent"))
+        assertEquals("true", page.string("String(document.getElementById('images').hidden)"))
+        runBlocking {
+            session.offline.checkImage(docId, paths.last())
+            assertTrue("a late error erased the repaired image", session.images.has(paths.last()))
+            assertTrue(original.contentEquals(session.images.open(paths.last())!!.readBytes()))
+        }
+        assertEquals(listOf("GET ${paths.last()}"), server.requests().drop(before).filter { "/images/" in it })
+    }
+
     @Test fun aDamagedPinnedPageCanBeRepairedWithoutFetchingItsNeighbor() {
         size("390x844")
         start { server.giveFiles() }

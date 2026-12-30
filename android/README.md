@@ -19,7 +19,7 @@ To pin a group before you go offline, follow these steps.
 3. Tap **Save pins**. This leaves read status unchanged. If you're offline, downloads resume when you reconnect.
 4. Open **Settings > Reading > Pinned on this device**. Wait for **Text saved** beside each title. **Waiting for text** means there's no local copy yet. **Earlier copy saved** means you can still read the previous version.
 
-If pictures are missing, tap **Retry download** under the title.
+If pictures are missing, tap **Retry download** under the title. In an open article, **Retry images** at the end of the text loads just the pictures that failed. It keeps the text and highlights in place.
 
 For a PDF, choose **More actions > Save all PDF pages offline**. Wait for the full page count in **Settings > Reading**. This also works for scans with no text. Choose **More actions > View PDF pages** to browse the printed pages. Pinch or double-tap to zoom. Scans without text reopen on the printed page you reached on Android or the web. Tap a scan in **Continue reading** or **Pinned offline** to go straight to the printed page. **Page saved offline** applies to the bookmarked page. **Needs connection** means that page has not downloaded or is no longer on the device. If the PDF has text, browsing the printed pages leaves your text bookmark in place. Select passages and make highlights in the text view.
 

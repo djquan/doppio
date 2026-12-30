@@ -23,7 +23,7 @@ const val IMAGES = "$API_PREFIX/images/"
 /** The images of the stored articles, as files named after their address on the server. */
 class Images(private val folder: File, private val api: Api, private val scope: CoroutineScope) {
     private val downloads = mutableMapOf<String, Deferred<Got>>()
-    /** Images that Doppio said it cannot get. They are not asked for again until the app starts anew. */
+    /** Background downloads skip refused images until a foreground retry or restart. */
     private val refused: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     init {
@@ -77,7 +77,10 @@ class Images(private val folder: File, private val api: Api, private val scope: 
     }
 
     /** The image from this device, or from the server if it is not here yet. */
-    suspend fun open(path: String): File? = if (keep(path) == Got.STORED) fileFor(path) else null
+    suspend fun open(path: String): File? {
+        refused.remove(path)
+        return if (keep(path) == Got.STORED) fileFor(path) else null
+    }
 
     private fun File.inode(): Long? = try {
         Os.stat(path).st_ino
@@ -85,13 +88,20 @@ class Images(private val folder: File, private val api: Api, private val scope: 
         null
     }
 
-    /** Reject a partial page. A concurrent retry may have already replaced the damaged copy. */
-    internal suspend fun page(path: String): Bitmap? {
-        refused.remove(path)
-        val file = open(path) ?: return null
+    internal suspend fun page(path: String): Bitmap? = open(path)?.let { decode(it) }
+
+    /** Check only an image that failed in WebView. Never download or allocate a full-size bitmap here. */
+    internal fun checkFile(path: String) {
+        decode(fileFor(path), checkOnly = true)?.recycle()
+    }
+
+    /** A concurrent retry may have already replaced the damaged copy. */
+    private fun decode(file: File, checkOnly: Boolean = false): Bitmap? {
         val inode = file.inode()
         return try {
-            ImageDecoder.decodeBitmap(ImageDecoder.createSource(file))
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, _, _ ->
+                if (checkOnly) decoder.setTargetSize(1, 1)
+            }
         } catch (e: ImageDecoder.DecodeException) {
             val damaged = e.error == ImageDecoder.DecodeException.SOURCE_INCOMPLETE ||
                 e.error == ImageDecoder.DecodeException.SOURCE_MALFORMED_DATA

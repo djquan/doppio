@@ -102,6 +102,7 @@ sealed interface PageEvent {
     @Serializable @SerialName("unplaced") data class Unplaced(val ids: Set<String>) : PageEvent
     @Serializable @SerialName("feed") data object Feed : PageEvent
     @Serializable @SerialName("tags") data object Tags : PageEvent
+    @Serializable @SerialName("imageFailed") data class ImageFailed(val path: String) : PageEvent
     @Serializable @SerialName("refetch") data object Refetch : PageEvent
     @Serializable @SerialName("original") data object Original : PageEvent
     @Serializable @SerialName("archive") data object Archive : PageEvent

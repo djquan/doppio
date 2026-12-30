@@ -44,6 +44,32 @@ class ProgressTest {
         assertEquals("a finished article stays finished", listOf(0.2, 0.99), stored)
     }
 
+    @Test fun acceptingAnUpdatedBookmarkDoesNotWriteItBackOrOfferLocalMovement() = runBlocking {
+        val progress = opened(document())
+        val own = ReadingPosition(row.contentId, 500)
+        progress.scrolledTo(0.4)
+        progress.passage(own, 5000)
+        progress.save()
+        row = row.copy(progress = 0.4, readingPosition = own)
+        assertEquals(null, progress.updatedBookmark(row.contentId))
+
+        val remote = ReadingPosition(row.contentId, 2500)
+        row = row.copy(progress = 0.8, readingPosition = remote)
+        assertEquals(null, progress.updatedBookmark(row.contentId + 1))
+        assertEquals(remote, progress.updatedBookmark(row.contentId))
+        assertEquals(false, progress.follow(own))
+        assertEquals(true, progress.follow(remote))
+        progress.save()
+        assertEquals(listOf(0.4), stored)
+        assertEquals(null, progress.updatedBookmark(row.contentId))
+        progress.scrolledTo(0.3)
+        progress.passage(ReadingPosition(row.contentId, 1000), 5000)
+        progress.save()
+        assertEquals(listOf(0.4, 0.8), stored)
+        row = row.copy(progress = 1.0, readingPosition = remote)
+        assertEquals(null, progress.updatedBookmark(row.contentId))
+    }
+
     @Test fun aBookKeepsThePlaceAlsoWhenThePersonWentBack() {
         val progress = opened(document(kind = DocumentKind.BOOK).copy(wordCount = 100_000, progress = 0.5))
         progress.begin(0.49999)

@@ -151,6 +151,7 @@ class Page(
         run("show(${WireJson.encodeToString(state)})")
     }
 
+    fun resume(position: ReadingPosition) = run("resume(${WireJson.encodeToString(position)})")
     fun jump(highlight: String) = run("jump(${WireJson.encodeToString(highlight)})")
     fun find(query: String?, by: Int = 0) = run("find(${WireJson.encodeToString(query)},$by)")
     fun turnPage(by: Int) = run("turnPage($by)")

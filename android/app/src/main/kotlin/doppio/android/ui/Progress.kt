@@ -58,6 +58,26 @@ class Progress(
         length = textLength
     }
 
+    /** Wait for our own write to finish before deciding whether a new bookmark came from elsewhere. */
+    suspend fun updatedBookmark(body: Long): ReadingPosition? = saving.withLock {
+        val doc = document()
+        doc.readingPosition?.takeIf {
+            doc.kind == DocumentKind.ARTICLE && doc.progress < 0.97 && body == doc.contentId &&
+                it.contentId == body && it != savedPosition
+        }
+    }
+
+    suspend fun follow(place: ReadingPosition): Boolean = saving.withLock {
+        val doc = document()
+        if (doc.readingPosition != place || doc.contentId != place.contentId || doc.progress >= 0.97) return@withLock false
+        contentId = place.contentId
+        now = doc.progress
+        saved = now
+        position = null
+        savedPosition = place
+        true
+    }
+
     suspend fun save() = saving.withLock {
         val doc = document()
         if (doc.contentId != contentId) return@withLock

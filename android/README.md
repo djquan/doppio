@@ -33,7 +33,7 @@ Long-press an article and tap **Select articles** to edit up to 100 results toge
 
 For a shortcut, tap the download icon at the top of a list and choose **Show downloaded text only**. The list and the reader's navigation buttons skip missing downloads, older copies, and PDFs without text. Tap **Clear filter** to see the full list again.
 
-In **Search**, select **All** or **Articles** and leave the search field empty. Look for unfinished downloads under **Continue reading** and other pins under **Pinned offline**. A pinned article already in **Continue reading** has a label there. After both devices sync, opening an article takes you to the last passage you read. If the text has changed, Doppio uses your reading percentage instead.
+In **Search**, select **All** or **Articles** and leave the search field empty. Look for unfinished downloads under **Continue reading** and other pins under **Pinned offline**. A pinned article already in **Continue reading** has a label there. After both devices sync, opening an article takes you to the last passage you read. If the text has changed, Doppio uses your reading percentage instead. While the article is open, **Go to updated bookmark** takes you to a new passage synced from another device. Dismiss the suggestion to keep reading here.
 
 In the reader, choose **More actions > Related articles** to find other downloads by tag, author, feed, or publication. Press Back to return to the previous article.
 

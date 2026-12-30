@@ -26,6 +26,9 @@ test('another device downloads the last passage and opens it offline at a differ
   const saved = await api.get(path);
   expect(saved.reading_position.offset).toBeLessThan(end);
   expect(saved.reading_position.content_id).toBe(saved.content_id);
+  const follow = page.getByRole('button', { name: 'Go to updated bookmark' });
+  await expect(follow).toHaveCount(0);
+  await page.context().setOffline(true);
   await api.patch(path, { location: 'archive', at: Date.now() });
   const width = page.viewportSize()!.width < 600 ? 1440 : 360;
   const context = await browser.newContext({ viewport: { width, height: 720 } });
@@ -49,6 +52,7 @@ test('another device downloads the last passage and opens it offline at a differ
     expect(await outboxCount(other), 'opening the article alone must leave the passage untouched').toBe(0);
     await resume.getByRole('link', { name: /The ridge walk/ }).click();
     await expect(passage).toBeInViewport();
+    await expect(other.getByRole('button', { name: 'Go to updated bookmark' })).toHaveCount(0);
     await other.locator('.body p').filter({ hasText: 'Stage 21 ' }).evaluate((p) => {
       scrollBy(0, p.getBoundingClientRect().top - innerHeight / 3 + 12);
     });
@@ -60,9 +64,64 @@ test('another device downloads the last passage and opens it offline at a differ
     const reread = await api.get(path);
     expect(reread.progress).toBe(saved.progress);
     expect(reread.reading_position.offset).toBeLessThan(begin);
+
+    // The first reader is still open. A bookmark from elsewhere must not move the words under it.
+    await page.context().setOffline(false);
+    await page.bringToFront();
+    await expect(follow).toBeVisible();
+    await expect(marker).toBeInViewport();
+    await page.context().setOffline(true);
+    await follow.click();
+    const earlier = page.locator('.body p').filter({ hasText: 'Stage 21 ' });
+    await expect(earlier).toBeInViewport();
+    await expect(follow).toHaveCount(0);
+    await page.goto(doppio.url + '/#/search');
+    await expect(page.getByRole('region', { name: 'Continue reading' })).toBeVisible();
+    expect(await outboxCount(page), 'following a bookmark is not new reading').toBe(0);
   } finally {
     await context.close();
   }
+});
+
+test('dismissing a bookmark update keeps the current passage and a later update can still be followed', async ({ page, doppio }) => {
+  const owner = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, owner);
+  const path = '/documents/' + uuidv7();
+  const html = '<article>' + Array.from({ length: 100 }, (_, i) =>
+    `<p>Bridge ${i} 🌉 ${'Steps descend to the south bank. '.repeat(4)}</p>`).join('') + '</article>';
+  await api.put(path, { url: 'https://example.org/river', title: 'The river walk', html, at: 1 });
+  await signInThroughTheUi(page, doppio, owner.username);
+  await page.locator('.row a.open').click();
+  const body = page.locator('.body');
+  await expect(body).toContainText('Bridge 99');
+  await page.evaluate(() => document.fonts.ready);
+  const { content_id } = await api.get(path);
+  const follow = page.getByRole('button', { name: 'Go to updated bookmark' });
+  const start = body.locator('p').first();
+  const update = async (stage: number) => {
+    await page.context().setOffline(true);
+    const offset = await body.evaluate((p, n) => p.textContent!.indexOf(`Bridge ${n} 🌉`), stage);
+    expect(offset).toBeGreaterThan(0);
+    await api.patch(path, { at: Date.now(), progress: 0.8, reading_position: { content_id, offset } });
+    await page.context().setOffline(false);
+    await expect(follow).toBeVisible();
+    await expect(start).toBeInViewport();
+  };
+  await update(80);
+  await page.getByRole('button', { name: 'Dismiss bookmark update' }).click();
+  await expect(follow).toHaveCount(0);
+  await expect(start).toBeInViewport();
+  await update(32);
+  await follow.click();
+  await expect(body.locator('p').nth(32)).toBeInViewport();
+  await expect(follow).toHaveCount(0);
+  const earlier = body.locator('p').nth(14);
+  await earlier.evaluate((p) => scrollBy(0, p.getBoundingClientRect().top - innerHeight / 3 + 8));
+  const end = await body.evaluate((p) => p.textContent!.indexOf('Bridge 15 🌉'));
+  await expect.poll(async () => (await api.get(path)).reading_position?.offset ?? Infinity).toBeLessThan(end);
+  await expect(earlier).toBeInViewport();
+  await expect(follow).toHaveCount(0);
+  expect((await api.get(path)).progress).toBe(0.8);
 });
 
 test('two offline screens keep the furthest percentage and open at the later bookmark after reconnecting', async ({ browser, page, doppio }, info) => {

@@ -2417,6 +2417,12 @@ class AppTest {
             assertTrue(session.queued().isEmpty())
             session.api.document(id).data.progress
         }
+        see(title).touch()
+        val stillOpen = reading(title)
+        val localOffset = runBlocking { session.db.documents().get(id)!!.readingPosition!!.offset }
+        until("the phone is at its own passage") { kotlin.math.abs(stillOpen.eyeOffset() - localOffset) < 150 }
+        val follow = "Go to updated bookmark"
+        assertTrue(!shows(follow))
         server.resumeOnDesktop()
         val earlier = runBlocking {
             session.engine.cycleFully()
@@ -2432,10 +2438,56 @@ class AppTest {
         }
         assertTrue(earlier < fromDesk - 2000)
         server.way(Way.REFUSE)
+        see(follow)
+        assertTrue(kotlin.math.abs(stillOpen.eyeOffset() - localOffset) < 150)
+        tap(follow)
+        until("the open page goes to the new passage on request") { kotlin.math.abs(stillOpen.eyeOffset() - earlier) < 150 }
+        gone(follow)
+        device.pressBack()
+        see("Continue reading")
+        runBlocking {
+            assertTrue(session.queued().isEmpty())
+            assertEquals(earlier, session.db.documents().get(id)!!.readingPosition!!.offset)
+        }
         see(title).touch()
         val reopened = reading(title)
         until("the phone resumes the earlier passage without losing the furthest percentage") {
             kotlin.math.abs(reopened.eyeOffset() - earlier) < 150
+        }
+    }
+
+    @Test fun dismissingAnUpdatedBookmarkLeavesTheReaderWhereItWas() {
+        size("390x844")
+        start()
+        val doc = runBlocking {
+            session.engine.cycleFully()
+            session.db.documents().all().single { it.title == "A long article" }
+        }
+        fun send(offset: Int) = runBlocking {
+            val edit = PatchDocument(System.currentTimeMillis(), progress = 0.8, readingPosition = ReadingPosition(doc.contentId, offset))
+            Op.PatchDoc(doc.id, edit).send(session.api).data
+            session.engine.cycleFully()
+        }
+        send(5000)
+        tapTitle(doc.title)
+        val page = reading(doc.title)
+        val follow = "Go to updated bookmark"
+        until("initial position") { kotlin.math.abs(page.eyeOffset() - 5000) < 150 }
+        assertTrue(!shows(follow))
+        send(15000)
+        tap("Dismiss bookmark update")
+        gone(follow)
+        assertTrue(kotlin.math.abs(page.eyeOffset() - 5000) < 150)
+        send(11500)
+        tap(follow)
+        until("the later update can still be followed") { kotlin.math.abs(page.eyeOffset() - 11500) < 150 }
+        gone(follow)
+        server.way(Way.REFUSE)
+        device.pressBack()
+        see(COFFEE)
+        runBlocking {
+            assertTrue(session.queued().isEmpty())
+            assertEquals(11500, session.db.documents().get(doc.id)!!.readingPosition!!.offset)
         }
     }
 

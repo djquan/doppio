@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -72,6 +73,7 @@ import doppio.android.api.Document
 import doppio.android.api.DocumentKind
 import doppio.android.api.Ink
 import doppio.android.api.Location
+import doppio.android.api.ReadingPosition
 import doppio.android.session.Neighbours
 import doppio.android.session.StoredJson
 import doppio.android.session.TextSize
@@ -280,7 +282,27 @@ private fun Article(app: AppState, place: Read, doc: Document, beside: Boolean) 
         )
     }
 
+    val scope = rememberCoroutineScope()
+    var update by remember(doc.id) { mutableStateOf<ReadingPosition?>(null) }
+    val version = (body as? Body.Ready)?.contentId
+    LaunchedEffect(progress, doc.readingPosition, doc.progress >= 0.97, version) {
+        update = if (started && version != null) progress.updatedBookmark(version) else null
+    }
     val controls = @Composable {
+        update?.takeIf { picked == null && !finding }?.let { bookmark ->
+            Surface(Modifier.fillMaxWidth(), color = palette.raise, shadowElevation = 8.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton({
+                        update = null
+                        val page = app.page ?: return@TextButton
+                        scope.launch {
+                            if (progress.follow(bookmark) && app.page === page) page.resume(bookmark)
+                        }
+                    }, Modifier.weight(1f)) { Text("Go to updated bookmark") }
+                    GlyphButton(Glyph.CLOSE, "Dismiss bookmark update", { update = null }, size = 18.dp)
+                }
+            }
+        }
         // A tap can come after the selection is gone and before the bar is, so it takes what is selected now.
         if (picked != null) SelectionBar(reading.ink, { ink, note -> highlight(picked, ink, note) }) { app.deselect() }
         else AnimatedVisibility(!tucked || table != null, enter = expandVertically(), exit = shrinkVertically()) { BottomBar(app, doc, near, marks.orEmpty().size, unplaced) }

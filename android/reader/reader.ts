@@ -150,6 +150,15 @@ function begin(at: State['start']): void {
   tell('line', { line, progress: here });
 }
 
+function resume(position: ReadingPosition): void {
+  if (!started || state?.book || position.content_id !== drawnContentId || position.offset < 0 || position.offset >= length) return;
+  endDetour();
+  preview = null;
+  line = { offset: position.offset, below: 0 };
+  goToLine();
+  tell('line', { line, progress: null });
+}
+
 /** Go to where the person wants to start. False if that is the top, where the page is anyway. */
 function lead(at: State['start']): boolean {
   if (at.highlight && jump(at.highlight)) return true;
@@ -417,5 +426,5 @@ function take(note: boolean): void {
   tell('take', { picked: pick(span), note, made: made ?? null });
 }
 
-Object.assign(window, { doppio: { show, jump, turnPage, stepBlock, take, find, deselect: () => getSelection()?.removeAllRanges() } });
+Object.assign(window, { doppio: { show, jump, resume, turnPage, stepBlock, take, find, deselect: () => getSelection()?.removeAllRanges() } });
 tell('ready');

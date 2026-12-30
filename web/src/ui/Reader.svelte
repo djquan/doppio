@@ -629,7 +629,7 @@
 <svelte:window onscroll={onScroll} onresize={onResize} />
 <svelte:document onselectionchange={onSelectionChange} onpointerup={onPointerUp} />
 
-<div class={['reader', paged && 'paged', below && tucked && !finding && !sel && !place.detour && 'quiet']} bind:this={root}>
+<div class={['reader', paged && 'paged', below && tucked && !finding && !sel && !place.detour && !place.updated && 'quiet']} bind:this={root}>
   <p id="mark-hint" hidden>Highlight. Press Enter to edit.</p>
   <div class="meter" aria-hidden="true"><i style:width="{Math.round(progressNow * 100)}%"></i></div>
   <header class="top">
@@ -748,7 +748,13 @@
     {#if sel && !editing}
       <SelectionBar rect={sel.rect} last={lastInk()} onpick={(c) => createFrom(sel!, c)} onnote={() => createFrom(sel!, lastInk(), true)} ondismiss={() => (getSelection()?.removeAllRanges(), (sel = null))} />
     {/if}
-    {#if place.detour}<button type="button" class="btn back" onclick={place.comeBack}><Icon name="up" size={20} />Back to where you were</button>{/if}
+    {#if place.detour}<button type="button" class="btn back" onclick={place.comeBack}><Icon name="up" size={20} />Back to where you were</button>
+    {:else if place.updated && !sel && !finding && !editing}
+      <div class="back bookmark" role="status">
+        <button type="button" class="btn quiet" onclick={place.resumeUpdate}>Go to updated bookmark</button>
+        <button type="button" class="btn quiet tool" aria-label="Dismiss bookmark update" onclick={place.dismissUpdate}><Icon name="close" size={18} /></button>
+      </div>
+    {/if}
     {#if d && below}
       <ReaderBar location={d.location} {near} highlights={hls.value.length} onmove={relocate} onstep={step} onsheet={(from) => (sheet = from)} />
     {/if}
@@ -841,6 +847,7 @@
   .next { display: grid; justify-items: start; justify-content: start; gap: 0.1rem; width: 100%; padding: 0.8rem 1.1rem; text-align: left; }
   .next .t { font-weight: 650; line-height: 1.3; }
   .margin[hidden] { display: none; }
+  .bookmark { width: fit-content; max-width: calc(100% - 1rem); align-items: center; border-radius: 0.6rem; }
   .back { display: flex; margin: 0 auto 0.7rem; background: var(--raise); box-shadow: 0 6px 20px rgb(0 0 0 / 0.18); }
 
   @media (min-width: 1500px) {

@@ -76,6 +76,8 @@ export function keepPlace(on: Reading) {
   /** What was saved last. In a book it starts as the place where the book opened. */
   let saved = -1;
   let savedOffset: number | null = null;
+  let observed: ReadingPosition | null | undefined;
+  let update = $state.raw<ReadingPosition | null>(null);
   let writing: { progress: number; offset: number | null } | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** A person followed a link to a note at the end, and may want to go back to where it was. */
@@ -183,6 +185,40 @@ export function keepPlace(on: Reading) {
     void open();
   });
 
+  // The article can stay open while someone reads on a second screen. Never scroll it on sync.
+  $effect(() => {
+    const doc = on.doc();
+    const contentId = on.contentId();
+    const next = doc?.reading_position ?? null;
+    const before = observed;
+    observed = next;
+    if (!doc || doc.kind !== 'article' || !next || next.content_id !== contentId || doc.progress >= 0.97) {
+      update = null;
+      return;
+    }
+    if (!opened || before === undefined || (before?.content_id === next.content_id && before.offset === next.offset)) return;
+    untrack(() => {
+      update = null;
+      if (next.offset === writing?.offset || next.offset === savedOffset || next.offset < 0 || next.offset >= on.length()) return;
+      const top = on.surface()?.topOf(next.offset);
+      if (top != null && (top < TOP || top > innerHeight - TOP)) update = next;
+    });
+  });
+
+  function resumeUpdate() {
+    const at = update;
+    update = null;
+    const doc = on.doc();
+    if (!at || !doc || at.content_id !== on.contentId() || doc.reading_position?.offset !== at.offset) return;
+    clearTimeout(timer);
+    furthest = null;
+    show(at.offset, eyes());
+    note();
+    landed = scrollY;
+    savedOffset = at.offset;
+    saved = doc.progress;
+  }
+
   function scrolled() {
     if (!on.surface()) return;
     note();
@@ -267,6 +303,11 @@ export function keepPlace(on: Reading) {
   }
 
   return {
+    get updated() {
+      return update !== null;
+    },
+    dismissUpdate() { update = null; },
+    resumeUpdate,
     get detour() {
       return detour !== null;
     },

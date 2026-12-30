@@ -2,6 +2,7 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use uuid::Uuid;
 
+use super::EditTime;
 use super::highlights::delete_highlight_in;
 use super::tags::{TagChange, Target};
 use super::text::{
@@ -236,7 +237,7 @@ pub struct DocumentChange {
     pub progress: Option<f64>,
     pub reading_position: Option<ReadingPosition>,
     pub tags: Option<TagChange>,
-    pub at: Millis,
+    pub at: EditTime,
 }
 
 struct Clocks {
@@ -282,7 +283,7 @@ fn clocks(conn: &Connection, user_id: &str, id: &str) -> Result<Option<Clocks>> 
 }
 
 impl Clocks {
-    fn read_to(&mut self, change: &DocumentChange) -> bool {
+    fn read_to(&mut self, change: &DocumentChange, at: Millis) -> bool {
         let Some(progress) = change.progress else {
             return false;
         };
@@ -298,12 +299,12 @@ impl Clocks {
             .position_since
             .filter(|_| continuing)
             .unwrap_or(self.progress_at);
-        if change.at <= self.progress_at {
-            if !continuing || change.at <= since {
+        if at <= self.progress_at {
+            if !continuing || at <= since {
                 return false;
             }
             let offset = position.map(|p| p.offset);
-            let tie = change.at == self.progress_at && offset > self.position_offset;
+            let tie = at == self.progress_at && offset > self.position_offset;
             if tie {
                 self.position_offset = offset;
             }
@@ -316,7 +317,7 @@ impl Clocks {
         } else {
             progress
         };
-        self.progress_at = change.at;
+        self.progress_at = at;
         self.position_offset = position.map(|p| p.offset);
         self.position_since = precise.then_some(since);
         true
@@ -350,17 +351,27 @@ pub fn change_document(
 ) -> Result<Document> {
     let (user, doc_id) = (user_id.to_string(), id.to_string());
     let mut state = clocks(tx.conn(), &user, &doc_id)?.ok_or_else(Error::not_found)?;
-    let at = change.at;
+    let time = |field, floor| change.at.resolve(tx, &user, &doc_id, field, floor);
     let mut changed = false;
-    changed |= last_writer_wins(
-        &mut state.location,
-        &mut state.location_at,
-        change.location,
-        at,
-    );
-    changed |= last_writer_wins(&mut state.seen, &mut state.seen_at, change.seen, at);
-    changed |= state.read_to(&change);
+    if change.location.is_some() {
+        let at = time("document.location", state.location_at)?;
+        changed |= last_writer_wins(
+            &mut state.location,
+            &mut state.location_at,
+            change.location,
+            at,
+        );
+    }
+    if change.seen.is_some() {
+        let at = time("document.seen", state.seen_at)?;
+        changed |= last_writer_wins(&mut state.seen, &mut state.seen_at, change.seen, at);
+    }
+    if change.progress.is_some() {
+        let floor = state.position_since.unwrap_or(state.progress_at);
+        changed |= state.read_to(&change, time("document.progress", floor)?);
+    }
     if let Some(edit) = change.tags {
+        let at = time("document.tags", state.tags_at)?;
         changed |= edit.apply(
             tx,
             &user,
@@ -409,7 +420,7 @@ pub fn edit_document(
         progress: None,
         reading_position: None,
         tags: (tags != state.tags).then_some(TagChange::Replace(tags)),
-        at: now.max(last + 1),
+        at: EditTime::server(now.max(last + 1)),
     };
     change_document(tx, user_id, id, change)
 }
@@ -457,7 +468,7 @@ pub fn mark_seen(
     user_id: Uuid,
     ids: &[Uuid],
     seen: bool,
-    at: Millis,
+    at: EditTime,
 ) -> Result<()> {
     let user = user_id.to_string();
     for id in ids {
@@ -465,6 +476,7 @@ pub fn mark_seen(
         let Some(mut state) = clocks(tx.conn(), &user, &id)? else {
             continue;
         };
+        let at = at.resolve(tx, &user, &id, "document.seen", state.seen_at)?;
         let won = last_writer_wins(&mut state.seen, &mut state.seen_at, Some(seen), at);
         if won || state.seen != seen {
             write_clocks(tx, &user, &id, &state)?;

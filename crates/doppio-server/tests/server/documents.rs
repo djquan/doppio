@@ -314,6 +314,55 @@ async fn changes_after(alice: &Account, cursor: i64) -> Value {
 }
 
 #[tokio::test]
+async fn retrying_a_fast_phone_cannot_move_the_reader_back_after_a_laptop_reset() {
+    let w = world().await;
+    let id = seed_feed_docs(&w, 1, false).await[0];
+    let path = format!("/documents/{id}");
+    let doc = w.alice.get(&path).await.json;
+    let position = json!({"content_id": doc["content_id"], "offset": 8});
+    let phone = json!({"progress": 0.8, "reading_position": position, "location": "archive",
+        "seen": true, "tags": ["train"], "at": now_ms() + 86_400_000});
+    let saved = w.alice.patch(&path, &phone).await.json;
+    assert_eq!(saved["progress"], 0.8);
+    assert!(saved["progress_at"].as_i64().unwrap() <= now_ms());
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let reset = json!({"progress": 0.0, "location": "later", "seen": false, "tags": ["desk"], "at": now_ms()});
+    let latest = w.alice.patch(&path, &reset).await.json;
+    assert_eq!(latest["location"], "later");
+    assert_eq!(latest["progress"], 0.0);
+    let cursor = changes_after(&w.alice, 0).await["cursor"].as_i64().unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    assert_eq!(w.alice.patch(&path, &phone).await.json, latest);
+    assert_eq!(changes_after(&w.alice, cursor).await["changes"], json!([]));
+}
+
+#[tokio::test]
+async fn replaying_a_fast_bulk_mark_cannot_hide_an_article_later_marked_unseen() {
+    let w = world().await;
+    let ids = seed_feed_docs(&w, 2, false).await;
+    let body = json!({"ids": ids, "at": now_ms() + 86_400_000});
+    let path = format!("/documents/{}", ids[0]);
+    assert_eq!(
+        w.alice.post("/documents/seen", &body).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(w.alice.get(&path).await.json["seen"], true);
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let reset = json!({"seen": false, "at": now_ms()});
+    assert_eq!(w.alice.patch(&path, &reset).await.json["seen"], false);
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    assert_eq!(
+        w.alice.post("/documents/seen", &body).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(w.alice.get(&path).await.json["seen"], false);
+    assert_eq!(
+        w.alice.get(&format!("/documents/{}", ids[1])).await.json["seen"],
+        true
+    );
+}
+
+#[tokio::test]
 async fn a_reading_position_follows_progress_across_devices_and_only_for_its_reader() {
     let w = world().await;
     let bob = w.server.member(&w.alice, "bob").await;

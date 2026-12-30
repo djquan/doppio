@@ -4,6 +4,7 @@ mod accounts;
 mod backup;
 mod contents;
 mod documents;
+mod edit_time;
 mod feed_rules;
 mod feeds;
 mod files;
@@ -35,6 +36,7 @@ pub use accounts::*;
 pub use backup::*;
 pub use contents::*;
 pub use documents::*;
+pub use edit_time::EditTime;
 pub use feed_rules::{feed_rules, save_feed_rules};
 pub use feeds::*;
 pub use files::*;
@@ -65,6 +67,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0011_feed_rules.sql"),
     include_str!("../../migrations/0012_article_progress.sql"),
     include_str!("../../migrations/0013_review_intervals.sql"),
+    include_str!("../../migrations/0014_early_edits.sql"),
 ];
 
 const READERS: usize = 4;

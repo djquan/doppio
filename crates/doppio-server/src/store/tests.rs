@@ -24,6 +24,7 @@ const SHIPPED: &[&str] = &[
     "9f35cb21661a89839b9e94785d2b4341ec83a308e61892f77fbd4b66fedc42c3",
     "cf6710ec74199156a4b1a6080b9719099e6401812b21dfcf5ea47ce924c5a99c",
     "f0cdd4c86efa01284c7c32896651e35b3d1445c484a42bb6eb79b68b507ff5c7",
+    "c3c57901ad9f750bffc86e949e9010faac1f89954f38c988849cb1c504ad0fbf",
 ];
 
 struct Dir(PathBuf);
@@ -701,6 +702,41 @@ fn daily_copies_are_made_once_a_day_and_the_oldest_go() {
             .expect("an older copy");
     }
     assert!(backups_are_overdue(&dir.backups(), Some(long_ago)));
+}
+
+#[tokio::test]
+async fn a_capped_edit_keeps_its_time_when_the_server_catches_up_until_the_field_rejects_it() {
+    let dir = Dir::new();
+    let store = dir.open();
+    store
+        .write(|tx| {
+            tx.conn().execute_batch(
+            "INSERT INTO users VALUES ('u', 'dan', 'hash', 1, 0, 1), ('v', 'sam', 'hash', 1, 0, 1);
+             INSERT INTO early_edits VALUES ('u', 'x', 'document.progress', 500, 200);",
+        )?;
+            let delivered = EditTime::client(500);
+            assert_eq!(
+                delivered.resolve(tx, "u", "x", "document.progress", 100)?,
+                200
+            );
+            assert_eq!(
+                delivered.resolve(tx, "v", "x", "document.progress", 100)?,
+                500
+            );
+            assert_eq!(delivered.resolve(tx, "u", "x", "document.seen", 100)?, 500);
+            assert_eq!(
+                delivered.resolve(tx, "u", "y", "document.progress", 100)?,
+                500
+            );
+            let later = EditTime::client(700);
+            assert_eq!(later.resolve(tx, "u", "x", "document.progress", 300)?, 700);
+            assert_eq!(count(tx.conn(), "early_edits"), 1);
+            assert_eq!(later.resolve(tx, "u", "x", "document.progress", 500)?, 700);
+            assert_eq!(count(tx.conn(), "early_edits"), 0);
+            Ok(())
+        })
+        .await
+        .expect("client times");
 }
 
 #[tokio::test]

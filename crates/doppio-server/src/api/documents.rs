@@ -237,7 +237,7 @@ async fn patch_document(
         progress: request.progress,
         reading_position: request.reading_position,
         tags: store::TagChange::from_request(request.tags, request.tag_edit)?,
-        at: validate::clamp_at(request.at),
+        at: store::EditTime::client(request.at),
     };
     let user = auth.user.id;
     let document = app
@@ -367,7 +367,7 @@ async fn mark_seen(
     if request.ids.len() > 1000 {
         return Err(Error::invalid("at most 1000 ids"));
     }
-    let (user, at) = (auth.user.id, validate::clamp_at(request.at));
+    let (user, at) = (auth.user.id, store::EditTime::client(request.at));
     let seen = request.seen.unwrap_or(true);
     app.store
         .write(move |tx| store::mark_seen(tx, user, &request.ids, seen, at))

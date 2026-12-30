@@ -311,6 +311,29 @@ async fn a_review_interval_stays_with_the_review_that_won() {
 }
 
 #[tokio::test]
+async fn retrying_a_fast_highlight_patch_cannot_remove_more_recent_edits() {
+    let w = world().await;
+    let path = format!("/highlights/{}", Uuid::now_v7());
+    w.alice.put(&path, &create(&w, "fox", None)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let phone =
+        json!({"at": now_ms() + 86_400_000, "color": "pink", "note": "train", "tags": ["early"]});
+    let first = w.alice.patch(&path, &phone).await.json;
+    assert_eq!(first["note"], "train");
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let desktop = json!({"at": now_ms(), "color": "blue", "note": "desk", "tags": ["later"]});
+    let latest = w.alice.patch(&path, &desktop).await.json;
+    assert_eq!(latest["note"], "desk");
+    let cursor = w.alice.get("/sync").await.json["cursor"].as_i64().unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    assert_eq!(w.alice.patch(&path, &phone).await.json, latest);
+    assert_eq!(
+        w.alice.get(&format!("/sync?cursor={cursor}")).await.json["changes"],
+        json!([])
+    );
+}
+
+#[tokio::test]
 async fn a_review_retry_from_a_fast_clock_cannot_postpone_a_highlight_again() {
     let w = world().await;
     let path = format!("/highlights/{}", Uuid::now_v7());

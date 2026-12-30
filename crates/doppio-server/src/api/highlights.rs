@@ -140,7 +140,7 @@ async fn patch_highlight(
         tags: store::TagChange::from_request(request.tags, request.tag_edit)?,
         reviewed_at: request.reviewed_at,
         review_interval_days: request.review_interval_days,
-        at: validate::clamp_at(request.at),
+        at: store::EditTime::client(request.at),
     };
     let user = auth.user.id;
     let highlight = app

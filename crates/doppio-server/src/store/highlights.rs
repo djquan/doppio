@@ -2,6 +2,7 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use uuid::Uuid;
 
+use super::EditTime;
 use super::contents::{document_content_id, text_of};
 use super::documents::{add_tags, last_writer_wins, restore_document};
 use super::tags::{TagChange, Target};
@@ -290,7 +291,7 @@ pub struct HighlightChange {
     pub tags: Option<TagChange>,
     pub reviewed_at: Option<Millis>,
     pub review_interval_days: Option<i64>,
-    pub at: Millis,
+    pub at: EditTime,
 }
 
 const GAP: &str = "\n\n";
@@ -396,7 +397,7 @@ pub fn change_highlight(
         )
         .optional()?
         .ok_or_else(Error::not_found)?;
-    let at = change.at;
+    let time = |field, floor| change.at.resolve(tx, &user, &id_text, field, floor);
     let mut changed = false;
     changed |= match (change.note, change.note_was) {
         (Some(new), Some(was)) => {
@@ -404,14 +405,22 @@ pub fn change_highlight(
             let differs = merged != note;
             if differs {
                 note = merged;
-                note_at = note_at.max(at);
+                note_at = note_at.max(change.at.capped);
             }
             differs
         }
-        (new, _) => last_writer_wins(&mut note, &mut note_at, new, at),
+        (Some(new), None) => {
+            let at = time("highlight.note", note_at)?;
+            last_writer_wins(&mut note, &mut note_at, Some(new), at)
+        }
+        (None, _) => false,
     };
-    changed |= last_writer_wins(&mut color, &mut color_at, change.color, at);
+    if change.color.is_some() {
+        let at = time("highlight.color", color_at)?;
+        changed |= last_writer_wins(&mut color, &mut color_at, change.color, at);
+    }
     if let Some(edit) = change.tags {
+        let at = time("highlight.tags", tags_at)?;
         changed |= edit.apply(
             tx,
             &user,
@@ -476,7 +485,7 @@ pub fn annotate_highlight(
         tags: (tags != had).then_some(TagChange::Replace(tags)),
         reviewed_at: None,
         review_interval_days: None,
-        at: now.max(tags_at + 1),
+        at: EditTime::server(now.max(tags_at + 1)),
     };
     let highlight = change_highlight(tx, user_id, id, change)?;
     if highlight.note != note_before {

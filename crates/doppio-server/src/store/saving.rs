@@ -162,7 +162,7 @@ fn take_out_of_feed(
         progress: None,
         reading_position: None,
         tags: tags.map(super::TagChange::Replace),
-        at,
+        at: super::EditTime::server(at),
     };
     change_document(tx, user, id, change)
 }

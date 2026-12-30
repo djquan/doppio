@@ -18,6 +18,7 @@ test('a tap anywhere on a highlight opens it, except on its tag and its button',
   await row.getByRole('link', { name: 'design' }).tap();
   await expect(page).toHaveURL(/#\/highlights\?tag=design$/);
 
+  await expect(page.getByText('1 highlight', { exact: true })).toBeVisible();
   const note = (await row.locator('.note').boundingBox())!;
   await page.touchscreen.tap(note.x + note.width - 10, note.y + note.height / 2);
   await expect(page).toHaveURL(/#\/read\//);

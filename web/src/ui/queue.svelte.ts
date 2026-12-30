@@ -55,8 +55,8 @@ export class Queue {
   }
 
   /** Is an article that was in the list still shown? */
-  shows(d: Document): boolean {
-    if (this.accepts && !this.accepts(d)) return false;
+  shows(d: Document, downloads: ReadonlyMap<string, number> | undefined): boolean {
+    if (this.accepts && !this.accepts(d, downloads)) return false;
     return this.matches(d) || (this.seen === false && d.location === this.place && this.opened.has(d.id));
   }
 
@@ -143,19 +143,25 @@ export interface Neighbours {
   next?: Document;
 }
 
+async function downloadedVersions(db: Db) {
+  const copies = await db.getAll('contentInfo');
+  return new Map(copies.map((copy) => [copy.document_id, copy.content_id]));
+}
+
 export async function neighbours(db: Db, queue: Queue, id: string): Promise<Neighbours> {
   const order = queue.order ?? [];
   const at = order.indexOf(id);
+  if (at < 0) return {};
+  const downloads = queue.filter?.downloaded ? await downloadedVersions(db) : undefined;
   // Mostly the first one will do. Behind a long stretch of marked articles, look at more at a time.
   const look = async (ids: string[]) => {
     for (let from = 0, n = 1; from < ids.length; from += n, n = Math.min(512, n * 8)) {
       const docs = await findDocuments(db, ids.slice(from, from + n));
-      const hit = docs.find((d) => d && d.id !== id && queue.shows(d));
+      const hit = docs.find((d) => d && d.id !== id && queue.shows(d, downloads));
       if (hit) return hit;
     }
     return undefined;
   };
-  if (at < 0) return {};
   const [previous, next] = await Promise.all([look(order.slice(0, at).reverse()), look(order.slice(at + 1))]);
   return { previous, next };
 }
@@ -223,17 +229,22 @@ export function queueRows(queue: () => Queue, within: () => ((d: Document) => bo
     },
     { members: [] as Document[], byId: new Map<string, Document>() },
   );
-  const ready = $derived(!!source && found.ready && within() !== null);
+  const downloads = live(
+    () => !!source?.filter?.downloaded,
+    async (r, enabled) => enabled ? downloadedVersions(r.db) : undefined,
+    undefined,
+  );
+  const ready = $derived(!!source && found.ready && within() !== null && (!source.filter?.downloaded || downloads.ready));
   const matching = $derived.by(() => {
     const q = queue();
     const inside = within();
     if (!ready || !inside) return [];
     const accepts = q.accepts;
-    return found.value.members.filter((d) => q.matches(d) && inside(d) && (!accepts || accepts(d)));
+    return found.value.members.filter((d) => q.matches(d) && inside(d) && (!accepts || accepts(d, downloads.value)));
   });
   const rows = $derived.by(() => {
     const q = queue();
-    return (q.order ?? []).map((id) => found.value.byId.get(id)).filter((d): d is Document => !!d && q.shows(d));
+    return (q.order ?? []).map((id) => found.value.byId.get(id)).filter((d): d is Document => !!d && q.shows(d, downloads.value));
   });
   const refresh = () => {
     const at = route.get();

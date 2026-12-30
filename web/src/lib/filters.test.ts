@@ -44,6 +44,22 @@ it('shows in-progress articles at the same thresholds as their progress bars', (
   }
 });
 
+it('includes only the current text of a download and accepts older saved filters', () => {
+  const filter = { ...emptyFilter, downloaded: true };
+  const matches = matchesFilter(filter);
+  const doc = makeDoc({ content_id: 5 });
+  expect(describeFilter(filter)).toBe('Downloaded text');
+  expect(matches(doc)).toBe(false);
+  expect(matches(doc, new Map([[doc.id, 4]]))).toBe(false);
+  expect(matches(doc, new Map([[doc.id, 5]]))).toBe(true);
+  expect(matches({ ...doc, kind: 'pdf', word_count: 0 }, new Map([[doc.id, 5]]))).toBe(false);
+  const old = { ...emptyFilter };
+  delete old.downloaded;
+  expect(isFilter(old)).toBe(true);
+  expect(matchesFilter(old)(doc)).toBe(true);
+  expect(isFilter({ ...filter, downloaded: 'no' })).toBe(false);
+});
+
 it('does not load an unknown filter option from a saved view', () => {
   expect(isFilter(emptyFilter)).toBe(true);
   for (const bad of [null, {}, { ...emptyFilter, date: 'never' }, { ...emptyFilter, kind: '__proto__' }, { ...emptyFilter, words: 7 }]) {

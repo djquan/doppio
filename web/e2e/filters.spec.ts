@@ -2,6 +2,43 @@ import { authed, setupAdmin } from './support/api.ts';
 import { expect, installApp, signInThroughTheUi, test } from './support/test.ts';
 import { uuidv7 } from '../src/lib/uuid.ts';
 
+test('downloaded text filters out pending pins and keeps offline navigation inside the downloads', async ({ page, doppio, context }) => {
+  const owner = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, owner);
+  for (const [i, title] of ['Morning walk', 'Lunch break', 'Evening run'].entries()) {
+    const html = `<article><h1>${title}</h1>${'<p>We took the trail along the river.</p>'.repeat(20)}</article>`;
+    await api.put(`/documents/${uuidv7()}`, { title, url: `https://example.com/${i}`, location: 'archive', html, at: 3000 - i * 1000 });
+  }
+  await signInThroughTheUi(page, doppio, owner.username);
+  await installApp(page);
+  await page.goto(doppio.url + '/#/archive');
+  const rows = page.locator('.list .row');
+  await expect(rows).toHaveCount(3);
+  await context.setOffline(true);
+  await page.getByRole('button', { name: 'Select articles' }).click();
+  await page.getByRole('checkbox', { name: /Morning walk/ }).check();
+  await page.getByRole('checkbox', { name: /Evening run/ }).check();
+  await page.getByRole('button', { name: 'Pin text offline' }).click();
+  await expect(page.getByText('Pinned 2 articles on this device.')).toBeVisible();
+  await page.getByRole('button', { name: 'Filter articles' }).click();
+  await page.getByLabel('Downloaded text only').check();
+  await page.getByLabel('Save as').fill('On the train');
+  await page.getByRole('button', { name: 'Save and apply' }).click();
+  await expect(page.getByText('No articles match these filters.')).toBeVisible();
+  await context.setOffline(false);
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(1)).toContainText('Evening run');
+  await context.setOffline(true);
+  await page.getByRole('link', { name: /Morning walk/ }).click();
+  await expect(page.locator('.reader h1')).toHaveText('Morning walk');
+  await page.reload();
+  await page.getByRole('button', { name: 'Next article' }).click();
+  await expect(page.locator('.reader h1')).toHaveText('Evening run');
+  await expect(page.locator('.reader')).toContainText('We took the trail');
+  await page.getByRole('button', { name: 'Previous article' }).click();
+  await expect(page.locator('.reader h1')).toHaveText('Morning walk');
+});
+
 test('a saved filter works offline, keeps the next article in the filtered list and can be removed', async ({ page, doppio, context }) => {
   const dan = await setupAdmin(doppio.url, doppio.setupToken);
   const api = authed(doppio.url, dan);

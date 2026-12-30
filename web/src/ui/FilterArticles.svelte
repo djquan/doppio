@@ -99,6 +99,7 @@
         {#each Object.entries(dates) as [key, label]}<option value={key}>{label}</option>{/each}
       </select></label>
       <label class="progress"><input type="checkbox" bind:checked={draft.unfinished} />In progress only</label>
+      <label class="progress"><input type="checkbox" bind:checked={draft.downloaded} />Downloaded text only</label>
       <label class="field">Save as<input class="input" placeholder="Optional name for this device" maxlength="60" bind:value={name} /></label>
       {#if problem}<p class="hint" role="alert">{problem}</p>{/if}
       <div class="line">

@@ -83,7 +83,7 @@ private class Note(private val session: Session, highlight: Highlight) {
         if (draft != null) tooLong(Limit.NOTE, draft.to)?.let { return it }
         deleting = true
         val problem = session.triage.removeHighlight(id, "Highlight deleted.", draft)
-        if (problem == null) session.drafts.drop(id) else deleting = false
+        if (problem == null) draft?.let(session.drafts::release) else deleting = false
         return problem
     }
 

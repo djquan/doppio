@@ -15,6 +15,7 @@ import doppio.android.api.SearchHit
 import doppio.android.api.Subscribe
 import doppio.android.api.SubscriptionKind
 import doppio.android.api.WireJson
+import doppio.android.session.Action
 import doppio.android.session.Draft
 import doppio.android.session.ListSpec
 import doppio.android.session.Prefs
@@ -39,6 +40,7 @@ import doppio.android.sync.RecoveredHighlight
 import doppio.android.sync.Refused
 import doppio.android.sync.TagChange
 import doppio.android.sync.Writes
+import doppio.android.text.Limit
 import doppio.android.text.address
 import doppio.android.text.byPlace
 import doppio.android.text.location
@@ -641,6 +643,29 @@ class SyncTest {
         assertEquals("theirs\n\nmine", me.library().second[mark]!!.note)
         assertEquals(setOf(id, saved), me.library().first.keys)
         assertSynced()
+    }
+
+    @Test fun copyingAnOlderRejectedNoteLeavesTheNewerDraftAlone() = test {
+        val old = Draft(uuidv7(), "original", "a".repeat(Limit.NOTE.max + 1))
+        app.drafts.hold(old)
+        assertNull(app.drafts.store(old, app.triage, app.messages))
+        val offer = app.messages.shown.value.last().action as Action.CopyNote
+        assertTrue(offer.note == old.to)
+        val current = old.copy(to = "newer text")
+        app.drafts.hold(current)
+        offer.copied()
+        assertEquals(current, app.drafts.of(old.highlight))
+    }
+
+    @Test fun aLateFailureDoesNotOverwriteOrRemoveANewerDraft() = test {
+        val current = Draft(uuidv7(), "original", "still typing")
+        app.drafts.hold(current)
+        val tooLong = current.copy(to = "a".repeat(Limit.NOTE.max + 1))
+        assertNull(app.drafts.store(tooLong, app.triage, app.messages))
+        assertTrue("a refused save overwrote the next edit", current == app.drafts.of(current.highlight))
+        val missing = current.copy(to = "no longer in the library")
+        assertNull(app.drafts.store(missing, app.triage, app.messages))
+        assertEquals(current, app.drafts.of(current.highlight))
     }
 
     @Test fun twoRestoresOfARecoveredPassageKeepOneNewCopyAndTheExistingNote() = test {

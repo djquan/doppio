@@ -17,9 +17,14 @@ class Drafts(context: Context, userId: String) {
 
     fun all(): List<Draft> = prefs.all.keys.mapNotNull { of(it) }
 
-    fun hold(draft: Draft) = prefs.write(draft.highlight, draft)
+    @Synchronized fun hold(draft: Draft) = prefs.write(draft.highlight, draft)
 
-    fun drop(highlight: String) = prefs.edit { remove(highlight) }
+    @Synchronized fun drop(highlight: String) = prefs.edit { remove(highlight) }
+
+    /** Saving or copying an old note can finish after the editor has stored a replacement. */
+    @Synchronized fun release(draft: Draft) {
+        if (of(draft.highlight) == draft) drop(draft.highlight)
+    }
 
     /** Store a note. If that fails, say so and keep the text, unless its highlight is gone. */
     suspend fun store(draft: Draft, triage: Triage, messages: Messages): String? {
@@ -34,12 +39,11 @@ class Drafts(context: Context, userId: String) {
             }
         }
         if (problem == null) {
-            // An open editor may have replaced it meanwhile.
-            if (of(draft.highlight)?.to == draft.to) drop(draft.highlight)
+            release(draft)
             return stored
         }
-        if (gone) drop(draft.highlight) else hold(draft)
-        messages.offerNote("The note was not saved. $problem", draft.to) { drop(draft.highlight) }
+        if (gone) release(draft)
+        messages.offerNote("The note was not saved. $problem", draft.to) { release(draft) }
         return null
     }
 

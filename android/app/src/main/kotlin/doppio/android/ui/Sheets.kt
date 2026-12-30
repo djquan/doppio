@@ -94,7 +94,7 @@ import kotlinx.serialization.Serializable
 /** What is open on top of a screen. */
 @Serializable
 sealed interface Sheet {
-    @Serializable data class Save(val url: String = "", val title: String? = null, val shared: Boolean = false) : Sheet
+    @Serializable data class Save(val url: String = "", val title: String? = null, val shared: Boolean = false, val draft: String? = null) : Sheet
     @Serializable data object More : Sheet
     @Serializable data object PickFeed : Sheet
     @Serializable data class OfflinePins(val place: Articles, val changes: Map<String, Boolean> = emptyMap()) : Sheet
@@ -120,7 +120,7 @@ fun Sheets(app: AppState) {
     }
     ModalBottomSheet({ app.sheet = null }, sheetState = state, containerColor = MaterialTheme.colorScheme.surfaceContainerLow, contentColor = MaterialTheme.colorScheme.onSurface) {
         when (open) {
-            is Sheet.Save -> key(open) { SaveForm(app, open, close) }
+            is Sheet.Save -> key(open.url, open.title, open.shared) { SaveForm(app, open, close) }
             Sheet.More -> SheetColumn { for (to in MORE) Option(to.glyph, to.label, chosen = to.isHere(app.navigator.main)) { close(); app.choose(to) } }
             Sheet.PickFeed -> FeedPicker(app, close)
             is Sheet.OfflinePins -> OfflinePins(app.session, open, { app.sheet = open.copy(changes = it) }, close)
@@ -156,8 +156,8 @@ fun SheetTitle(text: String) = Text(text, Modifier.semantics { heading() }, styl
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SaveForm(app: AppState, sheet: Sheet.Save, onClose: () -> Unit) {
-    var url by rememberSaveable { mutableStateOf(sheet.url) }
-    var problem by remember { mutableStateOf("There was no web address in what you shared.".takeIf { sheet.shared && sheet.url.isEmpty() }) }
+    val url = sheet.draft ?: sheet.url
+    var problem by remember { mutableStateOf("There was no web address in what you shared.".takeIf { sheet.shared && url.isEmpty() }) }
     val title = sheet.title.takeIf { url == sheet.url }
     val session = app.session
     val once = rememberOnce(session.scope)
@@ -181,7 +181,7 @@ private fun SaveForm(app: AppState, sheet: Sheet.Save, onClose: () -> Unit) {
     SheetForm("Save a link") {
         if (title != null) Text(title)
         OutlinedTextField(
-            url, { url = it; problem = null }, Modifier.fillMaxWidth(), label = { Text("Web address") }, placeholder = { Text("https://") }, singleLine = true,
+            url, { app.sheet = sheet.copy(draft = it); problem = null }, Modifier.fillMaxWidth(), label = { Text("Web address") }, placeholder = { Text("https://") }, singleLine = true,
             keyboardOptions = exactText(KeyboardType.Uri).copy(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { save(Location.INBOX) }),
         )
         problem?.let { Problem(it) }

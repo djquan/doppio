@@ -447,6 +447,19 @@ class AppTest {
         see("Number 40")
     }
 
+    @Test fun changingTextSizeKeepsTheLinkBeingSaved() {
+        start()
+        tap("Save a link")
+        val url = "${server.site.url}/home/walk"
+        type("Web address", url)
+        size("412x915", 1.5f)
+        until("larger text is applied") { server.context.resources.configuration.fontScale == 1.5f }
+        compose.waitForIdle()
+        until("the typed address is still there") { compose.onAllNodes(hasSetTextAction() and hasText(url)).fetchSemanticsNodes().isNotEmpty() }
+        tap("Save for later")
+        onServer("the typed address is saved once") { (documents) -> documents.values.count { it.url == url && it.location == Location.LATER } == 1 }
+    }
+
     @Test fun aSecondSharedLinkTakesThePlaceOfTheFirst() {
         val share = { url: String -> Intent(server.context, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url) }
         start(share("https://example.com/first"))

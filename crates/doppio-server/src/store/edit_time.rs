@@ -8,7 +8,7 @@ use crate::error::Result;
 /// A client timestamp may need capping. The cap belongs to the original edit, not each delivery.
 #[derive(Debug, Clone, Copy)]
 pub struct EditTime {
-    client: Option<Millis>,
+    pub(super) client: Option<Millis>,
     pub(super) capped: Millis,
 }
 

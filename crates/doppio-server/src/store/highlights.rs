@@ -1,5 +1,6 @@
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::EditTime;
@@ -332,6 +333,35 @@ pub(super) fn merge_note(stored: &str, was: &str, new: &str) -> String {
     }
 }
 
+/// A correction can remove all evidence of an earlier contribution from the text.
+/// Clients without a separate note edit ID retry the same starting text, edit and raw time.
+fn first_note_edit(
+    db: &Connection,
+    user: &str,
+    id: &str,
+    at: EditTime,
+    was: &str,
+    new: &str,
+) -> Result<bool> {
+    let Some(raw) = at.client else {
+        return Ok(true);
+    };
+    let edit = Sha256::new()
+        .chain_update(id.as_bytes())
+        .chain_update(raw.to_be_bytes())
+        .chain_update((was.len() as u64).to_be_bytes())
+        .chain_update(was.as_bytes())
+        .chain_update(new.as_bytes())
+        .finalize();
+    let added = db
+        .prepare_cached(
+            "INSERT INTO note_edits (user_id, highlight_id, edit_id)
+         VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
+        )?
+        .execute(params![user, id, &edit[..]])?;
+    Ok(added != 0)
+}
+
 /// The same request can return after the server clock has caught up. Keep its
 /// original timestamp until the normal latest-review check rejects it.
 fn new_review(
@@ -400,6 +430,12 @@ pub fn change_highlight(
     let time = |field, floor| change.at.resolve(tx, &user, &id_text, field, floor);
     let mut changed = false;
     changed |= match (change.note, change.note_was) {
+        (Some(new), Some(was))
+            if new == was
+                || !first_note_edit(tx.conn(), &user, &id_text, change.at, &was, &new)? =>
+        {
+            false
+        }
         (Some(new), Some(was)) => {
             let merged = merge_note(&note, &was, &new);
             let differs = merged != note;
@@ -579,12 +615,16 @@ pub(super) fn delete_highlight_in(
     id: &str,
     now: Millis,
 ) -> Result<()> {
+    tx.conn().execute(
+        "DELETE FROM note_edits WHERE user_id = ?1 AND highlight_id = ?2",
+        params![user, id],
+    )?;
     let rev = tx.bump(user)?.get();
     tx.conn().execute(
         "UPDATE highlights SET deleted_at = ?2, rev = ?3, quote = '', note = '', tags = '[]',
             content_id = NULL, anchor_start = NULL, anchor_end = NULL, anchor_prefix = NULL,
-            anchor_suffix = NULL, kindle_note = NULL WHERE id = ?1",
-        params![id, now, rev],
+            anchor_suffix = NULL, kindle_note = NULL WHERE id = ?1 AND user_id = ?4",
+        params![id, now, rev, user],
     )?;
     Ok(())
 }

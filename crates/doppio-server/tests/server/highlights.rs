@@ -447,6 +447,66 @@ async fn retrying_an_edit_after_another_device_wrote_does_not_repeat_it_or_advan
 }
 
 #[tokio::test]
+async fn retrying_a_note_after_a_correction_or_removal_cannot_resurrect_the_old_text() {
+    let w = world().await;
+    let path = format!("/highlights/{}", Uuid::now_v7());
+    w.alice.put(&path, &create(&w, "fox", None)).await;
+    let at = now_ms() + 86_400_000;
+    let original = json!({"note": "Meet at ten", "note_was": "", "at": at});
+    let updated = json!({"note": "Meet at noon", "note_was": "Meet at ten", "at": at + 1});
+    let clear = json!({"note": "", "note_was": "Meet at noon", "at": at + 2});
+    assert_eq!(
+        w.alice.patch(&path, &original).await.json["note"],
+        "Meet at ten"
+    );
+    let corrected = w.alice.patch(&path, &updated).await.json;
+    assert_eq!(corrected["note"], "Meet at noon");
+    assert_eq!(w.alice.patch(&path, &original).await.json, corrected);
+    let empty = w.alice.patch(&path, &clear).await.json;
+    assert_eq!(empty["note"], "");
+    let cursor = w.alice.get("/sync").await.json["cursor"].as_i64().unwrap();
+    for edit in [&original, &updated, &clear] {
+        assert_eq!(w.alice.patch(&path, edit).await.json, empty);
+    }
+    assert_eq!(
+        w.alice.get(&format!("/sync?cursor={cursor}")).await.json["changes"],
+        json!([])
+    );
+
+    // Another edit at a new time can deliberately restore the exact text.
+    let again = json!({"note": "Meet at ten", "note_was": "", "at": at + 3});
+    assert_eq!(
+        w.alice.patch(&path, &again).await.json["note"],
+        "Meet at ten"
+    );
+    assert_eq!(
+        w.alice.patch(&path, &clear).await.json["note"],
+        "Meet at ten"
+    );
+}
+
+#[tokio::test]
+async fn a_rejected_tag_merge_does_not_consume_the_note_edit_in_the_same_request() {
+    let w = world().await;
+    let path = format!("/highlights/{}", Uuid::now_v7());
+    let mut body = create(&w, "fox", None);
+    body["tags"] = json!((1..=50).map(|n| n.to_string()).collect::<Vec<_>>());
+    assert_eq!(w.alice.put(&path, &body).await.status, StatusCode::CREATED);
+    let mut edit = tag_edit(&[], &["new"], now_ms());
+    edit["note"] = json!("camp here");
+    edit["note_was"] = json!("");
+    assert_eq!(
+        w.alice.patch(&path, &edit).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let free = tag_edit(&["50"], &[], now_ms());
+    assert_eq!(w.alice.patch(&path, &free).await.json["note"], "");
+    let accepted = w.alice.patch(&path, &edit).await;
+    assert_eq!(accepted.json["note"], "camp here");
+    assert_eq!(accepted.json["tags"][49], "new");
+}
+
+#[tokio::test]
 async fn a_merged_note_may_be_longer_than_one_edit_and_can_be_stored_again_whole() {
     let w = world().await;
     let path = format!("/highlights/{}", Uuid::now_v7());

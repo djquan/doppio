@@ -4,6 +4,7 @@
   import type { Document, Location } from '../api/types.ts';
   import { offer, screenActions } from '../app/keyctx.ts';
   import { go, hrefFor, route, setListHere } from '../app/router.ts';
+  import type { Story } from '../lib/stories.ts';
   import DocRow from './DocRow.svelte';
   import Icon from './Icon.svelte';
   import Popup from './Popup.svelte';
@@ -18,14 +19,16 @@
     origin: (d: Document) => string;
     /** Names of feeds, when the list has articles of more than one. */
     sources?: ReadonlyMap<string, string>;
+    stories?: ReadonlyMap<string, Story>;
   }
-  let { queue, rows, label, origin, sources }: Props = $props();
+  let { queue, rows, label, origin, sources, stories }: Props = $props();
 
   let list = $state<HTMLElement>();
   let end = $state<HTMLElement>();
   let menu = $state.raw<{ doc: Document; from: DOMRect } | null>(null);
   const drawn = $derived(rows.slice(0, queue.limit));
   const menuAt = $derived(menu ? rows.findIndex((d) => d.id === menu!.doc.id) : -1);
+  const matches = $derived(menu ? stories?.get(menu.doc.id)?.articles.filter((article) => !article.seen) ?? [] : []);
   const unseenAbove = $derived(menuAt < 0 ? [] : rows.slice(0, menuAt).filter((d) => !d.seen));
   const unseenBelow = $derived(menuAt < 0 ? [] : rows.slice(menuAt + 1).filter((d) => !d.seen));
 
@@ -153,8 +156,8 @@
   const elsewhere = (d: Document) => !!d.subscription_id && !!sources?.has(d.subscription_id) && !queue.href.startsWith(`#/feed/${d.subscription_id}`);
 
   /** Close the menu first, so focus is back in the list before the row leaves it. */
-  function choose(act: (on: { doc: Document; above: Document[]; below: Document[] }) => unknown) {
-    const on = { doc: menu!.doc, above: unseenAbove, below: unseenBelow };
+  function choose(act: (on: { doc: Document; above: Document[]; below: Document[]; matches: Document[] }) => unknown) {
+    const on = { doc: menu!.doc, above: unseenAbove, below: unseenBelow, matches };
     menu = null;
     void tick().then(() => act(on));
   }
@@ -165,6 +168,7 @@
     <DocRow
       {doc}
       origin={origin(doc)}
+      story={stories?.get(doc.id)}
       focused={!open && doc.id === queue.focused}
       current={doc.id === open}
       onmove={(to) => void move(doc, to)}
@@ -189,6 +193,9 @@
     {#if doc.location !== 'archive'}<button type="button" class="option" onclick={() => choose((on) => move(on.doc, 'archive'))}><Icon name="archive" size={20} />Archive</button>{/if}
     <hr />
     <button type="button" class="option" onclick={() => choose((on) => toggle(on.doc))}><Icon name={doc.seen ? 'unseen' : 'check'} size={20} />{doc.seen ? 'Mark as unseen' : 'Mark as seen'}</button>
+    {#if matches.length > 1}
+      <button type="button" class="option" onclick={() => choose((on) => mark(on.matches, true))}><Icon name="checks" size={20} />Mark {matches.length === 2 ? 'both' : matches.length} matches as seen</button>
+    {/if}
     {#if unseenAbove.length}<button type="button" class="option" onclick={() => choose((on) => mark(on.above, true))}><Icon name="up" size={20} />Mark all above as seen</button>{/if}
     {#if unseenBelow.length}<button type="button" class="option" onclick={() => choose((on) => mark(on.below, true))}><Icon name="down" size={20} />Mark all below as seen</button>{/if}
     {#if doc.url || elsewhere(doc)}<hr />{/if}

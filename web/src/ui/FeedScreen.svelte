@@ -6,6 +6,7 @@
   import { app } from '../app/session.svelte.ts';
   import { isNewsletter, nameOf } from '../lib/feeds.ts';
   import { siteOf } from '../lib/format.ts';
+  import { groupStories, storiesById } from '../lib/stories.ts';
   import type { Counts } from '../replica/counts.ts';
   import { allSubscriptions, unseenCounts } from '../replica/queries.ts';
   import BulkActions from './BulkActions.svelte';
@@ -37,7 +38,9 @@
       const inside = new Set(subs.value.filter((s) => s.folder === folder).map((s) => s.id));
       return (d: Document) => !!d.subscription_id && inside.has(d.subscription_id);
     },
+    here.sub ? undefined : groupStories,
   );
+  const stories = $derived(sub ? undefined : storiesById(found.rows));
 
   const sources = $derived(new Map(subs.value.map((s) => [s.id, nameOf(s)])));
   const feed = $derived(subs.value.find((s) => s.id === sub));
@@ -76,7 +79,7 @@
 {#if feed?.problem}<p class="problem">{isNewsletter(feed) ? 'The mailbox' : 'This feed'} has a problem: {feed.problem}</p>{/if}
 
 {#if found.rows.length}
-  <DocList bind:this={list} {queue} rows={found.rows} label={title} {origin} sources={sub ? undefined : sources} />
+  <DocList bind:this={list} {queue} rows={found.rows} label={title} {origin} {stories} sources={sub ? undefined : sources} />
 {:else if !app.status.ready}
   <p class="empty" role="status">Loading your library.</p>
 {:else if found.ready && subs.ready && queue.filter}

@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 export interface Origin {
   url: string;
   publishImage(path: string): void;
+  publishFeed(path: string, xml: string): void;
   stop(): Promise<void>;
 }
 
@@ -24,8 +25,12 @@ ${['First', 'Second', 'Third'].map((n) => `<p>${n} paragraph, long enough that a
 export async function startOrigin(): Promise<Origin> {
   let base = '';
   const images = new Set<string>();
+  const feeds = new Map<string, string>();
   const server: Server = createServer((req, res) => {
-    if (req.url && images.has(req.url)) {
+    if (req.url && feeds.has(req.url)) {
+      res.writeHead(200, { 'content-type': 'application/rss+xml' });
+      res.end(feeds.get(req.url));
+    } else if (req.url && images.has(req.url)) {
       res.writeHead(200, { 'content-type': 'image/png' });
       res.end(readFileSync(new URL('../../public/icon-180.png', import.meta.url)));
     } else if (req.url?.endsWith('.png')) {
@@ -48,5 +53,10 @@ export async function startOrigin(): Promise<Origin> {
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { url: base, publishImage: (path) => images.add(path), stop: () => new Promise((ok) => server.close(() => ok())) };
+  return {
+    url: base,
+    publishImage: (path) => images.add(path),
+    publishFeed: (path, xml) => feeds.set(path, xml),
+    stop: () => new Promise((ok) => server.close(() => ok())),
+  };
 }

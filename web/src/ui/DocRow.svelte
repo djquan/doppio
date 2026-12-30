@@ -2,12 +2,14 @@
   import type { Document, Location } from '../api/types.ts';
   import { age } from '../lib/format.ts';
   import { inProgress } from '../lib/filters.ts';
+  import type { Story } from '../lib/stories.ts';
   import Icon, { type IconName } from './Icon.svelte';
   import { swipe } from './swipe.ts';
 
   interface Props {
     doc: Document;
     origin: string;
+    story?: Story;
     focused: boolean;
     /** This article is open beside the list. */
     current: boolean;
@@ -17,7 +19,7 @@
     onpoint: () => void;
     onfocus: () => void;
   }
-  let { doc, origin, focused, current, onmove, onseen, onmenu, onpoint, onfocus }: Props = $props();
+  let { doc, origin, story, focused, current, onmove, onseen, onmenu, onpoint, onfocus }: Props = $props();
 
   interface Action { icon: IconName; label: string; key: string; run: () => void }
   const later: Action = { icon: 'later', label: 'Read later', key: 'L', run: () => onmove('later') };
@@ -53,7 +55,9 @@
   {/if}
   <div class="face" style:transform={dx ? `translateX(${dx}px)` : null}>
     <a class="open" href={`#/read/${doc.id}`} aria-current={current ? 'true' : undefined} {onfocus}>
-      {#if !doc.seen}<span class="sr">Unseen. </span>{/if}<span class="title">{doc.title}</span>
+      {#if !doc.seen}<span class="sr">Unseen. </span>{/if}
+      {#if story}<span class="story"><span class="sr">Matching headline, </span>{story.number} of {story.articles.length} feeds</span>{/if}
+      <span class="title">{doc.title}</span>
       {#if doc.excerpt}<span class="excerpt">{doc.excerpt}</span>{/if}
     </a>
     <span class="meta">
@@ -83,6 +87,7 @@
   .open::after { content: ''; position: absolute; inset: 0; }
   .title { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-weight: 450; color: var(--steel); }
   .unseen .title { font-weight: 620; color: var(--ink); }
+  .story { display: block; font-size: 0.8rem; color: var(--enamel); font-weight: 560; margin-bottom: 0.15rem; }
   .excerpt { display: none; }
   .meta { grid-area: meta; display: flex; gap: 0.8rem; font-size: 0.82rem; color: var(--steel); min-width: 0; padding-top: 0.2rem; }
   .site { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

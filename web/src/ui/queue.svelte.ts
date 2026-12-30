@@ -204,7 +204,11 @@ export interface QueueRows {
 }
 
 /** The articles of a list, in the order they had when the person arrived. */
-export function queueRows(queue: () => Queue, within: () => ((d: Document) => boolean) | null): QueueRows {
+export function queueRows(
+  queue: () => Queue,
+  within: () => ((d: Document) => boolean) | null,
+  order: (rows: Document[]) => Document[] = (rows) => rows,
+): QueueRows {
   // Read anew once the first download is complete, so the list does not start with part of it.
   const source = $derived(app.status.ready ? queue() : null);
   const membersAt = locationReader();
@@ -246,13 +250,13 @@ export function queueRows(queue: () => Queue, within: () => ((d: Document) => bo
     const at = route.get();
     const open = at.name === 'read' ? at.id : undefined;
     const all = found.value.members.filter((d) => within()!(d) && (queue().matches(d) || d.id === open));
-    queue().start(all.map((d) => d.id), open);
+    queue().start(order(all).map((d) => d.id), open);
   };
 
   $effect(() => {
     if (!ready) return;
     if (queue().order === null) refresh();
-    else if (rows.length === 0 && matching.length > 0) queue().add(matching.map((d) => d.id));
+    else if (rows.length === 0 && matching.length > 0) queue().add(order(matching).map((d) => d.id));
   });
   $effect(() => {
     refresher = refresh;

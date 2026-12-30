@@ -1,6 +1,69 @@
 import { uuidv7 } from '../src/lib/uuid.ts';
 import { authed, setupAdmin } from './support/api.ts';
-import { bodiesStored, expect, installApp, signInThroughTheUi, test } from './support/test.ts';
+import { bodiesStored, expect, installApp, outboxCount, signInThroughTheUi, test } from './support/test.ts';
+
+test('another device downloads the last passage and opens it offline at a different line width', async ({ browser, page, doppio }) => {
+  const owner = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, owner);
+  const path = `/documents/${uuidv7()}`;
+  const paragraphs = Array.from({ length: 90 }, (_, i) =>
+    `<p>Stage ${i} 🏔️ <i>along the ridge</i>. ${'The track crossed the valley between two farms. '.repeat(i < 40 ? 1 : 6)}</p>`);
+  await api.put(path, { url: 'https://example.org/ridge', title: 'The ridge walk', html: `<article>${paragraphs.join('')}</article>`, at: 1 });
+  await signInThroughTheUi(page, doppio, owner.username);
+  await page.locator('.row a.open').click();
+  const marker = page.locator('.body p').filter({ hasText: 'Stage 42 ' });
+  const [begin, end] = await marker.evaluate(async (p) => {
+    await document.fonts.ready;
+    // The first scroll can reach the reader before the new font's ResizeObserver callback.
+    const body = p.closest<HTMLElement>('.body')!;
+    body.style.fontSize = '25px';
+    const text = body.textContent!;
+    const start = text.indexOf(p.textContent!);
+    scrollBy(0, p.getBoundingClientRect().top - innerHeight / 3 + 12);
+    return [start, start + p.textContent!.length] as const;
+  });
+  await expect.poll(async () => (await api.get(path)).reading_position?.offset ?? -1).toBeGreaterThanOrEqual(begin);
+  const saved = await api.get(path);
+  expect(saved.reading_position.offset).toBeLessThan(end);
+  expect(saved.reading_position.content_id).toBe(saved.content_id);
+  await api.patch(path, { location: 'archive', at: Date.now() });
+  const width = page.viewportSize()!.width < 600 ? 1440 : 360;
+  const context = await browser.newContext({ viewport: { width, height: 720 } });
+  try {
+    const other = await context.newPage();
+    await signInThroughTheUi(other, doppio, owner.username);
+    await installApp(other);
+    await expect.poll(() => bodiesStored(other)).toBe(1);
+    await context.setOffline(true);
+    await other.goto(doppio.url + '/#/search');
+    await other.reload();
+    const resume = other.getByRole('region', { name: 'Continue reading' });
+    await resume.getByRole('link', { name: /The ridge walk/ }).click();
+    const passage = other.locator('.body p').filter({ hasText: 'Stage 42 ' });
+    await expect.poll(() => passage.evaluate(async (p) => {
+      await document.fonts.ready;
+      return Math.abs(p.getBoundingClientRect().top - innerHeight / 3);
+    })).toBeLessThan(80);
+    await other.goto(doppio.url + '/#/search');
+    await expect(resume).toBeVisible();
+    expect(await outboxCount(other), 'opening the article alone must leave the passage untouched').toBe(0);
+    await resume.getByRole('link', { name: /The ridge walk/ }).click();
+    await expect(passage).toBeInViewport();
+    await other.locator('.body p').filter({ hasText: 'Stage 21 ' }).evaluate((p) => {
+      scrollBy(0, p.getBoundingClientRect().top - innerHeight / 3 + 12);
+    });
+    await expect.poll(() => outboxCount(other)).toBe(1);
+    await other.goto(doppio.url + '/#/search');
+    await expect(resume).toBeVisible();
+    await context.setOffline(false);
+    await expect.poll(() => outboxCount(other)).toBe(0);
+    const reread = await api.get(path);
+    expect(reread.progress).toBe(saved.progress);
+    expect(reread.reading_position.offset).toBeLessThan(begin);
+  } finally {
+    await context.close();
+  }
+});
 
 test('related reading opens a downloaded article offline and Back returns to the original', async ({ page, doppio, context }) => {
   const owner = await setupAdmin(doppio.url, doppio.setupToken);

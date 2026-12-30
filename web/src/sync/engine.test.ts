@@ -596,6 +596,23 @@ describe('the engine', () => {
     expect(await replicaSnapshot(c.r)).toEqual(server.snapshot());
   });
 
+  it('keeps only the last passage offline and clears it on a later percentage-only update', async () => {
+    const server = new SimServer();
+    server.external.saveDocument('d1', 'https://a.test/1');
+    const c = await connect(server);
+    await c.engine.cycle({ force: true });
+    const content_id = server.documents.get('d1')!.value.content_id;
+    const last = { content_id, offset: 25 };
+    await c.m.setProgress('d1', 0.2, { content_id, offset: 9 });
+    await c.m.setProgress('d1', 0.3, last);
+    expect((await c.r.db.get('documents', 'd1'))?.reading_position).toEqual(last);
+    expect(await c.r.db.count('outbox')).toBe(1);
+    await c.engine.cycle({ force: true });
+    expect(server.documents.get('d1')!.value.reading_position).toEqual(last);
+    await c.m.setProgress('d1', 0.6);
+    expect((await c.r.db.get('documents', 'd1'))?.reading_position).toBeUndefined();
+  });
+
   it('folds quick progress updates into one request', async () => {
     const server = new SimServer();
     server.external.saveDocument('d1', 'https://a.test/1');

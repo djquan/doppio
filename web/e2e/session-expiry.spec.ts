@@ -1,18 +1,4 @@
-import type { Page } from '@playwright/test';
-import { expect, PASSWORD, setupThroughTheUi, test } from './support/test.ts';
-
-const outboxCount = (page: Page) =>
-  page.evaluate(async () => {
-    const dbs = (await indexedDB.databases()).filter((d) => d.name!.startsWith('doppio-'));
-    return new Promise<number>((ok, fail) => {
-      const open = indexedDB.open(dbs[0]!.name!);
-      open.onerror = () => fail(open.error);
-      open.onsuccess = () => {
-        const req = open.result.transaction('outbox').objectStore('outbox').count();
-        req.onsuccess = () => ok(req.result);
-      };
-    });
-  });
+import { expect, outboxCount, PASSWORD, setupThroughTheUi, test } from './support/test.ts';
 
 test('a session that ends with changes waiting keeps them and the list, then signs in again', async ({ page, doppio }) => {
   await setupThroughTheUi(page, doppio);

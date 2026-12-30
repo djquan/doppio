@@ -99,6 +99,21 @@ export async function installApp(page: Page) {
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
 }
 
+export const outboxCount = (page: Page) =>
+  page.evaluate(async () => {
+    const dbs = (await indexedDB.databases()).filter((d) => d.name!.startsWith('doppio-'));
+    return new Promise<number>((ok, fail) => {
+      const open = indexedDB.open(dbs[0]!.name!);
+      open.onerror = () => fail(open.error);
+      open.onsuccess = () => {
+        const req = open.result.transaction('outbox').objectStore('outbox').count();
+        open.result.close();
+        req.onsuccess = () => ok(req.result);
+        req.onerror = () => fail(req.error);
+      };
+    });
+  });
+
 /** How many article bodies this device holds. */
 export async function bodiesStored(page: Page, id?: string): Promise<number> {
   return page.evaluate(async (id) => {

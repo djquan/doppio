@@ -9,6 +9,7 @@ import type { Replica } from './replica.ts';
 const locationRange = (location: Location) => IDBKeyRange.bound([location, -Infinity], [location, Infinity]);
 
 const newestFirst = (a: Document, b: Document) => b.sort_at - a.sort_at || indexedDB.cmp(b.id, a.id);
+const CONTINUE_LIMIT = 5;
 
 /** One open list. Read the changed IDs and the rows in the same snapshot, even across tabs. */
 export function locationReader() {
@@ -42,34 +43,54 @@ export async function wantedOffline(db: Db, budget: number): Promise<Document[]>
   const limit = Math.max(0, Math.floor(budget));
   const tx = db.transaction(['documents', 'lookup', 'pins']);
   const docs = tx.objectStore('documents');
-  const index = tx.objectStore('lookup').index('by-download');
-  const pins = new Set(await tx.objectStore('pins').getAllKeys());
-  const ids = [...pins];
+  const lookup = tx.objectStore('lookup');
+  const index = lookup.index('by-download');
+  const [pinned, recent] = await Promise.all([
+    tx.objectStore('pins').getAllKeys(),
+    limit ? lookup.index('by-reading').getAllKeys(null, CONTINUE_LIMIT) : [],
+  ]);
+  const chosen = new Set(pinned);
+  const capacity = pinned.length + limit;
+  for (const id of recent) {
+    chosen.add(id);
+    if (chosen.size === capacity) break;
+  }
   // A small library fits in one request. For a longer list walk back from the newest Later item.
-  const keys = limit ? await index.getAllKeys(null, 513) : [];
+  const keys = chosen.size < capacity ? await index.getAllKeys(null, 513) : [];
   if (keys.length <= 512) {
-    ids.push(...keys.reverse().filter((id) => !pins.has(id)).slice(0, limit));
+    for (const id of keys.reverse()) {
+      chosen.add(id);
+      if (chosen.size === capacity) break;
+    }
   } else {
     for (let at = await index.openKeyCursor(null, 'prev'); at; at = await at.continue()) {
-      if (!pins.has(at.primaryKey)) ids.push(at.primaryKey);
-      if (ids.length === limit + pins.size) break;
+      chosen.add(at.primaryKey);
+      if (chosen.size === capacity) break;
     }
   }
-  return (await Promise.all(ids.map((id) => docs.get(id)))).filter((doc) => doc !== undefined);
+  return (await Promise.all([...chosen].map((id) => docs.get(id)))).filter((doc) => doc !== undefined);
 }
 
 export async function continueReading(db: Db, current = () => true): Promise<Document[]> {
-  const tx = db.transaction(['contentInfo', 'documents']);
-  const opened = tx.objectStore('contentInfo').index('by-opened');
+  const tx = db.transaction(['contentInfo', 'documents', 'lookup']);
+  const info = tx.objectStore('contentInfo');
+  const opened = info.index('by-opened');
   const docs = tx.objectStore('documents');
-  const rows: Document[] = [];
-  const ids = (await opened.getAllKeys(IDBKeyRange.lowerBound(0, true))).reverse();
+  const recent = await tx.objectStore('lookup').index('by-reading').getAllKeys(null, CONTINUE_LIMIT);
+  const copies = await Promise.all(recent.map(async (id) => {
+    const [doc, local] = await Promise.all([docs.get(id), info.get(id)]);
+    return doc && local?.content_id === doc.content_id ? doc : undefined;
+  }));
+  const rows = copies.filter((doc) => doc !== undefined);
+  if (rows.length === CONTINUE_LIMIT) return rows;
+  // Older clients only recorded a local opening time. Fill unused places from those downloads.
+  const ids = (await opened.getAllKeys(IDBKeyRange.lowerBound(0, true))).reverse().filter((id) => !recent.includes(id));
   // Start with just enough to fill the list. Long runs of finished articles can be read together.
   for (let i = 0; i < ids.length && current();) {
-    const batch = ids.slice(i, i + (i < 8 ? 5 - rows.length : 64));
+    const batch = ids.slice(i, i + (i < 8 ? CONTINUE_LIMIT - rows.length : 64));
     for (const doc of await Promise.all(batch.map((id) => docs.get(id)))) {
       if (doc && inProgress(doc)) rows.push(doc);
-      if (rows.length === 5) return rows;
+      if (rows.length === CONTINUE_LIMIT) return rows;
     }
     i += batch.length;
   }

@@ -189,6 +189,21 @@ export function blocksOf(container: Element): Element[] {
   return Array.from(container.querySelectorAll(BLOCKS)).filter((el) => !el.querySelector(BLOCKS) && (el.textContent ?? '').trim());
 }
 
+/** A word on the visible line. Limit the range measurement to this block, even in a long book. */
+export function offsetOnLine(block: Element, span: Span, y: number): number {
+  const box = block.getBoundingClientRect();
+  const caret = document.caretPositionFromPoint?.(box.left + box.width / 2, y);
+  if (caret && block.contains(caret.offsetNode)) {
+    const prefix = document.createRange();
+    prefix.selectNodeContents(block);
+    prefix.setEnd(caret.offsetNode, caret.offset);
+    const chars = prefix.toString().trimStart().length;
+    return Math.min(span.end - 1, span.start + chars);
+  }
+  const part = box.height ? Math.max(0, Math.min(1, (y - box.top) / box.height)) : 0;
+  return Math.min(span.end - 1, Math.round(span.start + (span.end - span.start) * part));
+}
+
 /** The spans of blocks from `blocksOf`, in one walk over the text. */
 export function spansOf(container: Element, blocks: Element[]): Span[] {
   const spans: Span[] = [];

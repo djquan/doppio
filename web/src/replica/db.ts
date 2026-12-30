@@ -60,7 +60,7 @@ interface Schema extends DBSchema {
   lookup: {
     key: string;
     value: Lookup;
-    indexes: { 'by-page': string; 'by-download': [number, number] };
+    indexes: { 'by-page': string; 'by-download': [number, number]; 'by-reading': number };
   };
   subscriptions: { key: string; value: Subscription };
   contentInfo: { key: string; value: ContentInfo; indexes: { 'by-opened': number } };
@@ -87,7 +87,7 @@ const SLOW_MS = 8000;
  * that the last version ignored, or queues a new kind of request. Upgrading reads the whole library
  * again. An app that is older than the copy then leaves it alone.
  */
-export const VERSION = 12;
+export const VERSION = 13;
 
 async function eachDocument(
   read: (after: IDBKeyRange | undefined, limit: number) => Promise<Document[]>,
@@ -155,12 +155,15 @@ function open(userId: string, onTrouble: (t: Trouble) => void, version: number, 
           lookup.createIndex('by-page', 'page');
           lookup.createIndex('by-download', 'download');
         }
-        if (countsStore || lookup) {
+        const entries = lookup ?? tx.objectStore('lookup');
+        const addReading = !entries.indexNames.contains('by-reading');
+        if (addReading) entries.createIndex('by-reading', 'reading');
+        if (countsStore || lookup || addReading) {
           const docs = tx.objectStore('documents');
           const counts = emptyCounts();
           await eachDocument((after, limit) => docs.getAll(after, limit), (doc) => {
             if (countsStore) countDocument(counts, doc, 1);
-            return lookup?.put(lookupFor(doc), doc.id);
+            if (lookup || (addReading && doc.progress_at)) return entries.put(lookupFor(doc), doc.id);
           }, progress);
           await countsStore?.put(counts, 'unseen');
         }

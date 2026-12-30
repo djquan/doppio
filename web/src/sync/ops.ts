@@ -92,11 +92,14 @@ function blankDocument(id: string, body: SaveDocumentRequest): Document {
 }
 
 function patchedDocument(doc: Document, patch: PatchDocumentRequest): Document {
+  const progress = patch.progress != null && (!patch.reading_position || patch.reading_position.content_id === doc.content_id)
+    ? { progress: patch.progress, progress_at: patch.progress ? patch.at : undefined, reading_position: patch.reading_position ?? undefined }
+    : {};
   return {
     ...doc,
     location: patch.location ?? doc.location,
     seen: patch.seen ?? doc.seen,
-    progress: patch.progress ?? doc.progress,
+    ...progress,
     tags: applyTags(doc.tags, patch),
   };
 }
@@ -291,9 +294,10 @@ export const effectOf = (rows: Rows, op: Op): void => def(op).effect(rows, op);
 export const rewriteOp = (op: Op, from: string, to: string): Op => def(op).rewrite(op, from, to);
 export const answerOf = (op: Op): Expected => def(op).answer;
 /** Does the patch change this field and nothing else? */
-const changesOnly = (body: object, field: string): boolean =>
-  field in body && Object.entries(body).every(([key, v]) => key === 'at' || (key === field) === (v !== undefined));
-export const isProgressOnly = (op: Op): op is OpOf<'patchDocument'> => op.type === 'patchDocument' && changesOnly(op.body, 'progress');
+const changesOnly = (body: object, field: string, companion?: string): boolean =>
+  field in body && Object.entries(body).every(([key, v]) => key === 'at' || key === companion || (key === field) === (v !== undefined));
+export const isProgressOnly = (op: Op): op is OpOf<'patchDocument'> =>
+  op.type === 'patchDocument' && changesOnly(op.body, 'progress', 'reading_position');
 const isReviewOnly = (op: Op): boolean => op.type === 'patchHighlight' && changesOnly(op.body, 'reviewed_at');
 
 /** A 404 means the work is done, or that nobody misses it: a person never asked for their place or their review to be kept. */

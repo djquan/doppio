@@ -276,6 +276,7 @@
   const place = keepPlace({
     surface: () => surface,
     doc: () => d,
+    contentId: () => row?.content_id,
     length: () => text.length,
     // A font or image arriving late can move the words without changing the column width or text size.
     layout: () => (columnEl && bodyEl ? `${innerHeight} ${columnEl.clientWidth} ${bodyEl.clientHeight} ${getComputedStyle(bodyEl).fontSize}` : ''),
@@ -284,9 +285,9 @@
       await jump(focusHighlight, 'instant');
       return true;
     },
-    save: (progress) => {
+    save: (progress, position) => {
       const read = d!.id;
-      void change((m) => m.setProgress(read, progress));
+      void change((m) => m.setProgress(read, progress, position));
     },
   });
   $effect(() => {

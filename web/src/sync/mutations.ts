@@ -1,4 +1,4 @@
-import type { Document, Highlight, HighlightColor, Anchor, Location } from '../api/types.ts';
+import type { Document, Highlight, HighlightColor, Anchor, Location, ReadingPosition } from '../api/types.ts';
 import { badTags, clip, MAX, tooLong } from '../lib/limits.ts';
 import { tagPatch, type TagChange } from '../lib/tags.ts';
 import { uuidv7 } from '../lib/uuid.ts';
@@ -32,7 +32,7 @@ export interface Mutations {
   moveDocument(id: string, location: Location): Promise<void>;
   undoMove(id: string, was: { location: Location; seen?: boolean }): Promise<void>;
   setSeen(ids: string[], seen: boolean): Promise<void>;
-  setProgress(id: string, progress: number): Promise<void>;
+  setProgress(id: string, progress: number, position?: ReadingPosition): Promise<void>;
   setDocumentTags(id: string, change: TagChange): Promise<void>;
   editSelected(docs: SelectedArticle[], edit: SelectionEdit, undo?: boolean): Promise<SelectedArticle[]>;
   deleteDocument(id: string): Promise<void>;
@@ -90,7 +90,8 @@ export function createMutations(r: Replica, afterWrite: () => void, now: () => n
       }
       return run(ops);
     },
-    setProgress: (id, progress) => run([{ type: 'patchDocument', id, body: { progress, at: now() } }]),
+    setProgress: (id, progress, reading_position) =>
+      run([{ type: 'patchDocument', id, body: { progress, reading_position, at: now() } }]),
     async setDocumentTags(id, change) {
       accept(badTags(change.tags));
       await run([{ type: 'patchDocument', id, body: { ...tagPatch(change), at: now() } }]);

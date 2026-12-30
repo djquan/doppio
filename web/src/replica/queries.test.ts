@@ -83,6 +83,26 @@ it('offers the five most recently opened unfinished copies without reading their
   expect(work.read.content).toBeUndefined();
 });
 
+it('reserves at most five automatic downloads for recent reading across devices and keeps pins outside the budget', async () => {
+  const reading = Array.from({ length: 7 }, (_, i) =>
+    makeDoc({ id: String(i), location: 'archive', progress_at: 100 - i, progress: 0.5 }));
+  const later = makeDoc({ location: 'later' });
+  const finished = makeDoc({ location: 'archive', progress_at: 150, progress: 1 });
+  const empty = makeDoc({ content_state: 'none', progress_at: 151, progress: 0.4 });
+  await applyServer(replica, [empty, finished, later, ...reading].map((document) => ({ type: 'document', document })));
+  await db.put('pins', true, '2');
+  expect((await wantedOffline(db, 0)).map((d) => d.id)).toEqual(['2']);
+  expect((await wantedOffline(db, 2)).map((d) => d.id)).toEqual(['2', '0', '1']);
+  expect((await wantedOffline(db, 6)).map((d) => d.id)).toEqual(['2', '0', '1', '3', '4', later.id]);
+  expect(await continueReading(db)).toEqual([]);
+  for (const { id } of reading) {
+    await db.put('contentInfo', { document_id: id, content_id: 1, opened_at: 0, images: [], page_images: [] });
+  }
+  expect(await continueReading(db)).toEqual(reading.slice(0, 5));
+  await applyServer(replica, [{ type: 'document', document: { ...reading[0]!, progress: 1 } }]);
+  expect(await continueReading(db)).toEqual(reading.slice(1, 6));
+});
+
 it('omits automatic downloads until someone opens them', async () => {
   await db.put('documents', makeDoc({ id: 'a', progress: 0.5 }));
   await db.put('contentInfo', { document_id: 'a', content_id: 1, opened_at: 0, images: [], page_images: [] });
@@ -177,6 +197,39 @@ it('reads each document once across batches and stops after a search is abandone
   active = false;
   db.close();
   expect((await search.next()).done).toBe(true);
+});
+
+it('indexes progress already pulled by version 12 without losing a queued edit or a pin', async () => {
+  const user = crypto.randomUUID();
+  const old = await openDB(dbNameFor(user), 12, {
+    upgrade(db) {
+      db.createObjectStore('documents', { keyPath: 'id' });
+      db.createObjectStore('outbox', { keyPath: 'seq', autoIncrement: true });
+      db.createObjectStore('meta');
+      db.createObjectStore('pins');
+      db.createObjectStore('counts');
+      const lookup = db.createObjectStore('lookup');
+      lookup.createIndex('by-page', 'page');
+      lookup.createIndex('by-download', 'download');
+    },
+  });
+  const pending = { op: { type: 'patchDocument', id: 'a', body: { at: 12, seen: true } }, rev: 1 };
+  const reading = makeDoc({ id: 'a', location: 'archive', progress_at: 11, progress: 0.35 });
+  await old.put('documents', reading);
+  await old.put('lookup', {}, reading.id);
+  await old.put('meta', 42, 'cursor');
+  await old.put('pins', true, 'pinned');
+  await old.add('outbox', pending);
+  old.close();
+  const next = await openReplica(user);
+  try {
+    expect(await next.get('meta', 'cursor')).toBe(0);
+    expect(await next.get('pins', 'pinned')).toBe(true);
+    expect(await next.getAll('outbox')).toEqual([{ ...pending, seq: 1 }]);
+    expect(await wantedOffline(next, 1)).toEqual([reading]);
+  } finally {
+    next.close();
+  }
 });
 
 it('upgrades unseen counts across batches without changing pending edits or counting Kindle books', async () => {

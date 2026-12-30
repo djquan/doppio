@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { ContentRow } from '../replica/db.ts';
-  import { blockOf, blockSpan, blocksOf, paintMarks, rangeAt, spanOfRange, spansOf, wrapMarks, type Placement, type Span } from '../reader/anchor.ts';
+  import { blockOf, blockSpan, blocksOf, offsetOnLine, paintMarks, rangeAt, spanOfRange, spansOf, wrapMarks, type Placement, type Span } from '../reader/anchor.ts';
   import { headingsOf, type Heading } from '../reader/contents.ts';
   import { lastAbove } from '../reader/place.svelte.ts';
 
@@ -53,10 +53,8 @@
     const blocks = landmarks();
     const i = lastAbove(blocks, y);
     if (i < 0) return null;
-    const { top, height } = blocks[i]!.getBoundingClientRect();
     spans ??= spansOf(el!, blocks);
-    const { start, end } = spans[i]!;
-    return Math.min(end - 1, Math.round(start + (end - start) * Math.min(1, (y - top) / height)));
+    return offsetOnLine(blocks[i]!, spans[i]!, y);
   }
   export const spanOf = (range: Range): Span | null => spanOfRange(el!, range);
   export const ready = async (): Promise<void> => {};

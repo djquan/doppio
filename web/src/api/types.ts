@@ -3,6 +3,7 @@ import type { components } from './schema.d.ts';
 type S = components['schemas'];
 
 export type Document = S['Document'];
+export type ReadingPosition = S['ReadingPosition'];
 export type Highlight = S['Highlight'];
 export type KindleBook = S['KindleBook'];
 export type KindleBookResult = S['KindleBookResult'];

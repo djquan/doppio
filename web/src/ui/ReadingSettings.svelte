@@ -73,7 +73,7 @@
       {#each budgets as b (b)}<option value={b}>{b}</option>{/each}
     </select>
   </label>
-  <p class="hint">Doppio downloads Later first, then Inbox and unseen feed articles. In an article, choose More actions → Pin text offline to keep its text in addition to this limit. Images and original PDF pages may still need a connection.</p>
+  <p class="hint">Doppio downloads up to five recent unfinished reads from any device first, then Later, Inbox and unseen feed articles. In an article, choose More actions → Pin text offline to keep its text in addition to this limit. Images and original PDF pages may still need a connection.</p>
   {#if copies.ready}
     <p class="hint num">{copies.value.stored} {copies.value.stored === 1 ? 'article is' : 'articles are'} stored now.
       {#if usage != null}This site uses about {fileSize(usage)} on this device.{/if}

@@ -1,5 +1,5 @@
 import { onMount, tick, untrack } from 'svelte';
-import type { Document } from '../api/types.ts';
+import type { Document, ReadingPosition } from '../api/types.ts';
 import type { Span } from './anchor.ts';
 
 /**
@@ -24,13 +24,14 @@ interface Reading {
   /** None while the words are on their way. */
   surface: () => Surface | undefined;
   doc: () => Document | undefined;
+  contentId: () => number | undefined;
   /** How long the text is. */
   length: () => number;
   /** Something that is another when every line has moved. */
   layout: () => string;
   /** Go to the highlight that the article was opened for, if there is one. */
   toHighlight: () => Promise<boolean>;
-  save: (progress: number) => void;
+  save: (progress: number, position?: ReadingPosition) => void;
 }
 
 /** Below the bar at the top. */
@@ -71,6 +72,7 @@ export function keepPlace(on: Reading) {
   let furthest = 0;
   /** What was saved last. In a book it starts as the place where the book opened. */
   let saved = -1;
+  let savedOffset: number | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** A person followed a link to a note at the end, and may want to go back to where it was. */
   let detour = $state.raw<{ link: HTMLElement; top: number; note: Element } | null>(null);
@@ -145,16 +147,24 @@ export function keepPlace(on: Reading) {
 
   async function open() {
     await tick();
-    const doc = on.doc()!;
-    if (!(await on.toHighlight()) && doc.progress > stepOf(doc)) {
+    const doc = on.doc();
+    if (!doc || !on.surface()) return;
+    const highlight = await on.toHighlight();
+    if (!highlight && doc.progress > stepOf(doc)) {
+      const at = doc.reading_position;
       if (byText() && doc.progress < 1) show(Math.floor(doc.progress * on.length()), eyes());
-      else if (!byText() && doc.progress < 0.97) scrollTo(0, doc.progress * lowest());
+      else if (!byText() && doc.progress < 0.97) {
+        if (at && at.content_id === on.contentId() && at.offset >= 0 && at.offset < on.length()) show(at.offset, eyes());
+        else scrollTo(0, doc.progress * lowest());
+      }
     }
-    if (!byText()) return;
-    // The first resize may have measured the loading notice. Record the restored line in the book itself.
+    // Opening a passage or highlight on a different screen must not count as reading farther.
     laidOut = on.layout();
     note();
-    saved = now();
+    // At the top there was no jump. A first scroll during font loading belongs to the reader.
+    landed = scrollY > 0 ? scrollY : null;
+    savedOffset = offset;
+    saved = byText() ? now() : doc.progress;
   }
   $effect(() => {
     if (opened || !on.doc() || !on.surface()) return;
@@ -174,14 +184,21 @@ export function keepPlace(on: Reading) {
   }
   function save() {
     const doc = on.doc();
-    if (!doc || !opened || detour || (byText() && furthest === 0)) return;
+    if (!doc || !opened || detour || furthest === 0 || doc.content_id !== on.contentId()) return;
     const rounded = Math.round((byText() ? now() : furthest) * 1e5) / 1e5;
     // Another device may have read on since this one was looked at, so a book counts from `saved`.
     const [before, done] = byText() ? [saved, 1] : [Math.max(saved, doc.progress), 0.98];
-    if (rounded === before || rounded === doc.progress || (!byText() && rounded < before)) return;
-    if (Math.abs(rounded - before) < stepOf(doc) && rounded < done) return;
-    saved = rounded;
-    on.save(rounded);
+    const advanced = rounded !== before && rounded !== doc.progress && (byText() || rounded > before) &&
+      (Math.abs(rounded - before) >= stepOf(doc) || rounded >= done);
+    const position = !byText() && offset !== null && offset >= 0 && offset < on.length() && doc.content_id > 0
+      ? { content_id: doc.content_id, offset } : undefined;
+    // In an unfinished article, returning to an earlier paragraph moves the bookmark only.
+    const reread = position && savedOffset !== null && before === saved && before < 0.97 &&
+      Math.abs(position.offset - savedOffset) >= stepOf(doc) * on.length();
+    if (!advanced && !reread) return;
+    saved = advanced ? rounded : before;
+    savedOffset = offset;
+    on.save(saved, position);
   }
   onMount(() => {
     scrollTo(0, 0);

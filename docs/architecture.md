@@ -372,6 +372,8 @@ Android also scans in batches of 512 up to 40 hits. It looks for each word anywh
 
 The web app reads highlights and their article titles from one IndexedDB transaction, so a duplicate save cannot move a passage between the two reads. Daily review looks up titles only for today's list. Highlights loads titles in growing batches as the reader scrolls. Export takes a fresh snapshot of every matching group, including those off screen.
 
+Android chooses the review from highlight IDs, article IDs and the two timestamps. In the same Room read transaction it loads the full highlights and articles for that selection. If only articles change, it refreshes the selected sources without repeating the schedule calculation. Both clients use the same ordering rules for the review.
+
 The daily review offers up to five highlights, one at a time. The app picks them from its replica, so a review works without a connection, and the server only keeps `reviewed_at`.
 
 - What was not seen for the longest comes first, where making a highlight counts as seeing it. Highlights that never came up before take turns by article, so one long article does not fill the day. One that did come up only comes back after everything that waited longer.

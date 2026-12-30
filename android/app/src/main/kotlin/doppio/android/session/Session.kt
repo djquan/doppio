@@ -13,6 +13,7 @@ import doppio.android.store.Images
 import doppio.android.store.Library
 import doppio.android.store.SeenCount
 import doppio.android.store.Texts
+import doppio.android.store.sourcesFor
 import doppio.android.sync.Engine
 import doppio.android.sync.Mutations
 import doppio.android.sync.Notice
@@ -83,9 +84,9 @@ class Session(context: Context, signedIn: Account, secret: String, prefs: Prefs)
         lists.edit { putStringSet(CLOSED, closed.value) }
     }
 
-    // The list, review and export sheet can overlap. Release the full collection once all three close.
+    // Release the full collection once the highlights list and its export sheet close.
     val highlightsAndArticles = db.highlights().newestFirst().map { all ->
-        all to all.map { it.documentId }.distinct().chunked(500).flatMap { db.documents().get(it) }.associateBy { it.id }
+        all to db.sourcesFor(all)
     }.shareIn(scope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), replay = 1)
 
     private val documents = Location.entries.associateWith { keep(db.documents().at(it)) }

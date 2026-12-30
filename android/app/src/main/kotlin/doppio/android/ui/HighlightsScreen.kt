@@ -42,6 +42,7 @@ import doppio.android.api.Highlight
 import doppio.android.api.Location
 import doppio.android.session.ListSpec
 import doppio.android.session.Session
+import doppio.android.text.DAILY
 import doppio.android.text.HighlightGroup
 import doppio.android.text.age
 import doppio.android.text.byPlace
@@ -49,7 +50,6 @@ import doppio.android.text.fromKindle
 import doppio.android.text.location
 import doppio.android.text.origin
 import doppio.android.text.plural
-import doppio.android.text.reviewOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -84,15 +84,15 @@ fun HighlightsScreen(app: AppState, place: Highlights) {
     val found by remember(app.session, place.tag) { app.session.collection(place.tag) }.collectAsStateWithLifecycle(null)
     val here = found ?: return
     val day = startOfToday()
-    val review = remember(here.all, day) { reviewOf(here.all, day) }
+    val done = remember(here, day) { here.all.count { (it.reviewedAt ?: 0) >= day } }
     val show = { tag: String? -> app.navigator.swap(Highlights(tag)) }
 
     Column(Modifier.fillMaxSize()) {
         Head("Highlights", note = plural(here.count, "highlight")) {
-            val due = review.list.size - review.done
+            val due = minOf(DAILY, here.all.size) - done
             val open = { app.navigator.go(Review) }
             if (due > 0) Button(open, Modifier.padding(end = 12.dp)) { Text("Review $due today") }
-            else if (review.done > 0) TextButton(open) { Text("Reviewed today") }
+            else if (done > 0) TextButton(open) { Text("Reviewed today") }
         }
         val canExport = status.ready && here.count > 0
         val export = { app.sheet = Sheet.ExportHighlights(place.tag) }

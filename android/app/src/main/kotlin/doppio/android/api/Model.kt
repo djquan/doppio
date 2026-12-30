@@ -90,11 +90,19 @@ data class Anchor(
     val suffix: String,
 )
 
+/** Only the scheduling fields are needed to choose today's passages. */
+interface ReviewEntry {
+    val id: String
+    val documentId: String
+    val highlightedAt: Long
+    val reviewedAt: Long?
+}
+
 @Serializable
 @Entity(tableName = "highlights", indices = [Index("documentId"), Index("highlightedAt")])
 data class Highlight(
-    @PrimaryKey val id: String,
-    val documentId: String,
+    @PrimaryKey override val id: String,
+    override val documentId: String,
     val source: String,
     val quote: String,
     val note: String,
@@ -102,10 +110,10 @@ data class Highlight(
     val tags: List<String>,
     val anchor: Anchor? = null,
     val position: Long? = null,
-    val highlightedAt: Long,
+    override val highlightedAt: Long,
     /** When the person last looked at it in a review. */
-    val reviewedAt: Long? = null,
-)
+    override val reviewedAt: Long? = null,
+) : ReviewEntry
 
 @Serializable
 @Entity(tableName = "subscriptions")

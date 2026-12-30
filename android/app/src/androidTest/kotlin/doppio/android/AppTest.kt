@@ -62,6 +62,7 @@ import androidx.test.uiautomator.UiDevice
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import androidx.work.WorkManager
+import doppio.android.api.Change
 import doppio.android.api.Ink
 import doppio.android.api.Location
 import doppio.android.api.Login
@@ -72,6 +73,7 @@ import doppio.android.session.Reading
 import doppio.android.sync.Op
 import doppio.android.sync.Phase
 import doppio.android.sync.TagChange
+import doppio.android.sync.Writes
 import doppio.android.text.byPlace
 import doppio.android.text.reviewOf
 import doppio.android.text.name
@@ -940,6 +942,26 @@ class AppTest {
         go("Highlights")
         tap("Review $due today")
         see("Daily review")
+    }
+
+    @Test fun aSourceTitleChangeReachesTheOpenReviewWithoutAdvancingIt() {
+        start()
+        val current = runBlocking {
+            session.sync()
+            val (documents, marks) = session.library()
+            val first = reviewOf(marks.values.toList(), midnight()).list.first()
+            first to documents.getValue(first.documentId)
+        }
+        startReview()
+        val (mark, doc) = current
+        see(mark.quote)
+        see(doc.title)
+        val revised = doc.copy(title = "A more specific title")
+        runBlocking { Writes(session.db).applyServer(listOf(Change.Doc(revised))) }
+        see(revised.title)
+        see(mark.quote)
+        see("1 of 5")
+        assertTrue(runBlocking { session.library().reviewed().isEmpty() })
     }
 
     @Test fun fiveHighlightsADayComeUpOneByOneAndThenTheDayIsDone() {

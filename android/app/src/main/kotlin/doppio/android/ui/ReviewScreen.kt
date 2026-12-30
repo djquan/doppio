@@ -63,11 +63,11 @@ import doppio.android.api.Document
 import doppio.android.api.Highlight
 import doppio.android.api.Location
 import doppio.android.session.ListSpec
+import doppio.android.store.dailyReview
 import doppio.android.text.DAILY
 import doppio.android.text.ago
 import doppio.android.text.origin
 import doppio.android.text.plural
-import doppio.android.text.reviewOf
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.delay
@@ -94,16 +94,15 @@ fun startOfToday(): Long {
 @Composable
 fun ReviewScreen(app: AppState) {
     val session = app.session
-    val found by session.highlightsAndArticles.collectAsStateWithLifecycle(null)
     val day = startOfToday()
     // A person who asked for more today gets the usual number again tomorrow.
     var askedOn by rememberSaveable { mutableLongStateOf(0) }
     var asked by rememberSaveable { mutableIntStateOf(DAILY) }
     /** One that was looked at already, while the person is back at it. */
     var backAt by rememberSaveable { mutableStateOf<String?>(null) }
-    val (all, documents) = found ?: return
     val goal = if (askedOn == day) asked else DAILY
-    val review = remember(all, day, goal) { reviewOf(all, day, goal) }
+    val found by remember(session, day, goal) { session.db.dailyReview(day, goal) }.collectAsStateWithLifecycle(null)
+    val (review, sources) = found ?: return
 
     val place = review.list.indexOfFirst { it.id == backAt }.takeIf { it in 0 until review.done } ?: review.done
     val current = review.list.getOrNull(place)
@@ -132,9 +131,9 @@ fun ReviewScreen(app: AppState) {
         when {
             current != null -> {
                 Steps(review.list.size, review.done, place)
-                key(current.id) {
+                key(current.id, current.documentId) {
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).widthIn(max = 640.dp)) {
-                        Card(current, documents[current.documentId], { open() }) { app.navigator.go(Highlights(it)) }
+                        Card(current, sources[current.documentId], { open() }) { app.navigator.go(Highlights(it)) }
                     }
                 }
                 HorizontalDivider()

@@ -186,7 +186,7 @@ export async function offlineStatus(db: Db, current = () => true) {
   return { stored, pins };
 }
 
-const readArticles = (db: Db, ...also: 'highlights'[]) => db.transaction(['documents', 'meta', ...also]);
+const readArticles = (db: Db, ...also: ('highlights' | 'subscriptions')[]) => db.transaction(['documents', 'meta', ...also]);
 type ArticleRead = ReturnType<typeof readArticles>;
 
 async function articleIn(tx: ArticleRead, id: string): Promise<Document | undefined> {
@@ -213,18 +213,26 @@ export const highlightsOf = async (db: Db, documentId: string): Promise<Highligh
 export async function highlightsAndArticles(
   db: Db,
   articlesFor: (all: Highlight[]) => Iterable<Highlight> = (all) => all,
-): Promise<{ highlights: Highlight[]; docs: Map<string, Document> }> {
-  const tx = readArticles(db, 'highlights');
-  const highlights = (await tx.objectStore('highlights').index('by-time').getAll()).reverse();
+  withSources = false,
+) {
+  const tx = withSources ? readArticles(db, 'highlights', 'subscriptions') : readArticles(db, 'highlights');
+  const [rows, sources] = await Promise.all([
+    tx.objectStore('highlights').index('by-time').getAll(),
+    withSources ? tx.objectStore('subscriptions').getAll() : [],
+  ]);
+  const highlights = rows.reverse();
   const wanted = new Set<string>();
   for (const h of articlesFor(highlights)) wanted.add(h.document_id);
   const ids = [...wanted];
-  const articles = await Promise.all(ids.map((id) => articleIn(tx, id)));
   const docs = new Map<string, Document>();
-  articles.forEach((d, i) => {
-    if (d) docs.set(ids[i]!, d);
-  });
-  return { highlights, docs };
+  for (let start = 0; start < ids.length; start += 256) {
+    const page = ids.slice(start, start + 256);
+    const articles = await Promise.all(page.map((id) => articleIn(tx, id)));
+    articles.forEach((d, i) => {
+      if (d) docs.set(page[i]!, d);
+    });
+  }
+  return { highlights, docs, sources: new Map(sources.map((s) => [s.id, s.title])) };
 }
 
 export const allSubscriptions = (db: Db): Promise<Subscription[]> => db.getAll('subscriptions');

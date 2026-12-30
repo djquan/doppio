@@ -1,4 +1,5 @@
-import type { SearchScope } from '../api/types.ts';
+import { COLORS, type SearchScope } from '../api/types.ts';
+import type { HighlightFilter } from '../lib/highlight-filters.ts';
 import { store } from '../lib/store.ts';
 
 export type Place = 'inbox' | 'later' | 'archive';
@@ -12,7 +13,7 @@ export type Route =
   /** One feed, one folder or all of them, and the unseen articles unless `seen` is set. */
   | { name: 'feed'; sub?: string; folder?: string; seen?: true }
   | { name: 'read'; id: string; highlight?: string }
-  | { name: 'highlights'; tag?: string }
+  | ({ name: 'highlights' } & HighlightFilter)
   | { name: 'review' }
   | { name: 'search'; q: string; scope?: SearchScope }
   | { name: 'settings'; tab: SettingsTab };
@@ -49,7 +50,14 @@ export function parseRoute(hash: string): Route {
     case 'read':
       return b ? { name: 'read', id: b, highlight: q.get('h') ?? undefined } : { name: 'list', place: 'inbox' };
     case 'highlights':
-      return { name: 'highlights', tag: q.get('tag') ?? undefined };
+      return {
+        name: 'highlights',
+        tag: q.get('tag') || undefined,
+        words: q.get('q') || undefined,
+        publication: q.get('publication') || undefined,
+        color: COLORS.find((c) => c === q.get('color')),
+        date: (['week', 'month', 'year'] as const).find((d) => d === q.get('date')),
+      };
     case 'review':
       return { name: 'review' };
     case 'search': {
@@ -79,8 +87,12 @@ export function hrefFor(route: Route): string {
     }
     case 'read':
       return `#/read/${enc(route.id)}${route.highlight ? `?h=${enc(route.highlight)}` : ''}`;
-    case 'highlights':
-      return route.tag ? `#/highlights?tag=${enc(route.tag)}` : '#/highlights';
+    case 'highlights': {
+      const query = [route.tag && `tag=${enc(route.tag)}`, route.words && `q=${enc(route.words)}`,
+        route.publication && `publication=${enc(route.publication)}`, route.color && `color=${route.color}`,
+        route.date && `date=${route.date}`].filter(Boolean).join('&');
+      return `#/highlights${query && `?${query}`}`;
+    }
     case 'review':
       return '#/review';
     case 'search': {

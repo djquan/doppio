@@ -8,11 +8,12 @@
   import type { Db } from '../replica/db.ts';
   import Popup from './Popup.svelte';
 
-  let { from, count, title, tag, read, onclose }: {
+  let { from, count, title, tag, summary, read, onclose }: {
     from: DOMRect;
     count: number;
     title?: string;
     tag?: string;
+    summary?: string;
     read: (db: Db) => Promise<HighlightGroup[]>;
     onclose: () => void;
   } = $props();
@@ -45,6 +46,7 @@
   <div class="export">
     <h2>Export {plural(count, 'highlight')}</h2>
     {#if title}<p><strong>{title}</strong></p>{/if}
+    {#if summary}<p class="hint">{summary}</p>{/if}
     {#if tag}<p>Tagged <strong>{tag}</strong></p>{/if}
     <p class="hint">Includes notes and tags on this device. Keep the file private.</p>
     <label><input type="checkbox" bind:checked={links} disabled={saving} />Include original links</label>

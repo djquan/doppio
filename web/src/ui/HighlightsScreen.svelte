@@ -8,7 +8,7 @@
   import type { Document, Highlight } from '../api/types.ts';
   import { live } from '../app/live.svelte.ts';
   import { fromStore } from 'svelte/store';
-  import { hrefFor, route, spot } from '../app/router.ts';
+  import { go, hrefFor, route, spot } from '../app/router.ts';
   import { today } from '../app/today.svelte.ts';
   import { app } from '../app/session.svelte.ts';
   import { toast } from '../app/toasts.ts';
@@ -16,12 +16,18 @@
   import { age, plural, siteOf } from '../lib/format.ts';
   import { asText, byPlace, fromKindle, locationOf } from '../lib/highlight.ts';
   import { reviewOf } from '../lib/review.ts';
-  import { highlightsAndArticles } from '../replica/queries.ts';
+  import { highlightView } from '../replica/highlight-view.ts';
+  import { describeHighlights, type HighlightFilter } from '../lib/highlight-filters.ts';
+  import { same } from '../lib/same.ts';
+  import FilterHighlights from './FilterHighlights.svelte';
   import ScreenHead from './ScreenHead.svelte';
   import Icon from './Icon.svelte';
   import ExportHighlights from './ExportHighlights.svelte';
 
-  let { tag }: { tag?: string } = $props();
+  let { filter }: { filter: HighlightFilter } = $props();
+  const tag = $derived(filter.tag);
+  const summary = $derived(describeHighlights(filter));
+  const tagged = (tag?: string) => hrefFor({ name: 'highlights', ...filter, tag });
 
   /** What is open beside the highlights. */
   const at = fromStore(route);
@@ -29,32 +35,18 @@
 
   let limit = $state(PAGE);
   // Read ahead in growing batches so scrolling doesn't reread every highlight for each page.
-  const capacity = $derived(PAGE * 2 ** Math.ceil(Math.log2(limit / PAGE)));
-  const found = live(
-    () => ({ tag, capacity }),
-    async (r, key) => {
-      const snapshot = await highlightsAndArticles(r.db, (all) => articleHeads(all, key.tag, key.capacity));
-      return { ...snapshot, capacity: key.capacity };
-    },
-    { highlights: [] as Highlight[], docs: new Map<string, Document>(), capacity: 0 },
-    (before, next) => before.tag === next.tag,
-  );
+  const capacity = $derived(filter.publication ? Infinity : PAGE * 2 ** Math.ceil(Math.log2(limit / PAGE)));
   const day = today();
+  const found = live(
+    () => ({ filter, capacity, start: day.start }),
+    (r, key) => highlightView(r.db, key.filter, key.capacity, key.start),
+    { highlights: [] as Highlight[], filtered: [] as Highlight[], docs: new Map<string, Document>(), capacity: 0 },
+    (before, next) => before.start === next.start && same(before.filter, next.filter),
+  );
   const review = $derived(reviewOf(found.value.highlights, day.start));
   const due = $derived(review.list.length - review.done);
   const tags = $derived([...new Set(found.value.highlights.flatMap((h) => h.tags))].sort((a, b) => a.localeCompare(b)));
-  const filtered = $derived(tag ? found.value.highlights.filter((h) => h.tags.includes(tag)) : found.value.highlights);
-
-  /** Each displayed group has at least one highlight, so this many titles always cover the page. */
-  function* articleHeads(all: Highlight[], filter: string | undefined, count: number) {
-    const seen = new Set<string>();
-    for (const h of all) {
-      if (seen.has(h.document_id) || (filter && !h.tags.includes(filter))) continue;
-      seen.add(h.document_id);
-      yield h;
-      if (seen.size >= count) return;
-    }
-  }
+  const filtered = $derived(found.value.filtered);
 
   /** Newest article group first, then passages in reading order inside it. */
   function group(marks: Highlight[], docs: Map<string, Document>, room: number) {
@@ -95,9 +87,8 @@
   let exporting = $state.raw<DOMRect | null>(null);
 
   async function forExport(db: Db) {
-    const filter = tag;
-    const { highlights, docs } = await highlightsAndArticles(db, (all) => articleHeads(all, filter, Infinity));
-    return group(filter ? highlights.filter((h) => h.tags.includes(filter)) : highlights, docs, Infinity);
+    const { filtered, docs } = await highlightView(db, filter, Infinity, day.start);
+    return group(filtered, docs, Infinity);
   }
 
   async function copy(h: Highlight) {
@@ -114,6 +105,7 @@
   {#if review.list.length}
     <a class={['btn small review', due ? 'primary' : 'quiet']} href="#/review">{due ? `Review ${due} today` : 'Reviewed today'}</a>
   {/if}
+  {#if found.ready && (summary || found.value.highlights.length)}<FilterHighlights {filter} />{/if}
   {#if filtered.length && app.status.ready}
     <button type="button" class="btn quiet small" aria-label="Export highlights" title="Export highlights" aria-haspopup="dialog" onclick={(event) => {
       exporting = event.currentTarget.getBoundingClientRect();
@@ -122,16 +114,23 @@
 </ScreenHead>
 
 {#if exporting && filtered.length && app.status.ready}
-  {#key tag}
-    <ExportHighlights from={exporting} count={filtered.length} {tag} read={forExport} onclose={() => (exporting = null)} />
+  {#key tagged(tag)}
+    <ExportHighlights from={exporting} count={filtered.length} {tag} {summary} read={forExport} onclose={() => (exporting = null)} />
   {/key}
+{/if}
+
+{#if summary}
+  <div class="summary">
+    <span>{summary}</span>
+    <button type="button" class="btn quiet small" onclick={() => go(hrefFor({ name: 'highlights', tag }))}>Clear filters</button>
+  </div>
 {/if}
 
 {#if tags.length}
   <nav class="filters" aria-label="Filter by tag">
-    <a href="#/highlights" aria-current={!tag ? 'true' : undefined}>All</a>
+    <a href={tagged()} aria-current={!tag ? 'true' : undefined}>All</a>
     {#each tags as t (t)}
-      <a href={`#/highlights?tag=${encodeURIComponent(t)}`} aria-current={tag === t ? 'true' : undefined}>{t}</a>
+      <a href={tagged(t)} aria-current={tag === t ? 'true' : undefined}>{t}</a>
     {/each}
   </nav>
 {/if}
@@ -152,7 +151,7 @@
             {#if h.quote && h.note}<p class="note">{h.note}</p>{/if}
             <p class="foot">
               <span class="num">{locationOf(h) || age(h.highlighted_at)}</span>
-              {#each h.tags as t (t)}<a class="tag" href={`#/highlights?tag=${encodeURIComponent(t)}`}>{t}</a>{/each}
+              {#each h.tags as t (t)}<a class="tag" href={tagged(t)}>{t}</a>{/each}
               <button type="button" class="btn quiet small" onclick={() => copy(h)}>Copy</button>
             </p>
           </li>
@@ -162,7 +161,9 @@
   {:else}
     {#if found.ready}
       <div class="empty">
-        {#if tag}
+        {#if summary}
+          <p>No highlights match these filters.</p>
+        {:else if tag}
           <p>No highlights are tagged {tag}.</p>
           <p><a class="btn" href="#/highlights">Show all highlights</a></p>
         {:else}
@@ -176,6 +177,9 @@
 </div>
 
 <style>
+  .summary { display: flex; align-items: center; justify-content: space-between; background: var(--enamel-soft); color: var(--enamel); padding: 0.25rem 0.55rem 0.25rem 1.1rem; gap: 0.5rem; margin-bottom: 0.4rem; }
+  .summary span { font-size: 0.88rem; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .summary button { flex: none; }
   .review { text-decoration: none; }
   .filters { display: flex; gap: 0.4rem; padding: 0.3rem 1.1rem 1.2rem; overflow-x: auto; scrollbar-width: none; }
   .filters a { flex: none; text-decoration: none; padding: 0 0.85rem; min-height: 2.25rem; display: inline-flex; align-items: center; border-radius: 1.2rem; border: 1px solid var(--rule); font-size: 0.9rem; }

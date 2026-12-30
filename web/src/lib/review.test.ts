@@ -6,6 +6,34 @@ import { DAILY, reviewOf } from './review.ts';
 const START = 100;
 
 describe('the daily review', () => {
+  it('brings scheduled highlights back at local midnight, before the ordinary rotation', () => {
+    const at = (day: number, hour = 0) => new Date(2026, 2, day, hour).getTime();
+    const mark = (id: string, day: number, review_interval_days: number) =>
+      makeHighlight({ id, reviewed_at: at(day, 23), review_interval_days });
+    const all = [
+      makeHighlight({ id: 'regular', highlighted_at: 1 }),
+      mark('tomorrow', 8, 1),
+      mark('week', 2, 7),
+      mark('later', 5, 7),
+      mark('overdue', 1, 7),
+    ];
+    for (const order of [all, all.toReversed()]) {
+      const review = reviewOf(order, at(9), 3);
+      expect(review.list.map((h) => h.id)).toEqual(['overdue', 'week', 'tomorrow']);
+      expect(review.more).toBe(1);
+      expect(review.nextDue).toBe(at(12));
+      expect(reviewOf(order, at(9), 100).list.map((h) => h.id)).toEqual(['overdue', 'week', 'tomorrow', 'regular']);
+    }
+  });
+
+  it('counts scheduled reviews today and keeps them out of extra reviews until due', () => {
+    const at = (day: number) => new Date(2026, 9, day).getTime();
+    const mark = makeHighlight({ reviewed_at: at(31), review_interval_days: 30 });
+    expect(reviewOf([mark], at(31))).toMatchObject({ list: [mark], done: 1, more: 0, nextDue: at(61) });
+    expect(reviewOf([mark], at(60))).toMatchObject({ list: [], done: 0, more: 0, nextDue: at(61) });
+    expect(reviewOf([mark], at(61))).toMatchObject({ list: [mark], done: 0, more: 0, nextDue: null });
+  });
+
   it.each(cases)('$name', (c) => {
     const all = c.highlights.map(([id, document_id, highlighted_at, reviewed_at]) => makeHighlight({ id, document_id, highlighted_at, reviewed_at } as object));
     for (const order of [all, all.toReversed()]) {

@@ -15,7 +15,7 @@
   import type { Db } from '../replica/db.ts';
   import { age, plural, siteOf } from '../lib/format.ts';
   import { asText, byPlace, fromKindle, locationOf } from '../lib/highlight.ts';
-  import { reviewOf } from '../lib/review.ts';
+  import { reviewDate, reviewOf } from '../lib/review.ts';
   import { highlightView, sharedTags } from '../replica/highlight-view.ts';
   import { describeHighlights, type HighlightFilter } from '../lib/highlight-filters.ts';
   import { same } from '../lib/same.ts';
@@ -107,6 +107,8 @@
 <ScreenHead title="Highlights" note={found.ready ? plural(filtered.length, 'highlight') : ''} showSave={false}>
   {#if review.list.length}
     <a class={['btn small review', due ? 'primary' : 'quiet']} href="#/review">{due ? `Review ${due} today` : 'Reviewed today'}</a>
+  {:else if review.nextDue}
+    <a class="btn small quiet review" href="#/review">Review on {reviewDate(review.nextDue)}</a>
   {/if}
   {#if found.ready && (summary || found.value.highlights.length)}<FilterHighlights {filter} />{/if}
   {#if filtered.length && app.status.ready}

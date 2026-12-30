@@ -343,7 +343,9 @@ const createOf = ({ id, document_id, quote, anchor, note, color, tags, highlight
   body: { document_id, quote, anchor, note, color, tags, at },
 });
 
-export const reviewPatch = (id: string, at: number): Op => ({ type: 'patchHighlight', id, body: { reviewed_at: at, at } });
+export const reviewPatch = (id: string, at: number, days?: number | null): Op => ({
+  type: 'patchHighlight', id, body: { reviewed_at: at, at, ...(days == null ? {} : { review_interval_days: days }) },
+});
 
 /** Restoring a copy is explicit. Keep the original until the person clears it, even after a successful sync. */
 export async function restoreRecovered(r: Replica, article: string, key: number, id: string, at: number) {
@@ -382,7 +384,7 @@ export async function restoreHighlight(r: Replica, mark: Highlight, id: string):
     if (!await tx.objectStore('documents').getKey(doc)) return;
     if (await tx.objectStore('highlights').getKey(await currentIdIn(tx, mark.id))) return;
     const ops = [createOf({ ...mark, document_id: doc, id })];
-    if (mark.reviewed_at != null) ops.push(reviewPatch(id, mark.reviewed_at));
+    if (mark.reviewed_at != null) ops.push(reviewPatch(id, mark.reviewed_at, mark.review_interval_days));
     return queue(tx, ops);
   });
   if (scopes) r.bus.emit([...scopes]);
@@ -397,7 +399,7 @@ async function createAgain(tx: Tx, h: Highlight, waiting: OutboxEntry[]): Promis
   const outbox = tx.objectStore('outbox');
   for (const e of waiting) if (e.op.type === 'patchHighlight' && e.op.id === h.id) await outbox.delete(e.seq!);
   await outbox.add({ op: createOf(h), rev: 0, ifDeleted: typedOn(h, waiting) ? 'returns' : 'stays' });
-  if (h.reviewed_at != null) await outbox.add({ op: reviewPatch(h.id, h.reviewed_at), rev: 0 });
+  if (h.reviewed_at != null) await outbox.add({ op: reviewPatch(h.id, h.reviewed_at, h.review_interval_days), rev: 0 });
 }
 
 type Recovery = 'reviews' | 'restored';
@@ -426,7 +428,7 @@ function recover(changes: Change[], before: Rows, pending: Op[], mode: Recovery)
       offers.push({ op: createOf(ours), rev: 0, ifDeleted: 'stays' });
     }
     if (ours.reviewed_at != null && ours.reviewed_at > (theirs.reviewed_at ?? -1) && !reviewing.has(ours.id)) {
-      offers.push({ op: reviewPatch(ours.id, ours.reviewed_at), rev: 0 });
+      offers.push({ op: reviewPatch(ours.id, ours.reviewed_at, ours.review_interval_days), rev: 0 });
     }
   }
   return offers;

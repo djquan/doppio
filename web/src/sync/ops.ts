@@ -125,7 +125,9 @@ function patchedHighlight(h: Highlight, patch: PatchHighlightRequest): Highlight
     note: patch.note != null && patch.note_was != null ? mergeNote(h.note, patch.note_was, patch.note) : (patch.note ?? h.note),
     color: patch.color ?? h.color,
     tags: applyTags(h.tags, patch),
-    reviewed_at: patch.reviewed_at == null ? h.reviewed_at : Math.max(h.reviewed_at ?? 0, patch.reviewed_at),
+    ...(patch.reviewed_at != null && patch.reviewed_at > (h.reviewed_at ?? -1)
+      ? { reviewed_at: patch.reviewed_at, review_interval_days: patch.review_interval_days }
+      : {}),
   };
 }
 
@@ -313,7 +315,7 @@ const changesOnly = (body: object, field: string, companion?: string): boolean =
   field in body && Object.entries(body).every(([key, v]) => key === 'at' || key === companion || (key === field) === (v !== undefined));
 export const isProgressOnly = (op: Op): op is OpOf<'patchDocument'> =>
   op.type === 'patchDocument' && changesOnly(op.body, 'progress', 'reading_position');
-const isReviewOnly = (op: Op): boolean => op.type === 'patchHighlight' && changesOnly(op.body, 'reviewed_at');
+const isReviewOnly = (op: Op): boolean => op.type === 'patchHighlight' && changesOnly(op.body, 'reviewed_at', 'review_interval_days');
 
 /** A 404 means the work is done, or that nobody misses it: a person never asked for their place or their review to be kept. */
 export const goneIs404 = (op: Op): boolean => def(op).gone404 || isProgressOnly(op) || isReviewOnly(op);

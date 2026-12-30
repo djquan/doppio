@@ -403,7 +403,8 @@ Android chooses the review from highlight IDs, article IDs and the two timestamp
 
 The daily review offers up to five highlights, one at a time. The app picks them from its replica, so a review works without a connection. The server syncs the latest review time and an optional interval in calendar days.
 
-- What was not seen for the longest comes first, where making a highlight counts as seeing it. Highlights that never came up before take turns by article, so one long article does not fill the day. One that did come up only comes back after everything that waited longer.
+- IndexedDB version 15 rereads the library for review intervals and retains queued work. The web app offers tomorrow, seven days or thirty days as an alternative to the regular rotation. The choice goes with Next or Finish. The current day's completed reviews stay visible when going back. Selecting an interval skips that highlight on subsequent days, including in extra reviews, until local midnight on the chosen date. Calendar days still count as one across clock changes.
+- Due highlights come first, ordered by due date, then by review time and ID. In the regular rotation the oldest comes first, where making a highlight counts as seeing it. Highlights that never came up before take turns by article, so one long article does not fill the day. One that did come up only comes back after everything that waited longer.
 - The choice depends only on the highlights and on when the day began on the device. Devices with the same library and local day boundary choose the same set. Synced review times let a person continue on another device. The web app and the Android app each have the rule (`reviewOf`), and `web/src/lib/review-cases.json` tests both.
 
 ## Budgets

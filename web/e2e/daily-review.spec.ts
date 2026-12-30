@@ -144,9 +144,10 @@ test('completed reviews survive a restored backup, an app upgrade and a pending 
     await expect(quote(page)).toHaveText('one');
     await button(page, 'Next').click();
     await expect(quote(page)).toHaveText('two');
+    await page.getByLabel('Show again').selectOption({ label: 'In 7 days' });
     await button(page, 'Next').click();
     await expect(quote(page)).toHaveText('three');
-    const highlights = async () => (await api.get('/highlights')).highlights as { quote: string; reviewed_at: number | null; note: string }[];
+    const highlights = async (): Promise<{ quote: string; reviewed_at: number | null; review_interval_days?: number; note: string }[]> => (await api.get('/highlights')).highlights;
     const times = async () => (await highlights()).flatMap((h) => h.reviewed_at == null ? [] : [h.reviewed_at]);
     await expect.poll(times).toHaveLength(2);
     const before = await times();
@@ -178,9 +179,57 @@ test('completed reviews survive a restored backup, an app upgrade and a pending 
     await page.goto(`${server.url}/#/review`);
     await expect.poll(async () => (await highlights()).find((h) => h.quote === 'two')?.note).toBe('On the train');
     await expect.poll(times).toEqual(before);
+    expect((await highlights()).find((h) => h.quote === 'two')?.review_interval_days).toBe(7);
     await expect(quote(page)).toHaveText('three');
   } finally {
     await server.close();
+  }
+});
+
+test('an offline review survives a reload and comes back on the scheduled day on another device', async ({ page, context, browser, doppio }) => {
+  const api = authed(doppio.url, await setupAdmin(doppio.url, doppio.setupToken));
+  const at = Date.now() - 60_000;
+  const doc = uuidv7();
+  await api.put(`/documents/${doc}`, { url: 'https://example.com/days', html: '<p>Morning and evening</p>', at });
+  for (const [i, words] of ['Morning', 'evening'].entries()) {
+    await api.put(`/highlights/${uuidv7()}`, { document_id: doc, quote: words, at: at + i });
+  }
+  await signInThroughTheUi(page, doppio, 'dan');
+  await installApp(page);
+  await page.goto(`${doppio.url}/#/review`);
+  await expect(quote(page)).toHaveText('Morning');
+  await context.setOffline(true);
+  await page.getByLabel('Show again').selectOption({ label: 'In 7 days' });
+  await button(page, 'Next').click();
+  await expect(quote(page)).toHaveText('evening');
+  await expect(page.getByLabel('Show again')).toHaveValue('0');
+  await page.getByLabel('Show again').selectOption({ label: 'In 30 days' });
+  await button(page, 'Finish').click();
+  await expect(finished(page)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/Next scheduled review on/)).toBeVisible();
+  await context.setOffline(false);
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  const marks = async (): Promise<{ quote: string; reviewed_at: number; review_interval_days: number }[]> => (await api.get('/highlights')).highlights;
+  await expect.poll(async () => (await marks()).map((m) => m.review_interval_days).sort((a, b) => a - b)).toEqual([7, 30]);
+
+  const other = await browser.newPage();
+  try {
+    const scheduled = (await marks()).find((m) => m.quote === 'Morning')!;
+    const time = new Date(scheduled.reviewed_at);
+    time.setDate(time.getDate() + 6);
+    time.setHours(12, 0, 0, 0);
+    await other.clock.install({ time });
+    await signInThroughTheUi(other, doppio, 'dan');
+    await other.goto(`${doppio.url}/#/highlights`);
+    await other.getByRole('link', { name: /^Review on / }).click();
+    await expect(other.getByRole('heading', { name: 'You’re caught up' })).toBeVisible();
+    await expect(quote(other)).toHaveCount(0);
+    await other.clock.fastForward('24:00:00');
+    await expect(quote(other)).toHaveText('Morning');
+    await expect(other.locator('.head')).toContainText('1 of 1');
+  } finally {
+    await other.close();
   }
 });
 

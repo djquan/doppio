@@ -46,6 +46,8 @@ describe('classify', () => {
   });
   it('does not bother a person with the review of a highlight that is gone, only with an edit of it', () => {
     const review: Op = { type: 'patchHighlight', id: 'h', body: { reviewed_at: 1, at: 1 } };
+    const spaced = { ...review, body: { ...review.body, review_interval_days: 7 } };
+    expect(classify(spaced, refused(404, 'not_found')).kind).toBe('done');
     expect(classify(review, refused(404, 'not_found')).kind).toBe('done');
     const edit: Op = { type: 'patchHighlight', id: 'h', body: { reviewed_at: 1, color: 'blue', at: 1 } };
     expect(classify(edit, refused(404, 'not_found')).kind).toBe('drop');

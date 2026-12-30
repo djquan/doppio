@@ -7,7 +7,7 @@
   import { today } from '../app/today.svelte.ts';
   import { ago, plural, siteOf } from '../lib/format.ts';
   import { fromKindle } from '../lib/highlight.ts';
-  import { DAILY, reviewOf } from '../lib/review.ts';
+  import { DAILY, reviewDate, reviewOf, scheduledFor } from '../lib/review.ts';
   import { highlightsAndArticles } from '../replica/queries.ts';
   import { changeAndSay } from './change.ts';
   import HighlightEditor from './HighlightEditor.svelte';
@@ -40,6 +40,9 @@
     return i >= 0 && i < review.done ? i : review.done;
   });
   const current = $derived(review.list[place]);
+  const due = $derived(current && scheduledFor(current));
+  let choice = $state<{ id: string; days: number } | null>(null);
+  const days = $derived(choice && choice.id === current?.id ? choice.days : 0);
   const doc = $derived(current && found.value.docs.get(current.document_id));
   const source = $derived(doc && (fromKindle(doc) ? doc.author : siteOf(doc)));
   const href = $derived(current && hrefFor({ name: 'read', id: current.document_id, highlight: current.id }));
@@ -52,7 +55,8 @@
     if (storing === `${day.start} ${current.id}`) return;
     const { id } = current;
     storing = `${day.start} ${id}`;
-    if (!(await changeAndSay((m) => m.markReviewed(id)))) storing = '';
+    const interval = days || undefined;
+    if (!(await changeAndSay((m) => m.markReviewed(id, interval)))) storing = '';
   }
   function goTo(i: number) {
     if (i >= 0) backAt = i < review.done ? review.list[i]!.id : null;
@@ -92,6 +96,18 @@
         </p>
       </footer>
     </article>
+    {#if place >= review.done}
+      <label class="interval">Show again
+        <select class="input" value={String(days)} onchange={(e) => (choice = { id: current!.id, days: Number(e.currentTarget.value) })}>
+          <option value="0">Regular rotation</option>
+          <option value="1">Tomorrow</option>
+          <option value="7">In 7 days</option>
+          <option value="30">In 30 days</option>
+        </select>
+      </label>
+    {:else if due}
+      <p class="interval">Scheduled for {reviewDate(due)}</p>
+    {/if}
     <div class="bar">
       <button type="button" class="btn quiet previous" aria-label="Previous" disabled={place === 0} onclick={() => goTo(place - 1)}><Icon name="back" size={20} /><span>Previous</span></button>
       <button type="button" class="btn quiet" onclick={() => edit()}><Icon name="note" size={20} />Edit</button>
@@ -103,11 +119,16 @@
     {#if review.done}
       <h2>That was today’s review</h2>
       <p>You looked at {plural(review.done, 'highlight')}. {review.more ? 'Others come up tomorrow.' : 'You have seen everything you kept.'}</p>
+      {#if review.nextDue}<p>Next scheduled review on {reviewDate(review.nextDue)}.</p>{/if}
       <p class="after">
         {#if review.more}<button type="button" class="btn" onclick={more}>Review {Math.min(DAILY, review.more)} more</button>{/if}
         <button type="button" class="btn quiet" onclick={() => goTo(review.done - 1)}>Go back</button>
         <a class="btn quiet" href="#/highlights">All highlights</a>
       </p>
+    {:else if review.nextDue}
+      <h2>You’re caught up</h2>
+      <p>Next scheduled review on {reviewDate(review.nextDue)}.</p>
+      <p><a class="btn" href="#/highlights">All highlights</a></p>
     {:else}
       <p>There is nothing to review yet. Open an article, select a passage, and pick a color. Each day {DAILY} of your highlights come up here, the ones you have not seen for the longest first.</p>
       <p><a class="btn primary" href="#/inbox">Go to the inbox</a></p>
@@ -129,6 +150,8 @@
   article::before { content: ''; position: absolute; left: 0; top: 0.3rem; bottom: 0.3rem; width: 5px; border-radius: 3px; background: var(--ink-solid); }
   blockquote { font-family: var(--font-read); font-size: 1.4rem; line-height: 1.5; }
   .note { white-space: pre-wrap; }
+  .interval { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; color: var(--steel); font-size: 0.9rem; margin-bottom: 1.2rem; }
+  .interval select { width: auto; min-height: 2.75rem; }
   .from { font-weight: 600; }
   .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.9rem; font-size: 0.88rem; color: var(--steel); margin-top: 0.3rem; }
   .tag { text-decoration: none; background: var(--enamel-soft); padding: 0.1rem 0.55rem; border-radius: 1rem; }

@@ -87,7 +87,7 @@ const SLOW_MS = 8000;
  * that the last version ignored, or queues a new kind of request. Upgrading reads the whole library
  * again. An app that is older than the copy then leaves it alone.
  */
-export const VERSION = 14;
+export const VERSION = 15;
 
 async function eachDocument(
   read: (after: IDBKeyRange | undefined, limit: number) => Promise<Document[]>,

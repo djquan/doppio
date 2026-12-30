@@ -107,7 +107,7 @@ it('undoing a highlight deletion never brings back a missing article', async () 
 it('undo uses the surviving article when a temporary save has since been adopted', async () => {
   const document = makeDoc();
   const real = makeDoc();
-  const highlight = makeHighlight({ document_id: document.id, reviewed_at: 25 });
+  const highlight = makeHighlight({ document_id: document.id, reviewed_at: 25, review_interval_days: 7 });
   await applyServer(replica, [{ type: 'document', document }, { type: 'highlight', highlight }]);
   await actions.editNote(highlight.id, '', 'Last thought');
   const removed = await actions.deleteHighlight(highlight.id);

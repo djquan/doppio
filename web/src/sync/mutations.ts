@@ -53,7 +53,7 @@ export interface Mutations {
    */
   editNote(id: string, from: string, to: string): Promise<string>;
   /** The person looked at it in the review. */
-  markReviewed(id: string): Promise<void>;
+  markReviewed(id: string, days?: number): Promise<void>;
   deleteHighlight(id: string): Promise<Highlight | undefined>;
   restoreRecovered(article: string, key: number): Promise<boolean>;
   undoDeleteHighlight(mark: Highlight): Promise<boolean>;
@@ -146,7 +146,7 @@ export function createMutations(r: Replica, afterWrite: () => void, now: () => n
       afterWrite();
       return stored;
     },
-    markReviewed: (id) => run([reviewPatch(id, now())]),
+    markReviewed: (id, days) => run([reviewPatch(id, now(), days)]),
     async restoreRecovered(article, key) {
       const at = now();
       const result = await restoreRecovered(r, article, key, uuidv7(at), at);

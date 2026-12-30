@@ -25,6 +25,24 @@ it('the last edit by a closing writer can veto deletion without changing the lib
   expect((await indexedDB.databases()).some((copy) => copy.name === name)).toBe(false);
 });
 
+it('the review interval upgrade keeps pending reviews, notes and PDF pins and rereads the library', async () => {
+  const user = crypto.randomUUID();
+  const old = await openReplica(user, undefined, 14);
+  const review = { type: 'patchHighlight', id: 'h', body: { reviewed_at: 10, at: 10 } } as const;
+  const note = { type: 'patchHighlight', id: 'h', body: { note: 'Still here', at: 20 } } as const;
+  await old.add('outbox', { op: review, rev: 2 });
+  await old.add('outbox', { op: note, rev: 1 });
+  await old.put('pins', { pages: true }, 'doc');
+  await old.put('meta', 42, 'cursor');
+  old.close();
+  const db = await openReplica(user);
+  expect(await db.get('meta', 'cursor')).toBe(0);
+  expect(await db.getAll('outbox')).toEqual([{ op: review, rev: 2, seq: 1 }, { op: note, rev: 1, seq: 2 }]);
+  expect(await db.get('pins', 'doc')).toEqual({ pages: true });
+  db.close();
+  await deleteReplica(user);
+});
+
 it('a cancelled or failed last check never commits even when the queue is empty', async () => {
   const user = crypto.randomUUID();
   const db = await openReplica(user);

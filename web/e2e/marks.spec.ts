@@ -76,7 +76,7 @@ test('undoing a highlight deletion offline keeps the last note and review when i
   const original = await api.put(`/highlights/${id}`, {
     document_id: doc, quote: 'across the old bridge', color: 'blue', tags: ['walk'], note: 'Sunset', at: 2,
   });
-  await api.patch(`/highlights/${id}`, { at: 3, reviewed_at: 3 });
+  await api.patch(`/highlights/${id}`, { at: 3, reviewed_at: 3, review_interval_days: 7 });
   await signInThroughTheUi(page, doppio, 'dan');
   await page.goto(`${doppio.url}/#/read/${doc}`);
   const pieces = page.locator('.body mark[data-ink="blue"]');
@@ -94,7 +94,7 @@ test('undoing a highlight deletion offline keeps the last note and review when i
   await page.context().setOffline(false);
   await page.evaluate(() => dispatchEvent(new Event('online')));
   await expect.poll(async () => (await api.get('/highlights')).highlights).toEqual([
-    { ...original, id: replacement, note: 'Moonrise 🌙', reviewed_at: 3 },
+    { ...original, id: replacement, note: 'Moonrise 🌙', reviewed_at: 3, review_interval_days: 7 },
   ]);
 });
 

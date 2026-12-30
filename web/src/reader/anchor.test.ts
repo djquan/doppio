@@ -7,6 +7,7 @@ import {
   blocksOf,
   clearMarks,
   layoutMargin,
+  offsetInBlock,
   paintMarks,
   spanOfRange,
   spansOf,
@@ -252,6 +253,26 @@ describe('the spans of all blocks', () => {
     expect(spansOf(el, blocks)).toEqual(blocks.map((b) => blockSpan(el, b)));
     expect(spansOf(el, blocks).map((s) => el.textContent!.slice(s.start, s.end))).toEqual(['A title', 'One bold word', 'Two', 'Three', '4']);
   });
+});
+
+it('keeps the same UTF-16 bookmark across inline text, leading whitespace and repainted marks', () => {
+  const el = body('<h1>Title</h1><p> <b>  </b> ⛄ <i>🚲 green</i> path </p>');
+  const block = el.querySelector('p')!;
+  const span = blockSpan(el, block)!;
+  const word = el.textContent!.indexOf('green');
+  const offset = () => {
+    const node = textNodesOf(block).find((n) => n.data.includes('green'))!;
+    return offsetInBlock(block, span, node, node.data.indexOf('green'));
+  };
+  expect(offset()).toBe(word);
+  paintMarks(el, [{ id: 'a', start: word, end: word + 5, color: 'yellow' }]);
+  expect(offset()).toBe(word);
+  paintMarks(el, []);
+  expect(offset()).toBe(word);
+  const nodes = textNodesOf(block);
+  expect(offsetInBlock(block, span, nodes[0]!, 0)).toBe(span.start);
+  const last = nodes.at(-1)!;
+  expect(offsetInBlock(block, span, last, last.length)).toBe(span.end - 1);
 });
 
 describe('layoutMargin', () => {

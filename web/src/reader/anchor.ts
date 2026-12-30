@@ -189,16 +189,25 @@ export function blocksOf(container: Element): Element[] {
   return Array.from(container.querySelectorAll(BLOCKS)).filter((el) => !el.querySelector(BLOCKS) && (el.textContent ?? '').trim());
 }
 
-/** A word on the visible line. Limit the range measurement to this block, even in a long book. */
+/** Count UTF-16 units up to the caret without serializing the paragraph on every scroll. */
+export function offsetInBlock(block: Element, span: Span, target: Text, offset: number): number {
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let chars = 0;
+  for (let node = walker.nextNode(); node instanceof Text; node = walker.nextNode()) {
+    const leading = chars === 0 ? node.length - node.data.trimStart().length : 0;
+    const end = node === target ? offset : node.length;
+    chars += Math.max(0, end - leading);
+    if (node === target) break;
+  }
+  return Math.min(span.end - 1, span.start + chars);
+}
+
+/** A word on the visible line. */
 export function offsetOnLine(block: Element, span: Span, y: number): number {
   const box = block.getBoundingClientRect();
   const caret = document.caretPositionFromPoint?.(box.left + box.width / 2, y);
-  if (caret && block.contains(caret.offsetNode)) {
-    const prefix = document.createRange();
-    prefix.selectNodeContents(block);
-    prefix.setEnd(caret.offsetNode, caret.offset);
-    const chars = prefix.toString().trimStart().length;
-    return Math.min(span.end - 1, span.start + chars);
+  if (caret?.offsetNode instanceof Text && block.contains(caret.offsetNode)) {
+    return offsetInBlock(block, span, caret.offsetNode, caret.offset);
   }
   const part = box.height ? Math.max(0, Math.min(1, (y - box.top) / box.height)) : 0;
   return Math.min(span.end - 1, Math.round(span.start + (span.end - span.start) * part));

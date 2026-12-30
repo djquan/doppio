@@ -57,14 +57,19 @@
   }
 
   async function clearRecovered() {
-    if (!clearing || !current()) return;
+    if (!clearing || busy || !current()) return;
+    busy = true;
     try {
       const tx = replica.db.transaction('recovered', 'readwrite');
       await Promise.all([tx.done, ...clearing.map((key) => tx.store.delete(key))]);
-      if (current()) replica.bus.emit(['recovered']);
+      if (!current()) return;
+      replica.bus.emit(['recovered']);
+      status = clearing.length === 1 ? 'Local copy cleared.' : 'Local copies cleared.';
       clearing = undefined;
     } catch {
       if (current()) toast('Could not clear the recovered highlights.');
+    } finally {
+      busy = false;
     }
   }
 </script>
@@ -96,8 +101,8 @@
   {:else if clearing}
     <p class="problem">Delete {clearing.length === 1 ? 'this local copy' : `these ${clearing.length} local copies`}? This cannot be undone.</p>
     <p class="row">
-      <button class="btn" type="button" onclick={clearRecovered}>Delete local copies</button>
-      <button class="btn quiet" type="button" onclick={() => (clearing = undefined)}>Keep highlights</button>
+      <button class="btn" type="button" disabled={busy} onclick={clearRecovered}>Delete local copies</button>
+      <button class="btn quiet" type="button" disabled={busy} onclick={() => (clearing = undefined)}>Keep highlights</button>
     </p>
   {:else}
     <p class="row">

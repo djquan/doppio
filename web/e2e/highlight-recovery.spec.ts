@@ -46,6 +46,37 @@ test('a recovery file stays local until confirmed and one invalid passage reject
   expect((await (await page.request.get(doppio.url + '/api/v1/highlights')).json()).highlights).toEqual([]);
 });
 
+test('clearing recovered highlights leaves new copies from another tab intact', async ({ page, doppio, context }) => {
+  await setupThroughTheUi(page, doppio);
+  await installApp(page);
+  const other = await context.newPage();
+  const account = doppio.url + '/#/settings/account';
+  await page.goto(account);
+  await other.goto(account);
+  await expect(other.getByRole('button', { name: 'Import recovered highlights' })).toBeVisible();
+  await context.setOffline(true);
+  const copy = (quote: string) => ({ title: 'The trail', quote, note: 'A note', color: 'green', tags: [] });
+  const importCopy = async (tab: typeof page, quote: string) => {
+    await tab.getByLabel('Recovery file').setInputFiles({
+      name: 'passages.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify([copy(quote)])),
+    });
+    await tab.getByRole('button', { name: 'Keep on this device' }).click();
+    await expect(tab.getByText('Added 1 local copy.')).toBeVisible();
+  };
+  await importCopy(page, 'First');
+  await page.getByRole('button', { name: 'Clear recovered highlights' }).click();
+  await importCopy(other, 'Second');
+  await expect(page.getByText(/You have 2 local copies/)).toBeVisible();
+  await expect(page.getByText(/Delete this local copy/)).toBeVisible();
+  await page.getByRole('button', { name: 'Delete local copies' }).click();
+  await expect(page.getByText('Local copy cleared.')).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/You have 1 local copy/)).toBeVisible();
+  const file = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download recovered highlights' }).click();
+  expect(JSON.parse(await readFile(await (await file).path(), 'utf8'))).toEqual([copy('Second')]);
+});
+
 test('pending deletions in a Chrome download never become recovered passages', async ({ page, doppio, context }) => {
   await setupThroughTheUi(page, doppio);
   await installApp(page);
@@ -162,6 +193,7 @@ test('a restored server missing an uploaded PDF leaves the offline quote and not
     expect((await api.get('/highlights')).highlights).toEqual([]);
     await page.getByRole('button', { name: 'Clear recovered highlights' }).click();
     await page.getByRole('button', { name: 'Delete local copies' }).click();
+    await expect(page.getByText('Local copy cleared.')).toBeVisible();
     await expect(recover).toHaveCount(0);
     await page.getByLabel('Recovery file').setInputFiles(path);
     await page.getByRole('button', { name: 'Keep on this device' }).click();
@@ -204,9 +236,10 @@ test('a restored server missing an uploaded PDF leaves the offline quote and not
     await expect(recover).toBeVisible();
     await page.getByRole('button', { name: 'Clear recovered highlights' }).click();
     await page.getByRole('button', { name: 'Delete local copies' }).click();
+    await expect(page.getByText('Local copy cleared.')).toBeVisible();
     await expect(recover).toHaveCount(0);
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Sign out' })).toBeVisible();
+    await expect(page.getByText(/Import recovered highlights or pending changes/)).toBeVisible();
     await expect(recover).toHaveCount(0);
     expect((await api.get('/highlights')).highlights).toHaveLength(1);
   } finally {

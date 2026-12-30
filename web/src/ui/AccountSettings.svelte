@@ -198,7 +198,7 @@
 {/if}
 
 {#key app.replica}
-  {#if app.replica}<RecoverySettings replica={app.replica} keys={recovered.value} />{/if}
+  {#if app.replica && recovered.ready}<RecoverySettings replica={app.replica} keys={recovered.value} />{/if}
 {/key}
 
 <section>

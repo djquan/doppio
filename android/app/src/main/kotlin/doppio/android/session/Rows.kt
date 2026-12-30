@@ -3,6 +3,7 @@ package doppio.android.session
 import doppio.android.api.Document
 import doppio.android.api.DocumentKind
 import doppio.android.store.replacements
+import doppio.android.text.ArticleFilter
 import doppio.android.text.byFolder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -88,15 +89,20 @@ internal fun Document.hasDownloadedText(versions: Map<String, Long>) =
 /** Refresh uses the whole list so clearing the filter can bring back the hidden rows in order. */
 internal data class ListRows(val all: Rows, val visible: Rows = all)
 
-internal fun Session.listRows(queue: Queue, downloadedOnly: Boolean): Flow<ListRows> {
+private fun ArticleFilter.includes(d: Document, versions: Map<String, Long>?) =
+    (versions == null || d.hasDownloadedText(versions)) && matches(d)
+
+internal fun Session.listRows(queue: Queue, filter: ArticleFilter, downloadedOnly: Boolean): Flow<ListRows> {
     val all = rowsOf(queue)
-    if (!downloadedOnly) return all.map { ListRows(it) }
-    return combine(all, downloadedVersions.filterNotNull()) { rows, versions ->
+    fun select(rows: Rows, versions: Map<String, Long>?): ListRows {
         val docs = documentsAt(queue.spec.location).value?.byId.orEmpty()
-        val visible = rows.rows.filter { it.hasDownloadedText(versions) }
-        val incoming = rows.incoming.filter { docs[it]?.hasDownloadedText(versions) == true }
-        ListRows(rows, Rows(visible, incoming))
+        val visible = rows.rows.filter { filter.includes(it, versions) }
+        val incoming = rows.incoming.filter { id -> docs[id]?.let { filter.includes(it, versions) } == true }
+        return ListRows(rows, Rows(visible, incoming))
     }
+    if (downloadedOnly) return combine(all, downloadedVersions.filterNotNull(), ::select)
+    if (filter.summary.isEmpty()) return all.map { ListRows(it) }
+    return all.map { select(it, null) }
 }
 
 /** Read a list anew. The article that is open stays in it. */
@@ -109,7 +115,7 @@ fun Session.refresh(queue: Queue, rows: Rows, open: String?) {
 /** What is around an article in the list it was opened from. */
 fun Session.neighbours(queue: Queue, id: String): Neighbours {
     val byId = documentsAt(queue.spec.location).value?.byId ?: return Neighbours()
-    if (!queue.state.value.downloadedOnly) return queue.neighbours(id, byId::get)
-    val versions = downloadedVersions.value ?: return Neighbours()
-    return queue.neighbours(id) { key -> byId[key]?.takeIf { it.hasDownloadedText(versions) } }
+    val state = queue.state.value
+    val versions = if (state.downloadedOnly) downloadedVersions.value ?: return Neighbours() else null
+    return queue.neighbours(id) { key -> byId[key]?.takeIf { state.filter.includes(it, versions) } }
 }

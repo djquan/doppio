@@ -37,7 +37,9 @@ fun ago(ms: Long, now: Long = System.currentTimeMillis()): String = when {
     else -> age(ms, now)
 }
 
-fun readingTime(words: Long): String = if (words == 0L) "" else "${maxOf(1, (words / 230.0).roundToLong())} min read"
+internal fun readingMinutes(words: Long) = if (words <= 0L) 0L else maxOf(1, (words / 230.0).roundToLong())
+
+fun readingTime(words: Long): String = if (words == 0L) "" else "${readingMinutes(words)} min read"
 
 fun fullDate(ms: Long): String = local(ms).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(Locale.ENGLISH))
 

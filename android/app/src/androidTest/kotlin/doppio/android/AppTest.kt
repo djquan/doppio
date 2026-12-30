@@ -1790,6 +1790,43 @@ class AppTest {
         reading(COFFEE)
     }
 
+    @Test fun articleFiltersUsePendingTagsAndKeepOfflineNavigationInsideTheResults() {
+        size("360x800", 1.25f)
+        start()
+        val (first, middle, last) = runBlocking {
+            session.engine.cycleFully()
+            server.way(Way.REFUSE)
+            val docs = session.db.documents().at(Location.INBOX).first().take(3)
+            for (doc in listOf(docs.first(), docs.last())) {
+                session.mutations.setDocumentTags(doc.id, TagChange(doc.tags, doc.tags + "Café route"))
+            }
+            docs
+        }
+        tap("Filter articles")
+        type("Words in title, author, excerpt or tags", "CAFE route")
+        tap("PDFs")
+        tap("Apply filters")
+        see("No articles match these filters.")
+        tap("Filter articles")
+        tap("Articles")
+        tap("Downloaded text only")
+        tap("Apply filters")
+        gone(middle.title)
+        tap(first.title)
+        reading(first.title)
+        scenario!!.recreate()
+        reading(first.title)
+        tap("Next article")
+        reading(last.title)
+        tap("Previous article")
+        reading(first.title)
+        device.pressBack()
+        gone(middle.title)
+        tap("Clear filter")
+        see(middle.title)
+        assertEquals(middle.seen, runBlocking { session.db.documents().get(middle.id)?.seen })
+    }
+
     @Test fun anEmptyDownloadsFilterCanBeClearedWithLargeText() {
         size("390x844")
         start()

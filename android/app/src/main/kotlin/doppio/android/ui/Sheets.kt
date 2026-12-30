@@ -107,6 +107,7 @@ sealed interface Sheet {
     @Serializable data class DeleteDocument(val id: String) : Sheet
     @Serializable data class DocumentTags(val id: String) : Sheet
     @Serializable data class Marks(val document: String, val unplaced: Set<String>) : Sheet
+    @Serializable data class FilterArticles(val place: Articles) : Sheet
     @Serializable data class FilterHighlights(val place: Highlights) : Sheet
     @Serializable data class RelatedHighlights(val id: String) : Sheet
     @Serializable data class ExportHighlights(
@@ -145,6 +146,7 @@ fun Sheets(app: AppState) {
             is Sheet.Marks -> Marks(app, open.document, open.unplaced, onGo = close)
             is Sheet.ExportHighlights -> ExportForm(app.session, open, close)
             is Sheet.RelatedHighlights -> RelatedHighlights(app, open.id)
+            is Sheet.FilterArticles -> FilterArticles(app.session.queues.at(open.place.visit, open.place.list), close)
             is Sheet.FilterHighlights -> FilterHighlights(open.place) {
                 app.navigator.swap(open.place.copy(filter = it))
                 close()

@@ -4,6 +4,7 @@ import android.util.Log
 import doppio.android.api.Document
 import doppio.android.api.Location
 import doppio.android.store.replaceWith
+import doppio.android.text.ArticleFilter
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -33,6 +34,7 @@ data class QueueState(
     /** Articles opened from here. They stay in the list of unseen articles, although they are seen now. */
     val opened: Set<String> = emptySet(),
     val downloadedOnly: Boolean = false,
+    val filter: ArticleFilter = ArticleFilter(),
 )
 
 /**
@@ -48,6 +50,8 @@ class Queue(val spec: ListSpec, state: QueueState = QueueState()) {
         spec.matches(d) || (spec.seen == false && d.location == spec.location && d.id in state.opened)
 
     fun open(id: String) = current.update { it.copy(opened = it.opened + id) }
+
+    fun filter(filter: ArticleFilter, downloadedOnly: Boolean) = current.update { it.copy(filter = filter, downloadedOnly = downloadedOnly) }
 
     fun filterDownloads(enabled: Boolean) = current.update { it.copy(downloadedOnly = enabled) }
 

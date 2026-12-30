@@ -53,6 +53,7 @@ import doppio.android.session.Queue
 import doppio.android.session.Rows
 import doppio.android.session.listRows
 import doppio.android.session.refresh
+import doppio.android.text.ArticleFilter
 import doppio.android.text.isNewsletter
 import doppio.android.text.name
 import doppio.android.text.plural
@@ -71,14 +72,16 @@ fun ArticlesScreen(app: AppState, place: Articles) {
     val queue = remember(place) { session.queues.at(place.visit, spec) }
     val state by queue.state.collectAsStateWithLifecycle()
     val downloadedOnly = state.downloadedOnly
-    val listing by key(queue, downloadedOnly) {
-        remember { session.listRows(queue, downloadedOnly).flowOn(Dispatchers.Default) }.collectAsStateWithLifecycle(null)
+    val filter = state.filter
+    val filtered = downloadedOnly || filter.summary.isNotEmpty()
+    val listing by key(queue, filter, downloadedOnly) {
+        remember { session.listRows(queue, filter, downloadedOnly).flowOn(Dispatchers.Default) }.collectAsStateWithLifecycle(null)
     }
     val shown = listing?.visible
     val hasArticles = !listing?.all?.rows.isNullOrEmpty()
     val status by session.status.collectAsStateWithLifecycle()
     val feeds by session.feeds.collectAsStateWithLifecycle()
-    val scroll = key(downloadedOnly) { rememberLazyListState() }
+    val scroll = key(filter, downloadedOnly) { rememberLazyListState() }
     val scope = rememberCoroutineScope()
     val open = app.navigator.open?.id
 
@@ -102,6 +105,7 @@ fun ArticlesScreen(app: AppState, place: Articles) {
     }
     Column(Modifier.fillMaxSize()) {
         Head(title, note = note) {
+            if (hasArticles || filtered) GlyphButton(Glyph.FILTER, "Filter articles", { app.sheet = Sheet.FilterArticles(place) })
             if (hasArticles) GlyphButton(Glyph.DOWNLOAD, "Manage offline pins", { app.sheet = Sheet.OfflinePins(place) })
             if (feed != null) GlyphButton(Glyph.SETTINGS, if (feed.isNewsletter) "Edit newsletter" else "Edit feed", { app.sheet = Sheet.EditFeed(feed.id) })
             if (spec.location == Location.FEED && shown != null && unseen > 0) {
@@ -112,14 +116,15 @@ fun ArticlesScreen(app: AppState, place: Articles) {
         if (spec.location == Location.FEED) FeedBar(app, spec.seen == true, spec.subscription != null || spec.folder != null) { seen ->
             app.navigator.swap(visiting(spec.copy(seen = seen)))
         }
-        if (downloadedOnly) {
+        if (filtered) {
             FlowRow(
                 Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                Quiet("Downloaded text only")
-                TextButton({ queue.filterDownloads(false) }) { Text("Clear filter") }
+                val description = listOfNotNull(filter.summary.takeIf { it.isNotBlank() }, "Downloaded text only".takeIf { downloadedOnly })
+                Text(description.joinToString(" · "), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                TextButton({ queue.filter(ArticleFilter(), false) }) { Text("Clear filter") }
             }
         }
         if (hasArticles && shown != null && shown.incoming.isNotEmpty()) Incoming(shown.incoming.size) { restart() }
@@ -130,7 +135,8 @@ fun ArticlesScreen(app: AppState, place: Articles) {
             shown.rows.isEmpty() && shown.incoming.isNotEmpty() -> {}
             else -> Refreshable({ session.engine.cycle(force = true).join(); restart() }) {
                 if (shown.rows.isEmpty()) {
-                    if (downloadedOnly) Empty("No downloaded text in this list.")
+                    if (filter.summary.isNotEmpty()) Empty("No articles match these filters.")
+                    else if (downloadedOnly) Empty("No downloaded text in this list.")
                     else Nothing(app, place, following = !feeds.isNullOrEmpty())
                 } else {
                     val names = remember(feeds) { feeds.orEmpty().associate { it.id to it.name } }

@@ -87,6 +87,6 @@ class DoppioApp : Application() {
                 if (waiting) Background.soon(this@DoppioApp)
             }
         }
-        session.queues.save()
+        session.saveLists()
     }
 }

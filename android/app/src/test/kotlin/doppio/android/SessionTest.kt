@@ -23,6 +23,7 @@ import doppio.android.ui.Read
 import doppio.android.ui.Search
 import doppio.android.ui.visiting
 import java.io.File
+import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -130,6 +131,25 @@ class QueueTest {
         queue.rename("mine", "theirs")
         assertEquals(listOf("theirs", "b"), queue.state.value.order)
         assertEquals(setOf("theirs"), queue.state.value.opened)
+    }
+
+    @Test fun savingAListReplacesTheFileWithoutTruncatingTheLastCompleteCopy() {
+        val folder = Files.createTempDirectory("reading-list").toFile()
+        try {
+            val file = File(folder, "queues")
+            val queues = Queues(file)
+            val queue = queues.at("visit", feed)
+            queue.start(listOf("earlier", "yesterday"))
+            queues.save()
+            val prior = File(folder, "prior")
+            Files.createLink(prior.toPath(), file.toPath())
+            queue.start(listOf("today"))
+            queues.save()
+            assertEquals(listOf("earlier", "yesterday"), Queues(prior).find("visit")!!.state.value.order)
+            assertEquals(listOf("today"), Queues(file).find("visit")!!.state.value.order)
+        } finally {
+            folder.deleteRecursively()
+        }
     }
 
     @Test fun survivesARestart() {

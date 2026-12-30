@@ -65,6 +65,8 @@ class Session(context: Context, signedIn: Account, secret: String, prefs: Prefs)
     val offline = Offline(scope, db, api, texts, images) { prefs.reading.value.budget }
     val queues = Queues(File(folder, "queues"))
 
+    fun saveLists() = scope.launch(Dispatchers.IO) { queues.save() }
+
     private val writes = Writes(db)
     val engine = Engine(
         scope, db, writes, api,

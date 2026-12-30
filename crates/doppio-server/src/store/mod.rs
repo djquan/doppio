@@ -4,6 +4,7 @@ mod accounts;
 mod backup;
 mod contents;
 mod documents;
+mod feed_rules;
 mod feeds;
 mod files;
 mod highlights;
@@ -34,6 +35,7 @@ pub use accounts::*;
 pub use backup::*;
 pub use contents::*;
 pub use documents::*;
+pub use feed_rules::{feed_rules, save_feed_rules};
 pub use feeds::*;
 pub use files::*;
 pub use highlights::*;
@@ -60,6 +62,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0008_search_candidates.sql"),
     include_str!("../../migrations/0009_tag_edits.sql"),
     include_str!("../../migrations/0010_reading_position.sql"),
+    include_str!("../../migrations/0011_feed_rules.sql"),
 ];
 
 const READERS: usize = 4;

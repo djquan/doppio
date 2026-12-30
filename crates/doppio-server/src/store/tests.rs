@@ -21,6 +21,7 @@ const SHIPPED: &[&str] = &[
     "e50e1f31b344bfc036013df29c8b3aad731bd6ba3e415d904e339a574c87f98d",
     "86c2d0cd6854ad63d7e206244f4687f0d7b309a4f726758a312fbec9d7120938",
     "13a7d29def5ae6e7adfe8bd9cad9eaf08c6b7b3c5663c21cdfd3cb7008caee4a",
+    "9f35cb21661a89839b9e94785d2b4341ec83a308e61892f77fbd4b66fedc42c3",
 ];
 
 struct Dir(PathBuf);

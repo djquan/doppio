@@ -180,6 +180,7 @@ pub struct NewDocument<'a> {
     /// Whether the person sent the body themselves.
     pub own_body: bool,
     pub location: Location,
+    pub seen: bool,
     pub tags: &'a [String],
     pub sort_at: Millis,
     /// The time every field clock starts at.
@@ -195,7 +196,7 @@ pub fn insert_document(tx: &mut WriteTx<'_>, doc: &NewDocument<'_>, now: Millis)
             content_state, location, location_at, seen, seen_at, progress, progress_at, tags,
             tags_at, sort_at, created_at, rev, own_body)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-                 ?19, 0, ?19, 0, ?19, ?20, ?19, ?21, ?22, ?23, ?24)",
+                 ?19, ?20, ?19, 0, ?19, ?21, ?19, ?22, ?23, ?24, ?25)",
         params![
             doc.id.to_string(),
             doc.user_id.to_string(),
@@ -216,6 +217,7 @@ pub fn insert_document(tx: &mut WriteTx<'_>, doc: &NewDocument<'_>, now: Millis)
             doc.content_state.as_str(),
             doc.location.as_str(),
             doc.clock,
+            doc.seen,
             tags_json(doc.tags),
             doc.sort_at,
             now,

@@ -210,6 +210,7 @@ fn insert_book(tx: &mut WriteTx<'_>, book: &NewBook<'_>, now: Millis) -> Result<
             content_state: ContentState::None,
             own_body: false,
             location: Location::Archive,
+            seen: false,
             tags: book.tags,
             sort_at: book.at,
             clock: book.at,

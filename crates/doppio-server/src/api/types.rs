@@ -493,6 +493,30 @@ pub struct KindleBookResult {
 
 // Subscriptions
 
+/// Applied once, when a new feed article or newsletter enters this library.
+/// All supplied conditions must match. Text matches ignore case.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FeedRule {
+    pub subscription_id: Option<Uuid>,
+    /// A phrase in the title or excerpt.
+    pub phrase: Option<String>,
+    /// Part of the author's name.
+    pub author: Option<String>,
+    /// Leave in Feed if omitted. The first matching destination wins.
+    pub location: Option<Location>,
+    pub mark_seen: bool,
+    pub tag: Option<String>,
+}
+
+/// Use the version from the last read when saving. A new account has no version.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FeedRules {
+    pub version: Option<Uuid>,
+    pub rules: Vec<FeedRule>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SubscriptionKind {

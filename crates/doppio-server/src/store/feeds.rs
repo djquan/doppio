@@ -890,13 +890,17 @@ pub(super) fn insert_entry_document(
     now: Millis,
 ) -> Result<()> {
     let queued = entry.teaser && entry.url.is_some();
-    let sender: Option<String> = tx
+    let (sender, rules): (Option<String>, Option<String>) = tx
         .conn()
         .prepare_cached(
-            "SELECT CASE WHEN f.mailbox_id IS NOT NULL THEN f.title END
-             FROM feed_entries e JOIN feeds f ON f.id = e.feed_id WHERE e.id = ?1",
+            "SELECT CASE WHEN f.mailbox_id IS NOT NULL THEN f.title END, r.rules
+             FROM feed_entries e JOIN feeds f ON f.id = e.feed_id
+             LEFT JOIN feed_rules r ON r.user_id = ?2 WHERE e.id = ?1",
         )?
-        .query_row([entry_id], |row| row.get(0))?;
+        .query_row(params![entry_id, user.to_string()], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+    let actions = super::feed_rules::actions(rules.as_deref(), subscription, entry)?;
     insert_document(
         tx,
         &NewDocument {
@@ -926,8 +930,9 @@ pub(super) fn insert_entry_document(
                 ContentState::Ready
             },
             own_body: false,
-            location: Location::Feed,
-            tags: &[],
+            location: actions.location.unwrap_or(Location::Feed),
+            seen: actions.seen,
+            tags: &actions.tags,
             sort_at: entry.published_at.map_or(now, |at| at.min(now)),
             clock: 0,
         },

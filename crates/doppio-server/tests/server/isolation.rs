@@ -169,6 +169,18 @@ fn table() -> Vec<(&'static str, &'static str, Kind)> {
         ),
         ("POST", "/api/v1/subscriptions/discover", Open),
         ("GET", "/api/v1/subscriptions", Collection),
+        ("GET", "/api/v1/feed-rules", Collection),
+        (
+            "PUT",
+            "/api/v1/feed-rules",
+            Id(|f| {
+                (
+                    Method::PUT,
+                    "/feed-rules".into(),
+                    Some(json!({"rules":[{"subscription_id":f.subscription,"mark_seen":true}]})),
+                )
+            }),
+        ),
         (
             "PUT",
             "/api/v1/subscriptions/{id}",
@@ -415,7 +427,12 @@ async fn the_first_user_can_still_use_every_id_route_the_second_was_refused() {
 
 #[tokio::test]
 async fn a_second_user_sees_none_of_the_first_users_rows_in_any_collection() {
-    let (_server, _alice, bob, fixture) = setup().await;
+    let (_server, alice, bob, fixture) = setup().await;
+    let rules = json!({"rules":[{"subscription_id":fixture.subscription,"phrase":"Alice only","mark_seen":true}]});
+    assert_eq!(
+        alice.put("/feed-rules", &rules).await.status,
+        StatusCode::OK
+    );
     let alices: Vec<String> = [
         fixture.feed_doc.to_string(),
         fixture.pdf_doc.to_string(),
@@ -429,6 +446,7 @@ async fn a_second_user_sees_none_of_the_first_users_rows_in_any_collection() {
         "/documents",
         "/highlights",
         "/subscriptions",
+        "/feed-rules",
         "/tokens",
         "/kindle/books",
         "/sync",

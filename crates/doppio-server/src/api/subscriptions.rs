@@ -23,6 +23,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(discover))
         .routes(routes!(list_subscriptions))
+        .routes(routes!(get_feed_rules, put_feed_rules))
         .routes(routes!(subscribe, patch_subscription, unsubscribe))
         .routes(routes!(refresh_subscription))
         .routes(routes!(export_opml, import_opml).layer(DefaultBodyLimit::max(OPML_BODY_LIMIT)))
@@ -77,6 +78,67 @@ async fn list_subscriptions(
         .read(move |conn| store::list_subscriptions(conn, user))
         .await?;
     Ok(Json(subscriptions))
+}
+
+/// These settings are used only on arrival. Existing documents keep their current state.
+#[utoipa::path(
+    get, path = "/feed-rules", operation_id = "getFeedRules", tag = "subscriptions",
+    security(("cookie" = []), ("bearer" = [])),
+    responses((status = 200, body = FeedRules), E401, E500)
+)]
+async fn get_feed_rules(State(app): State<AppState>, auth: Auth) -> Result<Json<FeedRules>> {
+    let user = auth.user.id;
+    Ok(Json(
+        app.store
+            .read(move |conn| store::feed_rules(conn, user))
+            .await?,
+    ))
+}
+
+/// Replace up to 32 ordered rules together. A different current version gives a conflict,
+/// except when the requested rules have already been saved.
+#[utoipa::path(
+    put, path = "/feed-rules", operation_id = "putFeedRules", tag = "subscriptions",
+    security(("cookie" = []), ("bearer" = [])),
+    request_body = FeedRules,
+    responses((status = 200, body = FeedRules), E400, E401, E403, E404, E409, E413, E500)
+)]
+async fn put_feed_rules(
+    State(app): State<AppState>,
+    auth: Auth,
+    ApiJson(mut request): ApiJson<FeedRules>,
+) -> Result<Json<FeedRules>> {
+    let user = auth.user.id;
+    if request.rules.len() > 32 {
+        return Err(Error::invalid("at most 32 feed rules"));
+    }
+    for rule in &mut request.rules {
+        for text in [&mut rule.phrase, &mut rule.author].into_iter().flatten() {
+            *text = text.trim().to_owned();
+            if text.is_empty() {
+                return Err(Error::invalid("a feed rule cannot match blank text"));
+            }
+            validate::text_at_most("a feed rule condition", text, 200)?;
+        }
+        if rule.subscription_id.is_none() && rule.phrase.is_none() && rule.author.is_none() {
+            return Err(Error::invalid("choose a feed, a phrase or an author"));
+        }
+        if let Some(tag) = rule.tag.take() {
+            rule.tag = validate::tags(vec![tag])?.pop();
+        }
+        if rule.location == Some(Location::Feed)
+            || (!rule.mark_seen && rule.location.is_none() && rule.tag.is_none())
+        {
+            return Err(Error::invalid(
+                "choose a destination, mark seen or add a tag",
+            ));
+        }
+    }
+    Ok(Json(
+        app.store
+            .write(move |tx| store::save_feed_rules(tx, user, request))
+            .await?,
+    ))
 }
 
 /// Follows a feed. Following one that is already followed returns the existing subscription,

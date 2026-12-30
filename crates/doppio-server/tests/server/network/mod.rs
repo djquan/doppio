@@ -7,6 +7,7 @@ mod late_highlights;
 mod moving;
 mod polling;
 mod retention;
+mod rules;
 mod saving;
 
 use doppio_server::test_support::{Account, TestServer};

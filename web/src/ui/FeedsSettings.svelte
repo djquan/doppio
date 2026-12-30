@@ -11,6 +11,7 @@
   import { addressOf, byFolder, isNewsletter, nameOf } from '../lib/feeds.ts';
   import { changeAndSay } from './change.ts';
   import FeedEditor from './FeedEditor.svelte';
+  import FeedRules from './FeedRules.svelte';
   import Icon from './Icon.svelte';
 
   const subs = live(() => 0, (r) => allSubscriptions(r.db), [] as Subscription[]);
@@ -128,6 +129,8 @@
     {/if}
   {/if}
 </section>
+
+<FeedRules subs={subs.value} />
 
 <section>
   <h2>Your feeds</h2>

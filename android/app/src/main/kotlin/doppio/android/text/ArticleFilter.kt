@@ -16,6 +16,11 @@ enum class ReadingLength(val label: String) {
     }
 }
 
+val Document.inProgress: Boolean get() = when (kind) {
+    DocumentKind.ARTICLE -> progress > 0 && progress < 0.97 && (progress > 0.02 || readingPosition != null)
+    else -> progress > 0 && progress < 1
+}
+
 val DocumentKind.label: String get() = when (this) {
     DocumentKind.ARTICLE -> "Articles"
     DocumentKind.BOOK -> "Books"
@@ -44,7 +49,7 @@ data class ArticleFilter(
         val since = date?.let { at - it.days * 86_400_000L }
         return fun(d: Document): Boolean {
             if (kind != null && d.kind != kind) return false
-            if (unfinished && (d.progress <= 0.02 || d.progress >= 0.97)) return false
+            if (unfinished && !d.inProgress) return false
             if (since != null && (d.publishedAt ?: d.sortAt) < since) return false
             if (length != null && !length.includes(readingMinutes(d.wordCount))) return false
             if (source.isNotEmpty() && source !in folded(d.site)) return false

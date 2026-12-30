@@ -1,6 +1,7 @@
 package doppio.android
 
 import doppio.android.api.DocumentKind
+import doppio.android.api.ReadingPosition
 import doppio.android.session.QueueState
 import doppio.android.session.StoredJson
 import doppio.android.text.ArticleFilter
@@ -27,6 +28,19 @@ class ArticleFilterTest {
             row.copy(progress = 0.02), row.copy(progress = 0.97), row.copy(kind = DocumentKind.PDF),
             row.copy(wordCount = 0), row.copy(siteName = null), row.copy(author = null),
         )) assertFalse(miss.id, matches(miss))
+    }
+
+    @Test fun unfinishedIncludesEarlyBookmarksAndEveryPageOfAnOpenBookOrPdf() {
+        val matches = ArticleFilter(unfinished = true).matcher(now)
+        for (kind in listOf(DocumentKind.BOOK, DocumentKind.PDF)) {
+            for (progress in listOf(0.0, 0.001, 0.02, 0.97, 0.999, 1.0)) {
+                assertEquals(progress > 0 && progress < 1, matches(row.copy(kind = kind, progress = progress)))
+            }
+        }
+        val passage = row.copy(progress = 0.01, readingPosition = ReadingPosition(row.contentId, 200))
+        assertTrue(matches(passage))
+        assertFalse(matches(passage.copy(progress = 0.0)))
+        assertFalse(matches(passage.copy(progress = 0.99)))
     }
 
     @Test fun lengthUsesTheSameRoundedMinutesAsTheReaderAndSkipsUnknownLengths() {

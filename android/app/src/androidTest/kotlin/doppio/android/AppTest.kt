@@ -2128,23 +2128,23 @@ class AppTest {
         val id = runBlocking {
             session.engine.cycleFully()
             val scan = session.db.documents().all().single { it.title == "scan" }
-            assertEquals(3.0 / 7, scan.progress, 0.000005)
+            assertEquals(0.02, scan.progress, 0.000005)
             val pages = session.offline.pageImages(scan.id, scan.contentId)
-            assertEquals(7, pages.size)
-            assertEquals(listOf(3, 4, 5), pages.indices.filter { session.images.has(pages[it]) }.map { it + 1 })
+            assertEquals(100, pages.size)
+            assertEquals(listOf(2, 3, 4), pages.indices.filter { session.images.has(pages[it]) }.map { it + 1 })
             assertTrue(session.db.pins().ids().isEmpty())
             server.way(Way.REFUSE)
             scan.id
         }
         go("Search")
         see("Continue reading")
-        see("Page 4 of 7 · Page saved offline")
+        see("Page 3 of 100 · Page saved offline")
         see("scan").touch()
-        see("PDF page 4 of 7")
+        see("PDF page 3 of 100")
         tap("Previous PDF page")
-        see("PDF page 3 of 7")
+        see("PDF page 2 of 100")
         until("the earlier page is saved while offline") {
-            runBlocking { kotlin.math.abs(session.db.documents().get(id)!!.progress - 2.0 / 7) < 0.000005 }
+            runBlocking { kotlin.math.abs(session.db.documents().get(id)!!.progress - 0.01) < 0.000005 }
         }
         server.way(Way.OPEN)
         runBlocking { session.engine.cycleFully() }
@@ -2497,7 +2497,7 @@ class AppTest {
         val doc = runBlocking {
             session.engine.cycleFully()
             val row = session.db.documents().all().single { it.title == "A long article" }
-            val edit = PatchDocument(System.currentTimeMillis(), progress = 0.15, readingPosition = ReadingPosition(row.contentId, 8500))
+            val edit = PatchDocument(System.currentTimeMillis(), progress = 0.01, readingPosition = ReadingPosition(row.contentId, 8500))
             Op.PatchDoc(row.id, edit).send(session.api).data
             session.engine.cycleFully()
             session.db.documents().get(row.id)!!
@@ -2508,7 +2508,7 @@ class AppTest {
         see("Continue reading")
         see("A long article").touch()
         val page = reading("A long article")
-        until("the phone restores the passage rather than fifteen percent") { kotlin.math.abs(page.eyeOffset() - 8500) < 150 }
+        until("an early bookmark opens at the passage even at one percent") { kotlin.math.abs(page.eyeOffset() - 8500) < 150 }
         device.pressBack()
         see("Continue reading")
         assertEquals(doc.progressAt, runBlocking { session.db.documents().get(doc.id)!!.progressAt })

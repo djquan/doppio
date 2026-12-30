@@ -31,11 +31,11 @@ export async function desktopReader(url: string, password: string, readScan = fa
     await signInThroughTheUi(page, { url }, 'dan', password);
     await installApp(page);
     if (readScan) {
-      await saveFiles(page, scan(7));
+      await saveFiles(page, scan(100));
       await page.getByRole('link', { name: /scan/ }).first().click();
-      const fourth = page.getByLabel('Page 4 of 7', { exact: true });
+      const third = page.getByLabel('Page 3 of 100', { exact: true });
       const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && !!r.request().postData()?.includes('"progress"') && r.ok());
-      await fourth.evaluate((el) => scrollBy(0, el.getBoundingClientRect().top - 100));
+      await third.evaluate((el) => scrollBy(0, el.getBoundingClientRect().top - 100));
       await saved;
       await page.goto(url + '/#/inbox');
       return {
@@ -45,8 +45,8 @@ export async function desktopReader(url: string, password: string, readScan = fa
           next.on('pageerror', (e) => errors.push(e.message));
           await signInThroughTheUi(next, { url }, 'dan', password);
           await next.getByRole('link', { name: /scan/ }).first().click();
-          await expect(next.getByLabel('Page 3 of 7', { exact: true })).toBeInViewport();
-          await expect(next.getByLabel('Page 4 of 7', { exact: true })).not.toBeInViewport();
+          await expect(next.getByLabel('Page 2 of 100', { exact: true })).toBeInViewport();
+          await expect(next.getByLabel('Page 3 of 100', { exact: true })).not.toBeInViewport();
           expect(errors).toEqual([]);
         },
       };

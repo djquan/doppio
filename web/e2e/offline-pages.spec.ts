@@ -45,13 +45,13 @@ for (const recovery of ['Retry download', 'reconnect']) test(`a damaged PDF page
   await expect.poll(width).toBe(1600);
 });
 
-test('a new device keeps the bookmarked scan page and its neighbors without pinning the whole file', async ({ page, browser, doppio }) => {
+test('a new device keeps the bookmarked scan page and its neighbors near the end of a long file without pinning it', async ({ page, browser, doppio }) => {
   await setupThroughTheUi(page, doppio);
-  await saveFiles(page, scan(12));
+  await saveFiles(page, scan(100));
   await expect(page.getByText('Saved to your inbox.')).toBeVisible();
   const api = authed(doppio.url, await signIn(doppio.url, 'dan'));
   const id = (await api.get('/documents')).documents[0].id;
-  await api.patch('/documents/' + id, { location: 'archive', progress: 0.5, at: Date.now() });
+  await api.patch('/documents/' + id, { location: 'archive', progress: 0.98, at: Date.now() });
   const other = await browser.newPage({ viewport: { width: 425, height: 810 } });
   try {
     await signInThroughTheUi(other, doppio, 'dan');
@@ -63,22 +63,22 @@ test('a new device keeps the bookmarked scan page and its neighbors without pinn
         return page ? [Number(page[1])] : [];
       }).sort((a, b) => a - b);
     });
-    await expect.poll(saved, { timeout: 15000 }).toEqual([6, 7, 8]);
+    await expect.poll(saved, { timeout: 15000 }).toEqual([98, 99, 100]);
     await other.context().setOffline(true);
     await other.goto(doppio.url + '/#/search');
     await other.reload();
     const resume = other.getByRole('region', { name: 'Continue reading' });
-    await expect(resume).toContainText('Page 7 of 12');
+    await expect(resume).toContainText('Page 99 of 100');
     await expect(resume).toContainText('Page saved offline');
     await expect(resume).not.toContainText('Pinned offline');
     await resume.getByRole('link', { name: /scan/ }).click();
-    await expect(other.getByLabel('Page 7 of 12', { exact: true })).toBeInViewport();
-    for (const n of [7, 6, 8]) {
+    await expect(other.getByLabel('Page 99 of 100', { exact: true })).toBeInViewport();
+    for (const n of [99, 98, 100]) {
       const image = other.getByAltText(`Page ${n}, a picture without text`);
       await image.scrollIntoViewIfNeeded();
       await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1600);
     }
-    expect(await saved()).toEqual([6, 7, 8]);
+    expect(await saved()).toEqual([98, 99, 100]);
     await other.goBack();
     await expect(resume).toBeVisible();
     await other.evaluate(async () => {

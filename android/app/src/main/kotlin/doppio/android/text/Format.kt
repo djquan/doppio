@@ -10,6 +10,12 @@ import kotlin.math.roundToLong
 
 val Document.site: String get() = siteName.orEmpty().ifEmpty { hostOf(url) }
 
+fun progressLabel(progress: Double): String = when {
+    progress > 0 && progress < 0.01 -> "<1% read"
+    progress > 0.99 && progress < 1 -> ">99% read"
+    else -> "${(progress * 100).roundToLong()}% read"
+}
+
 private const val MIN = 60_000L
 private const val HOUR = 60 * MIN
 private const val DAY = 24 * HOUR

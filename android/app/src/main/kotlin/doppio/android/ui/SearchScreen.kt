@@ -48,8 +48,8 @@ import doppio.android.store.searchLocal
 import doppio.android.sync.Phase
 import doppio.android.text.age
 import doppio.android.text.origin
+import doppio.android.text.progressLabel
 import java.net.URLEncoder
-import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -170,7 +170,7 @@ private fun ContinueReading(app: AppState) {
     LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp)) {
         if (articles.isNotEmpty()) item { ShelfTitle("Continue reading") }
         items(articles, key = { it.article.id }) { (article, page) ->
-            val position = if (page != null && page.count > 0) "Page ${page.number} of ${page.count}" else "${(article.progress * 100).roundToInt()}% read"
+            val position = if (page != null && page.count > 0) "Page ${page.number} of ${page.count}" else progressLabel(article.progress)
             val status = when {
                 downloads.any { it.id == article.id } -> " · Pinned offline"
                 page == null -> ""

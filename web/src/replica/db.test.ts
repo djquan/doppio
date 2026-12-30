@@ -1,5 +1,6 @@
 import { openDB } from 'idb';
 import { expect, it } from 'vitest';
+import { makeDoc } from '../testing/factories.ts';
 import { countIdb } from '../testing/idb-count.ts';
 import { dbNameFor, deleteReplica, discardReplica, imagesInUse, openReplica, unsentIn, VERSION } from './db.ts';
 
@@ -23,6 +24,27 @@ it('the last edit by a closing writer can veto deletion without changing the lib
   reopened.close();
   expect(await discardReplica(user, ({ revisions }) => revisions[0]?.[1] === 1)).toBe(true);
   expect((await indexedDB.databases()).some((copy) => copy.name === name)).toBe(false);
+});
+
+it('indexes the second page of a long scan on upgrade without losing queued work or page pins', async () => {
+  const user = crypto.randomUUID();
+  const old = await openReplica(user, undefined, 15);
+  const scan = makeDoc({ kind: 'pdf', word_count: 0, progress: 0.01, progress_at: 94 });
+  const note = { type: 'patchHighlight', id: 'h', body: { note: 'The second page', at: 95 } } as const;
+  await old.put('documents', scan);
+  await old.put('lookup', {}, scan.id);
+  await old.add('outbox', { op: note, rev: 1 });
+  await old.put('pins', { pages: true }, scan.id);
+  old.close();
+  const db = await openReplica(user);
+  try {
+    expect(await db.getAllKeysFromIndex('lookup', 'by-reading')).toEqual([scan.id]);
+    expect(await db.getAll('outbox')).toEqual([{ op: note, rev: 1, seq: 1 }]);
+    expect(await db.get('pins', scan.id)).toEqual({ pages: true });
+  } finally {
+    db.close();
+    await deleteReplica(user);
+  }
 });
 
 it('the review interval upgrade keeps pending reviews, notes and PDF pins and rereads the library', async () => {

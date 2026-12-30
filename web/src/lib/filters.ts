@@ -16,7 +16,11 @@ export interface ArticleFilter {
 }
 
 export const emptyFilter: ArticleFilter = { words: '', publication: '', kind: '', duration: '', date: '', unfinished: false };
-export const inProgress = (doc: Document) => doc.progress > 0.02 && doc.progress < 0.97;
+/** A page or an exact passage can be meaningful even in the first percent of a long read. */
+export function inProgress(doc: Document): boolean {
+  if (doc.kind !== 'article') return doc.progress > 0 && doc.progress < 1;
+  return doc.progress > 0 && doc.progress < 0.97 && (doc.progress > 0.02 || doc.reading_position != null);
+}
 
 export function isFilter(value: unknown): value is ArticleFilter {
   if (!value || typeof value !== 'object') return false;

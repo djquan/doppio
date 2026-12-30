@@ -83,6 +83,33 @@ test('another device downloads the last passage and opens it offline at a differ
   }
 });
 
+test('an early passage on another device opens offline even below one percent', async ({ page, doppio }) => {
+  const owner = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, owner);
+  const path = '/documents/' + uuidv7();
+  const line = 'From the lower slopes, the trail follows the river to the pass. '.repeat(3);
+  const html = '<article>' + ('<p>' + line + '</p>').repeat(40) +
+    '<p>The old observatory</p>' + ('<p>' + line + '</p>').repeat(50) + '</article>';
+  await api.put(path, { url: 'https://example.org/slopes', title: 'A long climb', html, at: 1 });
+  const { content_id } = await api.get(path);
+  await api.patch(path, {
+    at: Date.now(), location: 'archive', seen: true, progress: 0.003, reading_position: { content_id, offset: 40 * line.trim().length },
+  });
+  await signInThroughTheUi(page, doppio, owner.username);
+  await installApp(page);
+  await expect.poll(() => bodiesStored(page)).toBe(1);
+  await page.context().setOffline(true);
+  await page.goto(doppio.url + '/#/search');
+  await page.reload();
+  const resume = page.getByRole('region', { name: 'Continue reading' });
+  await expect(resume).toContainText('<1% read');
+  await resume.getByRole('link', { name: /A long climb/ }).click();
+  await expect(page.getByText('The old observatory', { exact: true })).toBeInViewport();
+  await page.goto(doppio.url + '/#/search');
+  await expect(resume).toBeVisible();
+  expect(await outboxCount(page)).toBe(0);
+});
+
 test('dismissing a bookmark update keeps the current passage and a later update can still be followed', async ({ page, doppio }) => {
   const owner = await setupAdmin(doppio.url, doppio.setupToken);
   const api = authed(doppio.url, owner);

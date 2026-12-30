@@ -66,6 +66,12 @@ data class OfflineArticle(val id: String, val contentId: Long)
 
 data class HighlightOwner(val id: String, val documentId: String)
 
+/** Match Document.inProgress in automatic downloads and Continue reading. */
+private const val IN_PROGRESS = """d.progress > 0 AND (
+    (d.kind = 'ARTICLE' AND d.progress < 0.97 AND (d.progress > 0.02 OR d.readingPosition IS NOT NULL))
+    OR (d.kind != 'ARTICLE' AND d.progress < 1)
+)"""
+
 data class UnfinishedArticle(val id: String, val contentId: Long, val title: String, val progress: Double, val scanPages: Int?)
 
 data class DownloadedArticle(
@@ -220,8 +226,8 @@ interface Documents {
     suspend fun offlineAt(location: Location, limit: Int): List<OfflineArticle>
 
     @Query(
-        """SELECT * FROM documents
-           WHERE progressAt > 0 AND progress > 0.02 AND progress < 0.97 AND contentState != 'NONE'
+        """SELECT * FROM documents d
+           WHERE progressAt > 0 AND $IN_PROGRESS AND contentState != 'NONE'
            ORDER BY progressAt DESC, id ASC LIMIT 5""",
     )
     suspend fun recentReading(): List<Document>
@@ -328,7 +334,7 @@ interface Contents {
                       (SELECT COUNT(*) FROM pdf_pages p WHERE p.documentId = d.id AND p.contentId = d.contentId)
                   END AS scanPages
            FROM content c JOIN documents d ON d.id = c.documentId
-           WHERE (c.openedAt > 0 OR d.progressAt > 0) AND d.progress > 0.02 AND d.progress < 0.97
+           WHERE (c.openedAt > 0 OR d.progressAt > 0) AND $IN_PROGRESS
            AND d.contentId = c.contentId AND d.contentState != 'NONE'
            ORDER BY d.progressAt DESC, CASE WHEN d.progressAt IS NULL THEN c.openedAt END DESC, d.id ASC LIMIT 5""",
     )

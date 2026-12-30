@@ -28,6 +28,7 @@ import doppio.android.text.origin
 import doppio.android.text.pageAddress
 import doppio.android.text.pageKey
 import doppio.android.text.plural
+import doppio.android.text.progressLabel
 import doppio.android.text.readingTime
 import doppio.android.text.LocalSearch
 import doppio.android.text.sharedPage
@@ -54,6 +55,12 @@ private data class NoteCase(val name: String, val stored: String, val was: Strin
 
 /** The cases of web/src/lib and web/src/app/share.test.ts. */
 class TextTest {
+    @Test fun unfinishedReadingNeverRoundsToZeroOrComplete() {
+        assertEquals("<1% read", progressLabel(0.001))
+        assertEquals("56% read", progressLabel(0.558))
+        assertEquals(">99% read", progressLabel(0.999))
+    }
+
     @Test fun `a note keeps texts written apart, also when it is sent twice`() {
         val cases = Json.decodeFromString<List<NoteCase>>(File(System.getProperty("note.cases")!!).readText())
         assertTrue(cases.isNotEmpty())

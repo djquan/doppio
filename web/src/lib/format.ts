@@ -11,6 +11,12 @@ export function host(url: string | null | undefined): string {
 export const siteOf = (d: { site_name?: string | null; url?: string | null; kind?: string }): string =>
   d.site_name || host(d.url) || ({ pdf: 'PDF', book: 'Book' }[d.kind ?? ''] ?? '');
 
+export function progressLabel(progress: number): string {
+  if (progress > 0 && progress < 0.01) return '<1% read';
+  if (progress > 0.99 && progress < 1) return '>99% read';
+  return Math.round(progress * 100) + '% read';
+}
+
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;

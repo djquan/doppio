@@ -72,7 +72,7 @@
       {/each}
       <button type="button" class="act" aria-label="More actions" aria-haspopup="dialog" title="More actions" onclick={(e) => onmenu(e.currentTarget.getBoundingClientRect())}><Icon name="more" size={20} /></button>
     </span>
-    {#if partial}<span class="progress" aria-hidden="true"><i style:width="{Math.round(doc.progress * 100)}%"></i></span>{/if}
+    {#if partial}<span class="progress" aria-hidden="true"><i style:width="{doc.progress * 100}%"></i></span>{/if}
   </div>
 </li>
 

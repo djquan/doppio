@@ -168,11 +168,12 @@ function lead(at: State['start']): boolean {
     goToLine();
     return true;
   }
-  if (state!.book || at.progress <= 0.02 || at.progress >= 0.97) return false;
+  if (state!.book || at.progress <= 0 || at.progress >= 0.97) return false;
   if (at.position && at.position.content_id === drawnContentId && at.position.offset >= 0 && at.position.offset < length) {
     line = { offset: at.position.offset, below: 0 };
     goToLine();
-  } else scrollTo(0, at.progress * lowest());
+  } else if (at.progress > 0.02) scrollTo(0, at.progress * lowest());
+  else return false;
   return true;
 }
 

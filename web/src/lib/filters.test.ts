@@ -44,6 +44,19 @@ it('shows in-progress articles at the same thresholds as their progress bars', (
   }
 });
 
+it('keeps early passages and every unfinished page of a book or PDF', () => {
+  const matches = matchesFilter({ ...emptyFilter, unfinished: true });
+  for (const kind of ['book', 'pdf'] as const) {
+    for (const progress of [0, 0.001, 0.02, 0.97, 0.999, 1]) {
+      expect(matches(makeDoc({ kind, progress }))).toBe(progress > 0 && progress < 1);
+    }
+  }
+  const passage = makeDoc({ progress: 0.01, reading_position: { content_id: 1, offset: 200 } });
+  expect(matches(passage)).toBe(true);
+  expect(matches({ ...passage, progress: 0 })).toBe(false);
+  expect(matches({ ...passage, progress: 0.99 })).toBe(false);
+});
+
 it('includes only the current text of a download and accepts older saved filters', () => {
   const filter = { ...emptyFilter, downloaded: true };
   const matches = matchesFilter(filter);

@@ -51,6 +51,7 @@ import doppio.android.api.Document
 import doppio.android.api.Location
 import doppio.android.store.IMAGES
 import doppio.android.text.age
+import doppio.android.text.inProgress
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 
@@ -118,7 +119,7 @@ fun DocRow(
                     if (current) drawRect(palette.enamel, size = Size(3.dp.toPx(), size.height))
                     if (!doc.seen) drawRect(palette.enamel, Offset(7.dp.toPx(), 20.dp.toPx()), Size(6.dp.toPx(), 6.dp.toPx()))
                     val line = 2.dp.toPx()
-                    if (doc.progress > 0.02 && doc.progress < 0.97) {
+                    if (doc.inProgress) {
                         drawRect(palette.enamel, Offset(0f, size.height - line), Size(size.width * doc.progress.toFloat(), line), alpha = 0.6f)
                     }
                 }

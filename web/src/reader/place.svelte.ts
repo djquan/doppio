@@ -158,7 +158,7 @@ export function keepPlace(on: Reading) {
     const doc = on.doc();
     if (!doc || !on.surface()) return;
     const highlight = await on.toHighlight();
-    if (!highlight && doc.progress > stepOf(doc)) {
+    if (!highlight && doc.progress > 0) {
       const at = doc.reading_position;
       const count = on.scanPages();
       if (count && doc.progress < 1) {
@@ -168,7 +168,7 @@ export function keepPlace(on: Reading) {
       } else if (byPlace() && doc.progress < 1) show(Math.floor(doc.progress * on.length()), eyes());
       else if (!byPlace() && doc.progress < 0.97) {
         if (at && at.content_id === on.contentId() && at.offset >= 0 && at.offset < on.length()) show(at.offset, eyes());
-        else scrollTo(0, doc.progress * lowest());
+        else if (doc.progress > stepOf(doc)) scrollTo(0, doc.progress * lowest());
       }
     }
     // Opening a passage or highlight on a different screen must not count as reading farther.

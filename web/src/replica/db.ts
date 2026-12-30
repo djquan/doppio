@@ -87,7 +87,7 @@ const SLOW_MS = 8000;
  * that the last version ignored, or queues a new kind of request. Upgrading reads the whole library
  * again. An app that is older than the copy then leaves it alone.
  */
-export const VERSION = 15;
+export const VERSION = 16;
 
 async function eachDocument(
   read: (after: IDBKeyRange | undefined, limit: number) => Promise<Document[]>,
@@ -130,7 +130,7 @@ function open(userId: string, onTrouble: (t: Trouble) => void, version: number, 
       if (next !== null) onTrouble('replaced');
     },
     terminated: () => onTrouble('closed'),
-    async upgrade(db, _from, _to, tx) {
+    async upgrade(db, from, _to, tx) {
       // idb does not await this callback. A thrown conversion error must also abort the upgrade.
       tx.done.catch(() => {});
       try {
@@ -158,12 +158,14 @@ function open(userId: string, onTrouble: (t: Trouble) => void, version: number, 
         const entries = lookup ?? tx.objectStore('lookup');
         const addReading = !entries.indexNames.contains('by-reading');
         if (addReading) entries.createIndex('by-reading', 'reading');
-        if (countsStore || lookup || addReading) {
+        // Version 16 includes early passages and the outer pages of books and PDFs.
+        const rebuildReading = addReading || from < 16;
+        if (countsStore || lookup || rebuildReading) {
           const docs = tx.objectStore('documents');
           const counts = emptyCounts();
           await eachDocument((after, limit) => docs.getAll(after, limit), (doc) => {
             if (countsStore) countDocument(counts, doc, 1);
-            if (lookup || (addReading && doc.progress_at)) return entries.put(lookupFor(doc), doc.id);
+            if (lookup || (rebuildReading && doc.progress_at)) return entries.put(lookupFor(doc), doc.id);
           }, progress);
           await countsStore?.put(counts, 'unseen');
         }

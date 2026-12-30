@@ -20,7 +20,7 @@
   import { fromStore } from 'svelte/store';
   import { go, hrefFor, route } from '../app/router.ts';
   import { app } from '../app/session.svelte.ts';
-  import { age, siteOf } from '../lib/format.ts';
+  import { age, progressLabel, siteOf } from '../lib/format.ts';
   import { fromKindle } from '../lib/highlight.ts';
   import { continueReading, findDocuments, offlineStatus } from '../replica/queries.ts';
   import Choices from './Choices.svelte';
@@ -215,7 +215,7 @@
           <a class="hit" {...link(hrefFor({ name: 'read', id: doc.id }))}>
             <span class="title">{doc.title}</span>
             <span class="meta">
-              <span class="num">{doc.scan?.count ? `Page ${doc.scan.page} of ${doc.scan.count}` : `${Math.round(doc.progress * 100)}% read`}</span>
+              <span class="num">{doc.scan?.count ? `Page ${doc.scan.page} of ${doc.scan.count}` : progressLabel(doc.progress)}</span>
               {siteOf(doc)}
               {#if pinned.has(doc.id)}<span>Pinned offline</span>
               {:else if doc.scan}<span>{doc.scan.saved ? 'Page saved offline' : 'Needs connection'}</span>{/if}

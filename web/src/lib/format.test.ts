@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { age, ago, host, plural, readingTime, siteOf, urlIn } from './format.ts';
+import { age, ago, host, plural, progressLabel, readingTime, siteOf, urlIn } from './format.ts';
 
 describe('format', () => {
+  it('never rounds unfinished reading to zero or complete', () => {
+    expect(progressLabel(0.001)).toBe('<1% read');
+    expect(progressLabel(0.558)).toBe('56% read');
+    expect(progressLabel(0.999)).toBe('>99% read');
+  });
+
   it('names ages briefly', () => {
     const now = 10_000_000_000;
     expect(age(now - 5_000, now)).toBe('now');

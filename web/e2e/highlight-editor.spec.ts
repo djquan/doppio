@@ -1,4 +1,6 @@
 import type { Page } from '@playwright/test';
+import { uuidv7 } from '../src/lib/uuid.ts';
+import { authed, setupAdmin } from './support/api.ts';
 import type { Fixture } from './support/fixture.ts';
 import { expect, PASSWORD, signInThroughTheUi, test } from './support/test.ts';
 
@@ -77,6 +79,64 @@ test('a half typed note survives closing the tab', async ({ page, context, fx })
   const again = await context.newPage();
   await again.goto(fx.url);
   await expect.poll(() => row(fx).value.note).toBe('typed and then closed');
+});
+
+async function savedPassage(page: Page, doppio: { url: string; setupToken: string }) {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, user);
+  const doc = uuidv7();
+  const id = uuidv7();
+  const quote = 'The river turned east.';
+  await api.put(`/documents/${doc}`, {
+    title: 'River walk', url: 'https://example.test/walk', html: `<article><p>${quote}</p></article>`, at: Date.now(),
+  });
+  await api.put(`/highlights/${id}`, { document_id: doc, quote, at: Date.now() });
+  await signInThroughTheUi(page, doppio, user.username);
+  await expect(page.getByRole('link', { name: /River walk/ }).first()).toBeVisible();
+  return { api, id };
+}
+
+test('closing an unchanged editor in another tab cannot clear a waiting note', async ({ page, context, doppio }) => {
+  const { id } = await savedPassage(page, doppio);
+  const other = await context.newPage();
+  await other.goto(doppio.url);
+  for (const tab of [other, page]) {
+    await tab.getByRole('link', { name: /River walk/ }).first().click();
+    await tab.locator(`mark[data-hid="${id}"]`).first().click();
+    await expect(noteField(tab)).toHaveValue('');
+  }
+  await noteField(page).fill(TOO_LONG);
+  await page.goBack();
+  await expect(notSaved(page)).toBeVisible();
+  await editor(other).getByRole('button', { name: 'Done' }).click();
+  await expect(editor(other)).toHaveCount(0);
+  await page.goForward();
+  await page.locator(`mark[data-hid="${id}"]`).first().click();
+  expect((await noteField(page).inputValue()).length).toBe(TOO_LONG.length);
+});
+
+test('copying a rejected note preserves the draft that replaced it', async ({ page, context, doppio }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const { api, id } = await savedPassage(page, doppio);
+  const newer = 'revised ' + TOO_LONG;
+  const copies = notSaved(page).getByRole('button', { name: 'Copy the note' });
+  for (const [index, text] of [TOO_LONG, newer].entries()) {
+    await page.getByRole('link', { name: /River walk/ }).first().click();
+    await page.locator(`mark[data-hid="${id}"]`).first().click();
+    await noteField(page).fill(text);
+    await page.goBack();
+    await expect(copies).toHaveCount(index + 1);
+  }
+  await copies.first().click();
+  await expect.poll(() => page.evaluate(async () => (await navigator.clipboard.readText()).length)).toBe(TOO_LONG.length);
+  await page.reload();
+  await page.getByRole('link', { name: /River walk/ }).first().click();
+  await page.locator(`mark[data-hid="${id}"]`).first().click();
+  expect((await noteField(page).inputValue()).startsWith('revised ')).toBe(true);
+  await noteField(page).fill('revised text');
+  await editor(page).getByRole('button', { name: 'Done' }).click();
+  await expect.poll(async () => (await api.get('/highlights')).highlights[0]?.note).toBe('revised text');
+  expect(await heldDrafts(page)).toEqual([]);
 });
 
 test('a half typed note survives going back', async ({ page, fx }) => {

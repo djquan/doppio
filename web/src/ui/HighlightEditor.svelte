@@ -3,7 +3,7 @@
   import { innerHeight, innerWidth } from 'svelte/reactivity/window';
   import type { Highlight, HighlightColor } from '../api/types.ts';
   import { COLORS } from '../api/types.ts';
-  import { draftOf, dropDraft, holdDraft } from '../app/drafts.ts';
+  import { draftOf, holdDraft, releaseDraft } from '../app/drafts.ts';
   import { live } from '../app/live.svelte.ts';
   import { allTags } from '../replica/queries.ts';
   import { rememberInk } from '../app/prefs.ts';
@@ -36,6 +36,7 @@
   const tags = live(() => tagging, async (r, on) => (on ? allTags(r.db) : []), [] as string[]);
   /** What was typed here before and could not be stored. */
   const held = draftOf(user, id);
+  let ownDraft = held;
   // svelte-ignore state_referenced_locally
   let note = $state(held?.to ?? highlight.note);
   /** The stored text that `note` started from. */
@@ -66,8 +67,13 @@
 
   /** Hold what is not stored yet, where a page that closes cannot lose it. */
   function hold() {
-    if (deleted || note === from) dropDraft(user, id);
-    else holdDraft(user, { id, from, to: note });
+    if (deleted || note === from) {
+      if (ownDraft) releaseDraft(user, ownDraft);
+      ownDraft = null;
+    } else {
+      ownDraft = { id, from, to: note };
+      holdDraft(user, ownDraft);
+    }
   }
 
   let saving: Promise<boolean> = Promise.resolve(true);

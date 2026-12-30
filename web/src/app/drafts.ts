@@ -22,7 +22,13 @@ export function holdDraft(user: string, draft: Draft): void {
 }
 
 export const draftOf = (user: string, id: string): Draft | null => read(prefix(user) + id);
-export const dropDraft = (user: string, id: string): void => localStorage.removeItem(prefix(user) + id);
+const dropDraft = (user: string, id: string): void => localStorage.removeItem(prefix(user) + id);
+
+/** An older editor, save or clipboard operation must not remove another tab's revision. */
+export function releaseDraft(user: string, draft: Draft): void {
+  const current = draftOf(user, draft.id);
+  if (current?.from === draft.from && current.to === draft.to) dropDraft(user, draft.id);
+}
 
 export const draftsOf = (user: string): Draft[] =>
   Object.keys(localStorage)

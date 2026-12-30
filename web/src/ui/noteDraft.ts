@@ -1,4 +1,4 @@
-import { draftOf, draftsOf, dropDraft, holdDraft, type Draft } from '../app/drafts.ts';
+import { draftOf, draftsOf, releaseDraft, type Draft } from '../app/drafts.ts';
 import { app } from '../app/session.svelte.ts';
 import { offerNote } from '../app/toasts.ts';
 import { HighlightGone } from '../sync/mutations.ts';
@@ -31,9 +31,8 @@ export async function storeNote(user: string, { id, from, to }: Draft): Promise<
 
 /** Say that a note was not stored, and keep it for the next start unless its highlight is gone. */
 export function setAside(user: string, draft: Draft, { problem, gone }: Pick<Outcome, 'problem' | 'gone'>): void {
-  if (gone) dropDraft(user, draft.id);
-  else holdDraft(user, draft);
-  offerNote(`The note was not saved. ${problem}`, draft.to, () => dropDraft(user, draft.id));
+  if (gone) releaseDraft(user, draft);
+  offerNote(`The note was not saved. ${problem}`, draft.to, () => releaseDraft(user, draft));
 }
 
 /** Store the notes that were still waiting when the app was last closed. */
@@ -41,8 +40,9 @@ export async function storeDrafts(user: string): Promise<void> {
   for (const draft of draftsOf(user)) {
     const outcome = await storeNote(user, draft);
     // An open editor may have replaced it meanwhile.
-    if (draftOf(user, draft.id)?.to !== draft.to) continue;
+    const current = draftOf(user, draft.id);
+    if (current?.from !== draft.from || current.to !== draft.to) continue;
     if (outcome.problem) setAside(user, draft, outcome);
-    else dropDraft(user, draft.id);
+    else releaseDraft(user, draft);
   }
 }

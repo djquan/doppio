@@ -73,6 +73,7 @@ export function keepPlace(on: Reading) {
   let landed: number | null = null;
   let opened = false;
   let furthest: number | null = null;
+  let currentPart = 0;
   /** What was saved last. In a book it starts as the place where the book opened. */
   let saved = -1;
   let savedOffset: number | null = null;
@@ -225,7 +226,8 @@ export function keepPlace(on: Reading) {
     // While every line moves, the note is elsewhere until the page went back to it.
     if (detour && !moved() && isFar(detour.note)) detour = null;
     if (lowest() <= 0 || detour || landed !== null) return;
-    furthest = Math.max(furthest ?? 0, Math.min(1, scrollY / lowest()));
+    currentPart = Math.min(1, scrollY / lowest());
+    furthest = Math.max(furthest ?? 0, currentPart);
     clearTimeout(timer);
     timer = setTimeout(save, 1500);
   }
@@ -248,7 +250,9 @@ export function keepPlace(on: Reading) {
     // Leaving and hiding the tab can both fire during a write. Only a committed write counts.
     const attempt = { progress: advanced ? rounded : before, offset };
     writing = attempt;
-    if (await on.save(attempt.progress, position)) {
+    // Keep the local high point, but date only this visit's progress with the new bookmark.
+    const report = advanced ? rounded : Math.max(0.00001, Math.round(currentPart * 1e5) / 1e5);
+    if (await on.save(report, position)) {
       saved = attempt.progress;
       savedOffset = attempt.offset;
     }

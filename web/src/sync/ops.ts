@@ -91,8 +91,16 @@ function blankDocument(id: string, body: SaveDocumentRequest): Document {
   };
 }
 
-/** A reset or a different body must reach the server separately from the next bookmark. */
+/** Only move a percentage to a later timestamp if that reading reached it too.
+ * Another device may have reset the article between the two visits. */
 export function foldProgress(previous: PatchDocumentRequest, next: PatchDocumentRequest, article: boolean) {
+  const merged = mergeProgress(previous, next, article);
+  const later = previous.at > next.at ? previous : next;
+  if (merged && previous.at !== next.at && merged.progress !== later.progress) return;
+  return merged;
+}
+
+function mergeProgress(previous: PatchDocumentRequest, next: PatchDocumentRequest, article: boolean) {
   if (!previous.reading_position && !next.reading_position) return next;
   if (!article || !previous.progress || !next.progress || !next.reading_position ||
       previous.reading_position?.content_id !== next.reading_position.content_id) return;
@@ -103,7 +111,7 @@ export function foldProgress(previous: PatchDocumentRequest, next: PatchDocument
 
 function reading(doc: Document, patch: PatchDocumentRequest) {
   if (patch.progress == null || (patch.reading_position && patch.reading_position.content_id !== doc.content_id)) return {};
-  const latest = foldProgress({
+  const latest = mergeProgress({
     at: doc.progress_at ?? 0, progress: doc.progress, reading_position: doc.reading_position,
   }, patch, doc.kind === 'article') ?? patch;
   return { progress: latest.progress ?? doc.progress, progress_at: latest.progress ? latest.at : undefined, reading_position: latest.reading_position ?? undefined };

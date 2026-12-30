@@ -83,6 +83,39 @@ test('another device downloads the last passage and opens it offline at a differ
   }
 });
 
+test('a reset on another device between two offline passages starts a new reading', async ({ page, doppio }) => {
+  const owner = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, owner);
+  const path = '/documents/' + uuidv7();
+  const html = '<article>' + '<p>The path turns right before the bridge. Look for the old oak.</p>'.repeat(120) + '</article>';
+  await api.put(path, { url: 'https://example.org/path', title: 'The oak', html, at: 1 });
+  await api.patch(path, { seen: true, at: 2 });
+  await signInThroughTheUi(page, doppio, owner.username);
+  await installApp(page);
+  await page.locator('.row a.open').click();
+  const lines = page.locator('.body p');
+  const read = (index: number) => lines.nth(index).evaluate(async (p) => {
+    await document.fonts.ready;
+    scrollBy(0, p.getBoundingClientRect().top - innerHeight / 3 + 12);
+  });
+  await expect(lines.last()).toBeAttached();
+  await page.context().setOffline(true);
+  await read(90);
+  await expect.poll(() => outboxCount(page)).toBe(1);
+  await api.patch(path, { progress: 0, at: Date.now() });
+  await read(30);
+  await expect(lines.nth(30)).toBeInViewport();
+  await page.goto(doppio.url + '/#/search');
+  await expect(page.getByRole('region', { name: 'Continue reading' })).toBeVisible();
+  await page.context().setOffline(false);
+  await expect.poll(() => outboxCount(page)).toBe(0);
+  const current = await api.get(path);
+  expect(current.reading_position.offset).toBeGreaterThan(1500);
+  expect(current.reading_position.offset).toBeLessThan(2000);
+  expect(current.progress).toBeGreaterThan(0.2);
+  expect(current.progress).toBeLessThan(0.4);
+});
+
 test('an early passage on another device opens offline even below one percent', async ({ page, doppio }) => {
   const owner = await setupAdmin(doppio.url, doppio.setupToken);
   const api = authed(doppio.url, owner);

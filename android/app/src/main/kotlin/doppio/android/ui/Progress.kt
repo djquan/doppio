@@ -22,6 +22,7 @@ class Progress(
     private val saving = Mutex()
     private var saved = document().progress
     private var now = saved
+    private var currentPart = 0.0
     private var contentId = document().contentId
     private var savedPosition = document().readingPosition
     private var position: ReadingPosition? = null
@@ -48,6 +49,7 @@ class Progress(
             savedPosition = doc.readingPosition
             now = saved
         }
+        currentPart = part
         now = maxOf(now, part)
         position = null
     }
@@ -92,9 +94,10 @@ class Progress(
         val reread = !book && previous != null && here != null && before == saved && before < 0.97 &&
             abs(here.offset - previous.offset) >= step * length
         if (!advanced && !reread) return@withLock
-        val part = if (advanced) rounded else before
-        if (store(part, here)) {
-            saved = part
+        // Keep the local high point, but date only this visit's progress with the new bookmark.
+        val report = if (advanced) rounded else maxOf(0.00001, round(currentPart * 100_000) / 100_000)
+        if (store(report, here)) {
+            saved = if (advanced) rounded else before
             savedPosition = here
         }
     }

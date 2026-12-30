@@ -32,8 +32,14 @@ import kotlinx.serialization.Serializable
 /** The server took a request. `key` names the row it answered with, and `row` is that row if this version can read it. */
 data class Taken(val key: Key? = null, val row: Change? = null)
 
-/** A reset or a different body must reach the server separately from the next bookmark. */
+/** A reset on another device may fall between the two visits. Keep each high point at its own time. */
 internal fun PatchDocument.foldProgress(next: PatchDocument, article: Boolean): PatchDocument? {
+    val merged = mergeProgress(next, article) ?: return null
+    val later = if (at > next.at) this else next
+    return merged.takeIf { at == next.at || it.progress == later.progress }
+}
+
+private fun PatchDocument.mergeProgress(next: PatchDocument, article: Boolean): PatchDocument? {
     if (readingPosition == null && next.readingPosition == null) return next
     val first = progress ?: return null
     val second = next.progress ?: return null
@@ -101,7 +107,7 @@ sealed interface Op {
                     body.readingPosition == null -> body
                     body.readingPosition.contentId != d.contentId -> null
                     else -> PatchDocument(d.progressAt ?: 0, progress = d.progress, readingPosition = d.readingPosition)
-                        .foldProgress(body, d.kind == DocumentKind.ARTICLE) ?: body
+                        .mergeProgress(body, d.kind == DocumentKind.ARTICLE) ?: body
                 }
                 d.copy(
                     location = body.location ?: d.location,

@@ -65,7 +65,7 @@ class ProgressTest {
         progress.scrolledTo(0.3)
         progress.passage(ReadingPosition(row.contentId, 1000), 5000)
         progress.save()
-        assertEquals(listOf(0.4, 0.8), stored)
+        assertEquals(listOf(0.4, 0.3), stored)
         row = row.copy(progress = 1.0, readingPosition = remote)
         assertEquals(null, progress.updatedBookmark(row.contentId))
     }
@@ -88,7 +88,7 @@ class ProgressTest {
         assertEquals("the scrolling does not count, and a minute of reading does", listOf(0.005), stored)
     }
 
-    @Test fun anEarlierPassageKeepsTheFurthestPercentageAndRetriesAfterStorageFailure() = runBlocking {
+    @Test fun anEarlierPassageSendsItsOwnPercentageAndRetriesAfterStorageFailure() = runBlocking {
         val here = ReadingPosition(row.contentId, 250)
         row = row.copy(progress = 0.6, readingPosition = here.copy(offset = 600))
         val attempts = mutableListOf<Pair<Double, ReadingPosition?>>()
@@ -99,7 +99,7 @@ class ProgressTest {
         progress.scrolledTo(0.25)
         progress.passage(here, 1000)
         repeat(3) { progress.save() }
-        assertEquals(listOf(0.6 to here, 0.6 to here), attempts)
+        assertEquals(listOf(0.25 to here, 0.25 to here), attempts)
         progress.scrolledTo(0.8)
         row = row.copy(contentId = row.contentId + 1)
         progress.save()

@@ -15,12 +15,15 @@ afterEach(() => closeReplica(r));
 const save = (at: number, progress: number, reading_position?: ReturnType<typeof place>) =>
   enqueue(r, [{ type: 'patchDocument', id: doc.id, body: { at, progress, reading_position } }]);
 
-it('a reread keeps the furthest percentage in the pending request and uses a later remote bookmark', async () => {
+it('a reread keeps both timestamps in the queue and shows the highest percentage with the latest passage', async () => {
   await save(10, 0.8, place(90));
   await save(20, 0.3, place(30));
   const combined = { progress: 0.8, reading_position: place(30) };
   expect(await r.db.get('documents', doc.id)).toMatchObject({ ...combined, progress_at: 20 });
-  expect(await r.db.getAll('outbox')).toMatchObject([{ op: { body: { ...combined, at: 20 } } }]);
+  expect(await r.db.getAll('outbox')).toMatchObject([
+    { op: { body: { progress: 0.8, reading_position: place(90), at: 10 } } },
+    { op: { body: { progress: 0.3, reading_position: place(30), at: 20 } } },
+  ]);
   await applyServer(r, [{ type: 'document', document: { ...doc, progress_at: 25, progress: 0.4, reading_position: place(35) } }]);
   expect(await r.db.get('documents', doc.id)).toMatchObject({ progress_at: 25, progress: 0.8, reading_position: place(35) });
 });

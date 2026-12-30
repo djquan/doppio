@@ -794,20 +794,43 @@ class SyncTest {
         read(at, 0.8, 90)
         read(at + 1, 0.3, 30)
         read(at + 1, 0.6, 25)
-        val combined = (app.queued().single() as Op.PatchDoc).body
-        assertEquals(0.8, combined.progress)
+        val combined = (app.queued().last() as Op.PatchDoc).body
+        assertEquals(0.6, combined.progress)
         assertEquals(30, combined.readingPosition?.offset)
         assertEquals(0.8, documentHere(id)!!.progress, 0.0)
         read(at + 2, 0.0)
         read(at + 3, 0.2, 22)
         read(at + 4, 0.9, 99, content + 1)
-        assertEquals(listOf(0.8, 0.0, 0.2, 0.9), app.queued().map { (it as Op.PatchDoc).body.progress })
+        assertEquals(listOf(0.8, 0.6, 0.0, 0.2, 0.9), app.queued().map { (it as Op.PatchDoc).body.progress })
         assertEquals(0.2, documentHere(id)!!.progress, 0.0)
         server.way(Way.OPEN)
         app.sync()
         assertSynced()
         assertEquals(22, documentHere(id)!!.readingPosition?.offset)
         assertEquals(0.2, documentHere(id)!!.progress, 0.0)
+    }
+
+    @Test fun aResetElsewhereBetweenOfflineBookmarksKeepsOnlyTheNewReading() = test {
+        val id = me.save("/long").id
+        eventually("download ready") { me.library().first[id]?.contentState == ContentState.READY }
+        app.engine.cycleFully()
+        val content = documentHere(id)!!.contentId
+        server.way(Way.REFUSE)
+        app.mutations.setProgress(id, 0.8, ReadingPosition(content, 90))
+        val reset = soon()
+        eventually("the new reading is after the reset") { System.currentTimeMillis() > reset }
+        val here = ReadingPosition(content, 30)
+        app.mutations.setProgress(id, 0.3, here)
+        assertEquals(0.8, documentHere(id)!!.progress, 0.0)
+        assertEquals(here, documentHere(id)!!.readingPosition)
+        app.close()
+        server.way(Way.OPEN)
+        elsewhere(Op.PatchDoc(id, PatchDocument(reset, progress = 0.0)))
+        app = me.session()
+        app.sync()
+        assertSynced()
+        assertEquals(0.3, documentHere(id)!!.progress, 0.0)
+        assertEquals(here, documentHere(id)!!.readingPosition)
     }
 
     @Test fun foldsProgressIntoOneRequest() = test {

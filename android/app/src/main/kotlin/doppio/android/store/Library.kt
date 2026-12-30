@@ -499,6 +499,12 @@ abstract class Library : RoomDatabase() {
         fun open(context: Context, userId: String): Library =
             Room.databaseBuilder<Library>(context, context.getDatabasePath(nameFor(userId)).path)
                 .setDriver(AndroidSQLiteDriver())
+                .addCallback(object : RoomDatabase.Callback() {
+                    override suspend fun onOpen(connection: SQLiteConnection) {
+                        // WAL's normal setting can lose an acknowledged outbox write on power loss.
+                        connection.execSQL("PRAGMA synchronous = FULL")
+                    }
+                })
                 .addMigrations(REVIEWS, SUBSCRIPTION_KINDS, TAG_EDITS, OFFLINE_PINS, READING_POSITIONS, PDF_PINS, REVIEW_INTERVALS)
                 .setQueryCoroutineContext(Dispatchers.IO)
                 .build()

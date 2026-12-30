@@ -1,6 +1,7 @@
 package doppio.android
 
 import android.database.sqlite.SQLiteDatabase
+import androidx.room3.withWriteTransaction
 import androidx.test.platform.app.InstrumentationRegistry
 import doppio.android.api.Change
 import doppio.android.api.ContentState
@@ -100,6 +101,29 @@ class SyncTest {
     private suspend fun Mutations.mark(document: String, note: String? = null) = createHighlight(document, "q", null, Ink.PINK, note)
     private suspend fun elsewhere(op: Op) = op.send(me.api).data
     private fun soon() = System.currentTimeMillis() + 1
+
+    @Test fun offlineEditsFlushTheWriteAheadLogBeforeReportingSuccess() = test {
+        suspend fun assertDurable() {
+            // Android can route a standalone PRAGMA through a reader in its own pool.
+            app.db.withWriteTransaction {
+                usePrepared("PRAGMA synchronous") {
+                    assertTrue(it.step())
+                    assertTrue("writer synchronous level was ${it.getLong(0)}", it.getLong(0) >= 2)
+                }
+            }
+        }
+        val id = me.save("/long").id
+        app.sync()
+        assertDurable()
+        server.way(Way.REFUSE)
+        val mark = app.mutations.mark(id, "saved offline")
+        app.close()
+        server.way(Way.OPEN)
+        app = me.session()
+        assertDurable()
+        assertEquals("saved offline", highlightHere(mark)!!.note)
+        assertEquals(1, app.queued().size)
+    }
 
     @Test fun anImmediateSyncConsumesTheScheduledRoundAndLeavesLaterEditsAlone() = test {
         app.engine.cycleFully()

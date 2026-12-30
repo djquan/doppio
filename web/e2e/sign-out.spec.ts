@@ -1,4 +1,6 @@
 import type { Page } from '@playwright/test';
+import { uuidv7 } from '../src/lib/uuid.ts';
+import { authed, setupAdmin } from './support/api.ts';
 import { expect, installApp, replicaNames, signInThroughTheUi, signOutThroughTheUi, test } from './support/test.ts';
 
 const FIRST = 'The case for slow software that works offline';
@@ -54,6 +56,36 @@ test('signing out removes a note that was never saved, after saying so', async (
   await page.getByRole('button', { name: 'Discard and sign out' }).click();
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('doppio.draft')))).toEqual([]);
+});
+
+test('signing out asks again when another tab revises a draft without changing the count', async ({ page, context, doppio }) => {
+  const api = authed(doppio.url, await setupAdmin(doppio.url, doppio.setupToken));
+  const doc = uuidv7();
+  const quote = 'A walk across the old bridge';
+  await api.put(`/documents/${doc}`, { url: 'https://example.com/bridge', html: `<article><p>${quote}</p></article>`, at: 1 });
+  await api.put(`/highlights/${uuidv7()}`, { document_id: doc, quote, at: 2 });
+  await signInThroughTheUi(page, doppio, 'dan');
+  const other = await context.newPage();
+  await other.goto(`${doppio.url}/#/read/${doc}`);
+  await other.locator('.body mark').first().click();
+  const note = other.getByRole('dialog', { name: 'Edit highlight' }).getByLabel('Note');
+  const draft = 'a'.repeat(20_001);
+  await note.fill(draft);
+  await note.blur();
+  await page.goto(`${doppio.url}/#/settings/account`);
+  await expect(page.getByText('1 change has not been sent yet.')).toBeVisible();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  const discard = page.getByRole('button', { name: 'Discard and sign out' });
+  await expect(discard).toBeEnabled();
+  await note.fill(draft + ' later');
+  await note.blur();
+  await other.close();
+  await discard.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'There are newer changes on this device.' })).toBeVisible();
+  await page.getByRole('button', { name: 'Stay signed in' }).click();
+  await page.goto(`${doppio.url}/#/read/${doc}`);
+  await page.locator('.body mark').first().click();
+  await expect(page.getByRole('dialog', { name: 'Edit highlight' }).getByLabel('Note')).toHaveValue(draft + ' later');
 });
 
 test('signing out works when the storage of the browser is full', async ({ page, fx }) => {

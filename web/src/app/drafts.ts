@@ -34,7 +34,3 @@ export const draftsOf = (user: string): Draft[] =>
   Object.keys(localStorage)
     .filter((key) => key.startsWith(prefix(user)))
     .flatMap((key) => read(key) ?? []);
-
-export function dropDrafts(user: string): void {
-  for (const { id } of draftsOf(user)) dropDraft(user, id);
-}

@@ -6,7 +6,7 @@ import { syncContent, sweepImages, DEFAULT_BUDGET, IMAGE_CACHE } from '../sync/c
 import { createEngine, type Engine } from '../sync/engine.ts';
 import { createMutations } from '../sync/mutations.ts';
 import { resetDialogs } from './dialogs.ts';
-import { draftsOf, dropDrafts } from './drafts.ts';
+import { draftsOf, releaseDraft } from './drafts.ts';
 import { dropFolders, loadFolders } from './folders.ts';
 import {
   askWhoIsSignedIn,
@@ -21,6 +21,7 @@ import {
   startSignOut,
 } from './identity.ts';
 import { go, route } from './router.ts';
+import type { SignOutWarning } from './signOut.ts';
 import { app } from './state.svelte.ts';
 import { offerNote, toast, toasts } from './toasts.ts';
 import { forgetUndo } from './undo.ts';
@@ -260,12 +261,12 @@ function retrySignOut(): void {
 }
 
 /** Delete this person's local copy and end the session, now here and as soon as possible on the server. */
-export async function logout(): Promise<{ serverReached: boolean }> {
+export async function logout(confirmed: SignOutWarning): Promise<{ serverReached: boolean }> {
   const user = app.user;
   app.engine?.stop();
   if (user) {
     // Drafts go first. A window that is still open keeps what is being typed in it for the next sign in.
-    dropDrafts(user.id);
+    for (const draft of confirmed.drafts.values()) releaseDraft(user.id, draft);
     dropFolders(user.id);
     await startSignOut(user.id);
   }

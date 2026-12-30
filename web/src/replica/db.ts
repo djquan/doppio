@@ -237,21 +237,26 @@ export async function imagesInUse(): Promise<Set<string>> {
   return used;
 }
 
-/** Identify the work at risk without keeping the text of anyone's edits in the warning. */
+/** Read queued revisions and recovered keys from one snapshot without retaining the article text. */
+export async function localWork(db: Db) {
+  const copies = db.objectStoreNames.contains('recovered');
+  if (!copies && db.version >= 12) throw new Error('Cannot inspect recovered highlights');
+  const tx = db.transaction(copies ? ['outbox', 'recovered'] : ['outbox']);
+  const [entries, keys] = await Promise.all([
+    tx.objectStore('outbox').getAll(),
+    copies ? tx.objectStore('recovered').getAllKeys() : [],
+    tx.done,
+  ]);
+  return { revisions: entries.map(({ seq, rev }) => [seq, rev] as const), keys };
+}
+
 export async function unsentIn(userId: string) {
   const db = await openExisting(dbNameFor(userId));
   if (!db) return { userId, count: 0, stamp: '' };
   try {
-    const copies = db.objectStoreNames.contains('recovered');
-    if (!copies && db.version >= 12) throw new Error('Cannot inspect recovered highlights');
-    const tx = db.transaction(copies ? ['outbox', 'recovered'] : ['outbox']);
-    const [entries, keys] = await Promise.all([
-      tx.objectStore('outbox').getAll(),
-      copies ? tx.objectStore('recovered').getAllKeys() : [],
-      tx.done,
-    ]);
-    const stamp = JSON.stringify([db.version, entries.map(({ seq, rev }) => [seq, rev]), keys]);
-    return { userId, count: entries.length + keys.length, stamp };
+    const { revisions, keys } = await localWork(db);
+    const stamp = JSON.stringify([db.version, revisions, keys]);
+    return { userId, count: revisions.length + keys.length, stamp };
   } finally {
     db.close();
   }

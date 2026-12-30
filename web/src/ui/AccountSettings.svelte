@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { settle } from '../api/client.ts';
   import type { ApiToken } from '../api/types.ts';
   import { cachedUser } from '../app/identity.ts';
   import { live } from '../app/live.svelte.ts';
   import { app, logout, pendingCount } from '../app/session.svelte.ts';
+  import { coversSignOut, signOutWarning, type SignOutWarning } from '../app/signOut.ts';
   import { toast } from '../app/toasts.ts';
   import { newPasswordProblem, PASSWORD_MAX, PASSWORD_MIN } from '../lib/limits.ts';
   import { ago } from '../lib/format.ts';
@@ -25,7 +26,11 @@
   let inviteProblem = $state('');
 
   let pending = $state(0);
-  let confirmOut = $state(false);
+  let warning = $state.raw<SignOutWarning>();
+  let checking = $state(false);
+  let changed = $state(false);
+  let mounted = true;
+  onDestroy(() => { mounted = false; });
   const recovered = live(() => null, (r) => r.db.getAllKeys('recovered'), []);
 
   const api = () => app.engine!.api;
@@ -106,22 +111,27 @@
 
   async function signOut() {
     const replica = app.replica;
-    if (!replica?.open) return;
-    const warnedOf = pending;
-    const copies = new Set(recovered.value);
+    if (!replica?.open || checking) return;
+    const previous = warning;
+    checking = true;
+    let current: SignOutWarning;
     try {
-      const [changes, keys] = await Promise.all([pendingCount(), replica.db.getAllKeys('recovered')]);
-      if (!replica.open || app.replica !== replica || cachedUser()?.id !== replica.userId || !confirmOut) return;
-      pending = changes;
-      if (pending > warnedOf || keys.some((key) => !copies.has(key))) {
-        replica.bus.emit(['recovered']);
+      current = await signOutWarning(replica);
+      if (!mounted || warning !== previous || !replica.open || app.replica !== replica || cachedUser()?.id !== replica.userId) return;
+      pending = current.pending;
+      if (!previous || !coversSignOut(previous, current)) {
+        changed = !!previous;
+        warning = current;
+        if (current.recovered.size !== recovered.value.length) replica.bus.emit(['recovered']);
         return;
       }
     } catch {
-      toast('Could not check for unsent changes. You are still signed in.');
+      if (mounted && app.replica === replica) toast('Could not check for unsent changes. You are still signed in.');
       return;
+    } finally {
+      checking = false;
     }
-    const { serverReached } = await logout();
+    const { serverReached } = await logout(current);
     if (!serverReached) toast('Signed out on this device. The server could not be reached, so Doppio will tell it as soon as it answers.');
   }
   const link = $derived(invite ? `${location.origin}/#/join/${invite.code}` : '');
@@ -206,12 +216,16 @@
 <section>
   <h2>Sign out</h2>
   <p class="hint">Signing out removes this person's articles and highlights from this device. Synced copies stay on the server.</p>
-  {#if recovered.value.length}<p class="problem">Signing out also deletes the recovered highlights on this device.</p>{/if}
+  {#if recovered.value.length || warning?.recovered.size}<p class="problem">Signing out also deletes the recovered highlights on this device.</p>{/if}
   {#if pending > 0}<p class="problem">{pending} {pending === 1 ? 'change has' : 'changes have'} not been sent yet. Signing out now discards {pending === 1 ? 'it' : 'them'}.</p>{/if}
-  {#if confirmOut}
-    <p class="row"><button type="button" class="btn primary" onclick={signOut}>{pending || recovered.value.length ? 'Discard and sign out' : 'Sign out'}</button><button type="button" class="btn quiet" onclick={() => (confirmOut = false)}>Stay signed in</button></p>
+  {#if warning}
+    {#if changed}<p class="problem" role="alert">There are newer changes on this device. Check them before signing out.</p>{/if}
+    <p class="row">
+      <button type="button" class="btn primary" disabled={checking} onclick={signOut}>{pending || recovered.value.length || warning.recovered.size ? 'Discard and sign out' : 'Sign out'}</button>
+      <button type="button" class="btn quiet" onclick={() => (warning = undefined)}>Stay signed in</button>
+    </p>
   {:else}
-    <p><button type="button" class="btn" onclick={() => (confirmOut = true)}>Sign out</button></p>
+    <p><button type="button" class="btn" disabled={checking} onclick={signOut}>Sign out</button></p>
   {/if}
 </section>
 

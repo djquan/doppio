@@ -12,14 +12,38 @@ const locationRange = (location: Location) => IDBKeyRange.bound([location, -Infi
 const newestFirst = (a: Document, b: Document) => b.sort_at - a.sort_at || indexedDB.cmp(b.id, a.id);
 const CONTINUE_LIMIT = 5;
 
+interface ListSnapshot {
+  total: number;
+  rows: Document[];
+}
+
+// Only metadata survives a visit. A larger list still gets incremental updates while open.
+const KEPT_ROWS = 16_384;
+const snapshots = new WeakMap<Replica['bus'], Map<Location, ListSnapshot>>();
+
+function rememberList(owner: Replica['bus'], location: Location, snapshot: ListSnapshot) {
+  const lists = snapshots.get(owner) ?? new Map<Location, ListSnapshot>();
+  lists.delete(location);
+  if (snapshot.rows.length > KEPT_ROWS) return;
+  let room = KEPT_ROWS - snapshot.rows.length;
+  for (const list of lists.values()) room -= list.rows.length;
+  for (const [key, list] of lists) {
+    if (room >= 0) break;
+    lists.delete(key);
+    room += list.rows.length;
+  }
+  lists.set(location, snapshot);
+  snapshots.set(owner, lists);
+}
+
 /** One open list. Read the changed IDs and the rows in the same snapshot, even across tabs. */
 export function locationReader() {
-  let last: { owner: Replica['bus']; location: Location; total: number; rows: Document[] } | undefined;
+  let last: { owner: Replica['bus']; location: Location; snapshot: ListSnapshot } | undefined;
   return async (r: Replica, location: Location): Promise<Document[]> => {
     const tx = r.db.transaction(['documents', 'meta']);
     const docs = tx.objectStore('documents');
     const recent = (await tx.objectStore('meta').get(RECENT_DOCUMENTS)) as RecentDocuments | undefined;
-    const previous = last?.owner === r.bus && last.location === location ? last : undefined;
+    const previous = last?.owner === r.bus && last.location === location ? last.snapshot : snapshots.get(r.bus)?.get(location);
     const total = recent?.total ?? 0;
     const count = total - (previous?.total ?? 0);
     let rows: Document[];
@@ -34,7 +58,9 @@ export function locationReader() {
       const all = await docs.index('by-location').getAll(locationRange(location));
       rows = all.reverse().filter((d) => !fromKindle(d));
     }
-    last = { owner: r.bus, location, total, rows };
+    const snapshot = { total, rows };
+    last = { owner: r.bus, location, snapshot };
+    if (recent) rememberList(r.bus, location, snapshot);
     return rows;
   };
 }

@@ -414,6 +414,7 @@ it('falls back to a fresh list for a large change or a different library', async
     { type: 'document_deleted', id: old.id },
     ...added.map((document) => ({ type: 'document' as const, document })),
   ]);
+  expect(await locationReader()(replica, 'inbox')).toEqual([...added].reverse());
   expect(await list(replica, 'inbox')).toEqual([...added].reverse());
   const other = await openUserReplica(crypto.randomUUID());
   try {
@@ -423,5 +424,41 @@ it('falls back to a fresh list for a large change or a different library', async
     expect(await list(replica, 'inbox')).toEqual([...added].reverse());
   } finally {
     closeReplica(other);
+  }
+});
+
+it('reopening a feed rereads only the articles another tab moved while the reader was away', async () => {
+  const articles = Array.from({ length: 400 }, (_, i) => makeDoc({ location: 'feed', sort_at: i }));
+  await applyServer(replica, articles.map((document) => ({ type: 'document', document })));
+  const first = await locationReader()(replica, 'feed');
+  expect(first).toHaveLength(400);
+  expect(await locationReader()(replica, 'inbox')).toEqual([]);
+  const moved = { ...first[0]!, location: 'later' as const };
+  const other = await openUserReplica(replica.userId);
+  try {
+    await applyServer(other, [{ type: 'document', document: moved }]);
+    const next = await countIdb(async () => {
+      expect(await locationReader()(replica, 'feed')).toEqual(first.slice(1));
+      expect(await locationReader()(replica, 'feed')).toEqual(first.slice(1));
+    });
+    expect(next.read.documents).toBe(1);
+    expect(next.read.meta).toBe(2);
+    expect(await locationReader()(replica, 'later')).toEqual([moved]);
+    expect(first[0]?.location).toBe('feed');
+  } finally {
+    closeReplica(other);
+  }
+});
+
+it('a new session for the same user never reuses the previous session’s list', async () => {
+  const fresh = makeDoc({ title: 'Last session', location: 'feed' });
+  await applyServer(replica, [{ type: 'document', document: fresh }]);
+  expect(await locationReader()(replica, 'feed')).toEqual([fresh]);
+  const another = await openUserReplica(replica.userId);
+  try {
+    const next = await countIdb(async () => expect(await locationReader()(another, 'feed')).toEqual([fresh]));
+    expect(next.read.documents).toBe(1);
+  } finally {
+    closeReplica(another);
   }
 });

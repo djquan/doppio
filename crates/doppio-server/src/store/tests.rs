@@ -706,6 +706,72 @@ fn daily_copies_are_made_once_a_day_and_the_oldest_go() {
 }
 
 #[tokio::test]
+async fn a_full_writer_keeps_the_old_note_and_allows_the_identical_edit_after_space_returns() {
+    use crate::test_support::{TestServer, add_saved_document};
+    use reqwest::StatusCode;
+    use serde_json::json;
+
+    let server = TestServer::start().await;
+    let user = server.admin("reader").await;
+    let store = server.store();
+    let (id, _) = add_saved_document(
+        &store,
+        user.id,
+        "Walk",
+        "Through the woods",
+        Location::Inbox,
+    )
+    .await;
+    let path = format!("/highlights/{}", uuid::Uuid::now_v7());
+    let at = crate::now_ms();
+    let initial = json!({"document_id": id, "quote": "woods", "note": "old", "at": at - 1});
+    assert_eq!(user.put(&path, &initial).await.status, StatusCode::CREATED);
+    let cursor = user.get("/sync").await.json["cursor"]
+        .as_i64()
+        .expect("initial cursor");
+    let changes = format!("/sync?cursor={cursor}");
+    let edit = json!({"note_was": "old", "note": "森".repeat(crate::api::validate::MAX_NOTE_CHARS), "at": at});
+
+    // SQLite applies this limit only to the connection that executes the pragma.
+    let limit = |pages: i64| {
+        lock(&store.inner.writer)
+            .query_row(&format!("PRAGMA max_page_count = {pages}"), [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .expect("set the writer's limit")
+    };
+    let before = limit(1);
+    assert!(before > 1);
+    for _ in 0..2 {
+        assert_eq!(
+            user.patch(&path, &edit).await.status,
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+        assert_eq!(
+            user.get("/highlights").await.json["highlights"][0]["note"],
+            "old"
+        );
+        let page = user.get(&changes).await.json;
+        assert_eq!(page["changes"], json!([]));
+        assert_eq!(page["cursor"], cursor);
+    }
+    assert!(limit(before + 1000) > before);
+    let applied = user.patch(&path, &edit).await;
+    assert_eq!(applied.status, StatusCode::OK);
+    assert_eq!(applied.json["note"], edit["note"]);
+    assert_eq!(user.patch(&path, &edit).await.json, applied.json);
+    let page = user.get(&changes).await.json;
+    assert_eq!(
+        page["changes"]
+            .as_array()
+            .expect("changes after retry")
+            .len(),
+        1
+    );
+    assert_eq!(page["cursor"], cursor + 1);
+}
+
+#[tokio::test]
 async fn a_capped_edit_keeps_its_time_when_the_server_catches_up_until_the_field_rejects_it() {
     let dir = Dir::new();
     let store = dir.open();

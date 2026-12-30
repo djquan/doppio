@@ -8,7 +8,7 @@
   import { toast } from '../app/toasts.ts';
   import { PASSWORD_MIN } from '../lib/limits.ts';
   import { ago } from '../lib/format.ts';
-  import { download } from '../lib/download.ts';
+  import RecoverySettings from './RecoverySettings.svelte';
 
   let current = $state('');
   let next = $state('');
@@ -27,31 +27,6 @@
   let pending = $state(0);
   let confirmOut = $state(false);
   const recovered = live(() => null, (r) => r.db.getAllKeys('recovered'), []);
-  let clearing = $state.raw<number[]>();
-
-  async function downloadRecovered() {
-    const replica = app.replica!;
-    try {
-      const rows = await replica.db.getAll('recovered');
-      if (!rows.length || app.replica !== replica) return;
-      download(new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' }), 'doppio-recovered-highlights.json');
-    } catch {
-      toast('Could not download your highlights. The copies are still here.');
-    }
-  }
-
-  async function clearRecovered() {
-    if (!clearing) return;
-    const replica = app.replica!;
-    try {
-      const tx = replica.db.transaction('recovered', 'readwrite');
-      await Promise.all([tx.done, ...clearing.map((key) => tx.store.delete(key))]);
-      replica.bus.emit(['recovered']);
-      clearing = undefined;
-    } catch {
-      toast('Could not clear the recovered highlights.');
-    }
-  }
 
   const api = () => app.engine!.api;
 
@@ -222,26 +197,9 @@
   </section>
 {/if}
 
-{#if recovered.value.length}
-  <section>
-    <h2>Recovered highlights</h2>
-    <p>This device kept {recovered.value.length === 1 ? 'one local copy' : `${recovered.value.length} local copies`} after a sync problem. Open the article and choose <strong>More actions &gt; Recovered highlights</strong> to restore a passage. Upload the file again first if it’s missing.</p>
-    <p>Download the quotes, notes, colors and tags as JSON before signing out. Check that restored highlights have synced before clearing these copies.</p>
-    <p class="row">
-      <button class="btn" type="button" onclick={downloadRecovered}>Download recovered highlights</button>
-      {#if !clearing}
-        <button class="btn quiet" type="button" onclick={() => (clearing = recovered.value)}>Clear recovered highlights</button>
-      {/if}
-    </p>
-    {#if clearing}
-      <p class="problem">Delete {clearing.length === 1 ? 'this local copy' : `these ${clearing.length} local copies`}? This cannot be undone.</p>
-      <p class="row">
-        <button class="btn" type="button" onclick={clearRecovered}>Delete local copies</button>
-        <button class="btn quiet" type="button" onclick={() => (clearing = undefined)}>Keep highlights</button>
-      </p>
-    {/if}
-  </section>
-{/if}
+{#key app.replica}
+  {#if app.replica}<RecoverySettings replica={app.replica} keys={recovered.value} />{/if}
+{/key}
 
 <section>
   <h2>Sign out</h2>

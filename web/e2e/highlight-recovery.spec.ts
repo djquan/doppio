@@ -4,7 +4,47 @@ import { authed, setupAdmin } from './support/api.ts';
 import { paper, saveFiles } from './support/files.ts';
 import { Doppio } from './support/restartable.ts';
 import { root } from './support/server.ts';
-import { expect, installApp, signInThroughTheUi, test } from './support/test.ts';
+import { expect, installApp, setupThroughTheUi, signInThroughTheUi, test } from './support/test.ts';
+
+test('a recovery file stays local until confirmed and one invalid passage rejects the entire file', async ({ page, doppio, context }) => {
+  await setupThroughTheUi(page, doppio);
+  await installApp(page);
+  await page.goto(doppio.url + '/#/settings/account');
+  await context.setOffline(true);
+  const choose = async (rows: unknown) => {
+    const open = page.getByRole('button', { name: 'Import recovered highlights' });
+    await expect(open).toBeVisible();
+    const picker = page.waitForEvent('filechooser');
+    await open.click();
+    await (await picker).setFiles({ name: 'passages.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(rows)) });
+  };
+  const copy = { title: 'Rain & fog', quote: 'Clouds over ☕', note: 'On the train', color: 'pink', tags: ['notes'] };
+  const download = page.getByRole('button', { name: 'Download recovered highlights' });
+  const add = page.getByRole('button', { name: 'Keep on this device' });
+  await choose([copy, { ...copy, document_id: 'untrusted' }]);
+  await expect(page.getByRole('alert').filter({ hasText: 'Check highlight 2' })).toContainText('Nothing was imported.');
+  await expect(download).toHaveCount(0);
+  await expect(add).toHaveCount(0);
+
+  await choose([copy]);
+  await expect(page.getByText('Rain & fog', { exact: true })).toBeVisible();
+  await expect(download).toHaveCount(0);
+  await page.getByRole('button', { name: 'Cancel import' }).click();
+  await expect(add).toHaveCount(0);
+  await expect(download).toHaveCount(0);
+  await choose([copy, copy]);
+  await add.click();
+  await expect(page.getByText('Added 1 local copy.')).toBeVisible();
+  await choose([copy]);
+  await add.click();
+  await expect(page.getByText('These copies are already on this device.')).toBeVisible();
+  await page.reload();
+  const saved = page.waitForEvent('download');
+  await download.click();
+  expect(JSON.parse(await readFile(await (await saved).path(), 'utf8'))).toEqual([copy]);
+  await context.setOffline(false);
+  expect((await (await page.request.get(doppio.url + '/api/v1/highlights')).json()).highlights).toEqual([]);
+});
 
 test('a restored server missing an uploaded PDF leaves the offline quote and note available for recovery', async ({ page }) => {
   const server = await new Doppio(join(root, 'web/dist')).open();
@@ -48,11 +88,18 @@ test('a restored server missing an uploaded PDF leaves the offline quote and not
     await page.reload();
     const file = page.waitForEvent('download');
     await recover.click();
-    expect(JSON.parse(await readFile(await (await file).path(), 'utf8'))).toEqual([
+    const path = await (await file).path();
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual([
       { title, quote, note: 'On the train', color: 'green', tags: [] },
     ]);
     await expect(recover).toBeVisible();
     expect((await api.get('/highlights')).highlights).toEqual([]);
+    await page.getByRole('button', { name: 'Clear recovered highlights' }).click();
+    await page.getByRole('button', { name: 'Delete local copies' }).click();
+    await expect(recover).toHaveCount(0);
+    await page.getByLabel('Recovery file').setInputFiles(path);
+    await page.getByRole('button', { name: 'Keep on this device' }).click();
+    await expect(recover).toBeVisible();
     await page.context().setOffline(false);
     await page.goto(server.url + '/#/inbox');
     await saveFiles(page, paper());

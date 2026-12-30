@@ -1,0 +1,61 @@
+import { COLORS } from '../api/types.ts';
+import type { RecoveredHighlight } from '../lib/highlight.ts';
+import { MAX, countChars } from '../lib/limits.ts';
+import type { Db } from './db.ts';
+
+const MAX_BYTES = 5 * 1024 * 1024;
+const MAX_COPIES = 5_000;
+
+function text(value: unknown, max: number): value is string {
+  return typeof value === 'string' && !/[\uD800-\uDFFF]/u.test(value) && countChars(value) <= max;
+}
+
+function valid(row: unknown): row is RecoveredHighlight {
+  if (!row || typeof row !== 'object' || Object.keys(row).length !== 5) return false;
+  const { title, quote, note, color, tags } = row as Partial<RecoveredHighlight>;
+  // Notes merged across devices can be longer than one edit.
+  return text(title, MAX.quote) && text(quote, MAX.quote) && !!quote.trim() && text(note, 10 * MAX.note) &&
+    color !== undefined && COLORS.includes(color) && Array.isArray(tags) && tags.length <= MAX.tags &&
+    tags.every((tag) => text(tag, MAX.tag) && tag.trim() === tag && !!tag) && new Set(tags).size === tags.length;
+}
+
+function identity({ title, quote, note, color, tags }: RecoveredHighlight): string {
+  return JSON.stringify([title, quote, note, color, tags]);
+}
+
+export async function readRecoveryFile(file: Blob): Promise<{ copies: RecoveredHighlight[] } | { problem: string }> {
+  if (file.size > MAX_BYTES) return { problem: 'Choose a recovery file of 5 MB or less.' };
+  const problem = 'Choose the JSON file from Download recovered highlights.';
+  try {
+    const rows: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()));
+    if (!Array.isArray(rows) || !rows.length) return { problem };
+    if (rows.length > MAX_COPIES) return { problem: 'Import up to 5,000 highlights at a time.' };
+    const unique = new Map<string, RecoveredHighlight>();
+    for (const [index, row] of rows.entries()) {
+      if (!valid(row)) return { problem: `Check highlight ${index + 1} in the recovery file. Nothing was imported.` };
+      unique.set(identity(row), row);
+    }
+    return { copies: [...unique.values()] };
+  } catch {
+    return { problem };
+  }
+}
+
+/** Two tabs can both confirm the same file. Keep only the missing copies, in one transaction. */
+export async function keepRecovered(db: Db, copies: RecoveredHighlight[]): Promise<number> {
+  const tx = db.transaction('recovered', 'readwrite');
+  const add = async () => {
+    const known = new Set((await tx.store.getAll()).map(identity));
+    const writes: Promise<number>[] = [];
+    for (const copy of copies) {
+      const key = identity(copy);
+      if (known.has(key)) continue;
+      known.add(key);
+      writes.push(tx.store.add(copy));
+    }
+    await Promise.all(writes);
+    return writes.length;
+  };
+  const [count] = await Promise.all([add(), tx.done]);
+  return count;
+}

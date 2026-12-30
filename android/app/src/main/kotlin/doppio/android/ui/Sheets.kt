@@ -98,7 +98,7 @@ sealed interface Sheet {
     @Serializable data object More : Sheet
     @Serializable data object PickFeed : Sheet
     @Serializable data class OfflinePins(val place: Articles, val changes: Map<String, Boolean> = emptyMap()) : Sheet
-    @Serializable data class EditFeed(val id: String) : Sheet
+    @Serializable data class EditFeed(val id: String, val title: String? = null, val folder: String? = null) : Sheet
     @Serializable data class EditHighlight(val id: String, val note: Boolean = false) : Sheet
     @Serializable data class DocumentActions(val id: String) : Sheet
     @Serializable data class DeleteDocument(val id: String) : Sheet
@@ -124,7 +124,7 @@ fun Sheets(app: AppState) {
             Sheet.More -> SheetColumn { for (to in MORE) Option(to.glyph, to.label, chosen = to.isHere(app.navigator.main)) { close(); app.choose(to) } }
             Sheet.PickFeed -> FeedPicker(app, close)
             is Sheet.OfflinePins -> OfflinePins(app.session, open, { app.sheet = open.copy(changes = it) }, close)
-            is Sheet.EditFeed -> FeedForm(app, open.id, close)
+            is Sheet.EditFeed -> FeedForm(app, open, close)
             is Sheet.EditHighlight -> HighlightEditor(app, open, close)
             is Sheet.DocumentActions -> DocumentActions(app, open.id, close)
             is Sheet.DeleteDocument -> DeleteForm(app, open.id, close)
@@ -199,27 +199,34 @@ fun Quiet(text: String, modifier: Modifier = Modifier) =
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FeedForm(app: AppState, id: String, onClose: () -> Unit) {
+private fun FeedForm(app: AppState, edit: Sheet.EditFeed, onClose: () -> Unit) {
+    val id = edit.id
     val feeds by app.session.feeds.collectAsStateWithLifecycle()
     val feed = feeds?.find { it.id == id } ?: return
     val known = feed.name
-    var title by rememberSaveable(id) { mutableStateOf(known) }
-    var folder by rememberSaveable(id) { mutableStateOf(feed.folder.orEmpty()) }
+    val folder = edit.folder ?: feed.folder.orEmpty()
     var problem by remember { mutableStateOf<String?>(null) }
+    fun setFolder(value: String) {
+        app.sheet = edit.copy(folder = value.takeUnless { it == feed.folder.orEmpty() })
+        problem = null
+    }
     var sure by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     SheetForm("Edit $known") {
-        OutlinedTextField(title, { title = it; problem = null }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
-        OutlinedTextField(folder, { folder = it; problem = null }, Modifier.fillMaxWidth(), label = { Text("Folder") }, placeholder = { Text("None") }, singleLine = true)
+        OutlinedTextField(edit.title ?: known, { value ->
+            app.sheet = edit.copy(title = value.takeUnless { it == known })
+            problem = null
+        }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
+        OutlinedTextField(folder, ::setFolder, Modifier.fillMaxWidth(), label = { Text("Folder") }, placeholder = { Text("None") }, singleLine = true)
         val folders = foldersOf(feeds.orEmpty()).filter { it != folder.trim() }
         if (folders.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (name in folders) AssistChip({ folder = name }, { Text(name) })
+            for (name in folders) AssistChip({ setFolder(name) }, { Text(name) })
         }
         problem?.let { Problem(it) }
         Quiet(feed.address)
         Button({
-            val named = title.trim().takeIf { it.isNotEmpty() && it != known }
-            val into = folder.trim().takeIf { it != feed.folder.orEmpty() }
+            val named = edit.title?.trim()?.takeIf { it.isNotEmpty() && it != known }
+            val into = edit.folder?.trim()?.takeIf { it != feed.folder.orEmpty() }
             scope.launch {
                 if (named != null || into != null) problem = app.session.triage.change { editSubscription(id, named, into) }
                 if (problem == null) onClose()

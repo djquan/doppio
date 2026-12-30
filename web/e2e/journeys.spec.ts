@@ -187,6 +187,37 @@ test('a lost reply and a second device edit leave each note on screen once', asy
   await expect(note).toHaveValue(expected);
 });
 
+test('changing a feed folder leaves another device’s rename intact', async ({ page, doppio }) => {
+  const owner = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, owner);
+  const id = uuidv7();
+  const path = `/subscriptions/${id}`;
+  await api.put(path, { feed_url: `${origin.url}/feed.xml`, title: 'Original' });
+  await signInThroughTheUi(page, doppio, owner.username);
+  await page.goto(`${doppio.url}/#/feed/${id}`);
+  await page.getByRole('button', { name: 'Edit feed' }).click();
+  const editor = page.getByRole('dialog');
+  await editor.getByLabel('Folder').fill('Reading');
+  await api.patch(path, { title: 'Renamed elsewhere' });
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(page.getByRole('dialog', { name: 'Edit Renamed elsewhere' })).toBeVisible();
+  await expect(editor.getByLabel('Folder')).toHaveValue('Reading');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  const current = async () => (await api.get('/subscriptions'))[0];
+  await expect.poll(current).toMatchObject({ folder: 'Reading' });
+  expect(await current()).toMatchObject({ title: 'Renamed elsewhere', folder: 'Reading' });
+
+  await page.goto(`${doppio.url}/#/settings/feeds`);
+  await page.getByRole('button', { name: 'Edit Renamed elsewhere' }).click();
+  await editor.getByLabel('Name').fill('Edited here');
+  await api.patch(path, { folder: 'New folder' });
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(editor.getByLabel('Folder')).toHaveValue('New folder');
+  await expect(editor.getByLabel('Name')).toHaveValue('Edited here');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(current).toMatchObject({ title: 'Edited here', folder: 'New folder' });
+});
+
 test('the feed link keeps keyboard focus while an open article syncs', async ({ page, doppio }) => {
   const owner = await setupAdmin(doppio.url, doppio.setupToken);
   const api = authed(doppio.url, owner);

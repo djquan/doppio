@@ -20,7 +20,8 @@
   let candidates = $state<FeedCandidate[] | null>(null);
   let finding = $state(false);
   let findProblem = $state('');
-  let editing = $state.raw<{ feed: Subscription; from: DOMRect } | null>(null);
+  let editing = $state.raw<{ id: string; from: DOMRect } | null>(null);
+  const edited = $derived(editing && subs.value.find((s) => s.id === editing?.id));
   let opml = $state<OpmlResult | null>(null);
   let importing = $state(false);
   let opmlProblem = $state('');
@@ -139,7 +140,7 @@
       {#each f.feeds as s (s.id)}
         <li>
           <a class="t" href={`#/feed/${s.id}`}><strong>{#if isNewsletter(s)}<span class="mail"><Icon name="mail" size={16} /><span class="sr">Newsletter</span></span>{/if}{nameOf(s)}</strong><span class="hint">{addressOf(s)}</span></a>
-          <button type="button" class="btn quiet small" aria-label="Edit {nameOf(s)}" onclick={(e) => (editing = { feed: s, from: e.currentTarget.getBoundingClientRect() })}>Edit</button>
+          <button type="button" class="btn quiet small" aria-label="Edit {nameOf(s)}" onclick={(e) => (editing = { id: s.id, from: e.currentTarget.getBoundingClientRect() })}>Edit</button>
           {#if s.problem}<p class="problem">Problem: {s.problem}</p>{/if}
         </li>
       {/each}
@@ -147,7 +148,7 @@
   {/each}
 </section>
 
-{#if editing}<FeedEditor feed={editing.feed} subs={subs.value} from={editing.from} onclose={() => (editing = null)} />{/if}
+{#if editing && edited}<FeedEditor feed={edited} subs={subs.value} from={editing.from} onclose={() => (editing = null)} />{/if}
 
 <section>
   <h2>Import and export</h2>

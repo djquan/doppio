@@ -69,6 +69,7 @@ import doppio.android.api.Ink
 import doppio.android.api.Location
 import doppio.android.api.Login
 import doppio.android.api.PatchHighlight
+import doppio.android.api.PatchSubscription
 import doppio.android.api.Req
 import doppio.android.api.WireJson
 import doppio.android.session.Draft
@@ -1231,6 +1232,31 @@ class AppTest {
         until("it says so") { compose.onAllNodes(hasText("There is nothing to review yet.", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         tap("Go to the inbox")
         see(COFFEE)
+    }
+
+    @Test fun changingAFeedFolderLeavesAnotherDevicesRenameIntact() {
+        start()
+        val feed = runBlocking { server.libraryOf(session.token).third.values.first { it.name == "The Circuit" } }
+        go("Settings")
+        see("Edit The Circuit").touch()
+        type("Folder", "Reading")
+        runBlocking {
+            Op.PatchFeed(feed.id, PatchSubscription(title = "Different name")).send(session.api).data
+            session.sync()
+        }
+        see("Edit Different name")
+        tap("Save")
+        onServer("the new folder was sent") { (_, _, feeds) -> feeds[feed.id]?.folder == "Reading" }
+        assertEquals("Different name", runBlocking { server.libraryOf(session.token).third.getValue(feed.id).title })
+        see("Edit Different name").touch()
+        type("Different name", "Changed here")
+        runBlocking {
+            Op.PatchFeed(feed.id, PatchSubscription(folder = "News")).send(session.api).data
+            session.sync()
+        }
+        until("the untouched folder follows sync") { compose.onAllNodes(hasSetTextAction() and hasText("News")).fetchSemanticsNodes().isNotEmpty() }
+        tap("Save")
+        onServer("only the edited name changed") { (_, _, feeds) -> feeds[feed.id]?.let { it.title == "Changed here" && it.folder == "News" } == true }
     }
 
     @Test fun followsEditsAndUnfollowsAFeed() {

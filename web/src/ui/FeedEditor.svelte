@@ -15,18 +15,17 @@
 
   const name = $derived(nameOf(feed));
   const newsletter = $derived(isNewsletter(feed));
-  // svelte-ignore state_referenced_locally
-  let title = $state(name);
-  // svelte-ignore state_referenced_locally
-  let folder = $state(feed.folder ?? '');
+  // Untouched fields follow sync while the other field is being edited.
+  let title = $state<string>();
+  let folder = $state<string>();
   let problem = $state('');
   let sure = $state(false);
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
     const patch: { title?: string; folder?: string } = {};
-    if (title.trim() && title.trim() !== name) patch.title = title.trim();
-    if (folder.trim() !== (feed.folder ?? '')) patch.folder = folder.trim();
+    if (title?.trim() && title.trim() !== name) patch.title = title.trim();
+    if (folder !== undefined && folder.trim() !== (feed.folder ?? '')) patch.folder = folder.trim();
     if (Object.keys(patch).length) problem = await change((m) => m.editSubscription(feed.id, patch));
     if (!problem) onclose();
   }
@@ -40,8 +39,16 @@
 
 <Popup label="Edit {name}" {from} {onclose}>
   <form onsubmit={save}>
-    <label class="field"><span>Name</span><input class="input" bind:value={title} oninput={() => (problem = '')} /></label>
-    <label class="field"><span>Folder</span><input class="input" list="folders" bind:value={folder} placeholder="None" oninput={() => (problem = '')} /></label>
+    <label class="field"><span>Name</span><input class="input" value={title ?? name} oninput={(e) => {
+      const value = e.currentTarget.value;
+      title = value === name ? undefined : value;
+      problem = '';
+    }} /></label>
+    <label class="field"><span>Folder</span><input class="input" list="folders" value={folder ?? feed.folder ?? ''} placeholder="None" oninput={(e) => {
+      const value = e.currentTarget.value;
+      folder = value === (feed.folder ?? '') ? undefined : value;
+      problem = '';
+    }} /></label>
     <datalist id="folders">{#each foldersOf(subs) as f (f)}<option value={f}></option>{/each}</datalist>
     {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
     <p class="hint">{addressOf(feed)}</p>

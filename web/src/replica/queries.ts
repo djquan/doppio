@@ -4,6 +4,7 @@ import { fromKindle } from '../lib/highlight.ts';
 import { scanLocal } from '../lib/search.ts';
 import { emptyCounts, type Counts } from './counts.ts';
 import { currentId, RECENT_DOCUMENTS, replacedBy, type Db, type RecentDocuments } from './db.ts';
+import { cachedImages, imageKey } from './images.ts';
 import type { Replica } from './replica.ts';
 
 const locationRange = (location: Location) => IDBKeyRange.bound([location, -Infinity], [location, Infinity]);
@@ -123,19 +124,40 @@ export async function offlineStatus(db: Db, current = () => true) {
   const tx = db.transaction(['pins', 'documents', 'contentInfo']);
   const info = tx.objectStore('contentInfo');
   const docs = tx.objectStore('documents');
-  const ids = await tx.objectStore('pins').getAllKeys();
-  const pins = [];
+  const bookmarks = tx.objectStore('pins');
+  const [ids, kinds] = await Promise.all([bookmarks.getAllKeys(), bookmarks.getAll()]);
+  const entries = [];
   for (let i = 0; i < ids.length && current(); i += 128) {
     const batch = ids.slice(i, i + 128);
     const pairs = await Promise.all(batch.map((id) => Promise.all([docs.get(id), info.get(id)])));
-    for (const [doc, copy] of pairs) {
+    for (const [j, [doc, copy]] of pairs.entries()) {
       if (!doc) continue;
       const saved = !!copy && copy.content_id === doc.content_id;
-      const status = !copy ? 'Waiting for text' : saved ? 'Text saved' : 'Earlier copy saved';
-      pins.push({ id: doc.id, title: doc.title, status, current: saved });
+      const pages = typeof kinds[i + j] === 'object';
+      const media = saved ? (pages ? copy.page_images : copy.images) : [];
+      const scan = doc.kind === 'pdf' && !doc.word_count;
+      entries.push({ id: doc.id, title: doc.title, missing: !copy, saved, pages, media, scan });
     }
   }
-  return { stored: await info.count(), pins };
+  const stored = await info.count();
+  const have = entries.some((entry) => entry.media.length) ? await cachedImages() : new Set<string>();
+  const pins = entries.map(({ id, title, missing, saved, pages, media, scan }) => {
+    const count = media.filter((url) => have.has(imageKey(url))).length;
+    const complete = count === media.length && (!pages || count > 0);
+    let status = 'Text saved';
+    if (!saved && !missing) status = 'Earlier copy saved';
+    else if (pages && !media.length) status = 'Waiting for PDF pages';
+    else if (!saved) status = 'Waiting for text';
+    else if (pages) {
+      const label = media.length === 1 ? 'PDF page' : 'PDF pages';
+      status = complete ? (count === 1 ? 'PDF page saved' : `All ${count} PDF pages saved`) : `${count} of ${media.length} ${label} saved`;
+    } else if (media.length) {
+      const label = media.length === 1 ? 'image' : 'images';
+      status = complete ? 'Text and images saved' : `Text saved. ${count} of ${media.length} ${label} saved`;
+    }
+    return { id, title, status, current: saved && (!scan || (pages && complete)), retry: saved && !complete };
+  });
+  return { stored, pins };
 }
 
 const readArticles = (db: Db, ...also: 'highlights'[]) => db.transaction(['documents', 'meta', ...also]);

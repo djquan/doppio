@@ -16,6 +16,20 @@ afterEach(() => closeReplica(replica));
 
 const read = (id: string) => replica.db.get('documents', id);
 
+it('upgrading a text pin to a full PDF survives bulk undo and never queues a server change', async () => {
+  const pdf = makeDoc({ kind: 'pdf', source: 'file' });
+  const article = makeDoc();
+  await applyServer(replica, [pdf, article].map((document) => ({ type: 'document', document })));
+  const batch = await actions.pinSelected([pdf.id]);
+  await actions.pinOffline(pdf.id, 'pages');
+  expect(await actions.undoPins(batch)).toBe(0);
+  expect(await replica.db.get('pins', pdf.id)).toEqual({ pages: true });
+  await expect(actions.pinOffline(article.id, 'pages')).rejects.toThrow('available');
+  expect(await replica.db.count('outbox')).toBe(0);
+  await actions.pinOffline(pdf.id, false);
+  expect(await replica.db.count('pins')).toBe(0);
+});
+
 const copy = { title: 'Pier', quote: 'Along the bank', note: 'In summer', color: 'green', tags: ['river'] } as const;
 it('two restores of a recovered passage leave one new highlight and keep the local copy', async () => {
   const doc = makeDoc();

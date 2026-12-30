@@ -35,6 +35,36 @@ test('save a page, read it offline, highlight it, and the highlight survives a r
   await expect(page.locator('mark[data-hid]')).toHaveText('quick brown fox');
 });
 
+test('a pinned article distinguishes missing images from saved text and retries just the download', async ({ page, doppio, context }) => {
+  const user = await setupAdmin(doppio.url, doppio.setupToken);
+  const api = authed(doppio.url, user);
+  const id = uuidv7();
+  const title = 'Harbor paintings';
+  const path = `/harbor-${id}.png`;
+  const html = `<article><p>Boats in the harbor in the early morning.</p><img src="${origin.url}${path}" alt="Boats"></article>`;
+  await api.put(`/documents/${id}`, { url: `${origin.url}/paintings`, title, html, at: 1 });
+  await signInThroughTheUi(page, doppio, user.username);
+  await installApp(page);
+  await page.getByRole('link', { name: new RegExp(title) }).click();
+  const image = page.locator('.body img').first();
+  await expect(image).toBeAttached();
+  await page.locator('.reader').getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('button', { name: 'Pin text offline' }).click();
+  await expect(page.getByText('Text pinned on this device.').first()).toBeVisible();
+  await page.goto(doppio.url + '/#/settings/reading');
+  await expect(page.getByText('Text saved. 0 of 1 image saved')).toBeVisible();
+  const retry = page.getByRole('button', { name: 'Retry download of Harbor paintings' });
+  await retry.click();
+  await expect(page.getByText(/Some images are still missing/)).toBeVisible();
+  origin.publishImage(path);
+  await retry.click();
+  await expect(page.getByText('Text and images saved', { exact: true })).toBeVisible();
+  await context.setOffline(true);
+  await page.goto(doppio.url + '/#/read/' + id);
+  await page.reload();
+  await expect.poll(() => image.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(180);
+});
+
 test('pinning an archived article offline downloads it on reconnect and keeps it through a reload', async ({ page, doppio, context }) => {
   const dan = await setupAdmin(doppio.url, doppio.setupToken);
   const api = authed(doppio.url, dan);

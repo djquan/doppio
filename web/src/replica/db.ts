@@ -56,7 +56,7 @@ interface Schema extends DBSchema {
     indexes: { 'by-document': string; 'by-time': number };
   };
   counts: { key: 'unseen'; value: Counts };
-  pins: { key: string; value: true | string }; // Individual pin or the batch that added it.
+  pins: { key: string; value: true | string | { pages: true } }; // Text, the batch that added it, or a whole PDF.
   lookup: {
     key: string;
     value: Lookup;
@@ -87,7 +87,7 @@ const SLOW_MS = 8000;
  * that the last version ignored, or queues a new kind of request. Upgrading reads the whole library
  * again. An app that is older than the copy then leaves it alone.
  */
-export const VERSION = 13;
+export const VERSION = 14;
 
 async function eachDocument(
   read: (after: IDBKeyRange | undefined, limit: number) => Promise<Document[]>,

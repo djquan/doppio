@@ -1,11 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { live } from '../app/live.svelte.ts';
+  import { patientFetch } from '../app/identity.ts';
+  import { app } from '../app/state.svelte.ts';
+  import { toast } from '../app/toasts.ts';
   import { reading, setReading, SIZES, THEMES, WIDTHS, type Reading } from '../app/prefs.ts';
   import { hrefFor } from '../app/router.ts';
   import { offlineBudget, setOfflineBudget } from '../app/session.svelte.ts';
   import { fileSize } from '../lib/files.ts';
   import { offlineStatus } from '../replica/queries.ts';
+  import { keepPinnedMedia } from '../sync/pin-media.ts';
   import { fromStore } from 'svelte/store';
   import { changeAndSay } from './change.ts';
   import Choices from './Choices.svelte';
@@ -19,6 +23,27 @@
   const copies = live(() => null, (r, _, current) => offlineStatus(r.db, current), { stored: 0, pins: [] });
   let usage = $state<number | undefined>();
   let persisted = $state<boolean | null>(null);
+  let retrying = $state<string | undefined>();
+
+  async function retry(id: string) {
+    const r = app.replica;
+    const engine = app.engine;
+    if (!r || !engine || retrying) return;
+    if (!navigator.onLine) return toast('Downloads will resume when you reconnect.');
+    retrying = id;
+    try {
+      const info = await r.db.get('contentInfo', id);
+      if (!info || !r.open) return;
+      const done = await keepPinnedMedia(r, engine.api, [id], new Map([[id, info]]), {
+        fetchImage: patientFetch, caches: globalThis.caches,
+      });
+      if (r.open && !done) toast('Some images are still missing. Check your connection and available space.');
+    } catch {
+      if (r.open) toast('Could not save the download. Check your connection and available space.');
+    } finally {
+      retrying = undefined;
+    }
+  }
 
   onMount(async () => {
     persisted = (await navigator.storage?.persisted?.().catch(() => null)) ?? null;
@@ -73,7 +98,7 @@
       {#each budgets as b (b)}<option value={b}>{b}</option>{/each}
     </select>
   </label>
-  <p class="hint">Doppio downloads up to five recent unfinished reads from any device first, then Later, Inbox and unseen feed articles. In an article, choose More actions → Pin text offline to keep its text in addition to this limit. Images and original PDF pages may still need a connection.</p>
+  <p class="hint">Doppio downloads up to five recent unfinished reads from any device first, then Later, Inbox and unseen feed articles. Use More actions → Pin text offline to keep an article outside this limit. For a PDF, choose Save all PDF pages offline to include every page image.</p>
   {#if copies.ready}
     <p class="hint num">{copies.value.stored} {copies.value.stored === 1 ? 'article is' : 'articles are'} stored now.
       {#if usage != null}This site uses about {fileSize(usage)} on this device.{/if}
@@ -88,6 +113,9 @@
           <div>
             <a href={hrefFor({ name: 'read', id: pin.id })}>{pin.title}</a>
             <p class="hint">{pin.status}</p>
+            {#if pin.retry}
+              <button type="button" class="btn quiet" disabled={!!retrying} aria-label="Retry download of {pin.title}" onclick={() => retry(pin.id)}>{retrying === pin.id ? 'Retrying…' : 'Retry download'}</button>
+            {/if}
           </div>
           <button type="button" class="btn quiet" aria-label="Unpin {pin.title}" onclick={() => changeAndSay((m) => m.pinOffline(pin.id, false), 'Offline pin removed.')}>Unpin</button>
         </li>

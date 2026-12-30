@@ -194,7 +194,7 @@ export async function undoPins(r: Replica, batch: PinBatch): Promise<number> {
 }
 
 /** A pin belongs to this account on this device and never goes into the outbox. */
-export async function pinOffline(r: Replica, id: string, keep: boolean): Promise<PinStatus> {
+export async function pinOffline(r: Replica, id: string, keep: boolean | 'pages'): Promise<PinStatus> {
   const status = await inTx<PinStatus>(r.db, async (tx) => {
     const real = await currentIdIn(tx, id);
     const pins = tx.objectStore('pins');
@@ -203,8 +203,9 @@ export async function pinOffline(r: Replica, id: string, keep: boolean): Promise
       return 'removed';
     }
     const doc = await tx.objectStore('documents').get(real);
-    if (!doc || doc.content_state === 'none') return 'gone';
-    await pins.put(true, real);
+    if (!doc || doc.content_state === 'none' || (keep === 'pages' && doc.kind !== 'pdf')) return 'gone';
+    if (keep === 'pages') await pins.put({ pages: true }, real);
+    else if (typeof await pins.get(real) !== 'object') await pins.put(true, real);
     const cached = await tx.objectStore('contentInfo').get(real);
     return cached?.content_id === doc.content_id ? 'ready' : 'waiting';
   });

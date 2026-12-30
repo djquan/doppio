@@ -58,7 +58,7 @@
   const doc = live(() => id, (r, i) => findDocument(r.db, i), undefined as Document | undefined);
   const savedId = $derived(doc.value?.id);
   const subscriptionId = $derived(doc.value?.subscription_id);
-  const pinned = live(() => savedId, async (r, i) => i ? !!(await r.db.get('pins', i)) : false, false);
+  const pinned = live(() => savedId, async (r, i) => i ? r.db.get('pins', i) : undefined, undefined);
   const hls = live(() => id, (r, i) => highlightsOf(r.db, i), [] as Highlight[]);
   /** The text of a book is long and does not change, so it is read again only once the article has another one. */
   const content: Live<ContentRow | undefined> = live(
@@ -537,14 +537,15 @@
   };
   const toggleSeen = () => d && !book && void markArticles([d], !d.seen, queue);
 
-  async function togglePin() {
+  async function togglePin(pages = false) {
     if (!d || !pinned.ready) return;
     const article = d.id;
-    const keep = !pinned.value;
+    const keep = pages ? 'pages' : !pinned.value;
     let message = '';
     const problem = await change(async (m) => {
       const status = await m.pinOffline(article, keep);
       if (status === 'removed') message = 'Offline pin removed.';
+      else if (pages) message = 'PDF pinned. Check page downloads in Reading settings.';
       else if (status === 'ready') message = 'Text pinned on this device.';
       else message = 'Pinned. Text will download when available.';
     });
@@ -776,6 +777,9 @@
       {#if !book}<button type="button" class="option" onclick={() => choose(toggleSeen)}><Icon name={d.seen ? 'unseen' : 'check'} size={20} />{d.seen ? 'Mark as unseen' : 'Mark as seen'}</button>{/if}
       {#if pinned.value || (d.content_state !== 'none' && (d.kind !== 'pdf' || row?.html.trim()))}
         <button type="button" class="option" disabled={!pinned.ready} onclick={() => choose(togglePin)}><Icon name={pinned.value ? 'check' : 'download'} size={20} />{pinned.value ? 'Remove offline pin' : 'Pin text offline'}</button>
+      {/if}
+      {#if d.kind === 'pdf' && d.content_state === 'ready' && typeof pinned.value !== 'object'}
+        <button type="button" class="option" disabled={!pinned.ready} onclick={() => choose(() => togglePin(true))}><Icon name="pages" size={20} />Save all PDF pages offline</button>
       {/if}
       <button type="button" class="option" onclick={() => choose(remove)}><Icon name="trash" size={20} />Delete</button>
     </Popup>

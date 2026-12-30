@@ -36,7 +36,7 @@ export interface Mutations {
   setDocumentTags(id: string, change: TagChange): Promise<void>;
   editSelected(docs: SelectedArticle[], edit: SelectionEdit, undo?: boolean): Promise<SelectedArticle[]>;
   deleteDocument(id: string): Promise<void>;
-  pinOffline(id: string, keep: boolean): Promise<Exclude<PinStatus, 'gone'>>;
+  pinOffline(id: string, keep: boolean | 'pages'): Promise<Exclude<PinStatus, 'gone'>>;
   pinSelected(ids: string[]): Promise<PinBatch>;
   undoPins(batch: PinBatch): Promise<number>;
   createHighlight(input: {
@@ -117,12 +117,12 @@ export function createMutations(r: Replica, afterWrite: () => void, now: () => n
     async pinOffline(id, keep) {
       const status = await pinOffline(r, id, keep);
       if (status === 'gone') throw new Refused('This article is no longer available.');
-      if (status === 'waiting') afterWrite();
+      if (keep) afterWrite();
       return status;
     },
     async pinSelected(ids) {
       const batch = await pinSelected(r, ids, uuidv7(now()));
-      if (batch.waiting) afterWrite();
+      if (batch.added.length) afterWrite();
       return batch;
     },
     undoPins: (batch) => undoPins(r, batch),

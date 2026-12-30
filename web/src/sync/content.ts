@@ -1,11 +1,11 @@
 import { settle, type Api } from '../api/client.ts';
 import type { Document, DocumentPages, FilePage } from '../api/types.ts';
 import { imagesInUse, type ContentInfo, type ContentRow } from '../replica/db.ts';
+import { IMAGE_CACHE, imageKey } from '../replica/images.ts';
 import { wantedOffline } from '../replica/queries.ts';
 import type { Replica } from '../replica/replica.ts';
 
 export const DEFAULT_BUDGET = 200;
-export const IMAGE_CACHE = 'doppio-images';
 const RECENTLY_OPENED_MS = 24 * 3600 * 1000;
 
 export interface Plan {
@@ -73,24 +73,23 @@ export interface ContentDeps extends ImageDeps {
   online?: () => boolean;
 }
 
-const imageKey = (url: string) => {
-  const { pathname, search } = new URL(url, 'http://any');
-  return pathname + search;
-};
-
 /**
  * Store the images that are missing on this device. The page does this and not the worker, which
  * does not see the first visit. Anything but an image or Doppio's own error ends the round, and
  * the next sync tries again.
  */
-async function keepImages(r: Replica, urls: Iterable<string>, deps: ImageDeps): Promise<void> {
+export async function keepImages(r: Replica, urls: Iterable<string>, deps: ImageDeps, progress?: () => void): Promise<boolean> {
   const { fetchImage, refused = new Set() } = deps;
   const cache = await deps.caches?.open(IMAGE_CACHE);
-  if (!cache || !fetchImage) return;
+  if (!cache || !fetchImage) return false;
   const have = new Set((await cache.keys()).map((r) => imageKey(r.url)));
-  const queue = [...new Set(urls)].filter((u) => !have.has(imageKey(u)) && !refused.has(u));
+  const missing = [...new Set(urls)].filter((u) => !have.has(imageKey(u)));
+  const queue = missing.filter((u) => !refused.has(u) && u.startsWith('/api/v1/images/'));
+  let saved = 0;
+  let next = Date.now() + 500;
   const worker = async () => {
     for (let url = queue.shift(); url; url = queue.shift()) {
+      if (!r.open) return;
       try {
         const response = await fetchImage(url);
         const isImage = response.ok && response.headers.get('content-type')?.startsWith('image/');
@@ -99,6 +98,11 @@ async function keepImages(r: Replica, urls: Iterable<string>, deps: ImageDeps): 
         if (!r.open) return;
         if (isImage) {
           await cache.put(url, response);
+          saved++;
+          if (progress && r.open && Date.now() >= next) {
+            progress();
+            next = Date.now() + 500;
+          }
           continue;
         }
         const told = await settle(response.json().then((error: unknown) => ({ error, response })));
@@ -110,6 +114,7 @@ async function keepImages(r: Replica, urls: Iterable<string>, deps: ImageDeps): 
     }
   };
   await Promise.all([worker(), worker(), worker()]);
+  return saved === missing.length;
 }
 
 /** Drop stored images that no library in this browser shows any more, whoever it belongs to. */
@@ -185,7 +190,7 @@ export async function ensureContent(r: Replica, api: Api, doc: Document, deps: P
   const got = await store(r, api, doc, now);
   // The reader still shows the stored copy. It needs the failure to retry after reconnection.
   if (typeof got === 'string' || 'temporary' in got) return got;
-  void keepImages(r, got.images, { fetchImage: deps.fetchImage, caches: globalThis.caches });
+  if (got.images.length) void keepImages(r, got.images, { fetchImage: deps.fetchImage, caches: globalThis.caches }).catch(() => false);
   return got;
 }
 
@@ -255,6 +260,15 @@ export async function syncContent(r: Replica, api: Api, deps: ContentDeps): Prom
     r.bus.emit(['content']);
     await sweepImages(deps.caches);
   }
-  if (!deps.online || deps.online()) await keepImages(r, [...stored.values()].flatMap((body) => body.images), deps);
+  if (r.open && (!deps.online || deps.online())) {
+    const ids = await r.db.getAllKeys('pins');
+    const pins = new Set(ids);
+    if (ids.length && deps.caches && deps.fetchImage) {
+      const { keepPinnedMedia } = await import('./pin-media.ts');
+      await keepPinnedMedia(r, api, ids, stored, deps);
+    }
+    const rest = [...stored.values()].flatMap((body) => pins.has(body.document_id) ? [] : body.images);
+    if (rest.length && r.open) await keepImages(r, rest, deps);
+  }
   return plan;
 }

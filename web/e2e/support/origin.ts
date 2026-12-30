@@ -1,8 +1,10 @@
 import { createServer, type Server } from 'node:http';
+import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 
 export interface Origin {
   url: string;
+  publishImage(path: string): void;
   stop(): Promise<void>;
 }
 
@@ -21,8 +23,14 @@ ${['First', 'Second', 'Third'].map((n) => `<p>${n} paragraph, long enough that a
 /** A small real HTTP site: one article and one feed that points at it. */
 export async function startOrigin(): Promise<Origin> {
   let base = '';
+  const images = new Set<string>();
   const server: Server = createServer((req, res) => {
-    if (req.url === '/feed.xml') {
+    if (req.url && images.has(req.url)) {
+      res.writeHead(200, { 'content-type': 'image/png' });
+      res.end(readFileSync(new URL('../../public/icon-180.png', import.meta.url)));
+    } else if (req.url?.endsWith('.png')) {
+      res.writeHead(404).end();
+    } else if (req.url === '/feed.xml') {
       res.writeHead(200, { 'content-type': 'application/rss+xml' });
       res.end(`<?xml version="1.0"?><rss version="2.0"><channel><title>Origin feed</title><link>${base}/</link>
 <item><title>Origin article</title><link>${base}/post</link><guid>${base}/post</guid><pubDate>Mon, 21 Dec 2026 10:00:00 GMT</pubDate><description>The quick brown fox.</description></item>
@@ -40,5 +48,5 @@ export async function startOrigin(): Promise<Origin> {
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { url: base, stop: () => new Promise((ok) => server.close(() => ok())) };
+  return { url: base, publishImage: (path) => images.add(path), stop: () => new Promise((ok) => server.close(() => ok())) };
 }

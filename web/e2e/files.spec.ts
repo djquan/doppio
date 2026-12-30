@@ -419,6 +419,55 @@ test('a file chosen while the server is away is kept in the dialog to try again'
   await expect(page.getByRole('link', { name: PAPER })).toHaveCount(1);
 });
 
+test('pinning an entire scan offline finishes on reconnect and restores a missing page', async ({ page, doppio, context }) => {
+  await setupThroughTheUi(page, doppio);
+  await saveFiles(page, scan(12));
+  await expect(page.getByText('Saved to your inbox.')).toBeVisible();
+  await installApp(page);
+  await open(page, 'scan');
+  await expect.poll(() => page.getByAltText('Page 1, a picture without text').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1600);
+  const api = authed(doppio.url, await signIn(doppio.url, 'dan'));
+  const id = (await api.get('/documents')).documents[0].id;
+  const lastPage: string = (await api.get(`/documents/${id}/pages`)).pages[11].image_url;
+  await context.setOffline(true);
+  const menu = page.locator('.reader').getByRole('button', { name: 'More actions' });
+  await menu.click();
+  const pin = page.getByRole('button', { name: 'Save all PDF pages offline' });
+  await expect(pin).toBeVisible();
+  await pin.click();
+  await expect(page.getByText('PDF pinned. Check page downloads in Reading settings.')).toBeVisible();
+  await page.goto(doppio.url + '/#/settings/reading');
+  await page.reload();
+  const complete = page.getByText('All 12 PDF pages saved', { exact: true });
+  await expect(page.getByText(/\d+ of 12 PDF pages saved/)).toBeVisible();
+  await expect(complete).toHaveCount(0);
+  await context.setOffline(false);
+  await expect(complete).toBeVisible({ timeout: 30000 });
+  await context.setOffline(true);
+  await page.reload();
+  await expect(complete).toBeVisible();
+  const removed = await page.evaluate(async (url) => {
+    const cache = await caches.open('doppio-images');
+    return cache.delete(url);
+  }, lastPage);
+  expect(removed).toBe(true);
+  await page.reload();
+  await expect(page.getByText('11 of 12 PDF pages saved', { exact: true })).toBeVisible();
+  await context.setOffline(false);
+  await expect(complete).toBeVisible({ timeout: 30000 });
+  await context.setOffline(true);
+  await page.goto(doppio.url + '/#/search');
+  await page.getByRole('region', { name: 'Pinned offline' }).getByRole('link', { name: /scan/ }).click();
+  await page.getByLabel('Page 12 of 12').scrollIntoViewIfNeeded();
+  await expect.poll(() => page.getByAltText('Page 12, a picture without text').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1600);
+  await showBars(page);
+  await menu.click();
+  await expect(pin).toHaveCount(0);
+  await page.getByRole('button', { name: 'Remove offline pin' }).click();
+  await page.goto(doppio.url + '/#/settings/reading');
+  await expect(page.getByRole('heading', { name: 'Pinned on this device' })).toHaveCount(0);
+});
+
 test('without the server a book opens, and a PDF has the pages that were looked at', async ({ page, doppio }) => {
   await setupThroughTheUi(page, doppio);
   await saveFiles(page, [paper(), book(), scan(12)]);

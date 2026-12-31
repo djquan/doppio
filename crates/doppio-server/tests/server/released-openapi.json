@@ -414,11 +414,33 @@
             "format": "double",
             "type": "number"
           },
+          "progress_at": {
+            "oneOf": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "published_at": {
             "oneOf": [
               {
                 "format": "int64",
                 "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reading_position": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReadingPosition",
+                "description": "The last reading position when it belongs to the current text."
               },
               {
                 "type": "null"
@@ -627,6 +649,80 @@
         ],
         "type": "object"
       },
+      "FeedRule": {
+        "additionalProperties": false,
+        "description": "Applied once, when a new feed article or newsletter enters this library.\nAll supplied conditions must match. Text matches ignore case.",
+        "properties": {
+          "author": {
+            "description": "Part of the author's name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Location",
+                "description": "Leave in Feed if omitted. The first matching destination wins."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mark_seen": {
+            "type": "boolean"
+          },
+          "phrase": {
+            "description": "A phrase in the title or excerpt.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subscription_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "mark_seen"
+        ],
+        "type": "object"
+      },
+      "FeedRules": {
+        "additionalProperties": false,
+        "description": "Use the version from the last read when saving. A new account has no version.",
+        "properties": {
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/FeedRule"
+            },
+            "type": "array"
+          },
+          "version": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "rules"
+        ],
+        "type": "object"
+      },
       "FilePage": {
         "properties": {
           "height": {
@@ -696,6 +792,14 @@
           },
           "quote": {
             "type": "string"
+          },
+          "review_interval_days": {
+            "description": "Calendar days from the last review until this highlight is due again.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "reviewed_at": {
             "oneOf": [
@@ -1156,6 +1260,17 @@
               "null"
             ]
           },
+          "reading_position": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReadingPosition",
+                "description": "Send with progress. A different content_id leaves both fields unchanged.\nPrecise article reads keep the latest position and the highest positive percentage.\nSending progress alone clears the precise position and starts a new reading."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "seen": {
             "type": [
               "boolean",
@@ -1218,6 +1333,16 @@
               "null"
             ]
           },
+          "review_interval_days": {
+            "description": "With reviewed_at, wait this many calendar days before showing it again.\nOmit on a new review to return to the regular rotation.",
+            "format": "int64",
+            "maximum": 365,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "reviewed_at": {
             "oneOf": [
               {
@@ -1271,6 +1396,25 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "ReadingPosition": {
+        "description": "A place in one immutable copy of the article, independent of the screen layout.",
+        "properties": {
+          "content_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "UTF-16 code units from the beginning of the canonical text.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "content_id",
+          "offset"
+        ],
         "type": "object"
       },
       "ReturnBookRequest": {
@@ -2899,6 +3043,162 @@
         "summary": "Fetches the page again and extracts it. The body stays readable meanwhile, and a document\nwith highlights keeps the body they are anchored to.",
         "tags": [
           "documents"
+        ]
+      }
+    },
+    "/api/v1/feed-rules": {
+      "get": {
+        "operationId": "getFeedRules",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedRules"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "These settings are used only on arrival. Existing documents keep their current state.",
+        "tags": [
+          "subscriptions"
+        ]
+      },
+      "put": {
+        "operationId": "putFeedRules",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedRules"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedRules"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body or a parameter is malformed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not allowed: the action needs the admin, or a cookie request came from another site"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such row, or it belongs to someone else"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The id or name is taken by something else"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Replace up to 32 ordered rules together. A different current version gives a conflict,\nexcept when the requested rules have already been saved.",
+        "tags": [
+          "subscriptions"
         ]
       }
     },
